@@ -183,6 +183,7 @@ def list_federation_manifest_rows(
     after_entity_uid: str,
     limit: int,
     policy_params: dict[str, Any],
+    session: Session | None = None,
 ) -> list[dict[str, Any]]:
     """Read one bounded page using the per-entity UUID indexes."""
     if after_entity_type and after_entity_type not in _ENTITY_ORDER:
@@ -190,14 +191,15 @@ def list_federation_manifest_rows(
     page_limit = max(1, int(limit))
     start_index = _ENTITY_ORDER.index(after_entity_type) if after_entity_type else 0
     result: list[dict[str, Any]] = []
-    with read_scope() as session:
+
+    def _impl(current: Session) -> None:
         for index in range(start_index, len(_ENTITY_ORDER)):
             entity_type = _ENTITY_ORDER[index]
             remaining = page_limit - len(result)
             if remaining <= 0:
                 break
             rows = (
-                session.execute(
+                current.execute(
                     text(_entity_page_sql(entity_type)),
                     {
                         "after_entity_uid": (
@@ -213,6 +215,12 @@ def list_federation_manifest_rows(
                 .all()
             )
             result.extend(dict(row) for row in rows)
+
+    if session is not None:
+        _impl(session)
+    else:
+        with read_scope() as current:
+            _impl(current)
     return result
 
 
