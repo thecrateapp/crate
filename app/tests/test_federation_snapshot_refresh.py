@@ -47,7 +47,9 @@ class _World:
                 else None
             ),
         )
-        monkeypatch.setattr(snapshot_builder, "catalog_high_water_mark", lambda: self.hwm)
+        monkeypatch.setattr(
+            snapshot_builder, "catalog_high_water_mark", lambda: self.hwm
+        )
         monkeypatch.setattr(
             snapshot_builder, "catalog_retention_floor", lambda: self.floor
         )
@@ -113,9 +115,12 @@ def test_rebuilds_after_24h_only_if_head_moved(world):
     later = created + timedelta(hours=25)
     assert snapshot_builder.refresh_catalog_snapshots(now=later)["built"] == []
     world.hwm = 11
-    assert snapshot_builder.refresh_catalog_snapshots(now=created + timedelta(hours=1))[
-        "built"
-    ] == []
+    assert (
+        snapshot_builder.refresh_catalog_snapshots(now=created + timedelta(hours=1))[
+            "built"
+        ]
+        == []
+    )
     assert snapshot_builder.refresh_catalog_snapshots(now=later)["built"] == [
         catalog_scope_digest(OPEN)
     ]

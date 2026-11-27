@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -172,7 +171,9 @@ def _needs_build(head: dict | None, now: datetime) -> bool:
     created = head["created_at"]
     if created.tzinfo is None:
         created = created.replace(tzinfo=timezone.utc)
-    return now - created > SNAPSHOT_REBUILD_AGE and catalog_high_water_mark() > watermark
+    return (
+        now - created > SNAPSHOT_REBUILD_AGE and catalog_high_water_mark() > watermark
+    )
 
 
 def _remove_dirs(root: Path, rows: list[dict]) -> None:
