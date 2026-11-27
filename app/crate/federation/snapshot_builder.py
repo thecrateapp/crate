@@ -3,18 +3,35 @@
 from __future__ import annotations
 
 import shutil
+import time
 import uuid
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from crate.db.jobs.federation_catalog_changes import catalog_high_water_mark
+from crate.db.jobs.federation_catalog_changes import (
+    catalog_high_water_mark,
+    catalog_retention_floor,
+)
 from crate.db.jobs.federation_catalog_snapshots import (
+    delete_catalog_snapshots_except,
     record_catalog_snapshot,
+    retire_catalog_snapshots,
     snapshot_read_session,
 )
+from crate.db.queries.federation_catalog_snapshots import (
+    get_ready_catalog_snapshot,
+    list_ready_catalog_snapshots,
+)
+from crate.db.repositories import federation as repo
 from crate.db.queries.federation_manifest import list_federation_manifest_rows
 from crate.federation.catalog_items import shape_manifest_item
-from crate.federation.catalog_scope import catalog_policy_params, catalog_scope_digest
+from crate.federation.catalog_scope import (
+    catalog_policy_params,
+    catalog_scope_digest,
+    peer_sync_policy,
+)
+from crate.federation.replication import peer_replication_mode
 from crate.federation.snapshot_format import (
     SNAPSHOT_BLOCK_ITEMS,
     SNAPSHOT_CONTRACT,
@@ -26,6 +43,9 @@ from crate.federation.snapshot_format import (
 from crate.streaming.paths import cache_root
 
 _PAGE_SIZE = 1000
+SNAPSHOT_KEEP_GENERATIONS = 2
+SNAPSHOT_REBUILD_AGE = timedelta(hours=24)
+SNAPSHOT_TMP_MAX_AGE_SECONDS = 2 * 3600
 
 
 def snapshot_root() -> Path:
@@ -128,4 +148,105 @@ def build_catalog_snapshot(
         raise
 
 
-__all__ = ["build_catalog_snapshot", "snapshot_root"]
+def _live_scopes() -> dict[str, tuple[dict, bool]]:
+    scopes: dict[str, tuple[dict, bool]] = {}
+    for peer in repo.list_peers(trust_state="approved"):
+        if peer.get("disabled_at") or not peer.get("node_uid"):
+            continue
+        if peer_replication_mode(peer) != "full":
+            continue
+        resolved = peer_sync_policy(peer)
+        if resolved is None:
+            continue
+        policy, include_genres = resolved
+        scopes.setdefault(catalog_scope_digest(policy), (policy, include_genres))
+    return scopes
+
+
+def _needs_build(head: dict | None, now: datetime) -> bool:
+    if head is None:
+        return True
+    watermark = int(head["watermark"])
+    if watermark < catalog_retention_floor():
+        return True
+    created = head["created_at"]
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return now - created > SNAPSHOT_REBUILD_AGE and catalog_high_water_mark() > watermark
+
+
+def _remove_dirs(root: Path, rows: list[dict]) -> None:
+    for row in rows:
+        name = str(row.get("storage_dir") or "")
+        if name and "/" not in name and name not in {".", ".."}:
+            shutil.rmtree(root / name, ignore_errors=True)
+
+
+def _sweep_orphans(root: Path, now: datetime) -> int:
+    """Remove entries no snapshot row names, except fresh in-progress builds."""
+    if not root.is_dir():
+        return 0
+    referenced = {str(r["storage_dir"]) for r in list_ready_catalog_snapshots()}
+    cutoff = now.timestamp() - SNAPSHOT_TMP_MAX_AGE_SECONDS
+    swept = 0
+    for entry in root.iterdir():
+        if entry.name in referenced:
+            continue
+        if entry.name.startswith(".tmp-"):
+            try:
+                if entry.stat().st_mtime >= cutoff:
+                    continue
+            except OSError:
+                continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
+        swept += 1
+    return swept
+
+
+def refresh_catalog_snapshots(
+    *,
+    should_stop: Callable[[], bool] = lambda: False,
+    now: datetime | None = None,
+) -> dict:
+    """Keep one fresh ready generation per live scope; retire and clean the rest."""
+    now = now or datetime.now(timezone.utc)
+    root = snapshot_root()
+    scopes = _live_scopes()
+    built: list[str] = []
+    kept: list[str] = []
+    retired = 0
+    stopped = False
+    for digest, (policy, include_genres) in scopes.items():
+        if should_stop():
+            stopped = True
+            break
+        if _needs_build(get_ready_catalog_snapshot(digest), now):
+            build_catalog_snapshot(policy, include_genres, root=root)
+            built.append(digest)
+        else:
+            kept.append(digest)
+        old = retire_catalog_snapshots(digest, keep=SNAPSHOT_KEEP_GENERATIONS)
+        _remove_dirs(root, old)
+        retired += len(old)
+    removed_scopes = swept = 0
+    if not stopped:
+        gone = delete_catalog_snapshots_except(list(scopes))
+        _remove_dirs(root, gone)
+        removed_scopes = len({r["scope_digest"] for r in gone})
+        swept = _sweep_orphans(root, now)
+    result = {
+        "built": built,
+        "kept": kept,
+        "retired": retired,
+        "removed_scopes": removed_scopes,
+        "swept": swept,
+    }
+    if stopped:
+        result["stopped"] = True
+    return result
+
+
+__all__ = ["build_catalog_snapshot", "refresh_catalog_snapshots", "snapshot_root"]

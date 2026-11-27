@@ -924,6 +924,15 @@ def _handle_federation_build_catalog_summaries(
     return refresh_catalog_summaries(should_stop=lambda: is_cancelled(task_id))
 
 
+def _handle_federation_build_catalog_snapshots(
+    task_id: str, params: dict, config: dict
+) -> dict:
+    """Keep one ready snapshot generation per live scope (never in a request)."""
+    from crate.federation.snapshot_builder import refresh_catalog_snapshots
+
+    return refresh_catalog_snapshots(should_stop=lambda: is_cancelled(task_id))
+
+
 def _handle_federation_fetch_peer_summaries(
     task_id: str, params: dict, config: dict
 ) -> dict:
@@ -946,5 +955,6 @@ FEDERATION_TASK_HANDLERS: dict[str, TaskHandler] = {
     "federation_health_poll": _handle_health_poll,
     "federation_directory_refresh": _handle_directory_refresh,
     "federation_build_catalog_summaries": _handle_federation_build_catalog_summaries,
+    "federation_build_catalog_snapshots": _handle_federation_build_catalog_snapshots,
     "federation_fetch_peer_summaries": _handle_federation_fetch_peer_summaries,
 }
