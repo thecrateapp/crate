@@ -18,7 +18,7 @@ from typing import Any, Literal, cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from crate.api import browse_artist as browse_artist_api
@@ -39,6 +39,10 @@ from crate.db.jobs.federation_catalog_changes import (
 from crate.db.queries.federation_catalog_summaries import (
     get_catalog_summary,
     list_catalog_summary_heads,
+)
+from crate.db.queries.federation_catalog_snapshots import (
+    get_catalog_snapshot,
+    get_ready_catalog_snapshot,
 )
 from crate.db.queries.federation_manifest import (
     federation_search_excluded_uids,
@@ -1564,6 +1568,171 @@ async def catalog_summary(request: Request):
             "bloom": base64.b64encode(row["bloom"]).decode("ascii"),
             "artist_album_counts": row["artist_album_counts"],
         },
+    )
+
+
+def _snapshot_manifest_for_peer(
+    peer: dict[str, Any],
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """(allowed, scope_digest, row): a missing row enqueues a build, never builds."""
+    scoped = peer_sync_policy(peer)
+    if scoped is None:
+        return False, "", None
+    digest = catalog_scope_digest(scoped[0])
+    row = get_ready_catalog_snapshot(digest)
+    if row is None:
+        create_task_dedup(
+            "federation_build_catalog_snapshots",
+            {},
+            dedup_key="federation:catalog-snapshots",
+        )
+    return True, digest, row
+
+
+def _snapshot_coded_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code, content={"code": code, "message": message}
+    )
+
+
+@router.get("/catalog/snapshot")
+async def catalog_snapshot(request: Request):
+    from crate.federation.catalog import encode_catalog_cursor
+    from crate.federation.snapshot_format import (
+        SNAPSHOT_TOKEN_TTL_S,
+        encode_snapshot_token,
+    )
+
+    peer = await _require_signed_node_request(request)
+    allowed, digest, row = await asyncio.to_thread(_snapshot_manifest_for_peer, peer)
+    if not allowed:
+        # Denied: raise the audited 403 exactly as the manifest does.
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    if row is None:
+        return _snapshot_coded_error(
+            404, "snapshot_pending", "No catalog snapshot is ready yet"
+        )
+    generation_uid = str(row["generation_uid"])
+    headers = {"ETag": f'"{generation_uid}"'}
+    presented = {
+        value.strip().removeprefix("W/").strip('"')
+        for value in request.headers.get("if-none-match", "").split(",")
+    }
+    if generation_uid in presented:
+        return Response(status_code=304, headers=headers)
+    sender_uid = await asyncio.to_thread(_local_node_uid)
+    peer_uid = str(peer["node_uid"])
+    expires_at = int(datetime.now(UTC).timestamp()) + SNAPSHOT_TOKEN_TTL_S
+    created_at = row["created_at"]
+    watermark = int(row["watermark"])
+    return JSONResponse(
+        headers=headers,
+        content={
+            "contract": row["contract"],
+            "schema_version": int(row["schema_version"]),
+            "sender": {"node_uid": sender_uid},
+            "scope_digest": digest,
+            "generation_uid": generation_uid,
+            "watermark": watermark,
+            "created_at": created_at.isoformat()
+            if hasattr(created_at, "isoformat")
+            else str(created_at),
+            "total_items": int(row["total_items"]),
+            "block_items": int(row["block_items"]),
+            "delta_cursor": encode_catalog_cursor(
+                peer_uid=peer_uid,
+                mode="delta",
+                position={"sequence": watermark, "policy_digest": digest},
+            ),
+            "blocks": [
+                {
+                    "index": int(block["index"]),
+                    "items": int(block["items"]),
+                    "bytes": int(block["bytes"]),
+                    "sha256": str(block["sha256"]),
+                    "token": encode_snapshot_token(
+                        peer_uid=peer_uid,
+                        scope_digest=digest,
+                        generation_uid=generation_uid,
+                        expires_at=expires_at,
+                    ),
+                }
+                for block in row["blocks"]
+            ],
+        },
+    )
+
+
+def _snapshot_block_lookup(
+    peer: dict[str, Any], claims: dict[str, Any], generation_uid: str, index: int
+) -> tuple[str, Path | None, int]:
+    """Resolve a block to ("ok", path, size) or ("scope_changed"|"retired", None, 0)."""
+    from crate.federation.snapshot_builder import snapshot_root
+
+    scoped = peer_sync_policy(peer)
+    if scoped is None:
+        _require_capability(peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    if catalog_scope_digest(scoped[0]) != claims["scope_digest"]:
+        return "scope_changed", None, 0
+    row = get_catalog_snapshot(generation_uid)
+    if (
+        row is None
+        or row["status"] != "ready"
+        or str(row["scope_digest"]) != claims["scope_digest"]
+    ):
+        return "retired", None, 0
+    block = next((b for b in row["blocks"] if int(b["index"]) == index), None)
+    if block is None:
+        return "retired", None, 0
+    root = snapshot_root().resolve()
+    path = (root / str(row["storage_dir"]) / str(block["file"])).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return "retired", None, 0
+    return "ok", path, path.stat().st_size
+
+
+@router.get("/catalog/snapshot/blocks/{generation_uid}/{index}")
+async def catalog_snapshot_block(
+    generation_uid: str, index: int, request: Request, token: str = ""
+):
+    from crate.federation.snapshot_format import (
+        SnapshotTokenInvalid,
+        decode_snapshot_token,
+    )
+
+    peer = await _require_signed_node_request(request)
+    try:
+        claims = decode_snapshot_token(token, peer_uid=str(peer["node_uid"]))
+    except SnapshotTokenInvalid as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "invalid_snapshot_token", "message": str(exc)},
+        ) from exc
+    if claims["generation_uid"] != generation_uid:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "invalid_snapshot_token",
+                "message": "Token belongs to another generation",
+            },
+        )
+    outcome, path, size = await asyncio.to_thread(
+        _snapshot_block_lookup, peer, claims, generation_uid, index
+    )
+    if outcome == "scope_changed":
+        return _snapshot_coded_error(
+            410, "snapshot_scope_changed", "Catalog sharing scope changed"
+        )
+    if path is None:
+        return _snapshot_coded_error(
+            410, "snapshot_retired", "Snapshot generation is no longer available"
+        )
+    return FileResponse(
+        path,
+        media_type="application/gzip",
+        headers={"Content-Length": str(size)},
     )
 
 
