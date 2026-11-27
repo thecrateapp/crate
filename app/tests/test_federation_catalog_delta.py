@@ -65,6 +65,14 @@ def test_snapshot_manifest_uses_keyset_cursor_and_high_water_mark(monkeypatch):
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
     monkeypatch.setattr(
         federation,
+        "peer_sync_policy",
+        lambda _peer: (
+            federation.catalog_policy_for_grant({}, None, include_genres=False),
+            False,
+        ),
+    )
+    monkeypatch.setattr(
+        federation,
         "_catalog_manifest_snapshot",
         lambda _policy: {
             "revision": "sha256:snapshot",

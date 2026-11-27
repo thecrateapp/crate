@@ -7,6 +7,30 @@ import pytest
 from fastapi import HTTPException
 
 
+def _sync_policy_from_router_stubs(federation):
+    """peer_sync_policy built from the router-level stubs these tests patch."""
+
+    def build(peer):
+        decision = federation._require_capability(peer, "catalog.sync")
+        genres_allowed = federation._peer_has_capability(
+            peer, "catalog.metadata.genres"
+        )
+        metadata_decision = (
+            federation._require_capability(peer, "catalog.metadata.genres")
+            if genres_allowed
+            else None
+        )
+        policy = federation.catalog_policy_for_grant(
+            federation.catalog_share_policy(),
+            decision,
+            include_genres=genres_allowed,
+            metadata_decision=metadata_decision,
+        )
+        return policy, genres_allowed
+
+    return build
+
+
 @pytest.fixture
 def manifest_api(monkeypatch):
     from crate.api import federation
@@ -26,6 +50,9 @@ def manifest_api(monkeypatch):
     )
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
+    monkeypatch.setattr(
+        federation, "peer_sync_policy", _sync_policy_from_router_stubs(federation)
+    )
     monkeypatch.setattr(federation, "_catalog_summary_descriptor", lambda _peer: None)
     monkeypatch.setattr(
         federation,
@@ -280,6 +307,9 @@ def test_genre_metadata_respects_its_own_grant_scope(
 
     monkeypatch.setattr(federation, "_require_signed_node_request", peer)
     monkeypatch.setattr(federation, "_require_capability", decision)
+    monkeypatch.setattr(
+        federation, "peer_sync_policy", _sync_policy_from_router_stubs(federation)
+    )
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: True)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
     monkeypatch.setattr(federation, "_catalog_summary_descriptor", lambda _peer: None)

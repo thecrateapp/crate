@@ -12,8 +12,6 @@ import hashlib
 import json as _json
 import logging
 import os
-import re
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -63,7 +61,9 @@ from crate.federation.catalog_scope import (
     catalog_scope_digest,
     catalog_share_policy,
     peer_search_policy,
+    peer_sync_policy,
 )
+from crate.federation.catalog_items import shape_manifest_item
 from crate.federation.contracts import CAPABILITIES
 from crate.federation.identity import build_signed_descriptor, load_private_key
 from crate.federation.pairing import (
@@ -89,26 +89,9 @@ from crate.federation.signing import (
     verify_signature,
 )
 from crate.federation.url_policy import FederationURLPolicy
-from crate.release_types import classify_release
 from crate.streaming.service import inspect_playback_preparation, prepare_playback
 
 log = logging.getLogger(__name__)
-_GENRE_SPLIT_RE = re.compile(r"[;,]")
-_MANIFEST_AUDIO_KEYS = (
-    "bpm",
-    "energy",
-    "danceability",
-    "valence",
-    "acousticness",
-    "instrumentalness",
-)
-_MANIFEST_QUALITY_KEYS = (
-    "format",
-    "bitrate",
-    "sample_rate",
-    "bit_depth",
-    "size_bytes",
-)
 
 
 def _catalog_page_max_bytes() -> int:
@@ -1377,26 +1360,16 @@ async def catalog_manifest(
     page_size: int = 100,
 ):
     peer = await _require_signed_node_request(request)
-    decision = await asyncio.to_thread(_require_capability, peer, "catalog.sync")
     capped_page = max(0, page)
     # max_results bounds interactive search, not a whole permitted-catalog
     # transfer. Applying it here made Listen fetch only 20 rows per request.
     capped_page_size = max(1, min(page_size, 500))
-    genres_allowed = await asyncio.to_thread(
-        _peer_has_capability, peer, "catalog.metadata.genres"
-    )
-    metadata_decision = (
-        await asyncio.to_thread(_require_capability, peer, "catalog.metadata.genres")
-        if genres_allowed
-        else None
-    )
-    policy = await asyncio.to_thread(catalog_share_policy)
-    policy = catalog_policy_for_grant(
-        policy,
-        decision,
-        include_genres=genres_allowed,
-        metadata_decision=metadata_decision,
-    )
+    scoped = await asyncio.to_thread(peer_sync_policy, peer)
+    if scoped is None:
+        # Denied: raise the audited 403 exactly as the other catalog routes do.
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    policy, genres_allowed = scoped
     policy_digest = catalog_scope_digest(policy)
     peer_uid = str(peer["node_uid"])
     after_entity_type = ""
@@ -1788,35 +1761,11 @@ def _catalog_manifest_items_after(
         limit=page_size,
         policy_params=policy_params,
     )
-
-    items: list[dict] = []
-    for row in rows:
-        item = dict(row)
-        item["entity_uid"] = item["remote_entity_uid"]
-        if item["entity_type"] == "album":
-            item["release_category"] = classify_release(
-                primary_type=item.get("release_group_primary_type"),
-                secondary_types=list(item.get("release_group_secondary_types") or []),
-                title=str(item.get("title") or ""),
-            )
-        if include_genres and catalog_scope_allows_item(
-            item, policy.get("_genre_scope") or {}
-        ):
-            item["genres"] = _manifest_genres(item)
-            item["genre_assertions"] = _manifest_genre_assertions(item)
-        _normalize_manifest_audio(item)
-        _normalize_manifest_quality(item)
-        item["facets"] = _manifest_facets(item)
-        if not catalog_policy_allows_item(item, policy):
-            continue
-        item.pop("_share_scope", None)
-        item.pop("updated_at", None)
-        item.pop("has_photo", None)
-        item.pop("has_cover", None)
-        item.pop("genres_json", None)
-        item.pop("genre", None)
-        items.append(item)
-    return items
+    shaped = (
+        shape_manifest_item(row, policy=policy, include_genres=include_genres)
+        for row in rows
+    )
+    return [item for item in shaped if item is not None]
 
 
 def _catalog_manifest_snapshot(policy: dict[str, Any]) -> dict[str, Any]:
@@ -1846,180 +1795,6 @@ def _catalog_manifest_revision(
         separators=(",", ":"),
     )
     return f"sha256:{hashlib.sha256(revision_input.encode()).hexdigest()}"
-
-
-def _normalize_manifest_audio(item: dict[str, Any]) -> None:
-    for key in _MANIFEST_AUDIO_KEYS:
-        value = item.get(key)
-        if value is None:
-            item.pop(key, None)
-            continue
-        try:
-            item[key] = float(value)
-        except (TypeError, ValueError):
-            item.pop(key, None)
-
-
-def _normalize_manifest_quality(item: dict[str, Any]) -> None:
-    fmt = str(item.get("format") or "").strip().lower()
-    if fmt:
-        item["format"] = fmt
-    else:
-        item.pop("format", None)
-
-    for key in ("bitrate", "sample_rate", "bit_depth", "size_bytes"):
-        value = item.get(key)
-        if value is None:
-            item.pop(key, None)
-            continue
-        try:
-            normalized = int(value)
-        except (TypeError, ValueError):
-            item.pop(key, None)
-            continue
-        if normalized <= 0:
-            item.pop(key, None)
-            continue
-        item[key] = normalized
-
-
-def _manifest_genres(item: dict[str, Any]) -> list[str]:
-    genres = item.get("genres_json")
-    if isinstance(genres, str):
-        try:
-            genres = _json.loads(genres)
-        except (ValueError, RecursionError):
-            genres = []
-
-    values: list[str] = []
-    seen: set[str] = set()
-    if isinstance(genres, list):
-        for value in genres:
-            _append_manifest_genre(values, seen, value)
-    _append_manifest_genre(values, seen, item.get("genre"))
-    return values
-
-
-def _append_manifest_genre(values: list[str], seen: set[str], value: Any) -> None:
-    if isinstance(value, dict):
-        value = value.get("raw_label") or value.get("label") or value.get("name")
-    if value is None:
-        return
-    for part in _GENRE_SPLIT_RE.split(str(value)):
-        genre = part.strip().lower()
-        if not genre or genre in seen:
-            continue
-        seen.add(genre)
-        values.append(genre)
-
-
-def _manifest_genre_assertions(item: dict[str, Any]) -> list[dict[str, Any]]:
-    """Expose typed core taxonomy evidence alongside legacy ``genres``."""
-    from crate.genre_taxonomy import (
-        core_genre_uid,
-        get_core_taxonomy_descriptor,
-        resolve_static_genre_slug,
-        split_genre_names,
-    )
-
-    descriptor = get_core_taxonomy_descriptor()
-    known_slugs = {genre["slug"] for genre in descriptor["genres"]}
-    raw_values = item.get("genres_json")
-    if isinstance(raw_values, str):
-        try:
-            raw_values = _json.loads(raw_values)
-        except ValueError:
-            raw_values = []
-    candidates: list[dict[str, Any]] = []
-    if isinstance(raw_values, list):
-        for value in raw_values:
-            if isinstance(value, dict):
-                candidates.append(value)
-            else:
-                candidates.append({"raw_label": value})
-    for value in split_genre_names(str(item.get("genre") or "")):
-        candidates.append({"raw_label": value})
-
-    assertions: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        raw_label = str(candidate.get("raw_label") or "").strip().lower()
-        if not raw_label or raw_label in seen:
-            continue
-        seen.add(raw_label)
-        canonical_slug = resolve_static_genre_slug(raw_label)
-        assertion: dict[str, Any] = {
-            "raw_label": raw_label,
-            "weight": _manifest_genre_weight(candidate.get("weight")),
-            "confidence": 1.0,
-            "is_direct": True,
-        }
-        if canonical_slug and canonical_slug in known_slugs:
-            assertion.update(
-                {
-                    "global_genre_uid": core_genre_uid(canonical_slug),
-                    "canonical_slug": canonical_slug,
-                    "taxonomy": {
-                        "id": descriptor["taxonomy_id"],
-                        "version": descriptor["version"],
-                        "digest": descriptor["digest"],
-                    },
-                }
-            )
-        assertions.append(assertion)
-    return assertions
-
-
-def _manifest_genre_weight(value: Any) -> float:
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
-        return 1.0
-
-
-def _manifest_facets(item: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    entity_type = str(item.get("entity_type") or "")
-    revision = _manifest_revision(item)
-
-    if entity_type == "artist":
-        has_photo = bool(item.get("has_photo"))
-        return {
-            "metadata": _facet(True, revision),
-            "artist_info": _facet(True, revision),
-            "artist_background": _facet(has_photo, revision),
-            "artist_photo": _facet(has_photo, revision),
-            "artist_shows": _facet(False, revision),
-        }
-    if entity_type == "album":
-        has_cover = bool(item.get("has_cover"))
-        return {
-            "metadata": _facet(True, revision),
-            "album_detail": _facet(True, revision),
-            "album_artwork": _facet(has_cover, revision),
-        }
-    if entity_type == "track":
-        return {
-            "metadata": _facet(True, revision),
-            "track_info": _facet(True, revision),
-            "track_analysis": _facet(False, revision),
-            "playback": _facet(True, revision),
-        }
-    return {"metadata": _facet(True, revision)}
-
-
-def _facet(available: bool, revision: str | None) -> dict[str, Any]:
-    payload: dict[str, Any] = {"available": bool(available)}
-    if revision:
-        payload["revision"] = revision
-    return payload
-
-
-def _manifest_revision(item: dict[str, Any]) -> str:
-    updated_at = item.get("updated_at")
-    isoformat = getattr(updated_at, "isoformat", None)
-    if callable(isoformat):
-        return str(isoformat())
-    return str(int(time.time()))
 
 
 # -- Pairing -----------------------------------------------------------------

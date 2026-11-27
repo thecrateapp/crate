@@ -432,6 +432,14 @@ def test_catalog_manifest_exposes_stable_snapshot_pagination(monkeypatch):
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: {})
     monkeypatch.setattr(
         federation,
+        "peer_sync_policy",
+        lambda _peer: (
+            federation.catalog_policy_for_grant({}, None, include_genres=False),
+            False,
+        ),
+    )
+    monkeypatch.setattr(
+        federation,
         "_catalog_manifest_snapshot",
         lambda _policy: {"revision": "snapshot-revision", "total_items": 501},
         raising=False,
@@ -464,6 +472,14 @@ def test_catalog_manifest_hides_all_genre_evidence_without_metadata_grant(
     monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: {})
+    monkeypatch.setattr(
+        federation,
+        "peer_sync_policy",
+        lambda _peer: (
+            federation.catalog_policy_for_grant({}, None, include_genres=False),
+            False,
+        ),
+    )
     monkeypatch.setattr(
         federation,
         "_catalog_manifest_snapshot",
