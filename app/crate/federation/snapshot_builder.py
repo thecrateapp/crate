@@ -18,6 +18,7 @@ from crate.federation.catalog_scope import catalog_policy_params, catalog_scope_
 from crate.federation.snapshot_format import (
     SNAPSHOT_BLOCK_ITEMS,
     SNAPSHOT_CONTRACT,
+    SNAPSHOT_MAX_BLOCK_BYTES,
     SNAPSHOT_SCHEMA_VERSION,
     block_digest,
     encode_block,
@@ -58,6 +59,10 @@ def build_catalog_snapshot(
         def flush(items: list[dict]) -> None:
             index = len(blocks)
             data = encode_block(items)
+            if len(data) > SNAPSHOT_MAX_BLOCK_BYTES:
+                raise ValueError(
+                    f"Snapshot block {len(blocks)} is {len(data)} bytes, over the limit"
+                )
             name = f"block-{index:05d}.ndjson.gz"
             (tmp_dir / name).write_bytes(data)
             blocks.append(

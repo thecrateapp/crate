@@ -18,6 +18,7 @@ SNAPSHOT_SCHEMA_VERSION = 1
 SNAPSHOT_BLOCK_ITEMS = 5000
 SNAPSHOT_MAX_BLOCK_BYTES = 64 * 1024 * 1024
 SNAPSHOT_TOKEN_TTL_S = 3600
+SNAPSHOT_MAX_DECODED_BYTES = 256 * 1024 * 1024
 
 _ENTITY_TYPES = frozenset({"artist", "album", "track"})
 
@@ -51,19 +52,43 @@ def encode_block(items: list[dict]) -> bytes:
     return gzip.compress(body.encode("utf-8"), mtime=0)
 
 
-def decode_block(data: bytes) -> list[dict]:
+def _inflate(data: bytes) -> bytes:
+    if len(data) > SNAPSHOT_MAX_BLOCK_BYTES:
+        raise SnapshotBlockRejected("Block exceeds the compressed size limit")
+    inflater = zlib.decompressobj(wbits=31)
+    out = bytearray()
+    pending = data
     try:
-        raw = gzip.decompress(data)
+        while True:
+            out += inflater.decompress(pending, 1 << 20)
+            if len(out) > SNAPSHOT_MAX_DECODED_BYTES:
+                raise SnapshotBlockRejected("Block exceeds the decoded size limit")
+            pending = inflater.unconsumed_tail
+            if not pending:
+                break
+    except zlib.error as exc:
+        raise SnapshotBlockRejected("Block is not valid gzip") from exc
+    if not inflater.eof:
+        raise SnapshotBlockRejected("Block gzip stream is truncated")
+    if inflater.unused_data:
+        raise SnapshotBlockRejected("Block has trailing data after gzip stream")
+    return bytes(out)
+
+
+def decode_block(data: bytes) -> list[dict]:
+    raw = _inflate(data)
+    try:
         text = raw.decode("utf-8")
-    except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
-        raise SnapshotBlockRejected("Block is not valid gzip UTF-8") from exc
+    except UnicodeDecodeError as exc:
+        raise SnapshotBlockRejected("Block is not valid UTF-8") from exc
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
     items: list[dict] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if not line.strip():
-            continue
+    for number, line in enumerate(lines, start=1):
         try:
             item = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise SnapshotBlockRejected(f"Line {number} is not valid JSON") from exc
         if not isinstance(item, dict):
             raise SnapshotBlockRejected(f"Line {number} is not an object")
@@ -112,12 +137,12 @@ def decode_snapshot_token(
         supplied = str(envelope.get("signature") or "")
         if not isinstance(payload, dict):
             raise TypeError
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
         raise SnapshotTokenInvalid("Malformed snapshot token") from exc
     expected = hmac.new(
         catalog_signing_secret(), b"snapshot:" + _canonical(payload), hashlib.sha256
     ).hexdigest()
-    if not hmac.compare_digest(supplied, expected):
+    if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("ascii")):
         raise SnapshotTokenInvalid("Invalid snapshot token signature")
     if payload.get("version") != 1 or payload.get("peer_uid") != peer_uid:
         raise SnapshotTokenInvalid("Snapshot token belongs to another peer")
@@ -139,6 +164,7 @@ __all__ = [
     "SNAPSHOT_BLOCK_ITEMS",
     "SNAPSHOT_CONTRACT",
     "SNAPSHOT_MAX_BLOCK_BYTES",
+    "SNAPSHOT_MAX_DECODED_BYTES",
     "SNAPSHOT_SCHEMA_VERSION",
     "SNAPSHOT_TOKEN_TTL_S",
     "SnapshotBlockRejected",
