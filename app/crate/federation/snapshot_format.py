@@ -134,21 +134,29 @@ def decode_snapshot_token(
         decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
         envelope = json.loads(decoded)
         payload = envelope["payload"]
-        supplied = str(envelope.get("signature") or "")
-        if not isinstance(payload, dict):
+        supplied = envelope.get("signature")
+        if not isinstance(payload, dict) or not isinstance(supplied, str):
             raise TypeError
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
         raise SnapshotTokenInvalid("Malformed snapshot token") from exc
-    expected = hmac.new(
-        catalog_signing_secret(), b"snapshot:" + _canonical(payload), hashlib.sha256
-    ).hexdigest()
-    if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("ascii")):
+    try:
+        expected = hmac.new(
+            catalog_signing_secret(),
+            b"snapshot:" + _canonical(payload),
+            hashlib.sha256,
+        ).hexdigest()
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise SnapshotTokenInvalid("Malformed snapshot token") from exc
+    # A non-ASCII or lone-surrogate signature cannot match; never encode it.
+    if not supplied.isascii() or not hmac.compare_digest(
+        supplied.encode("ascii"), expected.encode("ascii")
+    ):
         raise SnapshotTokenInvalid("Invalid snapshot token signature")
     if payload.get("version") != 1 or payload.get("peer_uid") != peer_uid:
         raise SnapshotTokenInvalid("Snapshot token belongs to another peer")
     try:
         expires_at = int(payload["expires_at"])
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise SnapshotTokenInvalid("Malformed snapshot token") from exc
     if (int(time.time()) if now is None else now) >= expires_at:
         raise SnapshotTokenInvalid("Snapshot token expired")

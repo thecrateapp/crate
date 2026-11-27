@@ -93,7 +93,7 @@ def test_token_mac_covers_payload_and_non_ascii_signature_is_invalid():
     forged["signature"] = env["signature"]
     with pytest.raises(SnapshotTokenInvalid):
         decode_snapshot_token(_wrap(forged), peer_uid="p", now=1000)
-    for bad in ("\u00e9" * 64, "", None, 5):
+    for bad in ("\u00e9" * 64, "\ud800", "\ud800" * 64, "", None, 5):
         with pytest.raises(SnapshotTokenInvalid):
             decode_snapshot_token(
                 _wrap({"payload": env["payload"], "signature": bad}),
@@ -164,3 +164,45 @@ def test_decode_enforces_compressed_and_decoded_limits(monkeypatch):
     monkeypatch.setattr(snapshot_format, "SNAPSHOT_MAX_DECODED_BYTES", 1000)
     with pytest.raises(SnapshotBlockRejected):
         decode_block(bomb)
+
+
+def _signed(payload: dict) -> str:
+    import hashlib
+    import hmac
+
+    from crate.federation.catalog import catalog_signing_secret
+
+    sig = hmac.new(
+        catalog_signing_secret(),
+        b"snapshot:" + snapshot_format._canonical(payload),
+        hashlib.sha256,
+    ).hexdigest()
+    return _wrap({"payload": payload, "signature": sig})
+
+
+@pytest.mark.parametrize(
+    "expires_at", ["abc", [1], {"a": 1}, None, float("inf"), float("nan"), "9" * 5000]
+)
+def test_validly_signed_token_with_hostile_fields_is_invalid(expires_at):
+    payload = {
+        "version": 1,
+        "peer_uid": "p",
+        "scope_digest": "s",
+        "generation_uid": "g",
+        "expires_at": expires_at,
+    }
+    with pytest.raises(SnapshotTokenInvalid):
+        decode_snapshot_token(_signed(payload), peer_uid="p", now=1000)
+
+
+@pytest.mark.parametrize("peer_uid", [["p"], 5, None, {"x": 1}])
+def test_validly_signed_token_with_wrong_typed_peer_is_invalid(peer_uid):
+    payload = {
+        "version": 1,
+        "peer_uid": peer_uid,
+        "scope_digest": "s",
+        "generation_uid": "g",
+        "expires_at": 2000,
+    }
+    with pytest.raises(SnapshotTokenInvalid):
+        decode_snapshot_token(_signed(payload), peer_uid="p", now=1000)
