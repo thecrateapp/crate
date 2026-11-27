@@ -8,7 +8,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from crate.db.jobs.federation_catalog_changes import catalog_high_water_mark
+from crate.db.jobs.federation_catalog_changes import (
+    catalog_high_water_mark,
+    publish_pending_catalog_changes,
+)
 from crate.db.jobs.federation_catalog_snapshots import (
     delete_catalog_snapshots_except,
     record_catalog_snapshot,
@@ -71,9 +74,10 @@ def test_retire_keeps_newest_two(pg_db):
     retired = retire_catalog_snapshots("a", keep=2)
     assert sorted(r["storage_dir"] for r in retired) == ["a/1", "a/2"]
     assert retire_catalog_snapshots("a", keep=2) == []
-    assert get_catalog_snapshot(rows[0]["generation_uid"])["status"] == "retired"
+    assert get_catalog_snapshot(rows[0]["generation_uid"]) is None
+    assert get_catalog_snapshot(rows[3]["generation_uid"]) is not None
     assert get_ready_catalog_snapshot("a")["watermark"] == 4
-    assert len(list_ready_catalog_snapshots()) == 3
+    assert len(list_ready_catalog_snapshots()) == 3  # a: 2 kept, b: 1
 
 
 def test_delete_except_returns_removed_rows(pg_db):
@@ -84,23 +88,33 @@ def test_delete_except_returns_removed_rows(pg_db):
     assert [r["scope_digest"] for r in list_ready_catalog_snapshots()] == ["a"]
 
 
+def _publish_change() -> None:
+    # upsert_artist queues a catalogue change; publishing moves the feed mark.
+    assert publish_pending_catalog_changes() >= 1
+
+
 def test_snapshot_read_session_is_repeatable_read(pg_db):
+    params = catalog_policy_params({})
+    page = dict(
+        after_entity_type="", after_entity_uid="", limit=50, policy_params=params
+    )
+    pg_db.upsert_artist({"name": "Before Snapshot", "entity_uid": str(uuid.uuid4())})
+    _publish_change()
     with snapshot_read_session() as session:
         assert (
             session.execute(text("SHOW transaction_isolation")).scalar_one()
             == "repeatable read"
         )
-        assert catalog_high_water_mark(session=session) >= 0
-        assert (
-            list_federation_manifest_rows(
-                after_entity_type="",
-                after_entity_uid="",
-                limit=5,
-                policy_params=catalog_policy_params({}),
-                session=session,
-            )
-            is not None
-        )
+        mark = catalog_high_water_mark(session=session)
+        before = list_federation_manifest_rows(**page, session=session)
+        assert len(before) == 1
+
+        # Committed from another connection after the first read.
+        pg_db.upsert_artist({"name": "After Snapshot", "entity_uid": str(uuid.uuid4())})
+        _publish_change()
+
+        assert catalog_high_water_mark(session=session) == mark
+        assert list_federation_manifest_rows(**page, session=session) == before
         with pytest.raises(DBAPIError):
             session.execute(
                 text(
@@ -110,6 +124,9 @@ def test_snapshot_read_session_is_repeatable_read(pg_db):
                     "(gen_random_uuid(), 'x', 'c', 1, 1, 1, 1, 'x', 'ready')"
                 )
             )
+
+    assert catalog_high_water_mark() > mark
+    assert len(list_federation_manifest_rows(**page)) == 2
 
 
 def _node() -> str:

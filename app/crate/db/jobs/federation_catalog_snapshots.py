@@ -68,17 +68,16 @@ def record_catalog_snapshot(row: dict, *, session: Session | None = None) -> Non
 def retire_catalog_snapshots(
     scope_digest: str, *, keep: int = 2, session: Session | None = None
 ) -> list[dict]:
-    """Retire every ready generation of a scope beyond the newest `keep`.
+    """Delete every ready generation of a scope beyond the newest `keep`.
 
-    Returns the retired rows, with `storage_dir`, so the caller deletes files.
+    Returns the deleted rows, with `storage_dir`, so the caller deletes files.
     """
 
     def _impl(current: Session) -> list[dict]:
         rows = current.execute(
             text(
                 f"""
-                UPDATE federation_catalog_snapshots
-                SET status = 'retired'
+                DELETE FROM federation_catalog_snapshots
                 WHERE generation_uid IN (
                     SELECT generation_uid FROM federation_catalog_snapshots
                     WHERE scope_digest = :scope_digest AND status = 'ready'
