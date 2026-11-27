@@ -11,6 +11,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from crate.db.repositories.federation_catalog_fence import (
     CatalogSyncFenced,
@@ -19,7 +20,7 @@ from crate.db.repositories.federation_catalog_fence import (
     fence_catalog_sync_write,
 )
 from crate.db.repositories.global_content_cache import invalidate_source_cache
-from crate.db.tx import read_scope, transaction_scope
+from crate.db.tx import optional_scope, read_scope, transaction_scope
 from crate.federation.events import emit_global_catalog_source_changed
 
 log = logging.getLogger(__name__)
@@ -246,17 +247,22 @@ def tombstone_catalog_items_missing_from_revision(
 
 
 def tombstone_catalog_items_missing_from_session(
-    node_uid: str, sync_session_uid: str, *, sync_generation: int
+    node_uid: str,
+    sync_session_uid: str,
+    *,
+    sync_generation: int,
+    session: Session | None = None,
 ) -> int:
     """Tombstone unseen rows only after a full snapshot session completes.
 
     Raises ``CatalogSyncFenced`` without writing when the session is stale.
+    With ``session`` it joins the caller's transaction.
     """
     now = datetime.now(UTC)
-    with transaction_scope() as session:
-        fence_catalog_sync_write(session, node_uid, sync_generation)
+    with optional_scope(session) as current:
+        fence_catalog_sync_write(current, node_uid, sync_generation)
         rows = (
-            session.execute(
+            current.execute(
                 text(
                     """
                     UPDATE federation_catalog_items
@@ -294,7 +300,7 @@ def tombstone_catalog_items_missing_from_session(
                 node_uid,
                 str(row["remote_entity_uid"]),
                 "delete",
-                session=session,
+                session=current,
             )
     return len(rows)
 
@@ -358,10 +364,14 @@ def upsert_cursor(
     sync_session_uid: str | None = None,
     full_verified: bool = False,
     sync_generation: int,
+    session: Session | None = None,
 ) -> dict:
-    """Mark a full sync session complete. Fenced like every session write."""
+    """Mark a full sync session complete. Fenced like every session write.
+
+    With ``session`` it joins the caller's transaction.
+    """
     now = datetime.now(UTC)
-    with transaction_scope() as s:
+    with optional_scope(session) as s:
         fence_catalog_sync_write(s, node_uid, sync_generation)
         s.execute(
             text(
