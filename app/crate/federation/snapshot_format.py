@@ -1,0 +1,154 @@
+"""Federation catalog snapshot block format and stateless download tokens."""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import hmac
+import json
+import time
+import zlib
+from typing import Any
+
+from crate.federation.catalog import catalog_signing_secret
+
+SNAPSHOT_CONTRACT = "crate.federation.snapshot/1"
+SNAPSHOT_SCHEMA_VERSION = 1
+SNAPSHOT_BLOCK_ITEMS = 5000
+SNAPSHOT_MAX_BLOCK_BYTES = 64 * 1024 * 1024
+SNAPSHOT_TOKEN_TTL_S = 3600
+
+_ENTITY_TYPES = frozenset({"artist", "album", "track"})
+
+
+class SnapshotBlockRejected(ValueError):
+    """A block is corrupt, truncated, oversized or malformed."""
+
+
+class SnapshotTokenInvalid(ValueError):
+    """A download token has a bad MAC, another peer, or has expired."""
+
+
+class SnapshotPending(RuntimeError):
+    """The owner has no ready snapshot for this scope yet."""
+
+
+class SnapshotScopeChanged(RuntimeError):
+    """The peer's scope no longer matches the snapshot it was bootstrapping."""
+
+
+class SnapshotRetired(RuntimeError):
+    """The generation was retired while it was being downloaded."""
+
+
+def encode_block(items: list[dict]) -> bytes:
+    lines = [
+        json.dumps(item, separators=(",", ":"), ensure_ascii=False, default=str)
+        for item in items
+    ]
+    body = "\n".join(lines) + "\n" if lines else ""
+    return gzip.compress(body.encode("utf-8"), mtime=0)
+
+
+def decode_block(data: bytes) -> list[dict]:
+    try:
+        raw = gzip.decompress(data)
+        text = raw.decode("utf-8")
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
+        raise SnapshotBlockRejected("Block is not valid gzip UTF-8") from exc
+    items: list[dict] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise SnapshotBlockRejected(f"Line {number} is not valid JSON") from exc
+        if not isinstance(item, dict):
+            raise SnapshotBlockRejected(f"Line {number} is not an object")
+        if item.get("entity_type") not in _ENTITY_TYPES:
+            raise SnapshotBlockRejected(f"Line {number} has an unknown entity_type")
+        if not str(item.get("remote_entity_uid") or ""):
+            raise SnapshotBlockRejected(f"Line {number} has no remote_entity_uid")
+        items.append(item)
+    return items
+
+
+def block_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(value: dict[str, Any]) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+
+
+def encode_snapshot_token(
+    *, peer_uid: str, scope_digest: str, generation_uid: str, expires_at: int
+) -> str:
+    payload = {
+        "version": 1,
+        "peer_uid": peer_uid,
+        "scope_digest": scope_digest,
+        "generation_uid": generation_uid,
+        "expires_at": int(expires_at),
+    }
+    signature = hmac.new(
+        catalog_signing_secret(), b"snapshot:" + _canonical(payload), hashlib.sha256
+    ).hexdigest()
+    body = _canonical({"payload": payload, "signature": signature})
+    return base64.urlsafe_b64encode(body).rstrip(b"=").decode("ascii")
+
+
+def decode_snapshot_token(
+    token: str, *, peer_uid: str, now: int | None = None
+) -> dict[str, Any]:
+    try:
+        decoded = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        envelope = json.loads(decoded)
+        payload = envelope["payload"]
+        supplied = str(envelope.get("signature") or "")
+        if not isinstance(payload, dict):
+            raise TypeError
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise SnapshotTokenInvalid("Malformed snapshot token") from exc
+    expected = hmac.new(
+        catalog_signing_secret(), b"snapshot:" + _canonical(payload), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(supplied, expected):
+        raise SnapshotTokenInvalid("Invalid snapshot token signature")
+    if payload.get("version") != 1 or payload.get("peer_uid") != peer_uid:
+        raise SnapshotTokenInvalid("Snapshot token belongs to another peer")
+    try:
+        expires_at = int(payload["expires_at"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SnapshotTokenInvalid("Malformed snapshot token") from exc
+    if (int(time.time()) if now is None else now) >= expires_at:
+        raise SnapshotTokenInvalid("Snapshot token expired")
+    return {
+        "peer_uid": peer_uid,
+        "scope_digest": str(payload.get("scope_digest") or ""),
+        "generation_uid": str(payload.get("generation_uid") or ""),
+        "expires_at": expires_at,
+    }
+
+
+__all__ = [
+    "SNAPSHOT_BLOCK_ITEMS",
+    "SNAPSHOT_CONTRACT",
+    "SNAPSHOT_MAX_BLOCK_BYTES",
+    "SNAPSHOT_SCHEMA_VERSION",
+    "SNAPSHOT_TOKEN_TTL_S",
+    "SnapshotBlockRejected",
+    "SnapshotPending",
+    "SnapshotRetired",
+    "SnapshotScopeChanged",
+    "SnapshotTokenInvalid",
+    "block_digest",
+    "decode_block",
+    "decode_snapshot_token",
+    "encode_block",
+    "encode_snapshot_token",
+]
