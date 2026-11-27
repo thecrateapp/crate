@@ -427,8 +427,6 @@ def test_catalog_manifest_exposes_stable_snapshot_pagination(monkeypatch):
         return {"node_uid": "peer", "default_grant_preset": "catalog"}
 
     monkeypatch.setattr(federation, "_require_signed_node_request", require_peer)
-    monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
-    monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: {})
     monkeypatch.setattr(
         federation,
@@ -469,8 +467,6 @@ def test_catalog_manifest_hides_all_genre_evidence_without_metadata_grant(
         return {"node_uid": "peer", "default_grant_preset": "catalog"}
 
     monkeypatch.setattr(federation, "_require_signed_node_request", fake_peer)
-    monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
-    monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: {})
     monkeypatch.setattr(
         federation,

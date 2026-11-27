@@ -60,8 +60,6 @@ def test_snapshot_manifest_uses_keyset_cursor_and_high_water_mark(monkeypatch):
         "CRATE_FEDERATION_CURSOR_SECRET", "test-secret-at-least-32-bytes-long"
     )
     monkeypatch.setattr(federation, "_require_signed_node_request", peer)
-    monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
-    monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
     monkeypatch.setattr(
         federation,

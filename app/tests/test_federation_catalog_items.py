@@ -196,3 +196,39 @@ def test_manifest_denial_still_answers_403(monkeypatch):
     with pytest.raises(HTTPException) as err:
         asyncio.run(federation.catalog_manifest(object()))
     assert err.value.status_code == 403
+
+
+def test_peer_sync_policy_carries_the_genre_grant_scope(monkeypatch):
+    _patch_peer(
+        monkeypatch,
+        [
+            _grant("catalog.sync"),
+            _grant(
+                "catalog.metadata.genres",
+                allowed_entity_types=["artist"],
+                allowed_entity_uids=["artist-a"],
+            ),
+        ],
+    )
+
+    policy, include_genres = catalog_scope.peer_sync_policy(_peer())
+
+    assert include_genres is True
+    assert policy["_genre_scope"] == {
+        "allowed_entity_types": ["artist"],
+        "allowed_entity_uids": ["artist-a"],
+    }
+    assert policy["_grant_scope"]["include_genres"] is True
+    assert policy["_grant_scope"]["allowed_entity_types"] == []
+    rows = {r["remote_entity_uid"]: r for r in _rows()}
+    rows["artist-b"] = {**rows["artist-1"], "remote_entity_uid": "artist-b"}
+    rows["artist-a"] = {**rows["artist-1"], "remote_entity_uid": "artist-a"}
+    assert "genres" in shape_manifest_item(
+        rows["artist-a"], policy=policy, include_genres=True
+    )
+    assert "genres" not in shape_manifest_item(
+        rows["artist-b"], policy=policy, include_genres=True
+    )
+    assert "genres" not in shape_manifest_item(
+        rows["album-1"], policy=policy, include_genres=True
+    )

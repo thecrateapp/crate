@@ -55,13 +55,6 @@ _MANIFEST_AUDIO_KEYS = (
     "acousticness",
     "instrumentalness",
 )
-_MANIFEST_QUALITY_KEYS = (
-    "format",
-    "bitrate",
-    "sample_rate",
-    "bit_depth",
-    "size_bytes",
-)
 
 
 def _normalize_manifest_audio(item: dict[str, Any]) -> None:
