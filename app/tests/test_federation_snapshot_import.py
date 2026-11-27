@@ -220,6 +220,190 @@ def test_blocks_import_into_source_index_and_publish(peer):
     )
 
 
+def test_publish_marks_a_deleted_session_row_as_a_delete_source(peer):
+    from crate.db.jobs.federation_snapshot_import import publish_snapshot_import
+    from crate.db.repositories.federation_catalog_fence import (
+        declare_catalog_maintenance_write,
+    )
+    from crate.db.tx import transaction_scope
+
+    blocks = [[_artist("a-1"), _artist("a-2")]]
+    manifest, _ = _manifest(blocks)
+    _import_all(peer, manifest, blocks, publish=False)
+    # A session row tombstoned before publish (for example by a maintenance
+    # write) must not be queued for projection as an upsert.
+    with transaction_scope() as session:
+        declare_catalog_maintenance_write(session)
+        session.execute(
+            text(
+                "UPDATE federation_catalog_items SET deleted_at = NOW() "
+                "WHERE node_uid = CAST(:uid AS uuid) AND remote_entity_uid = 'a-2'"
+            ),
+            {"uid": peer["uid"]},
+        )
+    publish_snapshot_import(
+        node_uid=peer["uid"],
+        generation_uid=manifest["generation_uid"],
+        sync_generation=peer["generation"],
+    )
+    dirty = _dirty_sources(peer["uid"])
+    assert dirty["a-1"]["operation"] == "upsert"
+    assert dirty["a-2"]["operation"] == "delete"
+
+
+def _advance_cursor(peer, last_applied: int) -> None:
+    """Move the cursor past a snapshot the way a fenced delta checkpoint does."""
+    from crate.db.repositories.federation_catalog import upsert_cursor
+
+    upsert_cursor(
+        peer["uid"],
+        f"delta-at-{last_applied}",
+        last_applied_cursor=last_applied,
+        sync_generation=peer["generation"],
+    )
+
+
+def test_cursor_ahead_of_watermark_refuses_begin(peer):
+    from crate.db.jobs.federation_snapshot_import import (
+        SnapshotSuperseded,
+        begin_snapshot_import,
+    )
+
+    uid = peer["uid"]
+    resumed, _ = _manifest([[_artist("a-1")]], watermark=100)
+    begin_snapshot_import(uid, resumed, sync_generation=peer["generation"])
+    _advance_cursor(peer, 500)
+
+    with pytest.raises(SnapshotSuperseded):
+        begin_snapshot_import(uid, resumed, sync_generation=peer["generation"])
+    assert _import_row(uid, resumed["generation_uid"])["status"] == "superseded"
+
+    fresh, _ = _manifest([[_artist("a-2")]], watermark=300)
+    with pytest.raises(SnapshotSuperseded):
+        begin_snapshot_import(uid, fresh, sync_generation=peer["generation"])
+    assert _import_row(uid, fresh["generation_uid"]) is None
+    assert _items(uid) == {}
+    assert _cursor(uid)["last_applied_cursor"] == 500
+
+    # A snapshot at or past the cursor still starts.
+    current, _ = _manifest([[_artist("a-3")]], watermark=500)
+    row = begin_snapshot_import(uid, current, sync_generation=peer["generation"])
+    assert row["status"] == "importing"
+
+
+def test_cursor_advanced_between_blocks_refuses_apply(peer):
+    from crate.db.jobs.federation_snapshot_import import (
+        SnapshotSuperseded,
+        apply_snapshot_block,
+        begin_snapshot_import,
+        publish_snapshot_import,
+    )
+    from crate.db.repositories.federation_catalog_fence import (
+        declare_catalog_maintenance_write,
+    )
+    from crate.db.tx import transaction_scope
+
+    uid = peer["uid"]
+    old_blocks = [[_artist("x", "Ex"), _artist("y", "Why")]]
+    old_manifest, _ = _manifest(old_blocks, watermark=50)
+    _import_all(peer, old_manifest, old_blocks)
+
+    blocks = [[_artist("x", "Ex v2")], [_artist("y", "Why v2")]]
+    manifest, _ = _manifest(blocks, watermark=100)
+    generation_uid = manifest["generation_uid"]
+    begin_snapshot_import(uid, manifest, sync_generation=peer["generation"])
+    apply_snapshot_block(
+        node_uid=uid,
+        generation_uid=generation_uid,
+        block_index=0,
+        items=blocks[0],
+        sync_generation=peer["generation"],
+    )
+    # Deltas delete y after S and move the cursor past S.
+    with transaction_scope() as session:
+        declare_catalog_maintenance_write(session)
+        session.execute(
+            text(
+                "UPDATE federation_catalog_items SET deleted_at = NOW(), title = 'Why gone' "
+                "WHERE node_uid = CAST(:uid AS uuid) AND remote_entity_uid = 'y'"
+            ),
+            {"uid": uid},
+        )
+    _advance_cursor(peer, 150)
+
+    with pytest.raises(SnapshotSuperseded):
+        apply_snapshot_block(
+            node_uid=uid,
+            generation_uid=generation_uid,
+            block_index=1,
+            items=blocks[1],
+            sync_generation=peer["generation"],
+        )
+    items = _items(uid)
+    assert items["y"]["deleted_at"] is not None
+    assert items["y"]["title"] == "Why gone"
+    row = _import_row(uid, generation_uid)
+    assert row["status"] == "superseded" and row["next_block"] == 1
+
+    with pytest.raises(SnapshotSuperseded):
+        publish_snapshot_import(
+            node_uid=uid,
+            generation_uid=generation_uid,
+            sync_generation=peer["generation"],
+        )
+    cursor = _cursor(uid)
+    assert cursor["last_applied_cursor"] == 150
+    assert cursor["cursor"] == "delta-at-150"
+    assert _import_row(uid, old_manifest["generation_uid"])["status"] == "published"
+
+
+def test_publish_refuses_when_the_cursor_passed_the_watermark(peer):
+    from crate.db.jobs.federation_snapshot_import import (
+        SnapshotSuperseded,
+        publish_snapshot_import,
+    )
+
+    blocks = [[_artist("a-1")]]
+    manifest, _ = _manifest(blocks, watermark=100)
+    _import_all(peer, manifest, blocks, publish=False)
+    _advance_cursor(peer, 101)
+    with pytest.raises(SnapshotSuperseded):
+        publish_snapshot_import(
+            node_uid=peer["uid"],
+            generation_uid=manifest["generation_uid"],
+            sync_generation=peer["generation"],
+        )
+    assert (
+        _import_row(peer["uid"], manifest["generation_uid"])["status"] == "superseded"
+    )
+    assert _cursor(peer["uid"])["last_applied_cursor"] == 101
+    assert _dirty_sources(peer["uid"]) == {}
+
+
+def test_block_item_count_mismatch_is_rejected_before_writes(peer):
+    from crate.db.jobs.federation_snapshot_import import (
+        apply_snapshot_block,
+        begin_snapshot_import,
+    )
+    from crate.federation.snapshot_format import SnapshotBlockRejected
+
+    blocks = [[_artist("a-1"), _artist("a-2")]]
+    manifest, _ = _manifest(blocks)
+    begin_snapshot_import(peer["uid"], manifest, sync_generation=peer["generation"])
+    with pytest.raises(SnapshotBlockRejected):
+        apply_snapshot_block(
+            node_uid=peer["uid"],
+            generation_uid=manifest["generation_uid"],
+            block_index=0,
+            items=blocks[0][:1],
+            sync_generation=peer["generation"],
+        )
+    row = _import_row(peer["uid"], manifest["generation_uid"])
+    assert row["next_block"] == 0 and row["items_applied"] == 0
+    assert row["status"] == "importing"
+    assert _items(peer["uid"]) == {}
+
+
 def test_apply_writes_no_dirty_sources_before_publish(peer):
     blocks = [[_artist("a-1")]]
     manifest, _ = _manifest(blocks)

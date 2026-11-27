@@ -14,6 +14,13 @@ transaction that moves the cursor and queues projection work.
 Every write here calls ``fence_catalog_sync_write`` first, in its own
 transaction, so a superseded sync session raises ``CatalogSyncFenced`` without
 writing.
+
+An import never runs behind the cursor: once the peer's
+``last_applied_cursor`` has passed a generation's watermark (deltas, or a
+newer bootstrap, already applied later changes), begin, apply and publish mark
+the import ``superseded`` and raise ``SnapshotSuperseded`` before any other
+write. Blocks therefore never regress or resurrect rows the cursor already
+covers, and publish never moves the cursor back.
 """
 
 from __future__ import annotations
@@ -63,9 +70,31 @@ _STAGING_COLUMNS = (
     "duration_seconds, track_number, disc_number, raw_json"
 )
 
-# Marks a row the caller must report as superseded once its transaction ends,
-# so the status change is not rolled back with the exception.
-_SUPERSEDED = object()
+
+class _Supersede:
+    """Returned from a transaction that marked an import superseded.
+
+    The caller raises ``SnapshotSuperseded`` once the transaction ends, so the
+    status change is not rolled back with the exception.
+    """
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+
+def _cursor_passed(locked_cursor: dict[str, Any], watermark: int) -> bool:
+    """Whether the fenced cursor already applied changes beyond ``watermark``."""
+    return int(locked_cursor.get("last_applied_cursor") or 0) > int(watermark)
+
+
+def _cursor_passed_message(
+    node_uid: str, generation_uid: str, locked_cursor: dict[str, Any], watermark: int
+) -> str:
+    return (
+        f"peer {node_uid} cursor already applied sequence "
+        f"{locked_cursor.get('last_applied_cursor')}, past watermark {watermark} "
+        f"of snapshot generation {generation_uid}"
+    )
 
 
 def _lock_peer_imports(current: Session, node_uid: str) -> list[dict[str, Any]]:
@@ -136,9 +165,15 @@ def begin_snapshot_import(
       manifest (fresh block tokens).
     * A ``failed`` or ``superseded`` import of the same generation restarts at
       block 0 under a fresh ``sync_session_uid``.
-    * The already published generation is returned unchanged.
+    * The already published generation is returned unchanged while the cursor
+      has not passed its watermark.
 
-    Raises ``SnapshotSuperseded`` when the published import has a higher
+    The cursor check runs first, before any other write: no import starts or
+    resumes behind the cursor.
+
+    Raises ``SnapshotSuperseded`` when the peer's cursor already passed the
+    manifest's watermark (an existing import of the generation is marked
+    ``superseded`` first, and committed) or the published import has a higher
     watermark, and ``CatalogSyncFenced`` when the session is stale.
     """
     generation_uid = str(manifest["generation_uid"])
@@ -158,9 +193,16 @@ def begin_snapshot_import(
         "sync_generation": int(sync_generation),
     }
 
-    def _impl(current: Session) -> dict:
-        fence_catalog_sync_write(current, node_uid, sync_generation)
+    def _impl(current: Session) -> dict | _Supersede:
+        locked_cursor = fence_catalog_sync_write(current, node_uid, sync_generation)
         rows = _lock_peer_imports(current, node_uid)
+        if _cursor_passed(locked_cursor, watermark):
+            _mark_superseded(current, node_uid, generation_uid)
+            return _Supersede(
+                _cursor_passed_message(
+                    node_uid, generation_uid, locked_cursor, watermark
+                )
+            )
         published = next((r for r in rows if r["status"] == "published"), None)
         if published is not None and published["generation_uid"] == generation_uid:
             return _import_row(current, node_uid, generation_uid)
@@ -231,7 +273,10 @@ def begin_snapshot_import(
         return dict(current.execute(text(sql), params).mappings().one())
 
     with optional_scope(session) as current:
-        return _impl(current)
+        result = _impl(current)
+    if isinstance(result, _Supersede):
+        raise SnapshotSuperseded(result.message)
+    return result
 
 
 def _copy_text(value: Any) -> str | None:
@@ -343,19 +388,25 @@ def apply_snapshot_block(
 
     Callers verify the block's size and digest and decode it before calling.
     A block below ``next_block`` was already applied and returns 0 without
-    writing; one above it raises ``SnapshotOutOfOrder``. No dirty source is
-    written here: projection work is queued once, at publish.
+    writing; one above it raises ``SnapshotOutOfOrder``. A block whose item
+    count differs from the manifest raises ``SnapshotBlockRejected``. When the
+    peer's cursor already passed the import's watermark, or a higher watermark
+    is published, the import is marked ``superseded`` (committed) and
+    ``SnapshotSuperseded`` is raised. All of these checks run before any item
+    write. No dirty source is written here: projection work is queued once,
+    at publish.
     """
     rows, applied = normalize_manifest_items(items)
 
-    def _impl(current: Session) -> int | object:
-        fence_catalog_sync_write(current, node_uid, sync_generation)
+    def _impl(current: Session) -> int | _Supersede:
+        locked_cursor = fence_catalog_sync_write(current, node_uid, sync_generation)
         row = (
             current.execute(
                 text(
                     """
                     SELECT status, next_block, block_count, watermark,
-                           sync_session_uid::text AS sync_session_uid
+                           sync_session_uid::text AS sync_session_uid,
+                           manifest_json -> 'blocks' AS blocks
                     FROM federation_snapshot_imports
                     WHERE node_uid = CAST(:node_uid AS uuid)
                       AND generation_uid = CAST(:generation_uid AS uuid)
@@ -370,6 +421,13 @@ def apply_snapshot_block(
         if row is None:
             raise LookupError(
                 f"no snapshot import of generation {generation_uid} for peer {node_uid}"
+            )
+        if _cursor_passed(locked_cursor, int(row["watermark"])):
+            _mark_superseded(current, node_uid, generation_uid)
+            return _Supersede(
+                _cursor_passed_message(
+                    node_uid, generation_uid, locked_cursor, int(row["watermark"])
+                )
             )
         if int(row["next_block"]) > block_index:
             return 0
@@ -396,7 +454,24 @@ def apply_snapshot_block(
         ).first()
         if newer is not None:
             _mark_superseded(current, node_uid, generation_uid)
-            return _SUPERSEDED
+            return _Supersede(
+                f"peer {node_uid} published a newer generation than {generation_uid}"
+            )
+        declared = next(
+            (
+                int(block["items"])
+                for block in row["blocks"] or []
+                if int(block["index"]) == block_index
+            ),
+            None,
+        )
+        if declared != applied:
+            from crate.federation.snapshot_format import SnapshotBlockRejected
+
+            raise SnapshotBlockRejected(
+                f"block {block_index} of generation {generation_uid} holds "
+                f"{applied} items; the manifest declares {declared}"
+            )
         if rows:
             _stage_and_upsert(
                 current,
@@ -425,10 +500,8 @@ def apply_snapshot_block(
 
     with optional_scope(session) as current:
         result = _impl(current)
-    if result is _SUPERSEDED:
-        raise SnapshotSuperseded(
-            f"peer {node_uid} published a newer generation than {generation_uid}"
-        )
+    if isinstance(result, _Supersede):
+        raise SnapshotSuperseded(result.message)
     return int(result)
 
 
@@ -445,15 +518,17 @@ def publish_snapshot_import(
     published import, moves the cursor to the snapshot watermark and queues
     one projection pass. The peer's cursor and import rows are locked, so two
     publishes for a peer serialise. Publishing the already published
-    generation again is a no-op.
+    generation again is a no-op. The cursor only moves forward: an import
+    whose watermark the cursor already passed is refused.
 
     Raises ``SnapshotIncomplete`` when blocks or items are missing, and
-    ``SnapshotSuperseded`` when a higher watermark is published (the import is
-    marked ``superseded``) or the import is no longer ``importing``.
+    ``SnapshotSuperseded`` when the cursor already passed the watermark or a
+    higher watermark is published (the import is marked ``superseded``, and
+    that is committed) or the import is no longer ``importing``.
     """
 
-    def _impl(current: Session) -> dict | object:
-        fence_catalog_sync_write(current, node_uid, sync_generation)
+    def _impl(current: Session) -> dict | _Supersede:
+        locked_cursor = fence_catalog_sync_write(current, node_uid, sync_generation)
         rows = _lock_peer_imports(current, node_uid)
         row = next((r for r in rows if r["generation_uid"] == generation_uid), None)
         if row is None:
@@ -467,6 +542,13 @@ def publish_snapshot_import(
                 "tombstoned": 0,
                 "watermark": watermark,
             }
+        if _cursor_passed(locked_cursor, watermark):
+            _mark_superseded(current, node_uid, generation_uid)
+            return _Supersede(
+                _cursor_passed_message(
+                    node_uid, generation_uid, locked_cursor, watermark
+                )
+            )
         if row["status"] != "importing":
             raise SnapshotSuperseded(
                 f"snapshot import {generation_uid} for peer {node_uid} is {row['status']}"
@@ -483,7 +565,9 @@ def publish_snapshot_import(
             r["status"] == "published" and int(r["watermark"]) > watermark for r in rows
         ):
             _mark_superseded(current, node_uid, generation_uid)
-            return _SUPERSEDED
+            return _Supersede(
+                f"peer {node_uid} published a newer generation than {generation_uid}"
+            )
 
         sync_session_uid = str(row["sync_session_uid"])
         tombstoned = tombstone_catalog_items_missing_from_session(
@@ -519,7 +603,8 @@ def publish_snapshot_import(
             sync_generation=sync_generation,
             session=current,
         )
-        # Same dedupe_key and conflict clause as apply_federation_manifest_page.
+        # Same dedupe_key and conflict clause as apply_federation_manifest_page;
+        # a session row tombstoned since it was applied is queued as a delete.
         current.execute(
             text(
                 """
@@ -530,7 +615,9 @@ def publish_snapshot_import(
                 SELECT
                     'federated:' || :node_uid || ':' || item.entity_type || ':' || item.remote_entity_uid,
                     item.entity_type, 'federated', CAST(:node_uid AS uuid),
-                    item.remote_entity_uid, 'upsert', :revision
+                    item.remote_entity_uid,
+                    CASE WHEN item.deleted_at IS NULL THEN 'upsert' ELSE 'delete' END,
+                    :revision
                 FROM federation_catalog_items AS item
                 WHERE item.node_uid = CAST(:node_uid AS uuid)
                   AND item.last_seen_sync_session_uid = CAST(:sync_uid AS uuid)
@@ -570,10 +657,8 @@ def publish_snapshot_import(
 
     with optional_scope(session) as current:
         result = _impl(current)
-    if result is _SUPERSEDED:
-        raise SnapshotSuperseded(
-            f"peer {node_uid} published a newer generation than {generation_uid}"
-        )
+    if isinstance(result, _Supersede):
+        raise SnapshotSuperseded(result.message)
     return dict(result)
 
 
