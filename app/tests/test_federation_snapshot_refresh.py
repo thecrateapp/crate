@@ -195,6 +195,41 @@ def test_sweeps_orphan_directories(world):
     assert (world.root / live).exists()
 
 
+def test_one_failing_scope_does_not_stop_the_others_or_cleanup(world, monkeypatch):
+    """R15: a scope whose build raises is recorded and skipped; the other
+    scopes still build and retire, removed scopes and orphans are cleaned,
+    and the failing scope keeps its ready generation."""
+    world.peers["p1"] = DENY_A
+    world.peers["p2"] = OPEN
+    world.peers["p3"] = {"catalog_filter": {"deny_entity_uids": ["gone"]}}
+    snapshot_builder.refresh_catalog_snapshots()
+    broken = catalog_scope_digest(DENY_A)
+    kept_head = get_ready_catalog_snapshot(broken)
+    del world.peers["p3"]
+    orphan = world.root / str(uuid.uuid4())
+    orphan.mkdir()
+    world.hwm, world.floor = 50, 40  # every scope needs a rebuild
+    real_build = world._build
+
+    def build(policy, include_genres, **kwargs):
+        if catalog_scope_digest(policy) == broken:
+            raise RuntimeError("disk full")
+        return real_build(policy, include_genres, **kwargs)
+
+    monkeypatch.setattr(snapshot_builder, "build_catalog_snapshot", build)
+
+    result = snapshot_builder.refresh_catalog_snapshots()
+
+    assert result["failed"] == [broken]
+    assert result["built"] == [catalog_scope_digest(OPEN)]
+    assert result["removed_scopes"] == 1
+    assert result["swept"] == 1
+    assert not orphan.exists()
+    head = get_ready_catalog_snapshot(broken)
+    assert head["generation_uid"] == kept_head["generation_uid"]
+    assert (world.root / head["storage_dir"]).exists()
+
+
 def test_task_is_registered_and_scheduled():
     name = "federation_build_catalog_snapshots"
     assert actors.TASK_POOL_CONFIG[name] == actors.TaskPoolConfig(

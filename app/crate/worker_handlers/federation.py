@@ -42,6 +42,7 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
 
     if not node_uid:
         from crate.federation.replication import peer_replication_mode
+        from crate.federation.snapshot_import import pending_run_deadline
 
         # FED-D8: on_demand peers keep no replica, so they are not synced.
         peers = [
@@ -55,6 +56,9 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         emit_progress(task_id, progress, force=True)
         results: list[dict] = []
         total_synced = 0
+        # R15: one pending-snapshot wait budget for the whole run, shared by
+        # every peer, so pending owners cannot hold the queue per peer.
+        pending_deadline = pending_run_deadline()
         for peer in peers:
             peer_uid = str(peer["node_uid"])
             peer_label = str(peer.get("display_name") or peer_uid)
@@ -65,6 +69,7 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
                 params,
                 on_page=lambda synced, label=peer_label: on_page(label, synced),
                 should_stop=should_stop,
+                pending_deadline=pending_deadline,
             )
             results.append({"node_uid": peer_uid, **result})
             total_synced += int(result.get("synced") or 0)
@@ -225,11 +230,13 @@ def _bootstrap_from_snapshot(
     on_page: Callable[[int], None] | None,
     record_failure: Callable[[str], None],
     force_full: bool = False,
+    pending_deadline: float | None = None,
 ) -> dict | None:
     """Bootstrap from the owner's snapshot, then catch up with deltas.
 
     Returns ``None`` when the manifest bootstrap must run instead: the owner
-    offers no usable snapshot, or the catch-up after a publish answered 410
+    offers no usable snapshot, it is still pending after the poll window or
+    the run's pending budget, or the catch-up after a publish answered 410
     (the snapshot is older than the owner's change retention).
     """
     from crate.federation import snapshot_import
@@ -244,6 +251,7 @@ def _bootstrap_from_snapshot(
             should_stop=should_stop,
             on_progress=on_page,
             force_full=force_full,
+            pending_deadline=pending_deadline,
         )
     except CatalogSyncFenced:
         raise
@@ -255,8 +263,6 @@ def _bootstrap_from_snapshot(
     status = outcome.get("status")
     if status == "unsupported":
         return None
-    if status == "pending":
-        return {"status": "snapshot_pending", "synced": 0}
     if status == "stopped":
         return {"status": "stopped", "phase": "snapshot", "synced": 0}
     if status != "published":
@@ -314,6 +320,7 @@ def _sync_single_peer_catalog(
     *,
     on_page: Callable[[int], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    pending_deadline: float | None = None,
 ) -> dict:
     from crate.federation.catalog import (
         CatalogSyncFenced,
@@ -372,6 +379,7 @@ def _sync_single_peer_catalog(
             sync_generation=sync_generation,
             on_page=on_page,
             should_stop=should_stop or (lambda: False),
+            pending_deadline=pending_deadline,
         )
     except CatalogSyncFenced as exc:
         log.warning("Peer catalog sync stopped: %s", exc)
@@ -394,6 +402,7 @@ def _sync_peer_catalog_session(
     sync_generation: int,
     on_page: Callable[[int], None] | None,
     should_stop: Callable[[], bool] = lambda: False,
+    pending_deadline: float | None = None,
 ) -> dict:
     from crate.db.repositories.federation_manifest_import import (
         apply_federation_manifest_page,
@@ -481,6 +490,7 @@ def _sync_peer_catalog_session(
             on_page=on_page,
             record_failure=record_failure,
             force_full=bool(params.get("force_full")),
+            pending_deadline=pending_deadline,
         )
         if snapshot_result is not None:
             return snapshot_result

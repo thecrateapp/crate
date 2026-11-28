@@ -52,6 +52,9 @@ that peer, not what this node serves it.
   change-retention floor, or when it is older than 24 h and the high-water mark
   has moved. The newest two generations per scope are kept, and scopes no
   longer used by any peer are removed with their files.
+- A scope whose build fails is reported under `failed` and skipped. The other
+  scopes still build, and retirement, scope removal and the orphan sweep still
+  run. The failed scope keeps serving its last ready generation.
 
 ## Routes
 
@@ -85,8 +88,10 @@ gets 410 `snapshot_scope_changed`.
 
 `federation_sync_catalog` tries the snapshot first on every bootstrap (no delta
 cursor, `force_full`, or an expired delta cursor). While the owner answers
-`snapshot_pending` it polls every 10 s for up to 300 s, then reports
-`snapshot_pending` and lets the next run retry.
+`snapshot_pending` it polls every 10 s for up to 300 s per peer, then falls back
+to the manifest bootstrap in the same run. One run shares a 300 s pending budget
+(`SNAPSHOT_PENDING_RUN_BUDGET_S`) across all its peers: once it is spent, a peer
+whose owner answers `snapshot_pending` falls back to the manifest at once.
 
 1. **Begin.** `begin_snapshot_import` records the generation in
    `federation_snapshot_imports` (`importing`, `next_block`).
@@ -135,6 +140,8 @@ The sync uses the manifest bootstrap, in the same run, when:
 
 - the owner has no snapshot support: 404 without `snapshot_pending`, 403 or 405,
   or a newer `schema_version` (`unsupported`);
+- the owner still answers `snapshot_pending` after the 300 s poll window or once
+  the run's shared pending budget is spent;
 - the snapshot manifest answers 5xx or the connection fails, because an owner
   with a broken snapshot endpoint can still serve the manifest;
 - the import was `superseded` (the cursor already passed `S`);

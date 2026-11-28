@@ -169,7 +169,13 @@ def owner(pg_db, monkeypatch):
     state.serve = serve
     state.peer = peer
     state.generation = generation
-    state.sync = lambda **params: handlers._sync_single_peer_catalog(node_uid, params)
+
+    def sync(pending_deadline=None, **params):
+        return handlers._sync_single_peer_catalog(
+            node_uid, params, pending_deadline=pending_deadline
+        )
+
+    state.sync = sync
     return state
 
 
@@ -322,7 +328,8 @@ def test_pending_snapshot_polls_then_imports(owner):
     assert set(_items(owner.uid)) == {"a-1"}
 
 
-def test_pending_snapshot_gives_up_after_the_poll_budget(owner):
+def test_pending_snapshot_falls_back_to_manifest_after_the_poll_budget(owner):
+    """R15: a scope the owner never builds must not strand the receiver."""
     from crate.federation.snapshot_import import (
         SNAPSHOT_PENDING_MAX_S,
         SNAPSHOT_PENDING_POLL_S,
@@ -331,14 +338,92 @@ def test_pending_snapshot_gives_up_after_the_poll_budget(owner):
     polls = SNAPSHOT_PENDING_MAX_S // SNAPSHOT_PENDING_POLL_S
     pending = FakeResponse(404, {"code": "snapshot_pending", "message": "building"})
     owner.snapshot.extend([pending] * (polls + 1))
+    owner.manifest.append(_manifest_page("legacy-artist"))
 
     result = owner.sync()
 
-    assert result == {"status": "snapshot_pending", "synced": 0}
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
     assert len(owner.sleeps) == polls
     assert owner.snapshot == []
-    assert MANIFEST_PATH not in _routes(owner.paths)
-    assert _cursor(owner.uid).get("last_error") in (None, "")
+    assert _routes(owner.paths)[-2:] == [MANIFEST_PATH, DELTA_PATH]
+    assert set(_items(owner.uid)) == {"legacy-artist"}
+    assert _imports(owner.uid) == {}
+
+
+def test_spent_run_budget_falls_back_without_sleeping(owner):
+    from crate.federation import snapshot_import
+
+    pending = FakeResponse(404, {"code": "snapshot_pending", "message": "building"})
+    owner.snapshot.append(pending)
+    owner.manifest.append(_manifest_page("legacy-artist"))
+    # An earlier peer of this catalog-sync run already spent the budget.
+    deadline = snapshot_import._monotonic() - 1
+
+    result = owner.sync(pending_deadline=deadline)
+
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
+    assert owner.sleeps == []
+    assert _routes(owner.paths) == [SNAPSHOT_PATH, MANIFEST_PATH, DELTA_PATH]
+
+
+def test_run_budget_cuts_the_pending_wait_short(owner, monkeypatch):
+    from crate.federation import snapshot_import
+    from crate.federation.snapshot_import import (
+        SNAPSHOT_PENDING_POLL_S,
+        run_snapshot_bootstrap,
+    )
+
+    clock = [1000.0]
+    monkeypatch.setattr(snapshot_import, "_monotonic", lambda: clock[0])
+
+    def sleep(seconds):
+        owner.sleeps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(snapshot_import, "_sleep", sleep)
+    pending = FakeResponse(404, {"code": "snapshot_pending", "message": "building"})
+    owner.snapshot.extend([pending] * 4)
+
+    result = run_snapshot_bootstrap(
+        owner.peer(),
+        LOCAL,
+        sync_generation=owner.generation(),
+        should_stop=lambda: False,
+        pending_deadline=clock[0] + 2 * SNAPSHOT_PENDING_POLL_S,
+    )
+
+    assert result == {"status": "unsupported", "reason": "pending"}
+    assert owner.sleeps == [SNAPSHOT_PENDING_POLL_S, SNAPSHOT_PENDING_POLL_S]
+
+
+def test_catalog_sync_run_shares_one_pending_budget_across_peers(monkeypatch):
+    from crate.federation import snapshot_import
+    from crate.worker_handlers import federation as handlers
+
+    monkeypatch.setattr(snapshot_import, "_monotonic", lambda: 500.0)
+    monkeypatch.setattr(
+        handlers.repo,
+        "list_peers",
+        lambda trust_state=None: [
+            {"node_uid": "p1", "disabled_at": None},
+            {"node_uid": "p2", "disabled_at": None},
+        ],
+    )
+    monkeypatch.setattr(handlers, "emit_progress", lambda *_a, **_k: None)
+    seen: list[tuple[str, float | None]] = []
+
+    def sync_one(node_uid, params, **kwargs):
+        seen.append((node_uid, kwargs.get("pending_deadline")))
+        return {"status": "completed", "synced": 0}
+
+    monkeypatch.setattr(handlers, "_sync_single_peer_catalog", sync_one)
+
+    handlers._handle_catalog_sync("task-1", {}, {})
+
+    deadline = 500.0 + snapshot_import.SNAPSHOT_PENDING_RUN_BUDGET_S
+    assert seen == [("p1", deadline), ("p2", deadline)]
 
 
 def test_scope_change_restarts_bootstrap_once(owner):

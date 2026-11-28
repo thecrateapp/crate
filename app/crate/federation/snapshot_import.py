@@ -43,6 +43,10 @@ log = logging.getLogger(__name__)
 
 SNAPSHOT_PENDING_POLL_S = 10
 SNAPSHOT_PENDING_MAX_S = 300
+# One catalog-sync run waits at most this long, in total across its peers,
+# for owners that answer ``snapshot_pending``; later pending peers fall back to
+# the manifest bootstrap at once.
+SNAPSHOT_PENDING_RUN_BUDGET_S = 300
 SNAPSHOT_MANIFEST_PATH = "/api/federation/v1/catalog/snapshot"
 # A corrupt block is downloaded this many times before the import is failed.
 _BLOCK_ATTEMPTS = 2
@@ -57,6 +61,7 @@ _MANIFEST_KEYS = (
 )
 # Patched by tests; the pending poll never really sleeps there.
 _sleep = time.sleep
+_monotonic = time.monotonic
 
 BLOCK_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 _GONE_BODY_LIMIT = 64 * 1024
@@ -211,10 +216,22 @@ def fetch_snapshot_manifest(peer: dict, local_node: dict) -> dict | None:
     return payload if _valid_manifest(payload) else None
 
 
+def pending_run_deadline() -> float:
+    """Monotonic deadline for one catalog-sync run's shared pending budget."""
+    return _monotonic() + SNAPSHOT_PENDING_RUN_BUDGET_S
+
+
 def _await_manifest(
-    peer: dict, local_node: dict, should_stop: Callable[[], bool]
+    peer: dict,
+    local_node: dict,
+    should_stop: Callable[[], bool],
+    pending_deadline: float | None = None,
 ) -> tuple[str, dict | None]:
-    """Return ``("ready", manifest)`` or ``("unsupported" | "pending" | "stopped", None)``."""
+    """Return ``("ready", manifest)`` or ``("unsupported" | "pending" | "stopped", None)``.
+
+    A pending owner is polled for at most ``SNAPSHOT_PENDING_MAX_S`` and never
+    past ``pending_deadline`` (the run's shared budget, a ``_monotonic`` time).
+    """
     waited = 0
     while True:
         try:
@@ -222,7 +239,9 @@ def _await_manifest(
         except SnapshotPending:
             if should_stop():
                 return "stopped", None
-            if waited >= SNAPSHOT_PENDING_MAX_S:
+            if waited >= SNAPSHOT_PENDING_MAX_S or (
+                pending_deadline is not None and _monotonic() >= pending_deadline
+            ):
                 return "pending", None
             _sleep(SNAPSHOT_PENDING_POLL_S)
             waited += SNAPSHOT_PENDING_POLL_S
@@ -373,6 +392,7 @@ def run_snapshot_bootstrap(
     should_stop: Callable[[], bool],
     on_progress: Callable[[int], None] | None = None,
     force_full: bool = False,
+    pending_deadline: float | None = None,
 ) -> dict:
     """Bootstrap the peer's replica from its catalogue snapshot.
 
@@ -386,9 +406,10 @@ def run_snapshot_bootstrap(
       ``force_full`` asks for a repair (``already_published``), or a block
       was rejected, the manifest changed a generation's layout or the import
       came out incomplete (the import is marked failed first, so it is not
-      retried forever).
-    * ``pending``: the owner is still building it after
-      ``SNAPSHOT_PENDING_MAX_S`` of polling every ``SNAPSHOT_PENDING_POLL_S``.
+      retried forever). Also ``reason`` ``pending`` when the owner is still
+      building it after ``SNAPSHOT_PENDING_MAX_S`` of polling every
+      ``SNAPSHOT_PENDING_POLL_S``, or once ``pending_deadline`` (the run's
+      shared pending budget) has passed.
     * ``stopped``: ``should_stop()`` asked to stop; the import stays
       ``importing`` and the next run resumes at ``next_block``.
     * ``failed``: the peer's scope changed (or the generation was retired)
@@ -403,7 +424,15 @@ def run_snapshot_bootstrap(
     node_uid = str(peer["node_uid"])
     restarted = False
     while True:
-        state, manifest = _await_manifest(peer, local_node, should_stop)
+        state, manifest = _await_manifest(
+            peer, local_node, should_stop, pending_deadline
+        )
+        if state == "pending":
+            log.warning(
+                "Snapshot from peer %s is still pending; using the manifest bootstrap",
+                node_uid,
+            )
+            return {"status": "unsupported", "reason": "pending"}
         if manifest is None:
             return {"status": state}
         try:
@@ -440,7 +469,9 @@ __all__ = [
     "BLOCK_TIMEOUT",
     "SNAPSHOT_PENDING_MAX_S",
     "SNAPSHOT_PENDING_POLL_S",
+    "SNAPSHOT_PENDING_RUN_BUDGET_S",
     "download_block",
     "fetch_snapshot_manifest",
+    "pending_run_deadline",
     "run_snapshot_bootstrap",
 ]

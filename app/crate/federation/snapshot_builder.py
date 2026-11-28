@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import uuid
 from collections.abc import Callable
@@ -39,6 +40,8 @@ from crate.federation.snapshot_format import (
     encode_block,
 )
 from crate.streaming.paths import cache_root
+
+log = logging.getLogger(__name__)
 
 _PAGE_SIZE = 1000
 SNAPSHOT_KEEP_GENERATIONS = 2
@@ -214,24 +217,40 @@ def refresh_catalog_snapshots(
     should_stop: Callable[[], bool] = lambda: False,
     now: datetime | None = None,
 ) -> dict:
-    """Keep one fresh ready generation per live scope; retire and clean the rest."""
+    """Keep one fresh ready generation per live scope; retire and clean the rest.
+
+    A scope whose build fails is listed under ``failed`` and skipped: the
+    other scopes still build, and retirement, removal of unused scopes and the
+    orphan sweep still run. A failed scope stays live, so its last ready
+    generation (if any) keeps being served.
+    """
     now = now or datetime.now(timezone.utc)
     root = snapshot_root()
     scopes = _live_scopes()
     built: list[str] = []
     kept: list[str] = []
+    failed: list[str] = []
     retired = 0
     stopped = False
     for digest, (policy, include_genres) in scopes.items():
         if should_stop():
             stopped = True
             break
-        if _needs_build(get_ready_catalog_snapshot(digest), now):
-            build_catalog_snapshot(policy, include_genres, root=root)
-            built.append(digest)
-        else:
-            kept.append(digest)
-        old = retire_catalog_snapshots(digest, keep=SNAPSHOT_KEEP_GENERATIONS)
+        try:
+            if _needs_build(get_ready_catalog_snapshot(digest), now):
+                build_catalog_snapshot(policy, include_genres, root=root)
+                built.append(digest)
+            else:
+                kept.append(digest)
+            old = retire_catalog_snapshots(digest, keep=SNAPSHOT_KEEP_GENERATIONS)
+        except Exception as exc:
+            log.warning(
+                "Catalog snapshot build for scope %s failed (%s)",
+                digest,
+                type(exc).__name__,
+            )
+            failed.append(digest)
+            continue
         _remove_dirs(root, old)
         retired += len(old)
     removed_scopes = swept = 0
@@ -243,6 +262,7 @@ def refresh_catalog_snapshots(
     result = {
         "built": built,
         "kept": kept,
+        "failed": failed,
         "retired": retired,
         "removed_scopes": removed_scopes,
         "swept": swept,
