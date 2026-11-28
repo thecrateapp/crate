@@ -5,6 +5,9 @@ networks:
     name: crate
   docker-api:
     internal: true
+  # GET-only Docker inventory listener (:2376); only crate-worker and the proxy join.
+  docker-ro:
+    internal: true
 
 x-logging: &default-logging
   driver: local
@@ -291,6 +294,7 @@ services:
       - /tmp:size=1m,mode=1777
     networks:
       - docker-api
+      - docker-ro
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2375/_ping"]
       interval: 30s
@@ -506,6 +510,7 @@ services:
           *worker-native-env,
         ]
       CRATE_RUNTIME: worker
+      DOCKER_HOST: tcp://crate-docker-proxy:2376
       CRATE_MCP_ENABLED: ${CRATE_MCP_ENABLED:-false}
       CRATE_MCP_ACTIONS_ENABLED: ${CRATE_MCP_ACTIONS_ENABLED:-false}
       CRATE_MCP_OAUTH_ENABLED: ${CRATE_MCP_OAUTH_ENABLED:-false}
@@ -534,8 +539,11 @@ services:
         condition: service_healthy
       crate-redis-durable:
         condition: service_healthy
+      crate-docker-proxy:
+        condition: service_healthy
     networks:
       - crate
+      - docker-ro
     # Measured: the ai/ai_bulk pools add ~0.7 GB at peak (docs: smart-mix-operations).
     mem_limit: 2304m
     mem_reservation: 512m
