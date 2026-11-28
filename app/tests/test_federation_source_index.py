@@ -259,3 +259,57 @@ def test_replica_ready_needs_a_completed_sync_or_a_published_import(pg_db):
     assert ready == {synced, imported}
     assert len(statements) == 1
     assert replica_ready_node_uids([]) == set()
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    ["lease_revoked_at = NOW()", "lease_expires_at = NOW() - INTERVAL '1 hour'"],
+)
+def test_source_index_hides_revoked_and_expired_leases(pg_db, assignment):
+    del pg_db
+    from crate.db.queries.federation_source_index import (
+        replica_ready_node_uids,
+        search_source_index,
+    )
+    from crate.db.tx import read_scope, transaction_scope
+
+    hidden, visible = _peer(), _peer()
+    _joy_division_catalogue(hidden)
+    _joy_division_catalogue(visible)
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE federation_catalog_cursors SET {assignment} "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": hidden},
+        )
+
+    assert replica_ready_node_uids([hidden, visible]) == {visible}
+    rows = search_source_index(
+        "joy division", node_uids=[hidden, visible], limit_per_type=10
+    )
+    assert rows
+    assert {row["node_uid"] for row in rows} == {visible}
+    with read_scope() as session:  # hidden, never deleted
+        assert (
+            session.execute(
+                text(
+                    "SELECT count(*) FROM federation_catalog_items "
+                    "WHERE node_uid = CAST(:uid AS uuid) AND deleted_at IS NULL"
+                ),
+                {"uid": hidden},
+            ).scalar_one()
+            == 3
+        )
+
+    with transaction_scope() as session:  # renewal restores them
+        session.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET lease_revoked_at = NULL, "
+                "lease_expires_at = NOW() + INTERVAL '1 day' "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": hidden},
+        )
+    assert replica_ready_node_uids([hidden]) == {hidden}

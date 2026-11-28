@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from crate.db.queries.browse_media_search import build_fts_query
 from crate.db.tx import read_scope
+from crate.federation.leases import lease_valid_sql
 
 # The peer is approved, enabled and keeps a full replica (FED-D2, FED-D8).
 # ``federation_nodes`` has no ``deleted_at``: removing a peer deletes its row.
@@ -22,12 +23,17 @@ _SERVABLE_PEER = """
     AND (peer.policy_json ->> 'replication') IS DISTINCT FROM 'on_demand'
 """
 
+# The peer's metadata lease (FED-D7): revoked or expired hides, never deletes.
+# A peer without a cursor row has no replica to hide, so NULL columns read valid.
+_LEASE_VALID = lease_valid_sql("cursors")
+
 _REPLICA_READY_SQL = f"""
 SELECT peer.node_uid::text
 FROM federation_nodes AS peer
 LEFT JOIN federation_catalog_cursors AS cursors ON cursors.node_uid = peer.node_uid
 WHERE peer.node_uid = ANY(CAST(:uids AS uuid[]))
   AND {_SERVABLE_PEER}
+  AND {_LEASE_VALID}
   AND (
       cursors.full_sync_completed_at IS NOT NULL
       OR EXISTS (
@@ -48,11 +54,13 @@ WITH matches AS (
         ts_rank(item.search_vector, to_tsquery('simple', :fts)) AS rank
     FROM federation_catalog_items AS item
     JOIN federation_nodes AS peer ON peer.node_uid = item.node_uid
+    LEFT JOIN federation_catalog_cursors AS cursors ON cursors.node_uid = item.node_uid
     WHERE item.node_uid = ANY(CAST(:uids AS uuid[]))
       AND item.deleted_at IS NULL
       AND (item.expires_at IS NULL OR item.expires_at > NOW())
       AND item.search_vector @@ to_tsquery('simple', :fts)
       AND {_SERVABLE_PEER}
+      AND {_LEASE_VALID}
 ),
 ranked AS (
     SELECT

@@ -1783,7 +1783,8 @@ async def catalog_delta(request: Request, cursor: str = "", limit: int = 100):
             )
         after_sequence = int(decoded["position"].get("sequence") or 0)
         old_scope = decoded["position"].get("policy_digest")
-        if old_scope and old_scope != policy_digest:
+        # A cursor without a scope digest cannot prove its scope is unchanged.
+        if not old_scope or old_scope != policy_digest:
             raise HTTPException(
                 status_code=410,
                 detail={

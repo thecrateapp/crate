@@ -760,9 +760,12 @@ def sync_peer_catalog(node_uid: str, request: Request):
 
     from crate.db.repositories.tasks import create_task_dedup
 
+    # An operator's "sync now" asks the owner at once, past any backoff:
+    # a refused peer backs off its scheduled polls, and a re-grant should
+    # show on demand (F8).
     task_id = create_task_dedup(
         "federation_sync_catalog",
-        {"node_uid": node_uid},
+        {"node_uid": node_uid, "ignore_backoff": True},
         dedup_key=f"federation:sync:{node_uid}",
     )
     status = "queued" if task_id else "already_running"

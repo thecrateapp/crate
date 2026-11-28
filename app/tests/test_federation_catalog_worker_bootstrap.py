@@ -96,6 +96,11 @@ def sync_worker(monkeypatch):
         "crate.db.jobs.global_catalog_reconciliation.apply_federation_delta_page",
         lambda **kwargs: {"applied": len(kwargs["items"])},
     )
+    state.leases = []
+    monkeypatch.setattr(
+        "crate.db.repositories.federation_catalog.renew_catalog_lease",
+        lambda uid, **kwargs: state.leases.append((uid, kwargs)) or True,
+    )
     state.generations = []
 
     def begin_session(uid):
@@ -240,6 +245,23 @@ def test_expired_delta_cursor_recovers_with_bootstrap(sync_worker):
     assert "/catalog/manifest?" in sync_worker.paths[1]
 
 
+def test_valid_no_change_cursor_never_bootstraps(sync_worker):
+    cursor = "opaque-" + "x" * 50
+    sync_worker.stored = {"cursor": cursor, "last_full_verified_at": datetime.now(UTC)}
+    sync_worker.responses = [
+        _delta(next_cursor=cursor),
+        _delta(next_cursor=cursor),
+    ]
+
+    first = sync_worker.run()
+    second = sync_worker.run()
+
+    assert first["status"] == "completed"
+    assert second["status"] == "completed"
+    assert len(sync_worker.paths) == 2
+    assert all("/catalog/delta?" in path for path in sync_worker.paths)
+
+
 def test_delta_that_makes_no_progress_fails_instead_of_looping(sync_worker):
     cursor = "opaque-" + "x" * 50
     sync_worker.stored = {"cursor": cursor, "last_full_verified_at": datetime.now(UTC)}
@@ -375,6 +397,8 @@ def test_every_session_write_carries_the_session_generation(sync_worker, monkeyp
     assert [batch["sync_generation"] for batch in sync_worker.batches] == [1]
     assert [cursor[2]["sync_generation"] for cursor in sync_worker.cursors] == [1]
     assert [delta["sync_generation"] for delta in deltas] == [1]
+    # FED4: the manifest completion renews the lease once, fenced the same way.
+    assert [lease[1]["sync_generation"] for lease in sync_worker.leases] == [1]
 
 
 def test_superseded_run_stops_without_tombstoning_or_checkpointing(

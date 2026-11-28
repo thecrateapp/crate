@@ -57,3 +57,27 @@ def test_admin_catalog_sync_reports_an_existing_task_without_duplicating(
     assert response.json() == {"task_id": None, "status": "already_running"}
     assert task.call_args.kwargs["dedup_key"] == f"federation:sync:{peer_uid or 'all'}"
     serial.assert_not_called()
+
+
+def test_admin_peer_sync_now_bypasses_the_backoff(test_app):
+    # F8: a refused peer backs off its scheduled polls; an operator's
+    # per-peer "sync now" still asks the owner at once, so a re-grant shows.
+    peer_uid = "11111111-1111-4111-8111-111111111111"
+    with (
+        patch(
+            "crate.db.repositories.tasks.create_task_dedup", return_value="task-fed"
+        ) as task,
+        patch(
+            "crate.api.admin_federation.repo.get_peer",
+            return_value={"trust_state": "approved", "disabled_at": None},
+        ),
+        patch("crate.api.admin_federation.repo.record_audit_event"),
+    ):
+        response = test_app.post(f"/api/admin/federation/nodes/{peer_uid}/sync-catalog")
+
+    assert response.status_code == 200
+    task.assert_called_once_with(
+        "federation_sync_catalog",
+        {"node_uid": peer_uid, "ignore_backoff": True},
+        dedup_key=f"federation:sync:{peer_uid}",
+    )

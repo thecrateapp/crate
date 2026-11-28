@@ -6,6 +6,10 @@ from contextlib import contextmanager
 class _Result:
     rowcount = 1
 
+    def first(self):
+        # A written row: the item upsert's RETURNING clause yields one row.
+        return (1,)
+
 
 class _Session:
     def __init__(self):
@@ -60,7 +64,7 @@ def test_delta_items_and_cursor_commit_in_one_transaction(monkeypatch):
         sync_generation=3,
     )
 
-    assert result == {"applied": 2, "last_sequence": 22}
+    assert result == {"applied": 2, "skipped": 0, "last_sequence": 22}
     assert fenced == [(session, "00000000-0000-0000-0000-000000000002", 3)]
     assert any(
         "INSERT INTO federation_catalog_items" in sql for sql, _ in session.calls
@@ -77,48 +81,6 @@ def test_delta_items_and_cursor_commit_in_one_transaction(monkeypatch):
     assert cursor_call["last_sequence"] == 22
 
 
-def test_duplicate_delta_page_is_idempotent(monkeypatch):
-    from crate.db.jobs import global_catalog_reconciliation as jobs
-
-    session = _Session()
-
-    @contextmanager
-    def tx():
-        yield session
-
-    monkeypatch.setattr(jobs, "transaction_scope", tx)
-    monkeypatch.setattr(
-        "crate.db.repositories.global_catalog_dirty_sources.enqueue_federated_dirty_source",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        "crate.db.repositories.federation_catalog_fence.fence_catalog_sync_write",
-        lambda *args: {},
-    )
-    item = {
-        "sequence": 8,
-        "entity_type": "album",
-        "remote_entity_uid": "album-1",
-        "operation": "upsert",
-        "payload_revision": "sha256:album",
-        "payload": {"title": "Blending", "artist": "High Vis"},
-    }
-
-    jobs.apply_federation_delta_page(
-        node_uid="00000000-0000-0000-0000-000000000002",
-        items=[item],
-        next_cursor="cursor-8",
-        sync_generation=1,
-    )
-    jobs.apply_federation_delta_page(
-        node_uid="00000000-0000-0000-0000-000000000002",
-        items=[item],
-        next_cursor="cursor-8",
-        sync_generation=1,
-    )
-
-    upserts = [
-        sql for sql, _ in session.calls if "INSERT INTO federation_catalog_items" in sql
-    ]
-    assert len(upserts) == 2
-    assert all("ON CONFLICT" in sql for sql in upserts)
+# Idempotency (a replayed or duplicated page writes nothing) is pinned on a real
+# PostgreSQL in tests/test_federation_delta_consumer.py
+# (test_replayed_page_is_a_no_op, test_unchanged_revision_is_skipped).

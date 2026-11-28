@@ -426,3 +426,102 @@ class TestReviewRegressions:
         assert _album_match_key({**local, "year": None}) == _album_match_key(
             {"artist": "IDLES", "name": "Brutalism"}
         )
+
+
+def _approved_peer_with_lease(assignment: str | None) -> dict:
+    import uuid
+
+    from sqlalchemy import text
+
+    from crate.db.tx import transaction_scope
+    from tests.conftest import approve_federation_node
+
+    node_uid = str(uuid.uuid4())
+    with transaction_scope() as session:
+        approve_federation_node(session, node_uid)
+        if assignment is not None:
+            session.execute(
+                text(
+                    "INSERT INTO federation_catalog_cursors (node_uid) "
+                    "VALUES (CAST(:uid AS uuid))"
+                ),
+                {"uid": node_uid},
+            )
+            session.execute(
+                text(
+                    f"UPDATE federation_catalog_cursors SET {assignment} "
+                    "WHERE node_uid = CAST(:uid AS uuid)"
+                ),
+                {"uid": node_uid},
+            )
+    return {"node_uid": node_uid}
+
+
+def test_revoked_peer_is_still_a_live_candidate_without_its_cached_answers(
+    pg_db, monkeypatch
+):
+    # F7: live search keeps its own scope (catalog.search, checked by the owner
+    # on every query); a revoked metadata lease only purges cached answers.
+    del pg_db
+    revoked = _approved_peer_with_lease("lease_revoked_at = NOW()")
+    live = _approved_peer_with_lease(None)
+
+    peers = search_fanout._get_approved_peers_for_search()
+    assert {str(p["node_uid"]) for p in peers} >= {
+        revoked["node_uid"],
+        live["node_uid"],
+    }
+    peers = [
+        p
+        for p in peers
+        if str(p["node_uid"]) in {revoked["node_uid"], live["node_uid"]}
+    ]
+
+    cache = MemoryFanoutCache()
+    for peer in (revoked, live):
+        peer.update(display_name="P", api_base_url="https://p.test")
+        key = search_fanout.peer_cache_key(
+            peer["node_uid"], "joy division", limit=20, user=None
+        )
+        cache.set(
+            key, search_fanout._cache_entry(_answer(_track(peer, "Isolation")), 60), 60
+        )
+    # What the worker does on a new revocation.
+    assert search_fanout.forget_peer_search_cache(revoked["node_uid"], cache=cache) == 1
+
+    calls: list[str] = []
+
+    def fake_query_peer(peer, query, limit, local_node, user, timeout_s):
+        del query, limit, local_node, user, timeout_s
+        calls.append(str(peer["node_uid"]))
+        return PeerAnswer(status="failed")
+
+    monkeypatch.setattr(search_fanout, "_query_peer", fake_query_peer)
+
+    outcomes = {str(o.node_uid): o for _, o in _collect(peers, cache=cache)}
+
+    # The revoked peer is asked live (its cached answer is gone); the other
+    # peer is still served from the cache.
+    assert calls == [revoked["node_uid"]]
+    assert set(outcomes) == {revoked["node_uid"], live["node_uid"]}
+    assert outcomes[live["node_uid"]].status == "cached"
+    assert outcomes[revoked["node_uid"]].status == "failed"
+
+
+def test_expired_lease_peer_still_fans_out_live(pg_db, monkeypatch):
+    del pg_db
+    expired = _approved_peer_with_lease("lease_expires_at = NOW() - INTERVAL '2 days'")
+    calls: list[str] = []
+
+    def fake_query_peer(peer, query, limit, local_node, user, timeout_s):
+        del query, limit, local_node, user, timeout_s
+        calls.append(str(peer["node_uid"]))
+        return _answer(_track({**peer, "display_name": "P"}, "Isolation"))
+
+    monkeypatch.setattr(search_fanout, "_query_peer", fake_query_peer)
+    peers = search_fanout._get_approved_peers_for_search()
+
+    outcomes = _collect(peers)
+
+    assert calls == [str(expired["node_uid"])]
+    assert [o.status for _, o in outcomes] == ["answered"]

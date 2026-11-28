@@ -131,6 +131,20 @@ next reconciliation projects them again. No node-wide setting turns replica
 answers off. To keep a peer syncing but skip its snapshot, run
 `federation_sync_catalog` with `force_manifest`.
 
+### Metadata leases (migration `171`, FED4)
+
+Migration `171` adds `lease_expires_at` and `lease_revoked_at` to
+`federation_catalog_cursors`. It backfills `lease_expires_at = NOW() + 24 h` for
+every cursor with a completed full sync, so existing replicas stay visible after
+the upgrade; a `NULL` expiry is read as valid.
+
+**An image-only rollback across `171` is safe.** Older images ignore the columns,
+so they ignore leases: revoked or expired peers become visible again and nothing
+hides them. The explicit `171 -> 170` downgrade drops both columns, which loses
+every revocation. Upgrading again grants a fresh 24 h lease to synced peers, so a
+revoked peer is visible again until the next poll refuses it and revokes it once
+more.
+
 ## Canary evidence
 
 A canary needs both functional and operational proof: descriptor/grant behavior,

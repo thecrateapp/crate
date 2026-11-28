@@ -28,6 +28,90 @@ if TYPE_CHECKING:
     from crate.federation.client import SignedFederationClient
 
 
+def _now() -> datetime:
+    """The clock lease renewals read; tests replace it to move time."""
+    return datetime.now(UTC)
+
+
+def _announce_catalog_access(
+    node_uid: str, *, restored: bool, http_status: int | None = None
+) -> None:
+    """Leave a trace of a lease transition (F9): one audit row and one event.
+
+    The audit row carries the node uid and, for a revocation, the HTTP
+    status; never a response body. ``global_catalog.source.changed`` lets the
+    projector refresh the ops and global-catalogue surfaces, as peer-health
+    transitions do. Neither may fail the sync: the lease write is committed.
+    """
+    from crate.federation.events import emit_global_catalog_source_changed
+
+    metadata: dict = {"node_uid": node_uid}
+    if http_status is not None:
+        metadata["http_status"] = int(http_status)
+    try:
+        repo.record_audit_event(
+            event_type=(
+                "peer.catalog_access_restored"
+                if restored
+                else "peer.catalog_access_revoked"
+            ),
+            status="restored" if restored else "revoked",
+            node_uid=node_uid,
+            metadata=metadata,
+        )
+    except Exception:
+        log.warning("Unable to audit a catalog lease transition", exc_info=True)
+    try:
+        emit_global_catalog_source_changed(
+            node_uid=node_uid,
+            reason="lease_restored" if restored else "lease_revoked",
+        )
+    except Exception:
+        log.debug("Unable to emit a catalog lease transition", exc_info=True)
+
+
+def _renew_catalog_lease(node_uid: str, sync_generation: int) -> None:
+    """Renew the peer's metadata lease after a successful exchange (FED-D7).
+
+    Fenced by this run's generation; it writes only when the lease is
+    missing, past half-life or revoked, so a no-change poll adds no write.
+    A renewal that clears a revocation is audited and announced.
+    """
+    from crate.db.repositories.federation_catalog import renew_catalog_lease
+
+    renewed = renew_catalog_lease(node_uid, sync_generation=sync_generation, now=_now())
+    if renewed == "restored":
+        log.info("Peer %s granted catalog access again", node_uid)
+        _announce_catalog_access(node_uid, restored=True)
+
+
+def _revoke_catalog_access(
+    node_uid: str, *, sync_generation: int, http_status: int
+) -> dict:
+    """The owner answered 401 or 403: hide its replica, keep every row.
+
+    The rows stay as they are; the next successful exchange renews the lease
+    and they show again without a bootstrap. Every refusal backs off the next
+    scheduled poll (bounded, 1 h at most) without counting as a failure: no
+    ``last_error``, no failure count, no failure event (F8). A new revocation
+    also drops the peer's cached search answers, is audited and announced
+    (F9) and logs once. The response body is never kept or logged.
+    """
+    from crate.db.repositories.federation_catalog import revoke_catalog_lease
+    from crate.federation.search_fanout import forget_peer_search_cache
+
+    if revoke_catalog_lease(node_uid, sync_generation=sync_generation):
+        forget_peer_search_cache(node_uid)
+        _announce_catalog_access(node_uid, restored=False, http_status=http_status)
+        log.warning(
+            "Peer %s refused catalog access (HTTP %s); its replica is hidden "
+            "until it grants access again",
+            node_uid,
+            http_status,
+        )
+    return {"status": "revoked", "http_status": http_status, "synced": 0}
+
+
 def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
     """Sync federated catalog from a peer with pagination."""
     node_uid = params.get("node_uid", "")
@@ -156,6 +240,7 @@ def _sync_peer_catalog_delta(
         apply_federation_delta_page,
     )
     from crate.federation.client import federated_get
+    from crate.federation.leases import REVOKING_STATUSES, CatalogAccessRevoked
 
     current = cursor
     total_applied = 0
@@ -180,6 +265,8 @@ def _sync_peer_catalog_delta(
                 "synced": total_applied,
                 "pages": pages,
             }
+        if response.status_code in REVOKING_STATUSES:
+            raise CatalogAccessRevoked(response.status_code)
         response.raise_for_status()
         data = response.json()
         descriptor = data.get("summary")
@@ -242,6 +329,7 @@ def _bootstrap_from_snapshot(
     from crate.federation import snapshot_import
     from crate.federation.catalog import CatalogSyncFenced
     from crate.federation.events import emit_catalog_sync_completed
+    from crate.federation.leases import CatalogAccessRevoked
 
     try:
         outcome = snapshot_import.run_snapshot_bootstrap(
@@ -253,7 +341,7 @@ def _bootstrap_from_snapshot(
             force_full=force_full,
             pending_deadline=pending_deadline,
         )
-    except CatalogSyncFenced:
+    except (CatalogSyncFenced, CatalogAccessRevoked):
         raise
     except Exception as exc:
         log.warning("Peer catalog snapshot bootstrap failed", exc_info=True)
@@ -270,6 +358,9 @@ def _bootstrap_from_snapshot(
         record_failure(error)
         return {"status": "failed", "error": error, "synced": 0, "phase": "snapshot"}
 
+    # The publish was an authorised exchange: the replica's lease starts (or
+    # is renewed) now, whatever the catch-up below answers.
+    _renew_catalog_lease(node_uid, sync_generation)
     items = int(outcome.get("items") or 0)
     try:
         catch_up = _sync_peer_catalog_delta(
@@ -279,7 +370,7 @@ def _bootstrap_from_snapshot(
             page_size=page_size,
             sync_generation=sync_generation,
         )
-    except CatalogSyncFenced:
+    except (CatalogSyncFenced, CatalogAccessRevoked):
         raise
     except Exception as exc:
         log.warning("Peer catalog delta catch-up failed", exc_info=True)
@@ -327,6 +418,7 @@ def _sync_single_peer_catalog(
         begin_catalog_sync_session,
         get_cursor,
     )
+    from crate.federation.leases import CatalogAccessRevoked
     from crate.federation.replication import peer_replication_mode
 
     peer = repo.get_peer(node_uid)
@@ -369,18 +461,26 @@ def _sync_single_peer_catalog(
     except CatalogSyncFenced as exc:
         return {"status": "skipped", "reason": str(exc), "synced": 0}
     try:
-        return _sync_peer_catalog_session(
-            node_uid,
-            params,
-            peer=peer,
-            local_node=local_node,
-            stored_cursor=stored_cursor,
-            page_size=page_size,
-            sync_generation=sync_generation,
-            on_page=on_page,
-            should_stop=should_stop or (lambda: False),
-            pending_deadline=pending_deadline,
-        )
+        try:
+            return _sync_peer_catalog_session(
+                node_uid,
+                params,
+                peer=peer,
+                local_node=local_node,
+                stored_cursor=stored_cursor,
+                page_size=page_size,
+                sync_generation=sync_generation,
+                on_page=on_page,
+                should_stop=should_stop or (lambda: False),
+                pending_deadline=pending_deadline,
+            )
+        except CatalogAccessRevoked as exc:
+            # FED-D7: a 401/403 from delta, manifest or a snapshot 401.
+            return _revoke_catalog_access(
+                node_uid,
+                sync_generation=sync_generation,
+                http_status=exc.http_status,
+            )
     except CatalogSyncFenced as exc:
         log.warning("Peer catalog sync stopped: %s", exc)
         return {
@@ -419,6 +519,7 @@ def _sync_peer_catalog_session(
         emit_catalog_sync_completed,
         emit_catalog_sync_failed,
     )
+    from crate.federation.leases import REVOKING_STATUSES, CatalogAccessRevoked
 
     def record_failure(error: str) -> None:
         # A superseded run records nothing: its failure must not put the
@@ -462,13 +563,15 @@ def _sync_peer_catalog_session(
                     else None
                 ),
             )
-        except CatalogSyncFenced:
+        except (CatalogSyncFenced, CatalogAccessRevoked):
             raise
         except Exception as exc:
             log.warning("Peer catalog delta sync failed", exc_info=True)
             record_failure(str(exc))
             return {"status": "failed", "error": str(exc)[:200], "synced": 0}
         if delta_result.get("status") != "full_sync_required":
+            # One renewal per successful run, not per page.
+            _renew_catalog_lease(node_uid, sync_generation)
             emit_catalog_sync_completed(
                 node_uid,
                 int(delta_result.get("synced") or 0),
@@ -550,8 +653,12 @@ def _sync_peer_catalog_session(
                 sync_session_uid = str(uuid.uuid4())
                 restarted_after_revision_change = True
                 continue
+            if getattr(resp, "status_code", 200) in REVOKING_STATUSES:
+                raise CatalogAccessRevoked(resp.status_code)
             resp.raise_for_status()
             data = resp.json()
+        except CatalogAccessRevoked:
+            raise
         except Exception as e:
             log.warning("Peer catalog manifest fetch failed", exc_info=True)
             record_failure(str(e))
@@ -685,6 +792,8 @@ def _sync_peer_catalog_session(
             node_uid, revision, sync_generation=sync_generation
         )
         upsert_cursor(node_uid, revision, sync_generation=sync_generation)
+    # The manifest bootstrap completed: the replica's lease starts now.
+    _renew_catalog_lease(node_uid, sync_generation)
     delta_synced = 0
     if snapshot_cursor:
         try:
@@ -700,7 +809,7 @@ def _sync_peer_catalog_session(
                     "catalog changes expired during bootstrap; retry full sync"
                 )
             delta_synced = int(catch_up.get("synced") or 0)
-        except CatalogSyncFenced:
+        except (CatalogSyncFenced, CatalogAccessRevoked):
             raise
         except Exception as exc:
             log.warning("Peer catalog delta catch-up failed", exc_info=True)

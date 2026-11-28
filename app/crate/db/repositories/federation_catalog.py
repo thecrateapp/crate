@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -22,6 +23,13 @@ from crate.db.repositories.federation_catalog_fence import (
 from crate.db.repositories.global_content_cache import invalidate_source_cache
 from crate.db.tx import optional_scope, read_scope, transaction_scope
 from crate.federation.events import emit_global_catalog_source_changed
+from crate.federation.leases import (
+    LEASE_VALID_SQL,  # noqa: F401  (re-exported for the read paths)
+    METADATA_LEASE_TTL,
+    REVOKED_BACKOFF_BASE_S,
+    REVOKED_BACKOFF_MAX_S,
+    lease_needs_renewal,
+)
 
 log = logging.getLogger(__name__)
 
@@ -422,6 +430,87 @@ def upsert_cursor(
             .one()
         )
         return dict(row)
+
+
+LeaseRenewal = Literal["renewed", "restored"]
+
+
+def renew_catalog_lease(
+    node_uid: str,
+    *,
+    sync_generation: int,
+    now: datetime | None = None,
+    session: Session | None = None,
+) -> LeaseRenewal | None:
+    """Renew the peer's metadata lease after a successful, authorised exchange.
+
+    Fenced like every session write. It writes only when the lease is missing,
+    past half-life or revoked, so a no-change poll adds no lease write.
+    Returns ``"restored"`` when the write cleared a revocation (and its
+    backoff), ``"renewed"`` for any other write, and ``None`` when nothing
+    was due. ``now`` only sets the expiry; ``updated_at`` is the database's.
+    """
+    now = now or datetime.now(UTC)
+    with optional_scope(session) as s:
+        locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        restoring = locked.get("lease_revoked_at") is not None
+        if not (
+            restoring or lease_needs_renewal(locked.get("lease_expires_at"), now=now)
+        ):
+            return None
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expires_at = :expires_at, lease_revoked_at = NULL, "
+                "retry_after = CASE WHEN :restoring THEN NULL ELSE retry_after END, "
+                "updated_at = NOW() WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {
+                "expires_at": now + METADATA_LEASE_TTL,
+                "restoring": restoring,
+                "uid": node_uid,
+            },
+        )
+        return "restored" if restoring else "renewed"
+
+
+def revoke_catalog_lease(
+    node_uid: str,
+    *,
+    sync_generation: int,
+    session: Session | None = None,
+) -> bool:
+    """Hide the peer's rows: the owner answered 401 or 403. Rows are kept.
+
+    Fenced like every session write. An already revoked lease keeps its
+    first revocation time. Every refusal, new or repeated, sets
+    ``retry_after`` so the scheduler does not ask the owner every tick (F8):
+    the delay is the time the peer has been revoked, at least 30 s and at
+    most 1 h. As the next poll only comes after that delay, it doubles per
+    refusal, the same curve as a sync failure, but it is not one:
+    ``consecutive_failures`` and ``last_error`` are left alone. Manual
+    "sync now" (``ignore_backoff``) still bypasses it. Returns whether this
+    call revoked the lease (False when it was already revoked).
+    """
+    with optional_scope(session) as s:
+        locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_revoked_at = COALESCE(lease_revoked_at, NOW()), "
+                "retry_after = NOW() + make_interval(secs => LEAST(:max_s, "
+                "GREATEST(:base_s, EXTRACT(EPOCH FROM "
+                "NOW() - COALESCE(lease_revoked_at, NOW()))))), "
+                "updated_at = NOW() "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {
+                "uid": node_uid,
+                "base_s": REVOKED_BACKOFF_BASE_S,
+                "max_s": REVOKED_BACKOFF_MAX_S,
+            },
+        )
+        return locked.get("lease_revoked_at") is None
 
 
 def save_catalog_sync_checkpoint(

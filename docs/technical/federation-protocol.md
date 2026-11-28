@@ -5,7 +5,7 @@ section: federation
 audience: [developer]
 status: canonical
 order: 210
-verified: 2026-07-21
+verified: 2026-11-28
 sources:
   [
     app/crate/api/federation.py,
@@ -65,6 +65,73 @@ pages and falls back to the manifest when it is unavailable. See
 Catalog read responses surface an explicit serving mode. Local fallback,
 global-ready, refreshing and degraded behavior are an API contract; callers
 must not invent a `catalog_warming` failure state.
+
+### Metadata leases and revocation (FED4)
+
+The receiver holds one metadata lease per peer on that peer's catalog cursor
+row (`federation_catalog_cursors.lease_expires_at` and `lease_revoked_at`). The
+lease says how long the receiver keeps showing the peer's replicated metadata
+without hearing from it. The owner holds no lease state.
+
+- **Term and renewal.** A lease lasts 24 h and is renewed when less than 12 h
+  remain, so the effective window is 12-24 h. A renewal writes only when it is
+  due. Three exchanges renew it: a delta run that did not answer 410 (once per
+  run, not per page), a snapshot publish and a manifest bootstrap completion.
+  Every renewal is fenced by the run's sync generation.
+- **Revocation.** The owner revokes by refusing: `401` or `403` on
+  `/catalog/delta` or `/catalog/manifest`, or `401` on `/catalog/snapshot`. A
+  snapshot `403`, `404` or `405` keeps its older meaning of "unsupported" and
+  falls back to the manifest, which then reports the revocation if there is
+  one. `5xx` and network errors never revoke; they use the ordinary failure
+  backoff.
+- **Visibility.** A revoked lease hides the peer's rows at once, within one
+  120 s poll. An expired lease hides them after the term runs out while the
+  owner stays unreachable. Nothing is deleted, no tombstone is written and no
+  cursor moves. The next successful exchange renews the lease, clears the
+  revocation and the rows reappear. A legacy cursor with a `NULL` expiry counts
+  as valid.
+- **Revocation backoff.** A refused poll does not count as a sync failure
+  (`consecutive_failures` and `last_error` stay untouched), but it sets
+  `retry_after` to the time since the first refusal, clamped to 30 s..1 h. The
+  delay therefore roughly doubles per refusal (30 s, 120 s, 240 s, ... up to
+  1 h): about six requests in the first hour and one an hour afterwards. A
+  re-grant shows at the first poll after the backoff, or at once through the
+  admin "sync now" for that peer, which bypasses it. The sync-all route and the
+  replication-mode switch do not bypass it.
+- **Audit.** A new revocation records `peer.catalog_access_revoked` (metadata
+  `node_uid` and `http_status`, never a response body) and a renewal that
+  clears a revocation records `peer.catalog_access_restored`. Both also emit a
+  global-catalogue source-changed event. Repeated refusals and ordinary
+  renewals are silent.
+
+What a lease hides: replica search, the global catalogue sources and the
+resolver skip a peer whose lease is revoked or expired. Live search keeps its
+own scope: a revoked-lease peer is still asked live, and the owner decides
+through its `catalog.search` grant. Its cached live answers are dropped when it
+is revoked. Playback never trusts the lease: every stream revalidates with the
+owner and fails closed.
+
+Known limitation. The canonical global-catalogue listings (global search,
+browse, Subsonic, genre, decade and artist pages) do not filter by lease yet.
+A revoked or expired peer's remote-only entities can stay listed while their
+detail and playback are refused. A per-peer read-time filter at the listing
+entry points is planned as FED4b.
+
+### Idempotent delta consumer
+
+`apply_federation_delta_page` is safe to replay. Under the fence lock it skips
+every item whose `sequence` is at or below the stored `last_applied_cursor`,
+and it does not rewrite a row whose revision and deletion state already equal
+the stored row. Only rows that really changed are written and queued as dirty
+sources. The second skip relies on an owner rule: the same `payload_revision`
+means the same content. A replayed page and a no-change poll therefore leave
+item and dirty-source rows untouched; the poll writes only the peer's cursor
+row (the generation and the heartbeat). The cursor still only moves forward.
+
+An owner rejects a delta cursor that carries no `policy_digest`, or one that
+differs from the current scope, with `410 full_sync_required`, because such a
+cursor cannot prove its scope is unchanged. The receiver then runs a full
+reconciliation.
 
 ### Catalog summaries (`crate.federation.summary/1`)
 
