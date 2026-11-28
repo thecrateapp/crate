@@ -59,6 +59,37 @@ def is_stale(updated_at: datetime | str | None, cadence_seconds: int, now: datet
     return age > 3 * cadence_seconds
 
 
+def format_age(seconds: float) -> str:
+    """Compact duration: "N s" < 1 min, "N min" < 1 h, "N h" < 1 day, else "N d"."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds < 3600:
+        return f"{seconds // 60} min"
+    if seconds < 86400:
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} d"
+
+
+def format_number(value: float | int) -> str:
+    """Render integral floats without a trailing .0."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def age_seconds(value: datetime | str | None, now: datetime) -> float | None:
+    """Seconds between value and now; None when value is missing or unparsable."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return (_as_aware(now) - _as_aware(value)).total_seconds()
+
+
 def safe_check(
     fn: Callable[[], SubsystemResult], *, id: str, label: str, href: str
 ) -> SubsystemResult:
@@ -76,6 +107,9 @@ __all__ = [
     "SEVERITY_RANK",
     "Silence",
     "SubsystemResult",
+    "age_seconds",
+    "format_age",
+    "format_number",
     "is_stale",
     "safe_check",
 ]
