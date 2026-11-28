@@ -51,14 +51,21 @@ def _announce_catalog_access(
     # cached content facets must not outlive the revocation.
     try:
         clear_hidden_peer_cache()
-        if not restored:
-            invalidate_source_cache(node_uid)
-    except Exception:
+    except Exception as exc:
         log.warning(
-            "Unable to refresh caches after a lease transition for %s",
+            "Unable to clear the hidden-peer cache for %s (%s)",
             node_uid,
-            exc_info=True,
+            type(exc).__name__,
         )
+    if not restored:
+        try:
+            invalidate_source_cache(node_uid)
+        except Exception as exc:
+            log.warning(
+                "Unable to purge the content cache of %s (%s)",
+                node_uid,
+                type(exc).__name__,
+            )
     metadata: dict = {"node_uid": node_uid}
     if http_status is not None:
         metadata["http_status"] = int(http_status)
@@ -100,38 +107,43 @@ def _announce_expired_leases() -> list[str]:
     from crate.db.repositories.global_content_cache import invalidate_source_cache
     from crate.federation.events import emit_global_catalog_source_changed
 
-    expired = claim_expired_lease_announcements()
-    if not expired:
+    claimed = claim_expired_lease_announcements()
+    if not claimed:
         return []
-    clear_hidden_peer_cache()
-    for node_uid in expired:
+    for node_uid, expires_at in claimed:
         try:
             emit_global_catalog_source_changed(
                 node_uid=node_uid, reason="lease_expired"
             )
-        except Exception:
+        except Exception as exc:
             log.warning(
-                "Unable to announce the lease expiry of %s; retrying next run",
+                "Unable to announce the lease expiry of %s (%s); retrying next run",
                 node_uid,
-                exc_info=True,
+                type(exc).__name__,
             )
             try:
-                release_lease_expiry_announcement(node_uid)
-            except Exception:
+                release_lease_expiry_announcement(node_uid, expires_at)
+            except Exception as release_exc:
                 log.warning(
-                    "Unable to release the lease expiry marker of %s",
+                    "Unable to release the lease expiry marker of %s (%s)",
                     node_uid,
-                    exc_info=True,
+                    type(release_exc).__name__,
                 )
             continue
         try:
             invalidate_source_cache(node_uid)
-        except Exception:
+        except Exception as exc:
             log.warning(
-                "Unable to purge the content cache of %s", node_uid, exc_info=True
+                "Unable to purge the content cache of %s (%s)",
+                node_uid,
+                type(exc).__name__,
             )
         log.info("Peer %s metadata lease expired; its replica is hidden", node_uid)
-    return expired
+    try:
+        clear_hidden_peer_cache()
+    except Exception as exc:
+        log.warning("Unable to clear the hidden-peer cache (%s)", type(exc).__name__)
+    return [node_uid for node_uid, _ in claimed]
 
 
 def _renew_catalog_lease(node_uid: str, sync_generation: int) -> None:
@@ -228,8 +240,11 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
             # Once per run, even if a peer sync raised or ran long.
             try:
                 _announce_expired_leases()
-            except Exception:
-                log.warning("Unable to announce expired catalog leases", exc_info=True)
+            except Exception as exc:
+                log.warning(
+                    "Unable to announce expired catalog leases (%s)",
+                    type(exc).__name__,
+                )
         return {"peers": len(results), "synced": total_synced, "results": results}
 
     progress.total = 1

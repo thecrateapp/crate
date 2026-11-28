@@ -108,7 +108,7 @@ def test_concurrent_claims_announce_a_crossing_once(pg_db):
     _cursor(expires_in=timedelta(hours=-1))
     first = claim_expired_lease_announcements()
     second = claim_expired_lease_announcements()
-    assert first == [NODE] and second == []
+    assert [uid for uid, _ in first] == [NODE] and second == []
 
 
 def test_expiry_refreshes_hidden_cache_and_purges_content(pg_db, events):
@@ -278,6 +278,16 @@ def test_purge_failure_does_not_lose_the_event_or_audit(pg_db, events, monkeypat
     _cursor(expires_in=timedelta(hours=5))
     handlers._announce_catalog_access(NODE, restored=False, http_status=403)
     assert [e["reason"] for e in events] == ["lease_revoked"]
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        audited = session.execute(
+            text(
+                "SELECT count(*) FROM federation_audit_events "
+                "WHERE event_type = 'peer.catalog_access_revoked'"
+            )
+        ).scalar()
+    assert audited == 1
     _cursor(expires_in=timedelta(hours=-1))
     handlers._announce_expired_leases()
     assert [e["reason"] for e in events] == ["lease_revoked", "lease_expired"]
@@ -308,3 +318,41 @@ def test_sweep_runs_even_if_the_peer_loop_raises(pg_db, events, monkeypatch):
     with pytest.raises(RuntimeError):
         handlers._handle_catalog_sync("t1", {}, {})
     assert [e["reason"] for e in events] == ["lease_expired"]
+
+
+def test_hidden_cache_failure_does_not_skip_the_revocation_purge(
+    pg_db, events, monkeypatch
+):
+    from crate.worker_handlers import federation as handlers
+
+    purged = []
+
+    def boom():
+        raise RuntimeError("cache")
+
+    monkeypatch.setattr(
+        "crate.db.queries.federation_visibility.clear_hidden_peer_cache", boom
+    )
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: purged.append(uid),
+    )
+    handlers._announce_catalog_access(NODE, restored=False, http_status=403)
+    assert purged == [NODE]
+
+
+def test_release_does_not_clobber_a_newer_claim(pg_db):
+    from crate.db.repositories.federation_catalog import (
+        claim_expired_lease_announcements,
+        release_lease_expiry_announcement,
+    )
+
+    _cursor(expires_in=timedelta(hours=-2))
+    ((_, first_expiry),) = claim_expired_lease_announcements()
+    _set_expiry(NODE, timedelta(seconds=-1))
+    ((_, second_expiry),) = claim_expired_lease_announcements()
+    assert second_expiry != first_expiry
+    assert release_lease_expiry_announcement(NODE, first_expiry) is False
+    assert claim_expired_lease_announcements() == []
+    assert release_lease_expiry_announcement(NODE, second_expiry) is True
+    assert [u for u, _ in claim_expired_lease_announcements()] == [NODE]
