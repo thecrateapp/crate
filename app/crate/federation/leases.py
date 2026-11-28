@@ -16,6 +16,10 @@ LEASE_RENEW_REMAINING = timedelta(hours=12)
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The owner answers these when it no longer authorises our catalogue reads.
 REVOKING_STATUSES = frozenset({401, 403})
+# A refused poll backs off like a sync failure (30 s, doubling, capped at 1 h)
+# without counting as one; see ``revoke_catalog_lease``.
+REVOKED_BACKOFF_BASE_S = 30
+REVOKED_BACKOFF_MAX_S = 3600
 
 
 class CatalogAccessRevoked(RuntimeError):
@@ -53,6 +57,8 @@ __all__ = [
     "LEASE_RENEW_REMAINING",
     "LEASE_VALID_SQL",
     "METADATA_LEASE_TTL",
+    "REVOKED_BACKOFF_BASE_S",
+    "REVOKED_BACKOFF_MAX_S",
     "REVOKING_STATUSES",
     "CatalogAccessRevoked",
     "lease_needs_renewal",

@@ -33,15 +33,56 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _announce_catalog_access(
+    node_uid: str, *, restored: bool, http_status: int | None = None
+) -> None:
+    """Leave a trace of a lease transition (F9): one audit row and one event.
+
+    The audit row carries the node uid and, for a revocation, the HTTP
+    status; never a response body. ``global_catalog.source.changed`` lets the
+    projector refresh the ops and global-catalogue surfaces, as peer-health
+    transitions do. Neither may fail the sync: the lease write is committed.
+    """
+    from crate.federation.events import emit_global_catalog_source_changed
+
+    metadata: dict = {"node_uid": node_uid}
+    if http_status is not None:
+        metadata["http_status"] = int(http_status)
+    try:
+        repo.record_audit_event(
+            event_type=(
+                "peer.catalog_access_restored"
+                if restored
+                else "peer.catalog_access_revoked"
+            ),
+            status="restored" if restored else "revoked",
+            node_uid=node_uid,
+            metadata=metadata,
+        )
+    except Exception:
+        log.warning("Unable to audit a catalog lease transition", exc_info=True)
+    try:
+        emit_global_catalog_source_changed(
+            node_uid=node_uid,
+            reason="lease_restored" if restored else "lease_revoked",
+        )
+    except Exception:
+        log.debug("Unable to emit a catalog lease transition", exc_info=True)
+
+
 def _renew_catalog_lease(node_uid: str, sync_generation: int) -> None:
     """Renew the peer's metadata lease after a successful exchange (FED-D7).
 
     Fenced by this run's generation; it writes only when the lease is
     missing, past half-life or revoked, so a no-change poll adds no write.
+    A renewal that clears a revocation is audited and announced.
     """
     from crate.db.repositories.federation_catalog import renew_catalog_lease
 
-    renew_catalog_lease(node_uid, sync_generation=sync_generation, now=_now())
+    renewed = renew_catalog_lease(node_uid, sync_generation=sync_generation, now=_now())
+    if renewed == "restored":
+        log.info("Peer %s granted catalog access again", node_uid)
+        _announce_catalog_access(node_uid, restored=True)
 
 
 def _revoke_catalog_access(
@@ -50,17 +91,18 @@ def _revoke_catalog_access(
     """The owner answered 401 or 403: hide its replica, keep every row.
 
     The rows stay as they are; the next successful exchange renews the lease
-    and they show again without a bootstrap. A new revocation also drops the
-    peer's cached search answers and logs once; polls of a peer that is
-    still revoked write nothing and clear nothing. No failure or backoff is
-    recorded, so a re-grant shows within one poll. The response body is
-    never kept or logged.
+    and they show again without a bootstrap. Every refusal backs off the next
+    scheduled poll (bounded, 1 h at most) without counting as a failure: no
+    ``last_error``, no failure count, no failure event (F8). A new revocation
+    also drops the peer's cached search answers, is audited and announced
+    (F9) and logs once. The response body is never kept or logged.
     """
     from crate.db.repositories.federation_catalog import revoke_catalog_lease
     from crate.federation.search_fanout import forget_peer_search_cache
 
     if revoke_catalog_lease(node_uid, sync_generation=sync_generation):
         forget_peer_search_cache(node_uid)
+        _announce_catalog_access(node_uid, restored=False, http_status=http_status)
         log.warning(
             "Peer %s refused catalog access (HTTP %s); its replica is hidden "
             "until it grants access again",

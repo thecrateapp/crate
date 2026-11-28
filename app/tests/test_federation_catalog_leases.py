@@ -35,7 +35,8 @@ def _row(node_uid):
         return (
             session.execute(
                 text(
-                    "SELECT lease_expires_at, lease_revoked_at, updated_at "
+                    "SELECT lease_expires_at, lease_revoked_at, updated_at, "
+                    "retry_after, consecutive_failures, last_error "
                     "FROM federation_catalog_cursors WHERE node_uid = CAST(:n AS uuid)"
                 ),
                 {"n": node_uid},
@@ -49,18 +50,36 @@ def test_renew_writes_only_when_due(peer):
     from crate.db.repositories.federation_catalog import renew_catalog_lease
 
     node_uid, generation = peer
-    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is True
+    assert (
+        renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) == "renewed"
+    )
     first = _row(node_uid)
     assert first["lease_expires_at"] == NOW + timedelta(hours=24)
 
-    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is False
+    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is None
     again = _row(node_uid)
     assert again["lease_expires_at"] == first["lease_expires_at"]
     assert again["updated_at"] == first["updated_at"]
 
     later = NOW + timedelta(hours=13)
-    assert renew_catalog_lease(node_uid, sync_generation=generation, now=later) is True
+    assert (
+        renew_catalog_lease(node_uid, sync_generation=generation, now=later)
+        == "renewed"
+    )
     assert _row(node_uid)["lease_expires_at"] == later + timedelta(hours=24)
+
+
+def test_renew_stamps_updated_at_from_the_database_clock(peer):
+    # M1: the caller's clock only sets the lease expiry.
+    from crate.db.repositories.federation_catalog import renew_catalog_lease
+
+    node_uid, generation = peer
+    future = datetime.now(UTC) + timedelta(days=30)
+    renew_catalog_lease(node_uid, sync_generation=generation, now=future)
+
+    row = _row(node_uid)
+    assert row["lease_expires_at"] == future + timedelta(hours=24)
+    assert row["updated_at"] < datetime.now(UTC) + timedelta(minutes=1)
 
 
 def test_revoke_then_renew_clears_revocation(peer):
@@ -74,17 +93,27 @@ def test_revoke_then_renew_clears_revocation(peer):
     assert revoke_catalog_lease(node_uid, sync_generation=generation) is True
     first = _row(node_uid)
     assert first["lease_revoked_at"] is not None
+    # F8: a revocation backs off the next poll without recording a failure.
+    assert first["retry_after"] is not None
+    assert first["consecutive_failures"] == 0
+    assert first["last_error"] is None
 
-    # Already revoked: no second write, the first revocation time is kept.
+    # Already revoked: not a new revocation, the first revocation time is kept,
+    # and the backoff is set again.
     assert revoke_catalog_lease(node_uid, sync_generation=generation) is False
     again = _row(node_uid)
     assert again["lease_revoked_at"] == first["lease_revoked_at"]
-    assert again["updated_at"] == first["updated_at"]
+    assert again["retry_after"] is not None
+    assert again["consecutive_failures"] == 0
 
-    # Fresh lease, but revoked: renewal still writes and clears the revocation.
-    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is True
+    # Fresh lease, but revoked: renewal still writes, clears the revocation
+    # and its backoff, and says it restored access.
+    assert (
+        renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) == "restored"
+    )
     row = _row(node_uid)
     assert row["lease_revoked_at"] is None
+    assert row["retry_after"] is None
     assert row["lease_expires_at"] == NOW + timedelta(hours=24)
 
 

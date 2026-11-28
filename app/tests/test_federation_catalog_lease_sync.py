@@ -131,6 +131,7 @@ def owner(pg_db, monkeypatch):
         blocks={},
         paths=[],
         forgotten=[],
+        source_events=[],
         now=None,  # None: the real clock
     )
 
@@ -169,6 +170,10 @@ def owner(pg_db, monkeypatch):
     monkeypatch.setattr(snapshot_import, "download_block", download_block)
     monkeypatch.setattr(snapshot_import, "_sleep", lambda _s: None)
     monkeypatch.setattr(search_fanout, "forget_peer_search_cache", forget)
+    monkeypatch.setattr(
+        "crate.federation.events.emit_global_catalog_source_changed",
+        lambda **kwargs: state.source_events.append(kwargs),
+    )
     monkeypatch.setattr(handlers, "_now", lambda: state.now or datetime.now(UTC))
 
     def serve(manifest, encoded):
@@ -201,6 +206,8 @@ def _lease(node_uid: str) -> dict:
             session.execute(
                 text(
                     "SELECT c.lease_expires_at, c.lease_revoked_at, c.retry_after, "
+                    "c.consecutive_failures, c.last_error, "
+                    "EXTRACT(EPOCH FROM c.retry_after - NOW()) AS retry_in_s, "
                     f"{lease_valid_sql('c')} AS valid "
                     "FROM federation_catalog_cursors c "
                     "WHERE c.node_uid = CAST(:uid AS uuid)"
@@ -224,6 +231,37 @@ def _set_lease(node_uid: str, *, expires_at_sql: str) -> None:
             ),
             {"uid": node_uid},
         )
+
+
+def _cursor_sql(node_uid: str, assignment: str) -> None:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE federation_catalog_cursors SET {assignment} "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": node_uid},
+        )
+
+
+def _audit(node_uid: str) -> list[dict]:
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return [
+            dict(row)
+            for row in session.execute(
+                text(
+                    "SELECT event_type, status, metadata_json "
+                    "FROM federation_audit_events "
+                    "WHERE node_uid = CAST(:uid AS uuid) "
+                    "AND event_type LIKE 'peer.catalog_access_%' ORDER BY id"
+                ),
+                {"uid": node_uid},
+            ).mappings()
+        ]
 
 
 def _live_items(node_uid: str) -> set[str]:
@@ -279,11 +317,11 @@ def test_successful_poll_renews_only_at_half_life(owner, renewals):
     assert owner.sync()["status"] == "completed"
     assert _lease(owner.uid)["lease_expires_at"] == start + timedelta(hours=24)
     # One renewal call per poll, not per page; only the first one wrote.
-    assert renewals == [True, False]
+    assert renewals == ["renewed", None]
 
     owner.now = start + timedelta(hours=13)
     assert owner.sync()["status"] == "completed"
-    assert renewals == [True, False, True]
+    assert renewals == ["renewed", None, "renewed"]
     lease = _lease(owner.uid)
     assert lease["lease_expires_at"] == start + timedelta(hours=37)
     assert lease["lease_revoked_at"] is None
@@ -344,8 +382,11 @@ def test_revocation_hides_rows_at_next_poll_and_keeps_them(owner, status):
     lease = _lease(owner.uid)
     assert lease["lease_revoked_at"] is not None
     assert lease["valid"] is False
-    # Revocation is not a failure: no backoff delays the re-grant poll.
-    assert lease["retry_after"] is None
+    # Revocation is not a failure (no error, no failure count), but it backs
+    # off the next scheduled poll (F8).
+    assert lease["retry_after"] is not None
+    assert lease["consecutive_failures"] == 0
+    assert lease["last_error"] is None
     # Rows are kept, untouched (FED-D7: expiry and revocation never delete).
     assert _live_items(owner.uid) == {"a-1", "a-2", "a-3"}
     assert owner.forgotten == [owner.uid]
@@ -360,7 +401,7 @@ def test_still_revoked_owner_is_revoked_once(owner):
     first = _lease(owner.uid)["lease_revoked_at"]
     assert first is not None
 
-    result = owner.sync()
+    result = owner.sync(ignore_backoff=True)
 
     # Still revoked: same result, but no second write and no second forget.
     assert result == {"status": "revoked", "http_status": 403, "synced": 0}
@@ -397,18 +438,131 @@ def test_regrant_restores_visibility_without_bootstrap(owner):
     assert owner.sync()["status"] == "revoked"
     assert _lease(owner.uid)["valid"] is False
 
-    result = owner.sync()
+    # F8: a scheduled run waits out the revocation backoff; "sync now"
+    # (ignore_backoff) shows a re-grant at once.
+    assert owner.sync()["status"] == "backoff"
+    result = owner.sync(ignore_backoff=True)
 
     assert result["status"] == "completed"
     assert result["mode"] == "delta"
     lease = _lease(owner.uid)
     assert lease["lease_revoked_at"] is None
+    assert lease["retry_after"] is None
     assert lease["valid"] is True
     assert _live_items(owner.uid) == {"a-1", "a-2", "a-3"}
     routes = _routes(owner.paths)
     assert SNAPSHOT_PATH not in routes
     assert MANIFEST_PATH not in routes
     assert routes == [DELTA_PATH, DELTA_PATH]
+
+
+def test_revoked_peer_backs_off(owner):
+    owner.publish()
+    denied = FakeResponse(403, {"detail": "capability_denied"})
+    owner.delta.extend([denied, denied, denied])
+
+    assert owner.sync()["status"] == "revoked"
+    first = _lease(owner.uid)
+    assert 20 <= first["retry_in_s"] <= 40
+    owner.paths.clear()
+
+    # A scheduled run inside the window makes no owner request.
+    result = owner.sync()
+    assert result["status"] == "backoff"
+    assert owner.paths == []
+
+    # Ten minutes later, past the window: it polls again, is refused, and
+    # the delay grows with the time the peer has been revoked.
+    _cursor_sql(
+        owner.uid,
+        "lease_revoked_at = NOW() - INTERVAL '10 minutes', "
+        "retry_after = NOW() - INTERVAL '1 second'",
+    )
+    assert owner.sync()["status"] == "revoked"
+    assert _routes(owner.paths) == [DELTA_PATH]
+    second = _lease(owner.uid)
+    assert 590 <= second["retry_in_s"] <= 610
+
+    # A day later the delay is capped at one hour.
+    _cursor_sql(
+        owner.uid,
+        "lease_revoked_at = NOW() - INTERVAL '1 day', "
+        "retry_after = NOW() - INTERVAL '1 second'",
+    )
+    assert owner.sync()["status"] == "revoked"
+    capped = _lease(owner.uid)
+    assert 3590 <= capped["retry_in_s"] <= 3600
+    # Never a failure: no failure count, no error, no failure event.
+    assert capped["consecutive_failures"] == 0
+    assert capped["last_error"] is None
+    assert _lease(owner.uid)["lease_revoked_at"] is not None
+
+
+def test_revocation_and_restore_are_audited_and_announced(owner):
+    owner.publish()
+    owner.source_events.clear()
+    denied = FakeResponse(403, {"detail": "secret body text"})
+    owner.delta.extend([denied, denied])
+
+    assert owner.sync()["status"] == "revoked"
+    assert owner.sync(ignore_backoff=True)["status"] == "revoked"
+
+    # Only the new revocation is recorded, with the node and HTTP status only.
+    assert _audit(owner.uid) == [
+        {
+            "event_type": "peer.catalog_access_revoked",
+            "status": "revoked",
+            "metadata_json": {"node_uid": owner.uid, "http_status": 403},
+        }
+    ]
+    assert "secret body text" not in repr(_audit(owner.uid))
+    assert owner.source_events == [{"node_uid": owner.uid, "reason": "lease_revoked"}]
+
+    assert owner.sync(ignore_backoff=True)["status"] == "completed"
+    assert owner.sync()["status"] == "completed"
+
+    # Only the renewal that cleared the revocation is recorded.
+    assert [event["event_type"] for event in _audit(owner.uid)] == [
+        "peer.catalog_access_revoked",
+        "peer.catalog_access_restored",
+    ]
+    assert _audit(owner.uid)[1]["metadata_json"] == {"node_uid": owner.uid}
+    assert owner.source_events == [
+        {"node_uid": owner.uid, "reason": "lease_revoked"},
+        {"node_uid": owner.uid, "reason": "lease_restored"},
+    ]
+
+
+def test_renewal_without_a_revocation_is_not_announced(owner):
+    owner.publish()
+    _set_lease(owner.uid, expires_at_sql="NULL")
+    owner.source_events.clear()
+
+    assert owner.sync()["status"] == "completed"
+
+    assert _audit(owner.uid) == []
+    assert owner.source_events == []
+
+
+def test_discovery_only_owner_stays_a_live_search_candidate(owner, monkeypatch):
+    # C1/F7: Discovery grants catalog.search without catalog.sync. The owner
+    # refuses the snapshot and the manifest, which revokes the metadata lease,
+    # but live search keeps its own scope.
+    from crate.api import capabilities
+    from crate.federation import search_fanout
+
+    owner.snapshot.append(FakeResponse(403, {"detail": "capability_denied"}))
+    owner.manifest.append(FakeResponse(403, {"detail": "capability_denied"}))
+
+    assert owner.sync()["status"] == "revoked"
+    assert _lease(owner.uid)["lease_revoked_at"] is not None
+
+    candidates = search_fanout._get_approved_peers_for_search()
+    assert owner.uid in {str(peer["node_uid"]) for peer in candidates}
+
+    monkeypatch.setattr(capabilities, "get_local_node", lambda: dict(LOCAL))
+    request = SimpleNamespace(state=SimpleNamespace(user=None))
+    assert capabilities._federated_search_available(request) is True
 
 
 def test_snapshot_403_then_manifest_403_revokes(owner):
