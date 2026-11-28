@@ -569,8 +569,14 @@ def delete_cache(key: str) -> None:
         pass
 
 
-def delete_cache_prefix(prefix: str) -> None:
-    _mem_delete_prefix(prefix)
+def delete_cache_prefix(prefix: str) -> int:
+    """Delete every entry under ``prefix`` from L1, Redis and PostgreSQL.
+
+    Returns how many distinct keys were removed across the three stores
+    (best effort: a store that fails is skipped). L1 is this process's only;
+    other processes keep their L1 copy until its TTL (at most 300 s).
+    """
+    removed: set[str] = set(_mem_delete_prefix(prefix))
 
     redis_client = get_redis()
     if redis_client:
@@ -582,6 +588,9 @@ def delete_cache_prefix(prefix: str) -> None:
                 )
                 if keys:
                     redis_client.delete(*keys)
+                    for key in keys:
+                        name = key.decode() if isinstance(key, bytes) else str(key)
+                        removed.add(name.removeprefix("cache:"))
                 if cursor == 0:
                     break
         except Exception:
@@ -589,12 +598,15 @@ def delete_cache_prefix(prefix: str) -> None:
 
     try:
         with transaction_scope() as session:
-            session.execute(
-                text("DELETE FROM cache WHERE key LIKE :prefix"),
-                {"prefix": prefix + "%"},
+            removed.update(
+                session.execute(
+                    text("DELETE FROM cache WHERE key LIKE :prefix RETURNING key"),
+                    {"prefix": prefix + "%"},
+                ).scalars()
             )
     except Exception:
         pass
+    return len(removed)
 
 
 def get_cache_stats() -> dict:

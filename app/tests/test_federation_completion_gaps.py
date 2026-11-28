@@ -21,6 +21,11 @@ def catalog_sync_session(monkeypatch):
         "crate.federation.snapshot_import.fetch_snapshot_manifest",
         lambda *_args, **_kwargs: None,
     )
+    # FED4: a completed sync renews the metadata lease on the cursor row.
+    monkeypatch.setattr(
+        "crate.db.repositories.federation_catalog.renew_catalog_lease",
+        lambda *_args, **_kwargs: True,
+    )
 
 
 def test_signed_user_assertion_round_trip_and_tamper_rejection():

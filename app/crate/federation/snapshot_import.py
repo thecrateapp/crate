@@ -27,6 +27,7 @@ import httpx
 
 from crate.federation import client as federation_client
 from crate.federation.client import SignedFederationClient, get_shared_client
+from crate.federation.leases import CatalogAccessRevoked
 from crate.federation.snapshot_format import (
     SNAPSHOT_CONTRACT,
     SNAPSHOT_MAX_BLOCK_BYTES,
@@ -172,7 +173,10 @@ def fetch_snapshot_manifest(peer: dict, local_node: dict) -> dict | None:
     caller then falls back to the manifest bootstrap. A 5xx answer or a
     network error also returns ``None``: an owner whose snapshot endpoint is
     broken but whose manifest works still bootstraps. Raises
-    ``SnapshotPending`` while the owner is still building it.
+    ``SnapshotPending`` while the owner is still building it, and
+    ``CatalogAccessRevoked`` on a 401: the owner no longer knows or trusts us
+    (FED4). A 403 keeps its FED3 meaning; a revoked owner then refuses the
+    manifest bootstrap too, which revokes.
     """
     try:
         response = federation_client.federated_get(
@@ -191,6 +195,8 @@ def fetch_snapshot_manifest(peer: dict, local_node: dict) -> dict | None:
         )
         return None
     status = int(response.status_code)
+    if status == 401:
+        raise CatalogAccessRevoked(status)
     if status >= 500:
         log.warning(
             "Snapshot manifest from peer %s unavailable (HTTP 5xx); using the "
@@ -418,7 +424,8 @@ def run_snapshot_bootstrap(
       manifest; ``error`` says why. The cursor is untouched.
 
     Network and HTTP errors propagate (without the block token) and leave
-    the import resumable; ``CatalogSyncFenced`` propagates untouched.
+    the import resumable; ``CatalogSyncFenced`` and ``CatalogAccessRevoked``
+    propagate untouched.
     """
     from crate.db.jobs.federation_snapshot_import import fail_snapshot_import
 

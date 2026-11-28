@@ -14,6 +14,19 @@ METADATA_LEASE_TTL = timedelta(hours=24)
 LEASE_RENEW_REMAINING = timedelta(hours=12)
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The owner answers these when it no longer authorises our catalogue reads.
+REVOKING_STATUSES = frozenset({401, 403})
+
+
+class CatalogAccessRevoked(RuntimeError):
+    """The owner refused a catalogue exchange with 401 or 403 (FED-D7).
+
+    Carries the status only, never the response body.
+    """
+
+    def __init__(self, http_status: int) -> None:
+        self.http_status = int(http_status)
+        super().__init__(f"owner refused catalog access (HTTP {self.http_status})")
 
 
 def lease_needs_renewal(expires_at: datetime | None, *, now: datetime) -> bool:
@@ -40,6 +53,8 @@ __all__ = [
     "LEASE_RENEW_REMAINING",
     "LEASE_VALID_SQL",
     "METADATA_LEASE_TTL",
+    "REVOKING_STATUSES",
+    "CatalogAccessRevoked",
     "lease_needs_renewal",
     "lease_valid_sql",
 ]
