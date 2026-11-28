@@ -20,8 +20,24 @@ SOCKET_HOLDERS = {"traefik", PROXY}
 CONTAINER = "a" * 64
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """Safe loader that reads Compose's merge tags as the plain value they wrap."""
+
+
+def _plain(loader, node):
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_constructor("!override", _plain)
+_ComposeLoader.add_constructor("!reset", _plain)
+
+
 def _compose(name):
-    return yaml.safe_load((ROOT / name).read_text())
+    return yaml.load((ROOT / name).read_text(), Loader=_ComposeLoader)  # noqa: S506 - safe subclass
 
 
 def _environment(service):
@@ -267,3 +283,12 @@ def test_resolved_compose_keeps_the_socket_with_traefik_and_the_proxy(tmp_path, 
     assert holders == SOCKET_HOLDERS
     assert set(services["crate-api"]["networks"]) >= {"docker-api"}
     assert set(services[PROXY]["networks"]) == {"docker-api", "docker-ro"}
+    # `extends` leaks crate-worker's listener into crate-fast-worker unless overridden.
+    assert {
+        name for name, service in services.items() if "docker-ro" in service.get("networks", {})
+    } == {PROXY, "crate-worker"}
+    assert {
+        name
+        for name, service in services.items()
+        if service.get("environment", {}).get("DOCKER_HOST", "").endswith(":2376")
+    } == {"crate-worker"}

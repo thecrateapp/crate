@@ -564,7 +564,13 @@ services:
     extends:
       service: crate-worker
     container_name: crate-fast-worker
-    depends_on:
+    # extends cannot drop the read-only Docker listener crate-worker holds: override both
+    # (empty DOCKER_HOST means the local default, no listener).
+    networks: !override
+      - crate
+    environment:
+      DOCKER_HOST: ""
+    depends_on: !override
       crate-postgres:
         condition: service_healthy
       crate-redis:

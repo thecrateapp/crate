@@ -775,8 +775,16 @@ services:
     extends:
       service: crate-worker
     container_name: crate-fast-worker
+    # extends cannot drop the read-only Docker listener crate-worker holds: override both (empty DOCKER_HOST means the local default, no listener).
+    networks: !override
+      - crate
+    depends_on: !override
+      - crate-postgres
+      - crate-redis
+      - crate-redis-durable
     environment:
       - SENTRY_SERVICE=worker-fast
+      - DOCKER_HOST=
     mem_limit: 768m
     mem_reservation: 256m
     cpus: "${FAST_WORKER_CPUS:-0.5}"
