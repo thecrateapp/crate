@@ -42,4 +42,31 @@ public class PlaybackCheckpointStoreTest {
         assertEquals(12_500L, restored.positionMs);
         assertEquals("https://api.example/artwork/1", restored.tracks.get(0).artwork);
     }
+
+    @Test
+    public void keepsEntityUidsSoNativeQueuesCanBeRebuilt() {
+        NativeTrack track = new NativeTrack(
+            "t1", "uid-1", "https://api.example/api/tracks/by-entity/uid-1/stream",
+            "", "Song", "Artist", "Album", "", "", 1_000L, null
+        );
+        PlaybackCheckpointStore.Checkpoint checkpoint = new PlaybackCheckpointStore.Checkpoint(
+            "native:abc",
+            Arrays.asList(
+                track.toSafeCheckpointTrack(),
+                new PlaybackCheckpointStore.SafeTrack("t2", "Old", "", "", "", 0L)
+            ),
+            1,
+            0L,
+            "off",
+            false
+        );
+
+        PlaybackCheckpointStore.Checkpoint restored =
+            PlaybackCheckpointStore.deserialize(PlaybackCheckpointStore.serialize(checkpoint));
+
+        assertEquals("uid-1", restored.tracks.get(0).entityUid);
+        assertEquals("", restored.tracks.get(1).entityUid);
+        assertEquals("uid-1", NativeTrack.fromCheckpoint(restored.tracks.get(0)).entityUid);
+        assertEquals("", NativeTrack.fromCheckpoint(restored.tracks.get(0)).url);
+    }
 }

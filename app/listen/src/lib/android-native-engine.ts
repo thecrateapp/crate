@@ -163,6 +163,22 @@ type CrateNativePlaybackPlugin = {
  */
 export const NATIVE_QUEUE_REVISION_EVENT = "crate:native-queue-revision";
 
+/**
+ * Revisions of queues native started itself (Android Auto and other media
+ * browsers resolve them through the device API). JS never loaded them, so it
+ * must not replace one with its persisted queue; adopting them is AA4.
+ */
+export const NATIVE_OWNED_REVISION_PREFIX = "native:";
+
+export function isNativeOwnedQueueRevision(
+  revision: string | null | undefined,
+): boolean {
+  return (
+    typeof revision === "string" &&
+    revision.startsWith(NATIVE_OWNED_REVISION_PREFIX)
+  );
+}
+
 const nativePlayback = registerPlugin<CrateNativePlaybackPlugin>(
   "CrateNativePlayback",
 );
@@ -842,6 +858,26 @@ export class AndroidNativeEngine implements PlaybackEngine {
   adoptPersistedQueueRevision(revision: string): void {
     if (!revision || this.queueRevision) return;
     this.queueRevision = revision;
+  }
+
+  /**
+   * The queue native is holding when native started it itself (a car), read
+   * past the adopted revision filter of getState(). Null when native holds
+   * nothing, a JS-loaded queue, or the shell is too old to say.
+   */
+  async getNativeOwnedQueue(): Promise<{
+    revision: string;
+    queueSize: number;
+  } | null> {
+    try {
+      await this.ensureReady();
+      const state = await nativePlayback.getState();
+      if (!isNativeOwnedQueueRevision(state.revision) || !(state.queueSize > 0))
+        return null;
+      return { revision: state.revision, queueSize: state.queueSize };
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -50,6 +50,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.CommandButton;
 import androidx.media3.session.CacheBitmapLoader;
 import androidx.media3.session.DefaultMediaNotificationProvider;
+import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionError;
@@ -57,6 +58,8 @@ import androidx.media3.session.SessionResult;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.MoreExecutors;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -72,12 +75,13 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Predicate;
 
 @UnstableApi
-public class CrateNativePlaybackService extends MediaSessionService {
+public class CrateNativePlaybackService extends MediaLibraryService {
     private static final String TAG = "CrateNativePlayback";
     private static final String CHANNEL_ID = "crate_playback";
     private static final int NOTIFICATION_ID = 7301;
@@ -165,7 +169,19 @@ public class CrateNativePlaybackService extends MediaSessionService {
     private volatile DeviceProfileStore deviceProfileStore;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
-    private MediaSession mediaSession;
+    private MediaLibrarySession mediaSession;
+    // The media library (Android Auto, phase AA1): browse, search and play
+    // requests resolved through the device API without the WebView.
+    static final String NATIVE_REVISION_PREFIX = "native:";
+    private final ListeningExecutorService libraryExecutor =
+        MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2));
+    @Nullable
+    private DeviceLibraryRepository libraryRepository;
+    @Nullable
+    private CrateLibraryCallback libraryCallback;
+    @Nullable
+    private DeviceProfileStore.Listener libraryProfileListener;
+    private boolean nativeResumeInFlight = false;
     private PlaybackCheckpointStore checkpointStore;
     @Nullable
     private NativeDurableEventLog durableEventLog;
@@ -344,6 +360,20 @@ public class CrateNativePlaybackService extends MediaSessionService {
                     }
                     settleEndedPlayback();
                     syncNativeMixTicker();
+                }
+
+                @Override
+                public boolean interceptSetMediaItems(
+                    List<MediaItem> mediaItems,
+                    int startIndex,
+                    long startPositionMs
+                ) {
+                    return loadLibraryItems(mediaItems, startIndex, startPositionMs);
+                }
+
+                @Override
+                public boolean interceptAddMediaItems(int index, List<MediaItem> mediaItems) {
+                    return addLibraryItems(mediaItems);
                 }
             }
         );
@@ -555,8 +585,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
                         current.playWhenReady,
                         queueState.size()
                     );
-                    emitResumeAuthorizationRequired(resumeAuthorizationIntent);
-                    openAppForAuthorization();
+                    requestResumeAuthorization(resumeAuthorizationIntent);
                 }
                 emitPosition();
                 persistCheckpoint();
@@ -609,7 +638,95 @@ public class CrateNativePlaybackService extends MediaSessionService {
         NativeEventSequence.advanceTo(durableEventLog.maxSequence());
         checkpointStore = new PlaybackCheckpointStore(this);
         restoreCheckpoint();
-        MediaSession.Builder sessionBuilder = new MediaSession.Builder(this, player)
+        MediaSession.Callback sessionCallback = new MediaSession.Callback() {
+            @Override
+            public MediaSession.ConnectionResult onConnect(
+                MediaSession session,
+                MediaSession.ControllerInfo controller
+            ) {
+                return MediaSession.ConnectionResult.accept(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS,
+                    new Player.Commands.Builder()
+                        .addAll(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                        .add(Player.COMMAND_PLAY_PAUSE)
+                        .add(Player.COMMAND_PREPARE)
+                        .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                        .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                        .add(Player.COMMAND_SEEK_TO_NEXT)
+                        .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                        .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                        .add(Player.COMMAND_GET_TIMELINE)
+                        .add(Player.COMMAND_GET_METADATA)
+                        .build()
+                );
+            }
+
+            @Override
+            public int onPlayerCommandRequest(
+                MediaSession session,
+                MediaSession.ControllerInfo controller,
+                int playerCommand
+            ) {
+                if (
+                    resumeAuthorizationPending &&
+                    isCommandBlockedDuringResumeAuthorization(playerCommand)
+                ) {
+                    // Only an explicit play/pause press means the user
+                    // is asking for playback to start — a bare seek or
+                    // an OS-triggered prepare shouldn't override the
+                    // paused/playing state the checkpoint was actually
+                    // saved with.
+                    ResumeAuthorizationIntent intent = currentResumeAuthorizationIntent();
+                    if (playerCommand == Player.COMMAND_PLAY_PAUSE) {
+                        intent = intent.withPlayWhenReady(true);
+                    } else if (
+                        playerCommand == Player.COMMAND_SEEK_TO_NEXT ||
+                        playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                    ) {
+                        intent = intent.next();
+                    } else if (
+                        playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS ||
+                        playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                    ) {
+                        intent = intent.previous();
+                    }
+                    requestResumeAuthorization(intent);
+                    return SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED;
+                }
+                if (
+                    resumeAuthorizationPending &&
+                    isResumeAuthorizationCursorCommand(playerCommand)
+                ) {
+                    requestResumeAuthorization(currentResumeAuthorizationIntent());
+                }
+                return SessionResult.RESULT_SUCCESS;
+            }
+        };
+        DeviceProfileStore profileStore = deviceProfileStore;
+        libraryRepository = new DeviceLibraryRepository(
+            profileStore,
+            new DeviceApiClient(profileStore),
+            this::isUnmeteredNetwork,
+            SystemClock::elapsedRealtime
+        );
+        libraryCallback = new CrateLibraryCallback(
+            sessionCallback,
+            libraryRepository,
+            libraryExecutor,
+            ContextCompat.getMainExecutor(this),
+            libraryHost(),
+            new CrateLibraryCallback.Strings(
+                getString(R.string.app_name),
+                getString(R.string.crate_library_sign_in),
+                getString(R.string.crate_library_unavailable)
+            )
+        );
+        MediaLibrarySession.Builder sessionBuilder = new MediaLibrarySession.Builder(
+            this,
+            player,
+            libraryCallback
+        )
             .setId("crate-native-playback")
             .setBitmapLoader(
                 new CacheBitmapLoader(
@@ -620,74 +737,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
                 )
             )
             .setMediaButtonPreferences(mediaButtonPreferences())
-            .setShowPlayButtonIfPlaybackIsSuppressed(true)
-            .setCallback(new MediaSession.Callback() {
-                @Override
-                public MediaSession.ConnectionResult onConnect(
-                    MediaSession session,
-                    MediaSession.ControllerInfo controller
-                ) {
-                    return MediaSession.ConnectionResult.accept(
-                        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS,
-                        new Player.Commands.Builder()
-                            .addAll(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
-                            .add(Player.COMMAND_PLAY_PAUSE)
-                            .add(Player.COMMAND_PREPARE)
-                            .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                            .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                            .add(Player.COMMAND_SEEK_TO_NEXT)
-                            .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
-                            .add(Player.COMMAND_GET_TIMELINE)
-                            .add(Player.COMMAND_GET_METADATA)
-                            .build()
-                    );
-                }
-
-                @Override
-                public int onPlayerCommandRequest(
-                    MediaSession session,
-                    MediaSession.ControllerInfo controller,
-                    int playerCommand
-                ) {
-                    if (
-                        resumeAuthorizationPending &&
-                        isCommandBlockedDuringResumeAuthorization(playerCommand)
-                    ) {
-                        // Only an explicit play/pause press means the user
-                        // is asking for playback to start — a bare seek or
-                        // an OS-triggered prepare shouldn't override the
-                        // paused/playing state the checkpoint was actually
-                        // saved with.
-                        ResumeAuthorizationIntent intent = currentResumeAuthorizationIntent();
-                        if (playerCommand == Player.COMMAND_PLAY_PAUSE) {
-                            intent = intent.withPlayWhenReady(true);
-                        } else if (
-                            playerCommand == Player.COMMAND_SEEK_TO_NEXT ||
-                            playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
-                        ) {
-                            intent = intent.next();
-                        } else if (
-                            playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS ||
-                            playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
-                        ) {
-                            intent = intent.previous();
-                        }
-                        emitResumeAuthorizationRequired(intent);
-                        openAppForAuthorization();
-                        return SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED;
-                    }
-                    if (
-                        resumeAuthorizationPending &&
-                        isResumeAuthorizationCursorCommand(playerCommand)
-                    ) {
-                        emitResumeAuthorizationRequired(currentResumeAuthorizationIntent());
-                        openAppForAuthorization();
-                    }
-                    return SessionResult.RESULT_SUCCESS;
-                }
-            });
+            .setShowPlayButtonIfPlaybackIsSuppressed(true);
         PendingIntent sessionActivity = buildSessionActivity();
         if (sessionActivity != null) {
             sessionBuilder.setSessionActivity(sessionActivity);
@@ -695,6 +745,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
         mediaSession = sessionBuilder.build();
         addSession(mediaSession);
         sessionRegistered = true;
+        watchDeviceProfileForLibrary();
         if (resumeAuthorizationPending) {
             requestNotificationUpdate();
         }
@@ -1358,10 +1409,219 @@ public class CrateNativePlaybackService extends MediaSessionService {
         }
     }
 
+    // A restored checkpoint needs fresh stream URLs before it can play. A
+    // queue JS loaded asks JS (resumeAuthorizationRequired, opening the app);
+    // a queue native started itself (a car, AA1) is rebuilt through the
+    // device API instead, since JS never knew it.
+    private void requestResumeAuthorization(ResumeAuthorizationIntent intent) {
+        if (isNativeOwnedQueue()) {
+            resumeAuthorizationIntent = intent;
+            restoredPlayWhenReady = intent.playWhenReady;
+            if (resumeNativeOwnedQueue(intent)) return;
+        }
+        emitResumeAuthorizationRequired(intent);
+        openAppForAuthorization();
+    }
+
+    static boolean isNativeOwnedRevision(@Nullable String revision) {
+        return revision != null && revision.startsWith(NATIVE_REVISION_PREFIX);
+    }
+
+    private boolean isNativeOwnedQueue() {
+        return isNativeOwnedRevision(queueState.revision());
+    }
+
+    // The device API request that rebuilds the current queue around index:
+    // its tracks' entity uids (at most the queue endpoint's limit, from a
+    // window that keeps index), starting at index. Null without a device
+    // profile or when the track at index has no entity uid.
+    @Nullable
+    DeviceLibraryRepository.QueueRequest nativeResumeRequest(int index) {
+        DeviceLibraryRepository repository = libraryRepository;
+        if (repository == null || !repository.hasProfile()) return null;
+        return resumeRequestFor(queueState.snapshot(), index);
+    }
+
+    @Nullable
+    static DeviceLibraryRepository.QueueRequest resumeRequestFor(List<NativeTrack> tracks, int index) {
+        if (tracks == null || index < 0 || index >= tracks.size()) return null;
+        String startUid = tracks.get(index).entityUid;
+        if (startUid.isEmpty()) return null;
+        int limit = DeviceLibraryRepository.QUEUE_LIMIT;
+        int from = Math.max(0, Math.min(index, tracks.size() - limit));
+        int to = Math.min(tracks.size(), from + limit);
+        List<String> itemIds = new ArrayList<>();
+        for (int position = from; position < to; position++) {
+            String uid = tracks.get(position).entityUid;
+            if (!uid.isEmpty()) itemIds.add("track:" + uid);
+        }
+        return DeviceLibraryRepository.QueueRequest.forItems(itemIds, "track:" + startUid);
+    }
+
+    private boolean resumeNativeOwnedQueue(ResumeAuthorizationIntent intent) {
+        DeviceLibraryRepository repository = libraryRepository;
+        DeviceLibraryRepository.QueueRequest request = nativeResumeRequest(intent.index);
+        if (repository == null || request == null) return false;
+        if (nativeResumeInFlight) return true;
+        nativeResumeInFlight = true;
+        String revision = queueState.revision();
+        try {
+            libraryExecutor.execute(() -> {
+                DeviceLibraryRepository.Queue queue = repository.queue(request);
+                mainHandler.post(() -> {
+                    nativeResumeInFlight = false;
+                    if (
+                        player == null ||
+                        !resumeAuthorizationPending ||
+                        !revision.equals(queueState.revision())
+                    ) {
+                        return;
+                    }
+                    if (!queue.isPlayable()) {
+                        Log.w(TAG, "Native queue not resumed: " + queue.status);
+                        return;
+                    }
+                    ResumeAuthorizationIntent current = currentResumeAuthorizationIntent();
+                    startLibraryQueue(
+                        queue.tracks,
+                        queue.startIndex,
+                        current.positionMs,
+                        current.playWhenReady
+                    );
+                });
+            });
+        } catch (RuntimeException error) {
+            nativeResumeInFlight = false;
+            return false;
+        }
+        return true;
+    }
+
+    // Loads tracks the device API resolved as a new native-owned queue
+    // (revision native:<uuid>). Every event and the checkpoint carry that
+    // revision, so JS treats this queue as someone else's: its events are
+    // stale to a WebView that loaded another queue, and on a cold start
+    // use-restore-on-mount leaves a native-owned queue playing instead of
+    // pushing its persisted one. JS adoption of these queues is phase AA4.
+    void startLibraryQueue(
+        List<NativeTrack> tracks,
+        int startIndex,
+        long positionMs,
+        boolean autoplay
+    ) {
+        if (player == null || tracks == null || tracks.isEmpty()) return;
+        String revision = NATIVE_REVISION_PREFIX + UUID.randomUUID();
+        Log.i(TAG, "Starting a library queue revision=" + revision + " size=" + tracks.size());
+        setQueue(
+            revision,
+            tracks,
+            Math.max(0, startIndex),
+            Math.max(0L, positionMs),
+            autoplay,
+            repeatModeName(player.getRepeatMode()),
+            crossfadeMs,
+            mixController == null ? 1.0f : mixController.outputVolume(),
+            null
+        );
+    }
+
+    // The session's setMediaItems from a media browser: items the library
+    // callback resolved load as a native-owned queue; anything else reaches
+    // the active deck as before.
+    private boolean loadLibraryItems(
+        List<MediaItem> mediaItems,
+        int startIndex,
+        long startPositionMs
+    ) {
+        CrateLibraryCallback callback = libraryCallback;
+        CrateLibraryCallback.Resolution resolution =
+            callback == null ? null : callback.takeResolution(mediaItems);
+        if (resolution == null) return false;
+        if (resolution.resumeInPlace) {
+            // The live queue resumes on the play that follows; a restored
+            // checkpoint goes through the resume authorization gate there.
+            return true;
+        }
+        startLibraryQueue(
+            resolution.tracks,
+            startIndex == C.INDEX_UNSET ? 0 : startIndex,
+            startPositionMs == C.TIME_UNSET ? 0L : startPositionMs,
+            true
+        );
+        return true;
+    }
+
+    // addMediaItems from a media browser: starts the queue when there is
+    // none and appends to a native-owned one. A queue JS loaded is left
+    // alone (JS would not know the new tracks; phase AA4).
+    private boolean addLibraryItems(List<MediaItem> mediaItems) {
+        CrateLibraryCallback callback = libraryCallback;
+        CrateLibraryCallback.Resolution resolution =
+            callback == null ? null : callback.takeResolution(mediaItems);
+        if (resolution == null) return false;
+        if (resolution.tracks.isEmpty()) return true;
+        if (queueState.isEmpty()) {
+            startLibraryQueue(resolution.tracks, 0, 0L, false);
+        } else if (isNativeOwnedQueue() && !resumeAuthorizationPending) {
+            appendTracks(queueState.revision(), resolution.tracks);
+        } else {
+            Log.i(TAG, "Ignoring tracks added to a queue JS owns");
+        }
+        return true;
+    }
+
+    private CrateLibraryCallback.Host libraryHost() {
+        return new CrateLibraryCallback.Host() {
+            @Override
+            @Nullable
+            public NativeTrack currentTrack() {
+                if (player == null || queueState.isEmpty()) return null;
+                int index = resumeAuthorizationPending
+                    ? currentResumeAuthorizationIntent().index
+                    : player.getCurrentMediaItemIndex();
+                return queueState.get(queueState.clampPlaybackIndex(index));
+            }
+
+            @Override
+            @Nullable
+            public DeviceLibraryRepository.QueueRequest resumeRequest() {
+                if (!resumeAuthorizationPending) return null;
+                return nativeResumeRequest(currentResumeAuthorizationIntent().index);
+            }
+
+            @Override
+            public long resumePositionMs() {
+                if (resumeAuthorizationPending) return currentResumeAuthorizationIntent().positionMs;
+                return player == null ? 0L : Math.max(0L, player.getCurrentPosition());
+            }
+        };
+    }
+
+    // Sign-in, server switch or sign-out on the phone: drop cached pages and
+    // tell subscribed browsers (the car) to reload the root.
+    private void watchDeviceProfileForLibrary() {
+        DeviceProfileStore store = deviceProfileStore;
+        if (store == null) return;
+        DeviceProfileStore.Listener listener = (profile, reason) -> mainHandler.post(() -> {
+            DeviceLibraryRepository repository = libraryRepository;
+            if (repository != null) repository.invalidate();
+            if (mediaSession != null) {
+                mediaSession.notifyChildrenChanged(
+                    CrateLibraryCallback.ROOT_ID,
+                    Integer.MAX_VALUE,
+                    null
+                );
+            }
+        });
+        libraryProfileListener = listener;
+        store.addListener(listener);
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         String action = intent == null ? null : intent.getAction();
         if (
+            MediaLibraryService.SERVICE_INTERFACE.equals(action) ||
             MediaSessionService.SERVICE_INTERFACE.equals(action) ||
             "android.media.browse.MediaBrowserService".equals(action)
         ) {
@@ -1372,7 +1632,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
 
     @Override
     @Nullable
-    public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    public MediaLibrarySession onGetSession(MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
     }
 
@@ -1390,6 +1650,12 @@ public class CrateNativePlaybackService extends MediaSessionService {
     @Override
     public void onDestroy() {
         disarmNetworkRecovery();
+        DeviceProfileStore.Listener profileListener = libraryProfileListener;
+        if (profileListener != null && deviceProfileStore != null) {
+            deviceProfileStore.removeListener(profileListener);
+        }
+        libraryProfileListener = null;
+        libraryExecutor.shutdownNow();
         if (streamPrefetcher != null) {
             streamPrefetcher.release();
             streamPrefetcher = null;
@@ -1441,7 +1707,9 @@ public class CrateNativePlaybackService extends MediaSessionService {
 
     public void setEventSink(@Nullable NativePlaybackTelemetry.EventSink sink) {
         telemetry.setEventSink(sink);
-        if (sink != null && resumeAuthorizationPending) {
+        // JS cannot re-supply a queue native started (car, AA1): it resumes
+        // through the device API on the next play instead.
+        if (sink != null && resumeAuthorizationPending && !isNativeOwnedQueue()) {
             emitResumeAuthorizationRequired(currentResumeAuthorizationIntent());
         }
         syncPositionTicker();
@@ -2233,8 +2501,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
     // placeholder URIs before re-supplying the real ones.
     private boolean blockIfResumeAuthorizationPending(ResumeAuthorizationIntent intent) {
         if (!resumeAuthorizationPending) return false;
-        emitResumeAuthorizationRequired(intent);
-        openAppForAuthorization();
+        requestResumeAuthorization(intent);
         return true;
     }
 

@@ -195,12 +195,19 @@ export function useRestoreOnMount({
       // here would rewind the listener to the track the screen went off on.
       androidNativeEngine.adoptPersistedQueueRevision(nativeRevision);
       const queueAtMount = queueRef.current;
-      void androidNativeEngine.getState().then((state) => {
+      void androidNativeEngine.getState().then(async (state) => {
         // The listener started something else while native answered.
         if (queueRef.current !== queueAtMount) return;
         if (state && state.revision === nativeRevision && state.queueSize > 0) {
           return;
         }
+        // A queue started from the car (or another media browser) while
+        // the WebView was gone belongs to native: keep it playing rather
+        // than replacing it with the persisted one. Its events stay stale
+        // under the adopted revision until JS adopts such queues (AA4).
+        const nativeOwned = await androidNativeEngine.getNativeOwnedQueue();
+        if (queueRef.current !== queueAtMount) return;
+        if (nativeOwned) return;
         pushStoredQueue();
       });
       return;

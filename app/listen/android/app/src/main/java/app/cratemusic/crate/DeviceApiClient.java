@@ -58,15 +58,24 @@ final class DeviceApiClient {
     static final class Response {
         final int status;
         final String body;
+        @Nullable
+        final String etag;
 
         Response(int status, String body) {
+            this(status, body, null);
+        }
+
+        Response(int status, String body, @Nullable String etag) {
             this.status = status;
             this.body = body == null ? "" : body;
+            this.etag = etag == null || etag.isEmpty() ? null : etag;
         }
     }
 
     enum Outcome {
         OK,
+        // 304 to an If-None-Match: the caller's cached body is still current.
+        NOT_MODIFIED,
         NO_PROFILE,
         UNAUTHORIZED,
         FORBIDDEN,
@@ -78,11 +87,18 @@ final class DeviceApiClient {
         final Outcome outcome;
         final int status;
         final String body;
+        @Nullable
+        final String etag;
 
         Result(Outcome outcome, int status, String body) {
+            this(outcome, status, body, null);
+        }
+
+        Result(Outcome outcome, int status, String body, @Nullable String etag) {
             this.outcome = outcome;
             this.status = status;
             this.body = body == null ? "" : body;
+            this.etag = etag;
         }
 
         boolean isOk() {
@@ -128,11 +144,17 @@ final class DeviceApiClient {
     }
 
     Result get(String path) {
-        return send("GET", path, null);
+        return send("GET", path, null, null);
+    }
+
+    // A conditional GET: with the ETag of a cached body, a 304 answers
+    // NOT_MODIFIED and the caller keeps its copy.
+    Result get(String path, @Nullable String ifNoneMatch) {
+        return send("GET", path, null, ifNoneMatch);
     }
 
     Result post(String path, JSONObject body) {
-        return send("POST", path, body.toString());
+        return send("POST", path, body.toString(), null);
     }
 
     // The request for path under the profile's server, or null when the path
@@ -144,6 +166,17 @@ final class DeviceApiClient {
         String path,
         @Nullable String body
     ) {
+        return buildRequest(profile, method, path, body, null);
+    }
+
+    @Nullable
+    static Request buildRequest(
+        DeviceProfileStore.Profile profile,
+        String method,
+        String path,
+        @Nullable String body,
+        @Nullable String ifNoneMatch
+    ) {
         if (path == null || !path.startsWith("/api/") || path.contains("..") || path.contains("://")) {
             return null;
         }
@@ -151,15 +184,32 @@ final class DeviceApiClient {
         headers.put("Authorization", "Bearer " + profile.deviceToken);
         headers.put("Accept", "application/json");
         if (body != null) headers.put("Content-Type", "application/json");
+        if (ifNoneMatch != null && !ifNoneMatch.isEmpty() && isHeaderSafe(ifNoneMatch)) {
+            headers.put("If-None-Match", ifNoneMatch);
+        }
         return new Request(method, profile.serverUrl + path, headers, body);
     }
 
-    private Result send(String method, String path, @Nullable String body) {
+    private static boolean isHeaderSafe(String value) {
+        if (value.length() > 256) return false;
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character < 0x20 || character > 0x7e) return false;
+        }
+        return true;
+    }
+
+    private Result send(
+        String method,
+        String path,
+        @Nullable String body,
+        @Nullable String ifNoneMatch
+    ) {
         DeviceProfileStore.Profile profile = store.current();
         if (profile == null || profile.isExpired(clock.nowWallMs())) {
             return new Result(Outcome.NO_PROFILE, 0, "");
         }
-        Request request = buildRequest(profile, method, path, body);
+        Request request = buildRequest(profile, method, path, body, ifNoneMatch);
         if (request == null) {
             throw new IllegalArgumentException("Device API paths start with /api/");
         }
@@ -175,13 +225,16 @@ final class DeviceApiClient {
             }
             return new Result(Outcome.UNAUTHORIZED, response.status, response.body);
         }
+        if (response.status == 304) {
+            return new Result(Outcome.NOT_MODIFIED, response.status, "", response.etag);
+        }
         if (response.status == 403) {
             return new Result(Outcome.FORBIDDEN, response.status, response.body);
         }
         if (response.status < 200 || response.status >= 300) {
             return new Result(Outcome.HTTP_ERROR, response.status, response.body);
         }
-        return new Result(Outcome.OK, response.status, response.body);
+        return new Result(Outcome.OK, response.status, response.body, response.etag);
     }
 
     interface ConnectionFactory {
@@ -212,10 +265,12 @@ final class DeviceApiClient {
                     }
                 }
                 int status = connection.getResponseCode();
+                String etag = connection.getHeaderField("ETag");
+                if (status == 304) return new Response(status, "", etag);
                 InputStream stream = status >= 400
                     ? connection.getErrorStream()
                     : connection.getInputStream();
-                return new Response(status, readFully(stream));
+                return new Response(status, readFully(stream), etag);
             } finally {
                 connection.disconnect();
             }

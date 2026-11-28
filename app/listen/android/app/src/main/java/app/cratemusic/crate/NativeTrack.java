@@ -78,6 +78,7 @@ final class NativeTrack {
     static NativeTrack fromCheckpoint(PlaybackCheckpointStore.SafeTrack track) {
         return new NativeTrack(
             track.id,
+            track.entityUid,
             "",
             "",
             track.title,
@@ -97,7 +98,8 @@ final class NativeTrack {
             artist,
             album,
             artwork,
-            durationMs
+            durationMs,
+            entityUid
         );
     }
 
