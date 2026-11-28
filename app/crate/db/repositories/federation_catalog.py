@@ -466,18 +466,27 @@ def revoke_catalog_lease(
     *,
     sync_generation: int,
     session: Session | None = None,
-) -> None:
-    """Hide the peer's rows: the owner answered 401 or 403. Rows are kept."""
+) -> bool:
+    """Hide the peer's rows: the owner answered 401 or 403. Rows are kept.
+
+    Fenced like every session write. An already revoked lease keeps its
+    first revocation time and is not written again. Returns whether this
+    call revoked it (False when it was already revoked).
+    """
     with optional_scope(session) as s:
-        fence_catalog_sync_write(s, node_uid, sync_generation)
+        locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        if locked.get("lease_revoked_at") is not None:
+            return False
         s.execute(
             text(
                 "UPDATE federation_catalog_cursors SET "
-                "lease_revoked_at = NOW(), updated_at = NOW() "
+                "lease_revoked_at = COALESCE(lease_revoked_at, NOW()), "
+                "updated_at = NOW() "
                 "WHERE node_uid = CAST(:uid AS uuid)"
             ),
             {"uid": node_uid},
         )
+        return True
 
 
 def save_catalog_sync_checkpoint(

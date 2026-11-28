@@ -137,6 +137,8 @@ def owner(pg_db, monkeypatch):
     def answer(queue: list, route: str):
         assert queue, f"unexpected request to {route}"
         reply = queue.pop(0)
+        if callable(reply):
+            reply = reply()
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -349,6 +351,46 @@ def test_revocation_hides_rows_at_next_poll_and_keeps_them(owner, status):
     assert owner.forgotten == [owner.uid]
 
 
+def test_still_revoked_owner_is_revoked_once(owner):
+    owner.publish()
+    denied = FakeResponse(403, {"detail": "capability_denied"})
+    owner.delta.extend([denied, denied])
+
+    assert owner.sync()["status"] == "revoked"
+    first = _lease(owner.uid)["lease_revoked_at"]
+    assert first is not None
+
+    result = owner.sync()
+
+    # Still revoked: same result, but no second write and no second forget.
+    assert result == {"status": "revoked", "http_status": 403, "synced": 0}
+    assert _lease(owner.uid)["lease_revoked_at"] == first
+    assert owner.forgotten == [owner.uid]
+
+
+def test_revocation_in_a_superseded_session_is_fenced(owner):
+    from crate.db.repositories.federation_catalog_fence import (
+        begin_catalog_sync_session,
+    )
+
+    owner.publish()
+
+    def superseded_then_denied():
+        # A newer run starts after this run's request went out.
+        begin_catalog_sync_session(owner.uid)
+        return FakeResponse(403, {"detail": "capability_denied"})
+
+    owner.delta.append(superseded_then_denied)
+
+    result = owner.sync()
+
+    assert result["status"] == "fenced"
+    lease = _lease(owner.uid)
+    assert lease["lease_revoked_at"] is None
+    assert lease["valid"] is True
+    assert owner.forgotten == []
+
+
 def test_regrant_restores_visibility_without_bootstrap(owner):
     owner.publish()
     owner.delta.append(FakeResponse(403, {"detail": "capability_denied"}))
@@ -482,12 +524,24 @@ def test_forget_peer_search_cache_drops_only_that_peer(pg_db, monkeypatch):
     for key in [*mine, theirs]:
         cache_store._mem_set(key, {"status": "answered"}, 60)
 
-    assert search_fanout.forget_peer_search_cache(peer) == 3
+    answers, backoff = mine[:2], mine[2]
+    assert search_fanout.forget_peer_search_cache(peer) == 2
 
-    assert redis.keys == {f"cache:{theirs}"}
-    assert cache_store.get_caches([*mine]) == {}
+    # The owner's 429 backoff survives a revocation; other peers are untouched.
+    assert redis.keys == {f"cache:{backoff}", f"cache:{theirs}"}
+    assert cache_store.get_caches(answers) == {}
+    assert backoff in cache_store.get_caches([backoff])
     assert search_fanout.forget_peer_search_cache(peer) == 0
     assert search_fanout.forget_peer_search_cache("") == 0
+
+
+def test_delete_cache_prefix_stays_fire_and_forget(pg_db):
+    del pg_db
+    from crate.db import cache_store
+
+    cache_store.set_cache("fanout-test:a", {"v": 1}, ttl=60)
+    assert cache_store.delete_cache_prefix("fanout-test:") is None
+    assert cache_store.get_caches(["fanout-test:a"]) == {}
 
 
 def test_forget_peer_search_cache_on_the_memory_cache():
@@ -500,8 +554,14 @@ def test_forget_peer_search_cache_on_the_memory_cache():
     cache.set(key, {"status": "answered"}, 60)
     cache.set(kept, {"status": "answered"}, 60)
 
+    backoff = search_fanout.peer_backoff_key(peer)
+    cache.set(backoff, {"status": "rate_limited"}, 60)
+
     assert search_fanout.forget_peer_search_cache(peer, cache=cache) == 1
-    assert cache.get_many([key, kept]) == {kept: {"status": "answered"}}
+    assert cache.get_many([key, kept, backoff]) == {
+        kept: {"status": "answered"},
+        backoff: {"status": "rate_limited"},
+    }
     assert (
         search_fanout.forget_peer_search_cache(
             peer, cache=search_fanout.NullFanoutCache()

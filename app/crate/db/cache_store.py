@@ -569,12 +569,41 @@ def delete_cache(key: str) -> None:
         pass
 
 
-def delete_cache_prefix(prefix: str) -> int:
-    """Delete every entry under ``prefix`` from L1, Redis and PostgreSQL.
+def delete_cache_prefix(prefix: str) -> None:
+    _mem_delete_prefix(prefix)
 
-    Returns how many distinct keys were removed across the three stores
-    (best effort: a store that fails is skipped). L1 is this process's only;
-    other processes keep their L1 copy until its TTL (at most 300 s).
+    redis_client = get_redis()
+    if redis_client:
+        try:
+            cursor = 0
+            while True:
+                cursor, keys = redis_client.scan(
+                    cursor, match=f"cache:{prefix}*", count=100
+                )
+                if keys:
+                    redis_client.delete(*keys)
+                if cursor == 0:
+                    break
+        except Exception:
+            pass
+
+    try:
+        with transaction_scope() as session:
+            session.execute(
+                text("DELETE FROM cache WHERE key LIKE :prefix"),
+                {"prefix": prefix + "%"},
+            )
+    except Exception:
+        pass
+
+
+def delete_cache_prefix_counted(prefix: str) -> int:
+    """``delete_cache_prefix`` that also says how many distinct keys went.
+
+    Counts across L1, Redis and PostgreSQL (best effort: a store that fails
+    is skipped). Use it only where the count matters; it collects the keys.
+    L1 is this process's only; another process keeps its L1 copy until that
+    entry's TTL (at most 300 s).
     """
     removed: set[str] = set(_mem_delete_prefix(prefix))
 
@@ -655,6 +684,7 @@ __all__ = [
     "clear_all_cache_tables",
     "delete_cache",
     "delete_cache_prefix",
+    "delete_cache_prefix_counted",
     "get_cache",
     "get_caches",
     "get_cache_stats",

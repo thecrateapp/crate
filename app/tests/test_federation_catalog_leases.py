@@ -71,8 +71,15 @@ def test_revoke_then_renew_clears_revocation(peer):
 
     node_uid, generation = peer
     renew_catalog_lease(node_uid, sync_generation=generation, now=NOW)
-    revoke_catalog_lease(node_uid, sync_generation=generation)
-    assert _row(node_uid)["lease_revoked_at"] is not None
+    assert revoke_catalog_lease(node_uid, sync_generation=generation) is True
+    first = _row(node_uid)
+    assert first["lease_revoked_at"] is not None
+
+    # Already revoked: no second write, the first revocation time is kept.
+    assert revoke_catalog_lease(node_uid, sync_generation=generation) is False
+    again = _row(node_uid)
+    assert again["lease_revoked_at"] == first["lease_revoked_at"]
+    assert again["updated_at"] == first["updated_at"]
 
     # Fresh lease, but revoked: renewal still writes and clears the revocation.
     assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is True

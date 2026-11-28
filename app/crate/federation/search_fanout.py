@@ -226,10 +226,10 @@ class StoreFanoutCache:
             log.debug("Federated search cache write failed", exc_info=True)
 
     def forget_prefix(self, prefix: str) -> int:
-        from crate.db.cache_store import delete_cache_prefix
+        from crate.db.cache_store import delete_cache_prefix_counted
 
         try:
-            return delete_cache_prefix(prefix)
+            return delete_cache_prefix_counted(prefix)
         except Exception:
             log.debug("Federated search cache delete failed", exc_info=True)
             return 0
@@ -299,23 +299,28 @@ def normalize_fanout_query(query: str) -> str:
     return " ".join(query.casefold().split())
 
 
-def peer_cache_prefix(node_uid: str) -> str:
-    """Every cache key of one peer (answers and 429 backoff) starts with this."""
-    return f"{CACHE_PREFIX}:{node_uid}:"
+def peer_answer_prefix(node_uid: str) -> str:
+    """Every cached answer (or empty answer) of one peer starts with this.
+
+    The 429 backoff key does not: it is the owner's rate limit, which a
+    revocation must not lift.
+    """
+    return f"{CACHE_PREFIX}:{node_uid}:q:"
 
 
 def peer_backoff_key(node_uid: str) -> str:
     """Set when a peer answers 429: no query of any kind goes to it until it expires."""
-    return f"{peer_cache_prefix(node_uid)}rate-limited"
+    return f"{CACHE_PREFIX}:{node_uid}:rate-limited"
 
 
 def forget_peer_search_cache(node_uid: str, *, cache: FanoutCache | None = None) -> int:
-    """Drop one peer's cached fan-out answers and its 429 backoff.
+    """Drop one peer's cached fan-out answers (answered and empty).
 
     Called when the owner revokes our catalogue access (FED-D7), so a cached
-    answer cannot outlive the revocation. Every key of the peer shares
-    ``peer_cache_prefix``, so this is one prefix delete; it returns how many
-    entries were dropped. With the shared store that is this process's L1,
+    answer cannot outlive the revocation. Every answer key of the peer shares
+    ``peer_answer_prefix``, so this is one prefix delete; it returns how many
+    entries were dropped. The peer's 429 backoff is kept: the owner asked for
+    it. With the shared store that is this process's L1,
     Redis and the PostgreSQL fallback; another process's L1 copy lives at
     most until its own TTL (``answer_ttl_s``, 300 s).
     """
@@ -326,7 +331,7 @@ def forget_peer_search_cache(node_uid: str, *, cache: FanoutCache | None = None)
     forget = getattr(store, "forget_prefix", None)
     if forget is None:
         return 0
-    return int(forget(peer_cache_prefix(uid)) or 0)
+    return int(forget(peer_answer_prefix(uid)) or 0)
 
 
 def peer_cache_key(node_uid: str, query: str, *, limit: int, user: dict | None) -> str:
@@ -335,7 +340,7 @@ def peer_cache_key(node_uid: str, query: str, *, limit: int, user: dict | None) 
     digest = hashlib.sha256(
         f"{normalize_fanout_query(query)}\x1f{limit}\x1f{viewer}".encode()
     ).hexdigest()[:40]
-    return f"{peer_cache_prefix(node_uid)}{digest}"
+    return f"{peer_answer_prefix(node_uid)}{digest}"
 
 
 def _peer_is_in_backoff(peer: dict, *, now: datetime | None = None) -> bool:
