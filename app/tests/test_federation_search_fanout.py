@@ -480,10 +480,20 @@ def test_revoked_peer_is_not_fanned_out_or_served_from_cache(pg_db):
     assert [o.node_uid for _, o in outcomes] == [live["node_uid"]]
 
 
-def test_expired_lease_peer_still_fans_out_live(pg_db):
+def test_expired_lease_peer_still_fans_out_live(pg_db, monkeypatch):
     del pg_db
     expired = _approved_peer_with_lease("lease_expires_at = NOW() - INTERVAL '2 days'")
+    calls: list[str] = []
 
+    def fake_query_peer(peer, query, limit, local_node, user, timeout_s):
+        del query, limit, local_node, user, timeout_s
+        calls.append(str(peer["node_uid"]))
+        return _answer(_track({**peer, "display_name": "P"}, "Isolation"))
+
+    monkeypatch.setattr(search_fanout, "_query_peer", fake_query_peer)
     peers = search_fanout._get_approved_peers_for_search()
 
-    assert {str(p["node_uid"]) for p in peers} == {expired["node_uid"]}
+    outcomes = _collect(peers)
+
+    assert calls == [str(expired["node_uid"])]
+    assert [o.status for _, o in outcomes] == ["answered"]

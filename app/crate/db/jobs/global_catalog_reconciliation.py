@@ -340,7 +340,9 @@ def _reconcile_dirty_source(session, dirty: dict[str, Any]) -> None:
                 session=session,
             )
             return
-        source = get_remote_source(node_uid, entity_type, remote_entity_uid)
+        source = get_remote_source(
+            node_uid, entity_type, remote_entity_uid, honour_lease=False
+        )
         if source is None or source["source_stale"]:
             tombstone_federated_source(
                 entity_type,

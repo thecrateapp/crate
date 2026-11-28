@@ -117,8 +117,14 @@ def get_remote_source(
     node_uid: str,
     entity_type: str,
     remote_entity_uid: str,
+    *,
+    honour_lease: bool = True,
 ) -> dict[str, Any] | None:
-    """Load one federated catalog source without scanning every peer row."""
+    """Load one federated catalog source without scanning every peer row.
+
+    ``honour_lease=False`` is for the reconcile worker: a lease hides a source
+    from readers but must never make reconciliation tombstone it (FED-D7).
+    """
     with read_scope() as session:
         row = (
             session.execute(
@@ -164,7 +170,7 @@ def get_remote_source(
                       AND peer.policy_json->>'replication'
                           IS DISTINCT FROM 'on_demand'
                       AND """
-                    + lease_valid_sql("lease")
+                    + (lease_valid_sql("lease") if honour_lease else "TRUE")
                 ),
                 {
                     "node_uid": node_uid,

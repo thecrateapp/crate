@@ -190,3 +190,36 @@ def test_resolver_skips_peer_without_valid_lease_or_on_demand(pg_db):
         )
     with pytest.raises(NoGlobalSource):
         resolve(artist_uid)
+
+
+@pytest.mark.parametrize("assignment", [REVOKED, EXPIRED])
+def test_lease_never_tombstones_through_reconcile(pg_db, assignment):
+    from crate.db.repositories.global_catalog_dirty_sources import (
+        enqueue_federated_dirty_source,
+    )
+    from crate.db.tx import read_scope, transaction_scope
+    from crate.federation.global_reconciliation import reconcile_dirty_catalog_sources
+
+    node_uid = _peer_with_item("Queued")
+    with transaction_scope() as session:
+        enqueue_federated_dirty_source(
+            "artist", node_uid, "artist-Queued", "upsert", session=session
+        )
+    reconcile_dirty_catalog_sources(limit=10)
+    assert _live_sources(node_uid) == 1
+
+    _set_lease(node_uid, assignment)
+    with transaction_scope() as session:
+        enqueue_federated_dirty_source(
+            "artist", node_uid, "artist-Queued", "upsert", session=session
+        )
+    reconcile_dirty_catalog_sources(limit=10)
+
+    assert _live_sources(node_uid) == 1
+    with read_scope() as session:
+        assert (
+            session.execute(
+                text("SELECT count(*) FROM global_catalog_artists WHERE has_remote")
+            ).scalar_one()
+            >= 1
+        )
