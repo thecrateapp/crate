@@ -61,6 +61,13 @@ def apply_federation_delta_page(
     Fenced like every catalog sync write (FED-D11): a superseded session
     raises ``CatalogSyncFenced`` without writing. The cursor only moves
     forward: a page whose sequence is behind the stored one keeps it.
+
+    Idempotent (FED4.1): items at or below the stored ``last_applied_cursor``
+    (read under the fence lock) were already applied and are skipped, and an
+    item whose revision and deletion state equal the stored row is not
+    rewritten. Only rows that really changed are written and queued as dirty
+    sources, so a replayed page or a no-change poll leaves item and
+    dirty-source rows untouched; the cursor row still records the heartbeat.
     """
     from crate.db.repositories.federation_catalog_fence import (
         fence_catalog_sync_write,
@@ -70,11 +77,13 @@ def apply_federation_delta_page(
     )
 
     applied = 0
+    skipped = 0
     effective_sequence = max(
         [int(item.get("sequence") or 0) for item in items] + [int(last_sequence or 0)]
     )
     with transaction_scope() as session:
-        fence_catalog_sync_write(session, node_uid, sync_generation)
+        locked = fence_catalog_sync_write(session, node_uid, sync_generation)
+        applied_through = locked.get("last_applied_cursor")
         for item in items:
             entity_type = str(item.get("entity_type") or "")
             entity_uid = str(item.get("remote_entity_uid") or "")
@@ -83,6 +92,14 @@ def apply_federation_delta_page(
                 raise ValueError("Invalid federation delta entity")
             if operation not in {"upsert", "restore", "delete", "hide"}:
                 raise ValueError("Invalid federation delta operation")
+            sequence = item.get("sequence")
+            if (
+                applied_through is not None
+                and sequence is not None
+                and int(sequence) <= int(applied_through)
+            ):
+                skipped += 1
+                continue
             payload = dict(item.get("payload") or {})
             deleted = operation in {"delete", "hide"}
             title = str(payload.get("title") or payload.get("name") or "")
@@ -91,7 +108,7 @@ def apply_federation_delta_page(
             search_text = " ".join(
                 value for value in (title, str(artist or ""), str(album or "")) if value
             )
-            session.execute(
+            written = session.execute(
                 text(
                     """
                     INSERT INTO federation_catalog_items (
@@ -125,6 +142,14 @@ def apply_federation_delta_page(
                         deleted_at = EXCLUDED.deleted_at,
                         tombstone_json = EXCLUDED.tombstone_json,
                         indexed_at = NOW()
+                    WHERE (
+                        federation_catalog_items.remote_revision,
+                        federation_catalog_items.deleted_at IS NULL
+                    ) IS DISTINCT FROM (
+                        EXCLUDED.remote_revision,
+                        EXCLUDED.deleted_at IS NULL
+                    )
+                    RETURNING 1
                     """
                 ),
                 {
@@ -151,7 +176,11 @@ def apply_federation_delta_page(
                         }
                     ),
                 },
-            )
+            ).first()
+            if written is None:
+                # Same revision and deletion state as the stored row.
+                skipped += 1
+                continue
             enqueue_federated_dirty_source(
                 entity_type,  # type: ignore[arg-type]
                 node_uid,
@@ -197,7 +226,11 @@ def apply_federation_delta_page(
                 "last_sequence": effective_sequence,
             },
         )
-    return {"applied": applied, "last_sequence": effective_sequence}
+    return {
+        "applied": applied,
+        "skipped": skipped,
+        "last_sequence": effective_sequence,
+    }
 
 
 def reconcile_dirty_catalog_sources(*, limit: int = 500) -> dict[str, int]:
