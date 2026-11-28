@@ -236,3 +236,75 @@ def test_migration_172_up_and_down(monkeypatch, pg_db):
         create_federation_catalog_lease_expiry_v172_schema(executor)
         create_federation_catalog_lease_expiry_v172_schema(executor)
         assert session.execute(text(column)).scalar() == 1
+
+
+def test_failed_emit_releases_the_marker_and_retries(pg_db, monkeypatch):
+    from crate.worker_handlers import federation as handlers
+
+    purged = []
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: purged.append(uid),
+    )
+
+    def boom(**kw):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(
+        "crate.federation.events.emit_global_catalog_source_changed", boom
+    )
+    _cursor(expires_in=timedelta(hours=-1))
+    handlers._announce_expired_leases()
+    assert purged == []
+    seen = []
+    monkeypatch.setattr(
+        "crate.federation.events.emit_global_catalog_source_changed",
+        lambda **kw: seen.append(kw),
+    )
+    assert handlers._announce_expired_leases() == [NODE]
+    assert [e["reason"] for e in seen] == ["lease_expired"]
+    assert purged == [NODE]
+
+
+def test_purge_failure_does_not_lose_the_event_or_audit(pg_db, events, monkeypatch):
+    from crate.worker_handlers import federation as handlers
+
+    def boom(*a, **kw):
+        raise RuntimeError("disk")
+
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache", boom
+    )
+    _cursor(expires_in=timedelta(hours=5))
+    handlers._announce_catalog_access(NODE, restored=False, http_status=403)
+    assert [e["reason"] for e in events] == ["lease_revoked"]
+    _cursor(expires_in=timedelta(hours=-1))
+    handlers._announce_expired_leases()
+    assert [e["reason"] for e in events] == ["lease_revoked", "lease_expired"]
+
+
+def test_sweep_runs_even_if_the_peer_loop_raises(pg_db, events, monkeypatch):
+    from crate.db.repositories import federation as repo
+    from crate.worker_handlers import federation as handlers
+
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: 0,
+    )
+    _cursor(expires_in=timedelta(hours=-1))
+    monkeypatch.setattr(
+        repo,
+        "list_peers",
+        lambda **kw: [{"node_uid": NODE, "display_name": "p"}],
+    )
+    monkeypatch.setattr(
+        "crate.federation.replication.peer_replication_mode", lambda peer: "full"
+    )
+
+    def boom(*a, **kw):
+        raise RuntimeError("peer loop")
+
+    monkeypatch.setattr(handlers, "_sync_single_peer_catalog", boom)
+    with pytest.raises(RuntimeError):
+        handlers._handle_catalog_sync("t1", {}, {})
+    assert [e["reason"] for e in events] == ["lease_expired"]

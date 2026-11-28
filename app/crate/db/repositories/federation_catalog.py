@@ -536,6 +536,21 @@ def claim_expired_lease_announcements(*, session: Session | None = None) -> list
         return [str(row[0]) for row in rows]
 
 
+def release_lease_expiry_announcement(
+    node_uid: str, *, session: Session | None = None
+) -> None:
+    """Forget an expiry marker whose announcement failed, so the next run retries."""
+    with optional_scope(session) as s:
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expiry_announced_at = NULL "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": node_uid},
+        )
+
+
 def save_catalog_sync_checkpoint(
     node_uid: str,
     *,

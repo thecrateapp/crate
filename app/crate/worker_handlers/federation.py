@@ -49,9 +49,16 @@ def _announce_catalog_access(
 
     # FED4b: this process memoises the hidden-peer set; a revoked peer's
     # cached content facets must not outlive the revocation.
-    clear_hidden_peer_cache()
-    if not restored:
-        invalidate_source_cache(node_uid)
+    try:
+        clear_hidden_peer_cache()
+        if not restored:
+            invalidate_source_cache(node_uid)
+    except Exception:
+        log.warning(
+            "Unable to refresh caches after a lease transition for %s",
+            node_uid,
+            exc_info=True,
+        )
     metadata: dict = {"node_uid": node_uid}
     if http_status is not None:
         metadata["http_status"] = int(http_status)
@@ -88,6 +95,7 @@ def _announce_expired_leases() -> list[str]:
     from crate.db.queries.federation_visibility import clear_hidden_peer_cache
     from crate.db.repositories.federation_catalog import (
         claim_expired_lease_announcements,
+        release_lease_expiry_announcement,
     )
     from crate.db.repositories.global_content_cache import invalidate_source_cache
     from crate.federation.events import emit_global_catalog_source_changed
@@ -98,12 +106,30 @@ def _announce_expired_leases() -> list[str]:
     clear_hidden_peer_cache()
     for node_uid in expired:
         try:
-            invalidate_source_cache(node_uid)
             emit_global_catalog_source_changed(
                 node_uid=node_uid, reason="lease_expired"
             )
         except Exception:
-            log.debug("Unable to announce a catalog lease expiry", exc_info=True)
+            log.warning(
+                "Unable to announce the lease expiry of %s; retrying next run",
+                node_uid,
+                exc_info=True,
+            )
+            try:
+                release_lease_expiry_announcement(node_uid)
+            except Exception:
+                log.warning(
+                    "Unable to release the lease expiry marker of %s",
+                    node_uid,
+                    exc_info=True,
+                )
+            continue
+        try:
+            invalidate_source_cache(node_uid)
+        except Exception:
+            log.warning(
+                "Unable to purge the content cache of %s", node_uid, exc_info=True
+            )
         log.info("Peer %s metadata lease expired; its replica is hidden", node_uid)
     return expired
 
@@ -181,26 +207,29 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         # R15: one pending-snapshot wait budget for the whole run, shared by
         # every peer, so pending owners cannot hold the queue per peer.
         pending_deadline = pending_run_deadline()
-        for peer in peers:
-            peer_uid = str(peer["node_uid"])
-            peer_label = str(peer.get("display_name") or peer_uid)
-            progress.item = peer_label
-            emit_progress(task_id, progress, force=True)
-            result = _sync_single_peer_catalog(
-                peer_uid,
-                params,
-                on_page=lambda synced, label=peer_label: on_page(label, synced),
-                should_stop=should_stop,
-                pending_deadline=pending_deadline,
-            )
-            results.append({"node_uid": peer_uid, **result})
-            total_synced += int(result.get("synced") or 0)
-            progress.done += 1
-            emit_progress(task_id, progress, force=True)
         try:
-            _announce_expired_leases()
-        except Exception:
-            log.warning("Unable to announce expired catalog leases", exc_info=True)
+            for peer in peers:
+                peer_uid = str(peer["node_uid"])
+                peer_label = str(peer.get("display_name") or peer_uid)
+                progress.item = peer_label
+                emit_progress(task_id, progress, force=True)
+                result = _sync_single_peer_catalog(
+                    peer_uid,
+                    params,
+                    on_page=lambda synced, label=peer_label: on_page(label, synced),
+                    should_stop=should_stop,
+                    pending_deadline=pending_deadline,
+                )
+                results.append({"node_uid": peer_uid, **result})
+                total_synced += int(result.get("synced") or 0)
+                progress.done += 1
+                emit_progress(task_id, progress, force=True)
+        finally:
+            # Once per run, even if a peer sync raised or ran long.
+            try:
+                _announce_expired_leases()
+            except Exception:
+                log.warning("Unable to announce expired catalog leases", exc_info=True)
         return {"peers": len(results), "synced": total_synced, "results": results}
 
     progress.total = 1
