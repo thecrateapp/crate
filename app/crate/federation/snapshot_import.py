@@ -164,17 +164,35 @@ def fetch_snapshot_manifest(peer: dict, local_node: dict) -> dict | None:
     Returns ``None`` when the owner does not offer one to us: a 404 without
     ``snapshot_pending`` (an older owner), a 403, a 405, a newer
     ``schema_version`` or any answer that is not a snapshot manifest. The
-    caller then falls back to the manifest bootstrap. Raises
+    caller then falls back to the manifest bootstrap. A 5xx answer or a
+    network error also returns ``None``: an owner whose snapshot endpoint is
+    broken but whose manifest works still bootstraps. Raises
     ``SnapshotPending`` while the owner is still building it.
     """
-    response = federation_client.federated_get(
-        base_url=peer["api_base_url"],
-        path=SNAPSHOT_MANIFEST_PATH,
-        node_id=local_node["node_uid"],
-        key_id=local_node["active_key_id"],
-        private_key_ref=local_node["private_key_ref"],
-    )
+    try:
+        response = federation_client.federated_get(
+            base_url=peer["api_base_url"],
+            path=SNAPSHOT_MANIFEST_PATH,
+            node_id=local_node["node_uid"],
+            key_id=local_node["active_key_id"],
+            private_key_ref=local_node["private_key_ref"],
+        )
+    except httpx.HTTPError as exc:
+        log.warning(
+            "Snapshot manifest from peer %s unavailable (%s); using the manifest "
+            "bootstrap",
+            peer.get("node_uid"),
+            type(exc).__name__,
+        )
+        return None
     status = int(response.status_code)
+    if status >= 500:
+        log.warning(
+            "Snapshot manifest from peer %s unavailable (HTTP 5xx); using the "
+            "manifest bootstrap",
+            peer.get("node_uid"),
+        )
+        return None
     if status == 404:
         try:
             payload = response.json()
@@ -250,6 +268,7 @@ def _import_generation(
     sync_generation: int,
     should_stop: Callable[[], bool],
     on_progress: Callable[[int], None] | None,
+    force_full: bool,
 ) -> dict:
     """Import one manifest; ``SnapshotScopeChanged``/``SnapshotRetired`` propagate."""
     from crate.db.jobs.federation_snapshot_import import (
@@ -281,10 +300,15 @@ def _import_generation(
         row = begin_snapshot_import(node_uid, manifest, sync_generation=sync_generation)
     except SnapshotSuperseded:
         return {"status": "unsupported", "reason": "superseded"}
-    except ValueError:
-        # The owner changed a generation's layout between manifests.
-        return {"status": "unsupported", "reason": "invalid_manifest"}
+    except ValueError as exc:
+        # The owner changed a generation's layout between manifests; the
+        # stored import of that generation (if any) can never complete.
+        return give_up("invalid_manifest", exc)
 
+    if row["status"] == "published" and force_full:
+        # An explicit repair (FED-D10) must re-verify every row: the already
+        # published generation would download and tombstone nothing.
+        return {"status": "unsupported", "reason": "already_published"}
     if row["status"] != "published":
         next_block = int(row["next_block"])
         applied = int(row["items_applied"] or 0)
@@ -348,6 +372,7 @@ def run_snapshot_bootstrap(
     sync_generation: int,
     should_stop: Callable[[], bool],
     on_progress: Callable[[int], None] | None = None,
+    force_full: bool = False,
 ) -> dict:
     """Bootstrap the peer's replica from its catalogue snapshot.
 
@@ -357,9 +382,11 @@ def run_snapshot_bootstrap(
       with deltas from ``delta_cursor``. ``items`` counts its rows.
     * ``unsupported``: use the manifest bootstrap. The owner offers no
       snapshot, the cursor already passed its watermark (``reason``
-      ``superseded``), or a block was rejected or the import came out
-      incomplete (the import is marked failed first, so it is not retried
-      forever).
+      ``superseded``), its generation is already published and
+      ``force_full`` asks for a repair (``already_published``), or a block
+      was rejected, the manifest changed a generation's layout or the import
+      came out incomplete (the import is marked failed first, so it is not
+      retried forever).
     * ``pending``: the owner is still building it after
       ``SNAPSHOT_PENDING_MAX_S`` of polling every ``SNAPSHOT_PENDING_POLL_S``.
     * ``stopped``: ``should_stop()`` asked to stop; the import stays
@@ -387,6 +414,7 @@ def run_snapshot_bootstrap(
                 sync_generation=sync_generation,
                 should_stop=should_stop,
                 on_progress=on_progress,
+                force_full=force_full,
             )
         except (SnapshotScopeChanged, SnapshotRetired) as exc:
             reason = (

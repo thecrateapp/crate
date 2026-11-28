@@ -224,10 +224,13 @@ def _bootstrap_from_snapshot(
     should_stop: Callable[[], bool],
     on_page: Callable[[int], None] | None,
     record_failure: Callable[[str], None],
+    force_full: bool = False,
 ) -> dict | None:
     """Bootstrap from the owner's snapshot, then catch up with deltas.
 
-    Returns ``None`` when the manifest bootstrap must run instead.
+    Returns ``None`` when the manifest bootstrap must run instead: the owner
+    offers no usable snapshot, or the catch-up after a publish answered 410
+    (the snapshot is older than the owner's change retention).
     """
     from crate.federation import snapshot_import
     from crate.federation.catalog import CatalogSyncFenced
@@ -240,6 +243,7 @@ def _bootstrap_from_snapshot(
             sync_generation=sync_generation,
             should_stop=should_stop,
             on_progress=on_page,
+            force_full=force_full,
         )
     except CatalogSyncFenced:
         raise
@@ -269,10 +273,6 @@ def _bootstrap_from_snapshot(
             page_size=page_size,
             sync_generation=sync_generation,
         )
-        if catch_up.get("status") == "full_sync_required":
-            raise RuntimeError(
-                "catalog changes expired during bootstrap; retry full sync"
-            )
     except CatalogSyncFenced:
         raise
     except Exception as exc:
@@ -285,6 +285,15 @@ def _bootstrap_from_snapshot(
             "synced": items,
             "phase": "catch_up_deltas",
         }
+    if catch_up.get("status") == "full_sync_required":
+        # The owner pruned changes past the snapshot's watermark: run the
+        # manifest bootstrap once, in this run, never another snapshot.
+        log.warning(
+            "Peer %s snapshot is older than its change retention; using the "
+            "manifest bootstrap",
+            node_uid,
+        )
+        return None
     generation_uid = str(outcome.get("generation_uid") or "")
     emit_catalog_sync_completed(node_uid, items, generation_uid)
     return {
@@ -471,6 +480,7 @@ def _sync_peer_catalog_session(
             should_stop=should_stop,
             on_page=on_page,
             record_failure=record_failure,
+            force_full=bool(params.get("force_full")),
         )
         if snapshot_result is not None:
             return snapshot_result

@@ -103,6 +103,7 @@ def owner(pg_db, monkeypatch):
         uid=node_uid,
         snapshot=[],  # scripted answers to GET /catalog/snapshot
         manifest=[],  # scripted answers to GET /catalog/manifest
+        delta=[],  # scripted answers to GET /catalog/delta (default: empty page)
         blocks={},  # generation_uid -> {index: bytes}
         block_errors={},  # (generation_uid, index) -> [exception, ...]
         paths=[],
@@ -116,11 +117,16 @@ def owner(pg_db, monkeypatch):
         route = urlsplit(path).path
         if route == SNAPSHOT_PATH:
             assert state.snapshot, "unexpected snapshot manifest request"
-            return state.snapshot.pop(0)
+            answer = state.snapshot.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         if route == MANIFEST_PATH:
             assert state.manifest, "unexpected manifest request"
             return state.manifest.pop(0)
         if route == DELTA_PATH:
+            if state.delta:
+                return state.delta.pop(0)
             return FakeResponse(
                 200,
                 {
@@ -532,3 +538,101 @@ def test_block_http_failure_never_leaks_the_token_and_stays_resumable(owner):
     assert token not in result["error"]
     assert token not in str(_cursor(owner.uid).get("last_error") or "")
     assert _imports(owner.uid)[manifest["generation_uid"]]["status"] == "importing"
+
+
+# ── Fix round 1 ───────────────────────────────────────────────────────────
+
+
+def test_force_full_repairs_through_the_manifest_when_already_published(owner):
+    from crate.db.queries.federation_snapshot_import import get_snapshot_import
+
+    manifest, encoded = _snapshot([[_artist("a-1")]], watermark=10_000)
+    owner.serve(manifest, encoded)
+    first = owner.sync()
+    assert first["mode"] == "snapshot"
+    # No owner changes since: the cursor sits exactly at the watermark.
+    assert int(_cursor(owner.uid)["last_applied_cursor"]) == 10_000
+    owner.paths.clear()
+    owner.downloads.clear()
+    owner.serve(manifest, encoded)
+    owner.manifest.append(_manifest_page("repaired-artist", sequence=10_000))
+
+    result = owner.sync(force_full=True)
+
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
+    assert _routes(owner.paths) == [SNAPSHOT_PATH, MANIFEST_PATH, DELTA_PATH]
+    assert owner.downloads == []
+    items = _items(owner.uid)
+    assert items["repaired-artist"]["deleted_at"] is None
+    # The manifest repair tombstoned what the owner no longer lists.
+    assert items["a-1"]["deleted_at"] is not None
+    row = get_snapshot_import(owner.uid, manifest["generation_uid"])
+    assert row["status"] == "published"
+
+
+def test_changed_generation_layout_fails_the_import_and_uses_the_manifest(owner):
+    from crate.federation.snapshot_import import run_snapshot_bootstrap
+
+    manifest, encoded = _snapshot([[_artist("a-1")], [_artist("a-2")]], watermark=10)
+    owner.serve(manifest, encoded)
+    stopped = run_snapshot_bootstrap(
+        owner.peer(),
+        LOCAL,
+        sync_generation=owner.generation(),
+        should_stop=iter([False, True]).__next__,
+    )
+    assert stopped["status"] == "stopped"
+    assert _imports(owner.uid)[manifest["generation_uid"]]["status"] == "importing"
+    changed = {**manifest, "total_items": 3}
+    owner.snapshot.append(FakeResponse(200, changed))
+    owner.manifest.append(_manifest_page("legacy-artist"))
+
+    result = owner.sync()
+
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
+    assert _imports(owner.uid)[manifest["generation_uid"]]["status"] == "failed"
+    assert _routes(owner.paths)[-2:] == [MANIFEST_PATH, DELTA_PATH]
+
+
+def test_catch_up_410_after_publish_falls_through_to_the_manifest_once(owner):
+    manifest, encoded = _snapshot([[_artist("a-1")]], watermark=10)
+    owner.serve(manifest, encoded)
+    owner.delta.append(FakeResponse(410, {"code": "cursor_expired"}))
+    owner.manifest.append(_manifest_page("legacy-artist", sequence=900))
+
+    result = owner.sync()
+
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
+    # One snapshot attempt, then the manifest bootstrap and its own catch-up.
+    assert _routes(owner.paths) == [
+        SNAPSHOT_PATH,
+        DELTA_PATH,
+        MANIFEST_PATH,
+        DELTA_PATH,
+    ]
+    assert owner.snapshot == []
+    assert set(_items(owner.uid)) >= {"legacy-artist"}
+    assert _cursor(owner.uid)["cursor"] == "delta-next-" + "y" * 48
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        FakeResponse(503, {"detail": "unavailable"}),
+        FakeResponse(500, {}),
+        httpx.ConnectError("connection refused"),
+    ],
+)
+def test_broken_snapshot_endpoint_falls_back_to_the_manifest(owner, answer):
+    owner.snapshot.append(answer)
+    owner.manifest.append(_manifest_page("legacy-artist"))
+
+    result = owner.sync()
+
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
+    assert _routes(owner.paths) == [SNAPSHOT_PATH, MANIFEST_PATH, DELTA_PATH]
+    assert set(_items(owner.uid)) == {"legacy-artist"}
