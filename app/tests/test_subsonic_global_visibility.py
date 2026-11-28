@@ -177,3 +177,49 @@ def test_hidden_set_is_bound_only_when_something_is_hidden(pg_db, monkeypatch):
     for sql, params in statements:
         assert "node_uid IS NULL" in sql
         assert params["hidden_peer_uids"]
+
+
+@pg
+def test_similar_artist_lookup_hides_hidden_only_when_asked(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    names = [f"{TERM} ghost", f"{TERM} kept"]
+    kwargs = {"include_not_present": True, "limit": 10}
+    hidden = subsonic_global.get_global_artists_by_names(
+        names, hide_lease_invalid=True, **kwargs
+    )
+    assert _uids(hidden, "global_artist_uid") == {w["artist_kept"]}
+    default = subsonic_global.get_global_artists_by_names(names, **kwargs)
+    assert _uids(default, "global_artist_uid") == {
+        w["artist_hidden"],
+        w["artist_kept"],
+    }
+
+
+@pg
+def test_get_artist_info_similar_artist_omits_hidden_only(pg_db):
+    from unittest.mock import MagicMock, patch
+
+    from crate.subsonic.services import catalog
+
+    w = _browse_world()
+    similar = [{"name": f"{TERM} ghost"}, {"name": f"{TERM} kept"}]
+    with (
+        patch(
+            "crate.subsonic.services.catalog.get_global_artist_metadata",
+            return_value={"similar_json": similar},
+        ),
+        patch(
+            "crate.subsonic.services.catalog._artist_uid_from_identifier",
+            return_value=w["artist_kept"],
+            create=True,
+        ),
+    ):
+        result = catalog.artist_metadata(
+            f"ga-{w['artist_kept']}",
+            request=MagicMock(),
+            count=5,
+            include_not_present=True,
+        )
+    assert [a["id"] for a in result["similarArtist"]] == [f"ga-{w['artist_kept']}"]

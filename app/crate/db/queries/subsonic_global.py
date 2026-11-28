@@ -406,11 +406,8 @@ def list_global_albums(
     if list_type == "byGenre" and not (genre or "").strip():
         raise ValueError("byGenre requires a genre")
 
-    with read_scope() as session:
-        hidden = hidden_peer_uids(session=session)
-    filters = [f"({_available('global_album_uid', hidden)})"]
+    filters: list[str] = []
     params: dict[str, object] = {
-        **visibility_params(hidden),
         "entity_type": "album",
         "size": min(max(int(size), 1), 500),
         "offset": max(int(offset), 0),
@@ -453,6 +450,9 @@ def list_global_albums(
         )
         order = f"entity.year {direction}, entity.canonical_name ASC, entity.global_album_uid"
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+        filters.insert(0, f"({_available('global_album_uid', hidden)})")
+        params.update(visibility_params(hidden))
         rows = session.execute(
             text(
                 f"""
@@ -821,12 +821,21 @@ def get_global_album_metadata(global_album_uid: str) -> dict | None:
 
 
 def get_global_artists_by_names(
-    names: list[str], *, include_not_present: bool, limit: int
+    names: list[str],
+    *,
+    include_not_present: bool,
+    limit: int,
+    hide_lease_invalid: bool = False,
 ) -> list[dict]:
     normalized_names = [name.strip().casefold() for name in names if name.strip()]
     if not normalized_names or limit <= 0:
         return []
     with read_scope() as session:
+        hidden = (
+            hidden_peer_uids(session=session)
+            if hide_lease_invalid
+            else frozenset[str]()
+        )
         rows = (
             session.execute(
                 text(
@@ -838,12 +847,13 @@ def get_global_artists_by_names(
                 FROM global_catalog_artists entity
                 WHERE LOWER(entity.canonical_name) = ANY(CAST(:names AS TEXT[]))
                   AND (:include_not_present OR entity.has_local)
-                  AND {_available("global_artist_uid")}
+                  AND {_available("global_artist_uid", hidden)}
                 ORDER BY entity.has_local DESC, entity.sort_name, entity.canonical_name
                 LIMIT :limit
                 """
                 ),
                 {
+                    **visibility_params(hidden),
                     "names": normalized_names,
                     "include_not_present": include_not_present,
                     "entity_type": "artist",
@@ -864,11 +874,8 @@ def get_random_global_tracks(
     to_year: int | None = None,
     music_folder_id: str | None = None,
 ) -> list[dict]:
-    with read_scope() as session:
-        hidden = hidden_peer_uids(session=session)
-    filters = [f"({_available('global_track_uid', hidden)})"]
+    filters: list[str] = []
     params: dict[str, object] = {
-        **visibility_params(hidden),
         "entity_type": "track",
         "limit": min(max(size, 0), 500),
     }
@@ -900,6 +907,9 @@ def get_random_global_tracks(
         params["music_folder_id"] = music_folder_id
 
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+        filters.insert(0, f"({_available('global_track_uid', hidden)})")
+        params.update(visibility_params(hidden))
         rows = session.execute(
             text(
                 f"""
