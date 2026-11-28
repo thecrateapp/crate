@@ -153,7 +153,9 @@ def test_removes_scopes_no_peer_uses(world):
     assert {p.name for p in world.root.iterdir()} == {rows[0]["storage_dir"]}
 
 
-def test_skips_on_demand_and_ungranted_peers(world, monkeypatch):
+def test_serves_on_demand_peers_and_skips_ungranted_ones(world, monkeypatch):
+    """R14: `replication` says how this node replicates that peer (receiver
+    side); the owner serves every granted peer whatever that mode is."""
     world.peers["p1"] = OPEN
     world.peers["p2"] = DENY_A
     world.peers["p3"] = None
@@ -169,7 +171,9 @@ def test_skips_on_demand_and_ungranted_peers(world, monkeypatch):
         ],
     )
     result = snapshot_builder.refresh_catalog_snapshots()
-    assert result["built"] == [catalog_scope_digest(OPEN)]
+    assert sorted(result["built"]) == sorted(
+        [catalog_scope_digest(OPEN), catalog_scope_digest(DENY_A)]
+    )
 
 
 def test_sweeps_orphan_directories(world):

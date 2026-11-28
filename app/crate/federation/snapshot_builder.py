@@ -30,7 +30,6 @@ from crate.federation.catalog_scope import (
     catalog_scope_digest,
     peer_sync_policy,
 )
-from crate.federation.replication import peer_replication_mode
 from crate.federation.snapshot_format import (
     SNAPSHOT_BLOCK_ITEMS,
     SNAPSHOT_CONTRACT,
@@ -148,11 +147,14 @@ def build_catalog_snapshot(
 
 
 def _live_scopes() -> dict[str, tuple[dict, bool]]:
+    """Scopes of every approved, enabled peer that holds a sync grant.
+
+    A peer's ``policy_json.replication`` says how THIS node replicates THAT
+    peer (receiver side), not what the owner serves, so it plays no part here.
+    """
     scopes: dict[str, tuple[dict, bool]] = {}
     for peer in repo.list_peers(trust_state="approved"):
         if peer.get("disabled_at") or not peer.get("node_uid"):
-            continue
-        if peer_replication_mode(peer) != "full":
             continue
         resolved = peer_sync_policy(peer)
         if resolved is None:

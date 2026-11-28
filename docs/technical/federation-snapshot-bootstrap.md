@@ -36,6 +36,9 @@ bootstrap.
 The maintenance worker task `federation_build_catalog_snapshots` writes one
 generation per permission scope under `cache_root()/federation-snapshots`. A
 request never builds a snapshot and the API container mounts `/cache` read-only.
+A scope is live when an approved, enabled peer holds a `catalog.sync` grant for
+it. The peer's replication mode plays no part: it says how this node replicates
+that peer, not what this node serves it.
 
 - One reader runs in a single repeatable-read transaction, so the blocks equal
   the catalogue at the watermark `S` (the published change-feed sequence at the
