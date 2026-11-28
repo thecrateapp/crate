@@ -513,7 +513,7 @@ def eligible_search_peers(peers: Iterable[dict]) -> list[dict]:
 
 def _get_approved_peers_for_search() -> list[dict]:
     """Return approved peers that should receive search queries."""
-    return eligible_search_peers(repo.list_peers(trust_state="approved"))
+    return eligible_search_peers(repo.list_search_candidate_peers())
 
 
 def _merge_results(

@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import text
 
 from crate.db.tx import read_scope
+from crate.federation.leases import lease_valid_sql
 from crate.federation.global_matching import (
     album_match_key,
     artist_match_key,
@@ -56,6 +57,9 @@ def iter_remote_sources(
         # FED-D8: an on_demand peer is never refreshed, so its frozen rows
         # leave the canonical projection; they stay in the source index.
         "peer.policy_json->>'replication' IS DISTINCT FROM 'on_demand'",
+        # FED-D7: a revoked or expired lease hides the rows, never deletes them.
+        # No cursor row (live-only peer) reads as valid.
+        lease_valid_sql("lease"),
     ]
     params: dict[str, Any] = {"after_id": max(0, int(after_id))}
     if node_uid:
@@ -97,6 +101,7 @@ def iter_remote_sources(
             item.indexed_at
         FROM federation_catalog_items item
         JOIN federation_nodes peer ON peer.node_uid = item.node_uid
+        LEFT JOIN federation_catalog_cursors lease ON lease.node_uid = item.node_uid
         {where}
         ORDER BY item.id
         """,
@@ -148,6 +153,8 @@ def get_remote_source(
                         item.indexed_at
                     FROM federation_catalog_items item
                     JOIN federation_nodes peer ON peer.node_uid = item.node_uid
+                    LEFT JOIN federation_catalog_cursors lease
+                        ON lease.node_uid = item.node_uid
                     WHERE item.node_uid = CAST(:node_uid AS uuid)
                       AND item.entity_type = :entity_type
                       AND item.remote_entity_uid = :remote_entity_uid
@@ -156,7 +163,8 @@ def get_remote_source(
                       AND peer.disabled_at IS NULL
                       AND peer.policy_json->>'replication'
                           IS DISTINCT FROM 'on_demand'
-                    """
+                      AND """
+                    + lease_valid_sql("lease")
                 ),
                 {
                     "node_uid": node_uid,
