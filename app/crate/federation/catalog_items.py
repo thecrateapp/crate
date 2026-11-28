@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json as _json
 import re
 import time
@@ -122,17 +123,37 @@ def _append_manifest_genre(values: list[str], seen: set[str], value: Any) -> Non
         values.append(genre)
 
 
+@functools.lru_cache(maxsize=1)
+def _core_taxonomy() -> tuple[dict[str, str], frozenset[str]]:
+    """The shipped core taxonomy's identity (id, version, digest) and slugs.
+
+    Built once per process: the core taxonomy is static data compiled into
+    the image (``crate.genre_taxonomy._GENRE_DEFINITIONS``, frozen
+    dataclasses in a module-level tuple, never node-local overlays), so it
+    cannot change without a restart. The signed-release check the full
+    descriptor runs is not needed here: only id, version and digest are
+    published, and they come from the static payload.
+    """
+    from crate.genre_taxonomy import get_core_taxonomy_descriptor
+
+    descriptor = get_core_taxonomy_descriptor(include_release=False)
+    identity = {
+        "id": str(descriptor["taxonomy_id"]),
+        "version": str(descriptor["version"]),
+        "digest": str(descriptor["digest"]),
+    }
+    return identity, frozenset(genre["slug"] for genre in descriptor["genres"])
+
+
 def _manifest_genre_assertions(item: dict[str, Any]) -> list[dict[str, Any]]:
     """Expose typed core taxonomy evidence alongside legacy ``genres``."""
     from crate.genre_taxonomy import (
         core_genre_uid,
-        get_core_taxonomy_descriptor,
         resolve_static_genre_slug,
         split_genre_names,
     )
 
-    descriptor = get_core_taxonomy_descriptor()
-    known_slugs = {genre["slug"] for genre in descriptor["genres"]}
+    taxonomy, known_slugs = _core_taxonomy()
     raw_values = item.get("genres_json")
     if isinstance(raw_values, str):
         try:
@@ -168,11 +189,7 @@ def _manifest_genre_assertions(item: dict[str, Any]) -> list[dict[str, Any]]:
                 {
                     "global_genre_uid": core_genre_uid(canonical_slug),
                     "canonical_slug": canonical_slug,
-                    "taxonomy": {
-                        "id": descriptor["taxonomy_id"],
-                        "version": descriptor["version"],
-                        "digest": descriptor["digest"],
-                    },
+                    "taxonomy": dict(taxonomy),
                 }
             )
         assertions.append(assertion)

@@ -232,3 +232,40 @@ def test_peer_sync_policy_carries_the_genre_grant_scope(monkeypatch):
     assert "genres" not in shape_manifest_item(
         rows["album-1"], policy=policy, include_genres=True
     )
+
+
+def test_genre_assertions_reuse_one_taxonomy_descriptor(monkeypatch):
+    """R17: the shipped taxonomy is static, so shaping many rows builds its
+    descriptor (and never verifies the signed release) only once."""
+    import crate.genre_taxonomy as genre_taxonomy
+    from crate.federation import catalog_items
+
+    expected = genre_taxonomy.get_core_taxonomy_descriptor(include_release=False)
+    calls: list[dict] = []
+    real = genre_taxonomy.get_core_taxonomy_descriptor
+
+    def counting(**kwargs):
+        calls.append(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(genre_taxonomy, "get_core_taxonomy_descriptor", counting)
+    catalog_items._core_taxonomy.cache_clear()
+    try:
+        item = {"genres_json": ["Post-Punk", "Shoegaze"], "genre": "post-punk"}
+        first = catalog_items._manifest_genre_assertions(item)
+        for _ in range(50):
+            assert catalog_items._manifest_genre_assertions(item) == first
+    finally:
+        catalog_items._core_taxonomy.cache_clear()
+
+    assert calls == [{"include_release": False}]
+    typed = [a for a in first if "canonical_slug" in a]
+    assert typed
+    for assertion in typed:
+        assert assertion["taxonomy"] == {
+            "id": expected["taxonomy_id"],
+            "version": expected["version"],
+            "digest": expected["digest"],
+        }
+    # Each assertion owns its taxonomy dict; the cached one is never shared.
+    assert typed[0]["taxonomy"] is not catalog_items._core_taxonomy()[0]
