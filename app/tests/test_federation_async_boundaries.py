@@ -22,6 +22,10 @@ def test_async_federation_routes_do_not_call_blocking_services_directly() -> Non
         "_catalog_manifest_snapshot",
         "_catalog_summary_descriptor",
         "_catalog_summary_for_peer",
+        "_snapshot_manifest_for_peer",
+        "_snapshot_block_lookup",
+        "get_catalog_snapshot",
+        "get_ready_catalog_snapshot",
         "create_task_dedup",
         "get_catalog_summary",
         "list_catalog_summary_heads",
@@ -81,5 +85,47 @@ def test_async_federation_routes_do_not_call_blocking_services_directly() -> Non
             name = ast.unparse(call.func)
             if name in blocking_names or name in blocking_attributes:
                 violations.append(f"{function.name}:{call.lineno}:{name}")
+
+    assert violations == []
+
+
+SEARCH_STREAM_PATH = (
+    Path(__file__).resolve().parents[1] / "crate/federation/search_stream.py"
+)
+
+
+def test_federated_search_stream_offloads_its_database_reads() -> None:
+    """The SSE generator runs on the event loop; every DB read goes to a thread."""
+    tree = ast.parse(SEARCH_STREAM_PATH.read_text())
+    blocking_names = {
+        "_load_album_counts",
+        "_load_context",
+        "_load_summaries",
+        "_replica_peers",
+        "_replica_ready_node_uids",
+        "_replica_results",
+        "_routing_decision",
+        "_search_source_index",
+        "_stale_replica_node_uids",
+        "album_counts",
+        "load_context",
+        "local_album_counts",
+        "local_search",
+        "replica_ready",
+        "replica_ready_node_uids",
+        "search",
+        "search_replicas",
+        "search_source_index",
+        "stale_lookup",
+        "stale_node_uids",
+        "summaries",
+    }
+    violations = [
+        f"{function.name}:{call.lineno}:{ast.unparse(call.func)}"
+        for function in ast.walk(tree)
+        if isinstance(function, ast.AsyncFunctionDef)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) in blocking_names
+    ]
 
     assert violations == []

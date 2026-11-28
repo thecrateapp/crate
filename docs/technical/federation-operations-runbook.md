@@ -49,12 +49,16 @@ existing state.
 
 ## Diagnose by capability
 
-| Symptom                      | Evidence                                                                         | Safe recovery                                                                    |
-| ---------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Pending/denied pairing       | descriptor identity, version/capabilities, approval and URL-policy result        | reject unexpected offers; correct configuration; create a new controlled pairing |
-| Catalog stale/expired cursor | checkpoint, page digest, peer health, serving mode, projector state              | reset only that source checkpoint and perform documented reconciliation          |
-| Relay error                  | opaque ticket state, grant revision, Range request, owner denial, readplane logs | contain peer/grant first; do not expose a peer URL to a client                   |
-| Import stuck                 | worker task, reservation/lease, manifest digest, staging cleanup                 | reconcile expired lease; resume only the unchanged request                       |
+| Symptom                      | Evidence                                                                                                                                                                                                          | Safe recovery                                                                                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pending/denied pairing       | descriptor identity, version/capabilities, approval and URL-policy result                                                                                                                                         | reject unexpected offers; correct configuration; create a new controlled pairing                                                                                         |
+| Catalog stale/expired cursor | checkpoint, page digest, peer health, serving mode, projector state                                                                                                                                               | reset only that source checkpoint and perform documented reconciliation                                                                                                  |
+| Relay error                  | opaque ticket state, grant revision, Range request, owner denial, readplane logs                                                                                                                                  | contain peer/grant first; do not expose a peer URL to a client                                                                                                           |
+| Snapshot bootstrap stuck     | `federation_snapshot_imports` status and `next_block`, `snapshot_pending` polling (falls back to the manifest after 300 s per peer or the run's shared 300 s budget), the build task's `failed` scopes, 410 codes | resume (same generation restarts at `next_block`); `force_manifest` skips the snapshot; `PATCH /api/admin/federation/nodes/{uid}/replication` sets `full` or `on_demand` |
+| Import stuck                 | worker task, reservation/lease, manifest digest, staging cleanup                                                                                                                                                  | reconcile expired lease; resume only the unchanged request                                                                                                               |
+
+See [Federation snapshot bootstrap](federation-snapshot-bootstrap.md) for the
+snapshot fallbacks, the replication opt-in and the 410 recovery rules.
 
 ## Pairing transport and permission failures
 

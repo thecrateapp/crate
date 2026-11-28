@@ -53,6 +53,9 @@ def iter_remote_sources(
         "item.deleted_at IS NULL",
         "peer.trust_state = 'approved'",
         "peer.disabled_at IS NULL",
+        # FED-D8: an on_demand peer is never refreshed, so its frozen rows
+        # leave the canonical projection; they stay in the source index.
+        "peer.policy_json->>'replication' IS DISTINCT FROM 'on_demand'",
     ]
     params: dict[str, Any] = {"after_id": max(0, int(after_id))}
     if node_uid:
@@ -151,6 +154,8 @@ def get_remote_source(
                       AND item.deleted_at IS NULL
                       AND peer.trust_state = 'approved'
                       AND peer.disabled_at IS NULL
+                      AND peer.policy_json->>'replication'
+                          IS DISTINCT FROM 'on_demand'
                     """
                 ),
                 {

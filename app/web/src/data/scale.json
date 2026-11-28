@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 9710,
+  "pytest": 9846,
   "vitest": 7566,
   "goTests": 441,
   "rustTests": 459,
-  "taskTypes": 175,
-  "migrations": 169,
+  "taskTypes": 176,
+  "migrations": 170,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
@@ -112,6 +112,7 @@
       "federation_health_poll",
       "federation_directory_refresh",
       "federation_build_catalog_summaries",
+      "federation_build_catalog_snapshots",
       "federation_fetch_peer_summaries",
       "global_catalog_reconcile_incremental",
       "global_catalog_reconcile_full",

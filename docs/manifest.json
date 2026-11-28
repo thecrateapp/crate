@@ -458,6 +458,15 @@
     "order": 280
   },
   {
+    "sourcePath": "docs/technical/federation-snapshot-bootstrap.md",
+    "route": "/federation/federation-snapshot-bootstrap",
+    "section": "federation",
+    "title": "Federation snapshot bootstrap",
+    "summary": "How a peer replicates a whole catalog from block files instead of paging the manifest, and the measured bootstrap time.",
+    "keywords": ["snapshot", "bootstrap", "replication", "blocks"],
+    "order": 285
+  },
+  {
     "sourcePath": "docs/technical/federation-production-acceptance.md",
     "route": "/federation/federation-production-acceptance",
     "section": "federation",

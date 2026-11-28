@@ -37,16 +37,28 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         progress.item = f"{peer_label}: {synced}"
         emit_progress(task_id, progress)
 
+    def should_stop() -> bool:
+        return is_cancelled(task_id)
+
     if not node_uid:
+        from crate.federation.replication import peer_replication_mode
+        from crate.federation.snapshot_import import pending_run_deadline
+
+        # FED-D8: on_demand peers keep no replica, so they are not synced.
         peers = [
             peer
             for peer in repo.list_peers(trust_state="approved")
-            if peer.get("node_uid") and not peer.get("disabled_at")
+            if peer.get("node_uid")
+            and not peer.get("disabled_at")
+            and peer_replication_mode(peer) == "full"
         ]
         progress.total = len(peers)
         emit_progress(task_id, progress, force=True)
         results: list[dict] = []
         total_synced = 0
+        # R15: one pending-snapshot wait budget for the whole run, shared by
+        # every peer, so pending owners cannot hold the queue per peer.
+        pending_deadline = pending_run_deadline()
         for peer in peers:
             peer_uid = str(peer["node_uid"])
             peer_label = str(peer.get("display_name") or peer_uid)
@@ -56,6 +68,8 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
                 peer_uid,
                 params,
                 on_page=lambda synced, label=peer_label: on_page(label, synced),
+                should_stop=should_stop,
+                pending_deadline=pending_deadline,
             )
             results.append({"node_uid": peer_uid, **result})
             total_synced += int(result.get("synced") or 0)
@@ -70,6 +84,7 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         str(node_uid),
         params,
         on_page=lambda synced: on_page(str(node_uid), synced),
+        should_stop=should_stop,
     )
     progress.done = 1
     emit_progress(task_id, progress, force=True)
@@ -204,21 +219,121 @@ def _sync_peer_catalog_delta(
     }
 
 
+def _bootstrap_from_snapshot(
+    node_uid: str,
+    *,
+    peer: dict,
+    local_node: dict,
+    page_size: int,
+    sync_generation: int,
+    should_stop: Callable[[], bool],
+    on_page: Callable[[int], None] | None,
+    record_failure: Callable[[str], None],
+    force_full: bool = False,
+    pending_deadline: float | None = None,
+) -> dict | None:
+    """Bootstrap from the owner's snapshot, then catch up with deltas.
+
+    Returns ``None`` when the manifest bootstrap must run instead: the owner
+    offers no usable snapshot, it is still pending after the poll window or
+    the run's pending budget, or the catch-up after a publish answered 410
+    (the snapshot is older than the owner's change retention).
+    """
+    from crate.federation import snapshot_import
+    from crate.federation.catalog import CatalogSyncFenced
+    from crate.federation.events import emit_catalog_sync_completed
+
+    try:
+        outcome = snapshot_import.run_snapshot_bootstrap(
+            peer,
+            local_node,
+            sync_generation=sync_generation,
+            should_stop=should_stop,
+            on_progress=on_page,
+            force_full=force_full,
+            pending_deadline=pending_deadline,
+        )
+    except CatalogSyncFenced:
+        raise
+    except Exception as exc:
+        log.warning("Peer catalog snapshot bootstrap failed", exc_info=True)
+        error = str(exc)[:200]
+        record_failure(error)
+        return {"status": "failed", "error": error, "synced": 0, "phase": "snapshot"}
+    status = outcome.get("status")
+    if status == "unsupported":
+        return None
+    if status == "stopped":
+        return {"status": "stopped", "phase": "snapshot", "synced": 0}
+    if status != "published":
+        error = str(outcome.get("error") or "snapshot bootstrap failed")[:200]
+        record_failure(error)
+        return {"status": "failed", "error": error, "synced": 0, "phase": "snapshot"}
+
+    items = int(outcome.get("items") or 0)
+    try:
+        catch_up = _sync_peer_catalog_delta(
+            peer=peer,
+            local_node=local_node,
+            cursor=str(outcome["delta_cursor"]),
+            page_size=page_size,
+            sync_generation=sync_generation,
+        )
+    except CatalogSyncFenced:
+        raise
+    except Exception as exc:
+        log.warning("Peer catalog delta catch-up failed", exc_info=True)
+        error = str(exc)[:200]
+        record_failure(error)
+        return {
+            "status": "failed",
+            "error": error,
+            "synced": items,
+            "phase": "catch_up_deltas",
+        }
+    if catch_up.get("status") == "full_sync_required":
+        # The owner pruned changes past the snapshot's watermark: run the
+        # manifest bootstrap once, in this run, never another snapshot.
+        log.warning(
+            "Peer %s snapshot is older than its change retention; using the "
+            "manifest bootstrap",
+            node_uid,
+        )
+        return None
+    generation_uid = str(outcome.get("generation_uid") or "")
+    emit_catalog_sync_completed(node_uid, items, generation_uid)
+    return {
+        "status": "completed",
+        "mode": "snapshot",
+        "synced": items,
+        "generation_uid": generation_uid,
+        "watermark": int(outcome.get("watermark") or 0),
+        "tombstoned": int(outcome.get("tombstoned") or 0),
+        "delta_synced": int(catch_up.get("synced") or 0),
+        "cursor": str(catch_up.get("cursor") or ""),
+    }
+
+
 def _sync_single_peer_catalog(
     node_uid: str,
     params: dict,
     *,
     on_page: Callable[[int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    pending_deadline: float | None = None,
 ) -> dict:
     from crate.federation.catalog import (
         CatalogSyncFenced,
         begin_catalog_sync_session,
         get_cursor,
     )
+    from crate.federation.replication import peer_replication_mode
 
     peer = repo.get_peer(node_uid)
     if not peer:
         return {"error": "peer not found"}
+    if peer_replication_mode(peer) != "full":
+        return {"status": "skipped", "reason": "on_demand", "synced": 0}
 
     local_node = repo.get_local_node()
     if not local_node:
@@ -263,6 +378,8 @@ def _sync_single_peer_catalog(
             page_size=page_size,
             sync_generation=sync_generation,
             on_page=on_page,
+            should_stop=should_stop or (lambda: False),
+            pending_deadline=pending_deadline,
         )
     except CatalogSyncFenced as exc:
         log.warning("Peer catalog sync stopped: %s", exc)
@@ -284,6 +401,8 @@ def _sync_peer_catalog_session(
     page_size: int,
     sync_generation: int,
     on_page: Callable[[int], None] | None,
+    should_stop: Callable[[], bool] = lambda: False,
+    pending_deadline: float | None = None,
 ) -> dict:
     from crate.db.repositories.federation_manifest_import import (
         apply_federation_manifest_page,
@@ -356,6 +475,25 @@ def _sync_peer_catalog_session(
                 str(delta_result.get("cursor") or ""),
             )
             return delta_result
+
+    # Every bootstrap (no delta cursor, force_full, or an expired delta
+    # cursor) tries the owner's snapshot first; ``unsupported`` falls through
+    # to the manifest bootstrap below, unchanged.
+    if "start_page" not in params and not params.get("force_manifest"):
+        snapshot_result = _bootstrap_from_snapshot(
+            node_uid,
+            peer=peer,
+            local_node=local_node,
+            page_size=page_size,
+            sync_generation=sync_generation,
+            should_stop=should_stop,
+            on_page=on_page,
+            record_failure=record_failure,
+            force_full=bool(params.get("force_full")),
+            pending_deadline=pending_deadline,
+        )
+        if snapshot_result is not None:
+            return snapshot_result
 
     sync_session_uid = str(uuid.uuid4())
     next_cursor = ""
@@ -924,6 +1062,15 @@ def _handle_federation_build_catalog_summaries(
     return refresh_catalog_summaries(should_stop=lambda: is_cancelled(task_id))
 
 
+def _handle_federation_build_catalog_snapshots(
+    task_id: str, params: dict, config: dict
+) -> dict:
+    """Keep one ready snapshot generation per live scope (never in a request)."""
+    from crate.federation.snapshot_builder import refresh_catalog_snapshots
+
+    return refresh_catalog_snapshots(should_stop=lambda: is_cancelled(task_id))
+
+
 def _handle_federation_fetch_peer_summaries(
     task_id: str, params: dict, config: dict
 ) -> dict:
@@ -946,5 +1093,6 @@ FEDERATION_TASK_HANDLERS: dict[str, TaskHandler] = {
     "federation_health_poll": _handle_health_poll,
     "federation_directory_refresh": _handle_directory_refresh,
     "federation_build_catalog_summaries": _handle_federation_build_catalog_summaries,
+    "federation_build_catalog_snapshots": _handle_federation_build_catalog_snapshots,
     "federation_fetch_peer_summaries": _handle_federation_fetch_peer_summaries,
 }

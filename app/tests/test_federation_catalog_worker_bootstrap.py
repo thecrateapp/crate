@@ -56,6 +56,11 @@ def sync_worker(monkeypatch):
     )
     monkeypatch.setattr(federation.repo, "update_peer", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("crate.federation.client.federated_get", request)
+    # These fake owners predate FED3 snapshots: the snapshot route is absent.
+    monkeypatch.setattr(
+        "crate.federation.snapshot_import.fetch_snapshot_manifest",
+        lambda *_args, **_kwargs: None,
+    )
     monkeypatch.setattr(
         "crate.federation.catalog.get_cursor", lambda _uid: state.stored
     )

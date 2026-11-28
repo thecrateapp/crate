@@ -4,6 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 
 from crate.federation import catalog_scope
+from tests.federation_policy_stubs import patch_sync_policy_from_router_stubs
 
 NOW = datetime(2026, 11, 18, tzinfo=UTC)
 PEER_UID = "11111111-1111-4111-8111-111111111111"
@@ -57,6 +58,7 @@ def test_scope_digest_matches_delta_cursor(monkeypatch):
     monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: policy)
+    patch_sync_policy_from_router_stubs(monkeypatch, federation)
     monkeypatch.setattr(federation, "_catalog_summary_descriptor", lambda _peer: None)
     monkeypatch.setattr(federation, "catalog_retention_floor", lambda: 0)
     monkeypatch.setattr(federation, "catalog_high_water_mark", lambda: 5)
@@ -274,6 +276,7 @@ def test_a_summary_descriptor_db_failure_fails_the_delta_page(monkeypatch):
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
     monkeypatch.setattr(federation, "catalog_retention_floor", lambda: 0)
+    patch_sync_policy_from_router_stubs(monkeypatch, federation)
     monkeypatch.setattr(federation, "catalog_high_water_mark", lambda: 5)
     monkeypatch.setattr(federation, "list_catalog_changes", lambda **_kwargs: [])
     monkeypatch.setattr(federation, "peer_search_policy", lambda _peer: {})

@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from tests.federation_policy_stubs import sync_policy_from_router_stubs
+
 
 @pytest.fixture
 def manifest_api(monkeypatch):
@@ -26,6 +28,9 @@ def manifest_api(monkeypatch):
     )
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
+    monkeypatch.setattr(
+        federation, "peer_sync_policy", sync_policy_from_router_stubs(federation)
+    )
     monkeypatch.setattr(federation, "_catalog_summary_descriptor", lambda _peer: None)
     monkeypatch.setattr(
         federation,
@@ -264,19 +269,33 @@ def test_genre_metadata_respects_its_own_grant_scope(
     monkeypatch, endpoint, metadata_type
 ):
     from crate.api import federation
+    from crate.federation import catalog_scope
     from crate.federation.authorization import GrantConstraints
 
     async def peer(_request):
         return {"node_uid": "peer-a"}
 
+    genre_constraints = {
+        "value": GrantConstraints(
+            allowed_entity_types=frozenset({metadata_type}),
+            allowed_entity_uids=frozenset({"artist-a"}),
+        )
+    }
+
     def decision(_peer, capability):
         constraints = GrantConstraints()
         if capability == "catalog.metadata.genres":
-            constraints = GrantConstraints(
-                allowed_entity_types=frozenset({metadata_type}),
-                allowed_entity_uids=frozenset({"artist-a"}),
-            )
-        return SimpleNamespace(constraints=constraints)
+            constraints = genre_constraints["value"]
+        return SimpleNamespace(allowed=True, constraints=constraints)
+
+    # The manifest runs the real peer_sync_policy; only its inputs are stubbed.
+    monkeypatch.setattr(catalog_scope.repo, "get_peer_grants", lambda _uid: [])
+    monkeypatch.setattr(
+        catalog_scope,
+        "authorize",
+        lambda *, capability, **_kwargs: decision(None, capability),
+    )
+    monkeypatch.setattr(catalog_scope, "catalog_share_policy", dict)
 
     monkeypatch.setattr(federation, "_require_signed_node_request", peer)
     monkeypatch.setattr(federation, "_require_capability", decision)
@@ -335,18 +354,8 @@ def test_genre_metadata_respects_its_own_grant_scope(
     assert len(payloads) == 2
     assert ("genres" in payloads[0]) is (metadata_type == "artist")
     assert "genres" not in payloads[1]
-    monkeypatch.setattr(
-        federation,
-        "_require_capability",
-        lambda _peer, cap: (
-            SimpleNamespace(
-                constraints=GrantConstraints(
-                    allowed_entity_uids=frozenset({"artist-b"})
-                )
-            )
-            if cap == "catalog.metadata.genres"
-            else decision(_peer, cap)
-        ),
+    genre_constraints["value"] = GrantConstraints(
+        allowed_entity_uids=frozenset({"artist-b"})
     )
     with pytest.raises(HTTPException) as error:
         asyncio.run(
