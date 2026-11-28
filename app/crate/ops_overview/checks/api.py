@@ -2,19 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from crate.ops_overview.model import Problem, SubsystemResult, format_number, is_stale
+from crate.ops_overview.model import Problem, SubsystemResult, format_number, health_usable
 from crate.ops_overview.signals import Signals
 
 ID, LABEL, HREF = "api", "API", "/system"
-HEALTH_CADENCE_SECONDS = 120
-
-
-def health_usable(health: dict | None, now: datetime) -> bool:
-    if not health:
-        return False
-    if health.get("availability") in ("unavailable", "stale"):
-        return False
-    return not is_stale(health.get("updated_at"), HEALTH_CADENCE_SECONDS, now)
 
 
 def check(signals: Signals, now: datetime) -> SubsystemResult:

@@ -4,8 +4,7 @@ import math
 import re
 from datetime import datetime
 
-from crate.ops_overview.checks.api import health_usable
-from crate.ops_overview.model import Problem, SubsystemResult, format_number
+from crate.ops_overview.model import Problem, SubsystemResult, format_number, health_usable
 from crate.ops_overview.signals import Signals
 
 ID, LABEL, HREF = "storage", "Storage", "/system"
@@ -16,7 +15,9 @@ FILLING_DAYS = 14
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     if not health_usable(signals.health, now):
         return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="Health data unavailable")
-    storage = signals.storage or {}
+    if signals.storage is None:
+        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="No storage data")
+    storage = signals.storage
     problems: list[Problem] = []
     breached: set[str] = set()
     for breach in signals.health.get("breaches") or []:

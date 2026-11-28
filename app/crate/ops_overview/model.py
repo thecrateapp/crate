@@ -90,6 +90,15 @@ def age_seconds(value: datetime | str | None, now: datetime) -> float | None:
     return (_as_aware(now) - _as_aware(value)).total_seconds()
 
 
+def health_usable(health: dict | None, now: datetime) -> bool:
+    """True when the health snapshot exists, is not unavailable/stale and is fresh."""
+    if not health:
+        return False
+    if health.get("availability") in ("unavailable", "stale"):
+        return False
+    return not is_stale(health.get("updated_at"), 120, now)
+
+
 def safe_check(
     fn: Callable[[], SubsystemResult], *, id: str, label: str, href: str
 ) -> SubsystemResult:
@@ -110,6 +119,7 @@ __all__ = [
     "age_seconds",
     "format_age",
     "format_number",
+    "health_usable",
     "is_stale",
     "safe_check",
 ]

@@ -8,6 +8,7 @@ from crate.ops_overview.model import (
     age_seconds,
     format_age,
     format_number,
+    health_usable,
 )
 from crate.ops_overview.signals import Signals
 
@@ -40,7 +41,11 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         )
         add("heartbeat", "critical", title, "Background work is not running.")
 
-    breach = _breach(signals.health, "Worker queue depth")
+    breach = (
+        _breach(signals.health, "Worker queue depth")
+        if health_usable(signals.health, now)
+        else None
+    )
     if breach:
         add(
             "queue_depth",
@@ -70,6 +75,6 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         )
 
     figure = None
-    if live:
+    if live and age is not None and age <= HEARTBEAT_MAX_SECONDS:
         figure = f"{live.get('running_count', 0)} running · {live.get('pending_count', 0)} waiting"
     return SubsystemResult(ID, LABEL, HREF, figure, problems=tuple(problems))

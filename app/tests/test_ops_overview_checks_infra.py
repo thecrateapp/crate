@@ -197,3 +197,21 @@ def test_storage_filling_boundary():
 def test_storage_filling_skipped_when_breached():
     h = health({"name": "Data disk warning", "value": 50.0, "threshold": 45, "severity": "warning"})
     assert keys(storage.check(Signals(health=h, storage=disks(data=3.0)), NOW)) == ["storage:disk:data"]
+
+
+# stale signals are never shown as current
+def test_worker_figure_none_when_heartbeat_stale():
+    r = workers.check(Signals(worker_live=live(ago(seconds=181))), NOW)
+    assert r.figure is None and keys(r) == ["workers:heartbeat"]
+
+
+def test_worker_queue_depth_ignored_when_health_not_usable():
+    breach = {"name": "Worker queue depth", "value": 85.0, "threshold": 50, "severity": "warning"}
+    for h in (health(breach, age=400), health(breach, availability="unavailable"), health(breach, availability="stale")):
+        r = workers.check(Signals(worker_live=live(), health=h), NOW)
+        assert r.problems == ()
+
+
+def test_storage_none_is_no_signal():
+    r = storage.check(Signals(health=health(), storage=None), NOW)
+    assert r.no_signal_reason == "No storage data" and r.problems == ()
