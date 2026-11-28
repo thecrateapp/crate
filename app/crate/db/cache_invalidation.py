@@ -36,10 +36,13 @@ _SCOPE_CACHE_PREFIXES = {
     "artist_bio": ("enrichment:", "lastfm:artist:", "listen:artist_page:"),
     # Cached browse responses built from the global catalogue; a lease
     # transition (FED4b) or a reconcile changes which remote entities they list.
+    # ``listen:search:v2:`` is the global search response (``browse_media``),
+    # whose catalogue revision ignores leases; local search keeps its cache.
     "global_catalog": (
         "listen:browse_filters:",
         "listen:browse_moods:",
         "listen:explore_page:",
+        "listen:search:v2:",
     ),
 }
 

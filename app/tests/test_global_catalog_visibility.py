@@ -820,6 +820,18 @@ def test_global_catalog_scope_clears_cached_browse_responses():
     } <= prefixes
 
 
+def test_global_catalog_scope_clears_cached_global_search():
+    """The global search key (``browse_media``) ignores leases (final review M2)."""
+    from crate.db.cache_invalidation import cache_prefixes_for_scopes
+
+    prefixes = cache_prefixes_for_scopes(["global_catalog"])
+    global_key = "listen:search:v2:zorblax:20:global:u:1:global:7"
+    assert any(global_key.startswith(prefix) for prefix in prefixes)
+    # The local-only search cache does not list remote entities.
+    local_key = "listen:search:local:v3:zorblax:20"
+    assert not any(local_key.startswith(prefix) for prefix in prefixes)
+
+
 def test_remote_global_catalog_invalidation_forgets_hidden_peers(monkeypatch):
     from crate.db import cache_invalidation
     from crate.db.queries import federation_visibility
