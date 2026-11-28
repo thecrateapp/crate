@@ -2718,6 +2718,38 @@ def _upsert_remote_track(
     )
 
 
+def _release_reused_local_id(session, source: dict[str, Any]) -> None:
+    """Free a library id still held by a source for a deleted row.
+
+    A re-created library row gets a new id that an orphaned source may still
+    hold; clearing it keeps the (entity_type, local_id) index from refusing
+    the upsert that moves the current source onto that id.
+    """
+    if (
+        source["source_kind"] != "local"
+        or source.get("local_id") is None
+        or not source.get("local_entity_uid")
+    ):
+        return
+    session.execute(
+        text(
+            """
+            UPDATE global_catalog_sources
+            SET local_id = NULL, updated_at = NOW()
+            WHERE source_kind = 'local'
+              AND entity_type = :entity_type
+              AND local_id = :local_id
+              AND local_entity_uid IS DISTINCT FROM CAST(:local_entity_uid AS uuid)
+            """
+        ),
+        {
+            "entity_type": source["entity_type"],
+            "local_id": source["local_id"],
+            "local_entity_uid": source["local_entity_uid"],
+        },
+    )
+
+
 def _upsert_source(
     session,
     source: dict[str, Any],
@@ -2727,6 +2759,7 @@ def _upsert_source(
 ) -> int:
     conflict_target = _source_conflict_target(source)
     previous_global_uid = _existing_source_target(session, source)
+    _release_reused_local_id(session, source)
 
     source_id = session.execute(
         text(
@@ -2775,6 +2808,9 @@ def _upsert_source(
                 )
             ON CONFLICT {conflict_target} DO UPDATE SET
                 global_entity_uid = EXCLUDED.global_entity_uid,
+                -- The library re-creates rows with a new id and the same
+                -- entity UID; the source must follow the current row.
+                local_id = EXCLUDED.local_id,
                 source_revision = EXCLUDED.source_revision,
                 source_deleted_at = EXCLUDED.source_deleted_at,
                 source_stale = EXCLUDED.source_stale,
@@ -3056,18 +3092,28 @@ def _find_album_uid(
     album_name: str | None,
     local_album_id: int | None = None,
 ) -> str | None:
+    album_artist_name: str | None = None
     if local_album_id is not None:
+        # By library id, or by the album's entity UID when the source still
+        # holds the id of a row the library re-created.
         local_source = (
             session.execute(
                 text(
                     """
-                    SELECT global_entity_uid::text AS global_album_uid
-                    FROM global_catalog_sources
-                    WHERE source_kind = 'local'
-                      AND entity_type = 'album'
-                      AND local_id = :local_album_id
-                      AND source_deleted_at IS NULL
-                      AND NOT source_stale
+                    SELECT source.global_entity_uid::text AS global_album_uid,
+                           album.artist AS album_artist_name
+                    FROM library_albums album
+                    JOIN global_catalog_sources source
+                      ON source.source_kind = 'local'
+                     AND source.entity_type = 'album'
+                     AND (
+                         source.local_id = album.id
+                         OR source.local_entity_uid = album.entity_uid
+                     )
+                     AND source.source_deleted_at IS NULL
+                     AND NOT source.source_stale
+                    WHERE album.id = :local_album_id
+                    ORDER BY (source.local_id = album.id) DESC NULLS LAST
                     LIMIT 1
                     """
                 ),
@@ -3078,10 +3124,19 @@ def _find_album_uid(
         )
         if local_source:
             return local_source["global_album_uid"]
+        album_artist_name = session.execute(
+            text("SELECT artist FROM library_albums WHERE id = :local_album_id"),
+            {"local_album_id": local_album_id},
+        ).scalar_one_or_none()
 
     if not album_name:
         return None
     normalized_name = normalize_name(album_name, strip_edition=True)
+    # A compilation or guest track carries its own artist; its album is
+    # listed under the album artist.
+    artist_names = [artist_name]
+    if album_artist_name and album_artist_name != artist_name:
+        artist_names.append(album_artist_name)
     row = (
         session.execute(
             text(
@@ -3089,12 +3144,17 @@ def _find_album_uid(
                 SELECT global_album_uid::text AS global_album_uid
                 FROM global_catalog_albums
                 WHERE normalized_name = :normalized_name
-                  AND artist_name = :artist_name
-                ORDER BY has_local DESC, source_count DESC, canonical_name ASC
+                  AND artist_name = ANY(:artist_names)
+                ORDER BY (artist_name = :artist_name) DESC,
+                         has_local DESC, source_count DESC, canonical_name ASC
                 LIMIT 1
                 """
             ),
-            {"normalized_name": normalized_name, "artist_name": artist_name},
+            {
+                "normalized_name": normalized_name,
+                "artist_name": artist_name,
+                "artist_names": artist_names,
+            },
         )
         .mappings()
         .first()
