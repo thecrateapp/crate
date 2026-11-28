@@ -114,6 +114,29 @@ def remote_visibility_sql(
     )
 
 
+_UID_COLUMNS = {
+    "artist": "global_artist_uid",
+    "album": "global_album_uid",
+    "track": "global_track_uid",
+}
+
+
+def entity_visibility_sql(alias: str, entity_type: str, hidden: frozenset[str]) -> str:
+    """Keep-predicate for one canonical row of ``entity_type`` aliased ``alias``.
+
+    ``global_catalog_{artists,albums,tracks}`` shorthand for
+    ``remote_visibility_sql``; ``TRUE`` when no peer is hidden.
+    """
+    if entity_type not in _UID_COLUMNS:
+        raise ValueError(f"unknown entity_type: {entity_type!r}")
+    return remote_visibility_sql(
+        entity_alias=alias,
+        uid_column=_UID_COLUMNS[entity_type],
+        entity_type=entity_type,
+        hidden=hidden,
+    )
+
+
 def hidden_source_skip_sql(*, source_alias: str, hidden: frozenset[str]) -> str:
     """``AND`` clause dropping one source row of a hidden peer (per-source filter).
 
@@ -140,6 +163,7 @@ def visibility_params(hidden: frozenset[str]) -> dict:
 __all__ = [
     "HIDDEN_PEERS_TTL_S",
     "clear_hidden_peer_cache",
+    "entity_visibility_sql",
     "hidden_peer_uids",
     "hidden_source_skip_sql",
     "remote_visibility_sql",
