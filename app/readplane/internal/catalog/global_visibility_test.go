@@ -64,6 +64,9 @@ func TestLegacySearchSQL(t *testing.T) {
 			assert.NotContains(t, sql, "global_catalog_sources vis")
 			assert.NotContains(t, sql, "node_uid")
 			assert.NotContains(t, sql, "$5")
+			original := map[string]string{"artist": globalSearchLegacyArtistSQL, "album": globalSearchLegacyAlbumSQL, "track": globalSearchLegacyTrackSQL}[tt.kind]
+			original = strings.NewReplacer("@@OPEN@@", "", "@@CLOSE@@", "", "@@SKIP@@", "").Replace(original)
+			assert.Equal(t, original, sql)
 		})
 		t.Run(tt.kind+" filters hidden peers", func(t *testing.T) {
 			sql := legacySearchSQL(tt.kind, "$5")
@@ -143,4 +146,12 @@ func TestHiddenPeerCacheMemo(t *testing.T) {
 func TestHiddenPeersSQLMatchesLeaseValidity(t *testing.T) {
 	assert.Contains(t, hiddenPeersSQL, "NOT (c.lease_revoked_at IS NULL")
 	assert.Contains(t, hiddenPeersSQL, "c.lease_expires_at IS NULL OR c.lease_expires_at > NOW()")
+}
+
+func TestGlobalSearchDocumentsUsesValidLikeEscape(t *testing.T) {
+	sql, _ := globalSearchDocumentsStatement(nil, "q", "%q%", "%q%", 10)
+
+	assert.Contains(t, sql, `ILIKE $2 ESCAPE '\'`)
+	assert.Contains(t, sql, `ILIKE $3 ESCAPE '\'`)
+	assert.NotContains(t, sql, `ESCAPE '\\'`, "a two-character escape is rejected by PostgreSQL (22025)")
 }

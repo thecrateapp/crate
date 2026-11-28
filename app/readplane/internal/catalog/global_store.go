@@ -154,8 +154,8 @@ const globalSearchDocumentsSQL = `
 			WHERE projection.ready
 			  AND (
 				document.search_vector @@ websearch_to_tsquery('simple', $1)
-				OR document.search_text ILIKE $2 ESCAPE '\\'
-				OR document.normalized_text ILIKE $3 ESCAPE '\\'
+				OR document.search_text ILIKE $2 ESCAPE '\'
+				OR document.normalized_text ILIKE $3 ESCAPE '\'
 			  )@@VISIBILITY@@
 		), combined AS (
 			SELECT entity_type, payload_json, projection_ready, kind_rank,
