@@ -138,5 +138,17 @@ public class NativeLibraryServiceTest {
         assertEquals(1, player.getCurrentMediaItemIndex());
         assertEquals(2, player.getMediaItemCount());
         assertFalse((boolean) field("resumeAuthorizationPending"));
+
+        // The Cast queue refill (CQ) follows whatever queue native plays, a
+        // car-started one included: entity uids let it mint receiver tickets.
+        NativeCastQueueSource.Snapshot cast = NativeCastQueueSource.current();
+        assertNotNull(cast);
+        assertEquals(snapshot.getString("revision"), cast.revision);
+        assertEquals(2, cast.tracks.size());
+        assertEquals("u1", cast.tracks.get(0).entityUid);
+        assertEquals(
+            "https://api.example/api/tracks/by-entity/u2/stream",
+            cast.tracks.get(1).url
+        );
     }
 }

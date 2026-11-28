@@ -102,6 +102,10 @@ message. Nothing retries on its own.
 4. `addMediaItems` starts a queue when there is none and appends to a
    native-owned queue; it leaves a queue JS loaded alone.
 
+A car-started queue is published to the Cast queue refill like any other
+(`NativeCastQueueSource`, from `persistCheckpoint`): its tracks carry entity
+uids and absolute stream URLs, so casting it to the default receiver works.
+
 Radios and mixes play the 50 tracks the queue endpoint returns. Their
 continuation descriptor is kept on the resolution but not yet used for a native
 refill (AA4).
