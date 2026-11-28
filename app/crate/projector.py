@@ -16,6 +16,7 @@ from crate.db.jobs.global_catalog_genres import refresh_global_catalog_genre_sna
 from crate.db.home_discovery_surface import refresh_home_recently_played_snapshot
 from crate.db.home_warming import list_recent_home_user_ids
 from crate.db.ops_snapshot import get_cached_ops_snapshot
+from crate.db.queries.federation_visibility import clear_hidden_peer_cache
 from crate.db.queries.tasks import has_inflight_acquisition_for_artist
 from crate.db.user_stats_dashboard_surface import (
     refresh_user_stats_dashboard_snapshots,
@@ -172,6 +173,11 @@ def process_domain_events(*, limit: int = 100) -> dict[str, int]:
                 exc_info=True,
             )
 
+    if any(_changes_peer_visibility(event) for event in event_by_id.values()):
+        # FED4b: this process memoises the hidden peers (home warming reads
+        # them), and the snapshots rebuilt below outlive that memo.
+        clear_hidden_peer_cache()
+
     ops_refreshes = 0
     home_refreshes = 0
     events_by_action: dict[tuple[str, int | None], set[str]] = {}
@@ -224,6 +230,19 @@ def process_domain_events(*, limit: int = 100) -> dict[str, int]:
 _LEASE_TRANSITION_REASONS = frozenset(
     {"lease_revoked", "lease_restored", "lease_expired"}
 )
+
+
+def _changes_peer_visibility(event: Mapping[str, Any]) -> bool:
+    """A lease transition, or an invalidation of every global listing."""
+    scope = str(event.get("scope") or "")
+    payload = event.get("payload_json")
+    payload = payload if isinstance(payload, Mapping) else {}
+    if scope == "global_catalog":
+        return str(payload.get("reason") or "") in _LEASE_TRANSITION_REASONS
+    if scope == "ui.invalidate":
+        invalidated = str(payload.get("scope") or event.get("subject_key") or "")
+        return invalidated in {"global_catalog", "*"}
+    return False
 
 
 def _projection_actions(

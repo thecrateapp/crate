@@ -411,3 +411,149 @@ def test_renewal_after_expiry_is_announced_as_a_restore(
             {"n": NODE},
         ).scalar_one()
     assert audited == 1
+
+
+# ── Final review I1: the projector re-reads the hidden peers ─────────
+
+
+def _lease_event(reason: str, event_id: str = "1-0") -> dict:
+    return {
+        "id": event_id,
+        "event_type": "global_catalog.source.changed",
+        "scope": "global_catalog",
+        "subject_key": NODE,
+        "payload_json": {"node_uid": NODE, "reason": reason},
+    }
+
+
+def _run_projector(monkeypatch, events: list[dict]) -> list[bool]:
+    """Process ``events``; report whether the memo was empty at each action."""
+    from crate import projector
+    from crate.db.queries import federation_visibility
+
+    seen: list[bool] = []
+    monkeypatch.setattr(projector, "list_domain_events", lambda **_k: events)
+    monkeypatch.setattr(projector, "mark_domain_events_processed", lambda ids: None)
+    monkeypatch.setattr(projector, "mark_domain_event_failed", lambda *a: None)
+    monkeypatch.setattr(
+        projector,
+        "_execute_projection_action",
+        lambda action: seen.append(federation_visibility._cache is None) or (0, 0),
+    )
+    projector.process_domain_events()
+    return seen
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _lease_event("lease_revoked"),
+        _lease_event("lease_restored"),
+        _lease_event("lease_expired"),
+        {
+            "id": "1-0",
+            "event_type": "ui.invalidate",
+            "scope": "ui.invalidate",
+            "subject_key": "global_catalog",
+            "payload_json": {"scope": "global_catalog"},
+        },
+        {
+            "id": "1-0",
+            "event_type": "ui.invalidate",
+            "scope": "ui.invalidate",
+            "subject_key": "*",
+            "payload_json": {"scope": "*"},
+        },
+    ],
+    ids=["revoked", "restored", "expired", "invalidate-global", "invalidate-all"],
+)
+def test_projector_forgets_hidden_peers_before_visibility_batches(monkeypatch, event):
+    from crate.db.queries import federation_visibility
+
+    federation_visibility._cache = (float("inf"), frozenset())
+    seen = _run_projector(monkeypatch, [event])
+    # Cleared before any action ran (a "*" invalidation runs none here).
+    assert all(seen)
+    assert federation_visibility._cache is None
+
+
+def test_projector_keeps_the_memo_for_unrelated_batches(monkeypatch):
+    from crate.db.queries import federation_visibility
+
+    memo = (float("inf"), frozenset())
+    federation_visibility._cache = memo
+    seen = _run_projector(monkeypatch, [_lease_event("item_upserted")])
+    assert seen and not any(seen)
+    assert federation_visibility._cache is memo
+
+
+def test_genre_snapshot_refresh_forgets_hidden_peers(monkeypatch):
+    from crate.db.jobs import global_catalog_genres
+    from crate.db.queries import federation_visibility, global_catalog
+
+    federation_visibility._cache = (float("inf"), frozenset())
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        global_catalog,
+        "list_global_catalog_genres",
+        lambda: seen.append(federation_visibility._cache is None) or [],
+    )
+    monkeypatch.setattr(
+        "crate.db.ui_snapshot_writes.upsert_ui_snapshot", lambda *a, **k: None
+    )
+    global_catalog_genres.refresh_global_catalog_genre_snapshots()
+    assert seen == [True]
+
+
+def test_projector_rebuilds_genre_snapshot_from_the_new_hidden_set(pg_db, monkeypatch):
+    """Cross-process: the projector's memo predates the revocation (I1)."""
+    from crate import projector
+    from crate.db.ui_snapshot_reads import get_ui_snapshot
+    from crate.genre_taxonomy import CORE_TAXONOMY_ID
+    from tests.test_global_catalog_visibility import GENRE_SLUG, _browse_world
+
+    w = _browse_world()
+    # Start with the peer visible: the projector warms its memo (e.g. while
+    # warming a home snapshot) before the sync worker revokes the lease.
+    _cursor(w["hidden_peer"], expires_in=timedelta(hours=5))
+    assert hidden_peer_uids() == frozenset()
+    from crate.db.jobs.global_catalog_genres import (
+        refresh_global_catalog_genre_snapshots,
+    )
+
+    refresh_global_catalog_genre_snapshots()
+    with_peer = _snapshot_genre(get_ui_snapshot, CORE_TAXONOMY_ID, GENRE_SLUG)
+    assert "Zorblax ghost" in with_peer["top_artists"]
+    from crate.db.queries import federation_visibility
+
+    # The projector's memo, warmed while the peer was visible, never expires
+    # on its own during this test.
+    federation_visibility._cache = (float("inf"), frozenset())
+
+    _cursor(w["hidden_peer"], expires_in=timedelta(hours=5), revoked=True)
+    events = [_lease_event("lease_revoked")]
+    events[0]["payload_json"]["node_uid"] = w["hidden_peer"]
+    monkeypatch.setattr(projector, "list_domain_events", lambda **_k: events)
+    monkeypatch.setattr(projector, "mark_domain_events_processed", lambda ids: None)
+    monkeypatch.setattr(projector, "get_cached_ops_snapshot", lambda **_k: None)
+    monkeypatch.setattr(projector, "_warm_recent_home_discovery_snapshots", lambda: 0)
+    # Only the projector entry point may clear the memo here.
+    monkeypatch.setattr(
+        "crate.db.jobs.global_catalog_genres.clear_hidden_peer_cache",
+        lambda: None,
+    )
+    result = projector.process_domain_events()
+    assert result["failed"] == 0
+    rebuilt = _snapshot_genre(get_ui_snapshot, CORE_TAXONOMY_ID, GENRE_SLUG)
+    assert "Zorblax ghost" not in rebuilt["top_artists"]
+    assert "Zorblax kept" in rebuilt["top_artists"]
+
+
+def _snapshot_genre(get_ui_snapshot, subject: str, slug: str) -> dict:
+    snapshot = get_ui_snapshot("global-catalog-genres", subject)
+    assert snapshot is not None
+    return next(
+        item
+        for item in snapshot["payload_json"]["items"]
+        if item["canonical_slug"] == slug
+    )

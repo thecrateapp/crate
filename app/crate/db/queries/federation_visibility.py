@@ -26,11 +26,15 @@ _monotonic = time.monotonic
 
 # (expires_at, peers); replaced as a whole tuple, so readers never see a torn value.
 _cache: tuple[float, frozenset[str]] | None = None
+# Bumped by every clear; a load that began under an older generation read
+# the pre-transition state, so its result is returned but never memoised.
+_generation = 0
 
 
 def clear_hidden_peer_cache() -> None:
     """Forget the memoised set (tests, and lease transitions in this process)."""
-    global _cache
+    global _cache, _generation
+    _generation += 1
     _cache = None
 
 
@@ -44,6 +48,7 @@ def hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
     if cached is not None and _monotonic() < cached[0]:
         return cached[1]
 
+    generation = _generation
     sql = text(
         "SELECT node_uid::text FROM federation_catalog_cursors c "
         f"WHERE NOT {lease_valid_sql('c')}"
@@ -57,7 +62,8 @@ def hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
     else:
         with read_scope() as current:
             peers = _impl(current)
-    _cache = (_monotonic() + HIDDEN_PEERS_TTL_S, peers)
+    if generation == _generation:
+        _cache = (_monotonic() + HIDDEN_PEERS_TTL_S, peers)
     return peers
 
 

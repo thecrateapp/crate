@@ -213,3 +213,33 @@ def test_source_skip_is_empty_when_nothing_hidden_and_null_safe_otherwise():
     )
     with pytest.raises(ValueError):
         hidden_source_skip_sql(source_alias="src; DROP", hidden=frozenset({"p"}))
+
+
+def test_clear_during_an_in_flight_load_is_not_overwritten(monkeypatch):
+    """A load that started before a clear must not repopulate the memo (I1)."""
+    from crate.db.queries import federation_visibility as fv
+
+    loads = []
+
+    class _S:
+        def execute(self, *_a, **_k):
+            loads.append(1)
+            if len(loads) == 1:
+                # A lease transition lands while this load reads the old state.
+                fv.clear_hidden_peer_cache()
+
+            class _R:
+                def scalars(self_):
+                    return [f"n{len(loads)}"]
+
+            return _R()
+
+    monkeypatch.setattr(fv, "_monotonic", lambda: 100.0)
+    fv.clear_hidden_peer_cache()
+    # The stale read is still returned to its caller ...
+    assert fv.hidden_peer_uids(session=_S()) == frozenset({"n1"})
+    # ... but not memoised: the next caller reloads.
+    assert fv.hidden_peer_uids(session=_S()) == frozenset({"n2"})
+    assert fv.hidden_peer_uids(session=_S()) == frozenset({"n2"})
+    assert len(loads) == 2
+    fv.clear_hidden_peer_cache()

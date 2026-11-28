@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from crate.db.queries.federation_visibility import clear_hidden_peer_cache
 from crate.genre_taxonomy import (
     CORE_TAXONOMY_ID,
     get_core_taxonomy_descriptor,
@@ -404,10 +405,15 @@ def repair_stale_alias_assertions(session) -> dict[str, int]:
 
 
 def refresh_global_catalog_genre_snapshots() -> None:
-    """Publish matching taxonomy and global genre-list snapshots for Go reads."""
+    """Publish matching taxonomy and global genre-list snapshots for Go reads.
+
+    The snapshot outlives this process's hidden-peer memo, so it is built
+    from the current leases, not from a set memoised before a transition.
+    """
     from crate.db.queries.global_catalog import list_global_catalog_genres
     from crate.db.ui_snapshot_writes import upsert_ui_snapshot
 
+    clear_hidden_peer_cache()
     descriptor = get_core_taxonomy_descriptor()
     taxonomy = {
         "id": descriptor["taxonomy_id"],
