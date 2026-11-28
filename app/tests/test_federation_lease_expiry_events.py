@@ -557,3 +557,82 @@ def _snapshot_genre(get_ui_snapshot, subject: str, slug: str) -> dict:
         for item in snapshot["payload_json"]["items"]
         if item["canonical_slug"] == slug
     )
+
+
+# ── Final review M3/M5: expiry latency and audit ─────────────────────
+
+
+def test_expiry_is_announced_before_a_long_peer_loop(pg_db, events, monkeypatch):
+    from crate.db.repositories import federation as repo
+    from crate.worker_handlers import federation as handlers
+
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: 0,
+    )
+    _cursor(expires_in=timedelta(hours=-1))
+    monkeypatch.setattr(
+        repo,
+        "list_peers",
+        lambda **kw: [{"node_uid": NODE, "display_name": "p"}],
+    )
+    monkeypatch.setattr(
+        "crate.federation.replication.peer_replication_mode", lambda peer: "full"
+    )
+    announced_before_sync: list[list[str]] = []
+
+    def slow_sync(*a, **kw):
+        # A long initial import: the announcement must not wait for it.
+        announced_before_sync.append([e["reason"] for e in events])
+        return {"synced": 0}
+
+    monkeypatch.setattr(handlers, "_sync_single_peer_catalog", slow_sync)
+    handlers._handle_catalog_sync("t1", {}, {})
+    assert announced_before_sync == [["lease_expired"]]
+    # The closing sweep finds nothing new: the claim makes repeats free.
+    assert [e["reason"] for e in events] == ["lease_expired"]
+
+
+def test_expiry_is_audited(pg_db, events, monkeypatch):
+    from crate.db.tx import read_scope
+    from crate.worker_handlers import federation as handlers
+
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: 0,
+    )
+    _cursor(expires_in=timedelta(hours=-1))
+    assert handlers._announce_expired_leases() == [NODE]
+    assert handlers._announce_expired_leases() == []
+    with read_scope() as session:
+        rows = (
+            session.execute(
+                text(
+                    "SELECT node_uid::text AS node_uid, status, metadata_json "
+                    "FROM federation_audit_events "
+                    "WHERE event_type = 'peer.catalog_access_expired'"
+                )
+            )
+            .mappings()
+            .all()
+        )
+    assert [dict(r) for r in rows] == [
+        {"node_uid": NODE, "status": "expired", "metadata_json": {"node_uid": NODE}}
+    ]
+
+
+def test_expiry_audit_failure_does_not_lose_the_event(pg_db, events, monkeypatch):
+    from crate.worker_handlers import federation as handlers
+
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: 0,
+    )
+
+    def boom(**_kw):
+        raise RuntimeError("audit")
+
+    monkeypatch.setattr(handlers.repo, "record_audit_event", boom)
+    _cursor(expires_in=timedelta(hours=-1))
+    assert handlers._announce_expired_leases() == [NODE]
+    assert [e["reason"] for e in events] == ["lease_expired"]

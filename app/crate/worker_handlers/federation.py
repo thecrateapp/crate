@@ -116,7 +116,8 @@ def _announce_expired_leases() -> list[str]:
     An owner that went quiet never answers 401/403, so nothing else would tell
     the projector its replica is now hidden. The claim marks and returns the
     new crossings in one statement; each gets a ``lease_expired`` event, a
-    content-cache purge, and this process forgets its hidden-peer memo.
+    content-cache purge and an audit row, and this process forgets its
+    hidden-peer memo.
     """
     from crate.db.queries.federation_visibility import clear_hidden_peer_cache
     from crate.db.repositories.federation_catalog import (
@@ -154,6 +155,19 @@ def _announce_expired_leases() -> list[str]:
         except Exception as exc:
             log.warning(
                 "Unable to purge the content cache of %s (%s)",
+                node_uid,
+                type(exc).__name__,
+            )
+        try:
+            repo.record_audit_event(
+                event_type="peer.catalog_access_expired",
+                status="expired",
+                node_uid=node_uid,
+                metadata={"node_uid": node_uid},
+            )
+        except Exception as exc:
+            log.warning(
+                "Unable to audit the lease expiry of %s (%s)",
                 node_uid,
                 type(exc).__name__,
             )
@@ -209,6 +223,17 @@ def _revoke_catalog_access(
     return {"status": "revoked", "http_status": http_status, "synced": 0}
 
 
+def _sweep_expired_leases() -> None:
+    """Announce new lease expiries; never fails the sync run."""
+    try:
+        _announce_expired_leases()
+    except Exception as exc:
+        log.warning(
+            "Unable to announce expired catalog leases (%s)",
+            type(exc).__name__,
+        )
+
+
 def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
     """Sync federated catalog from a peer with pagination."""
     node_uid = params.get("node_uid", "")
@@ -240,6 +265,10 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         # R15: one pending-snapshot wait budget for the whole run, shared by
         # every peer, so pending owners cannot hold the queue per peer.
         pending_deadline = pending_run_deadline()
+        # Announce expiries before the loop too: a long import or a pending
+        # wait must not delay hiding a quiet owner's replica. The claim makes
+        # the closing sweep free when nothing new crossed meanwhile.
+        _sweep_expired_leases()
         try:
             for peer in peers:
                 peer_uid = str(peer["node_uid"])
@@ -258,14 +287,8 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
                 progress.done += 1
                 emit_progress(task_id, progress, force=True)
         finally:
-            # Once per run, even if a peer sync raised or ran long.
-            try:
-                _announce_expired_leases()
-            except Exception as exc:
-                log.warning(
-                    "Unable to announce expired catalog leases (%s)",
-                    type(exc).__name__,
-                )
+            # Again at the end, even if a peer sync raised or ran long.
+            _sweep_expired_leases()
         return {"peers": len(results), "synced": total_synced, "results": results}
 
     progress.total = 1
