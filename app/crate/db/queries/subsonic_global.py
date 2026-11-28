@@ -11,6 +11,7 @@ from crate.db.queries.federation_visibility import (
     visibility_params,
 )
 from crate.db.tx import read_scope
+from crate.federation.leases import METADATA_LEASE_TTL
 
 _AVAILABLE_SOURCE = """
     (
@@ -470,6 +471,16 @@ def list_global_albums(
 
 
 def get_global_catalog_last_modified() -> int:
+    """``getIndexes`` ``lastModified``: the latest catalogue or visibility change.
+
+    A lease transition changes which artists are listed without touching a
+    canonical row (FED4b), so the clock also takes each peer's latest
+    visibility change: its revocation, the moment its lease ran out, or its
+    last grant (``lease_expires_at`` minus the lease TTL, written by every
+    renewal, including the one that restores a hidden peer). Per peer that
+    value only moves forward, so clients holding an older stamp refetch.
+    Routine sync writes (``updated_at``) are left out: they change nothing.
+    """
     with read_scope() as session:
         value = session.execute(
             text(
@@ -477,10 +488,20 @@ def get_global_catalog_last_modified() -> int:
                 SELECT FLOOR(EXTRACT(EPOCH FROM GREATEST(
                     COALESCE((SELECT MAX(updated_at) FROM global_catalog_artists), TIMESTAMPTZ 'epoch'),
                     COALESCE((SELECT MAX(updated_at) FROM global_catalog_albums), TIMESTAMPTZ 'epoch'),
-                    COALESCE((SELECT MAX(updated_at) FROM global_catalog_tracks), TIMESTAMPTZ 'epoch')
+                    COALESCE((SELECT MAX(updated_at) FROM global_catalog_tracks), TIMESTAMPTZ 'epoch'),
+                    COALESCE((
+                        SELECT MAX(GREATEST(
+                            c.lease_revoked_at,
+                            CASE WHEN c.lease_expires_at <= NOW()
+                                 THEN c.lease_expires_at END,
+                            c.lease_expires_at - make_interval(secs => :lease_ttl_s)
+                        ))
+                        FROM federation_catalog_cursors c
+                    ), TIMESTAMPTZ 'epoch')
                 )) * 1000)::BIGINT AS last_modified
                 """
-            )
+            ),
+            {"lease_ttl_s": METADATA_LEASE_TTL.total_seconds()},
         ).scalar_one()
     return int(value or 0)
 

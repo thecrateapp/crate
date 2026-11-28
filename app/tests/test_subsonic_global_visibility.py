@@ -223,3 +223,84 @@ def test_get_artist_info_similar_artist_omits_hidden_only(pg_db):
             include_not_present=True,
         )
     assert [a["id"] for a in result["similarArtist"]] == [f"ga-{w['artist_kept']}"]
+
+
+# ── Final review M1: getIndexes ifModifiedSince follows lease transitions ──
+
+
+def _set_lease(node: str, assignment: str) -> None:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE federation_catalog_cursors SET {assignment} "
+                "WHERE node_uid = CAST(:n AS uuid)"
+            ),
+            {"n": node},
+        )
+
+
+def _freeze_catalog(at: str = "2020-01-01") -> None:
+    """Pin canonical ``updated_at`` so only lease transitions move the clock."""
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        for table in (
+            "global_catalog_artists",
+            "global_catalog_albums",
+            "global_catalog_tracks",
+        ):
+            session.execute(
+                text(f"UPDATE {table} SET updated_at = CAST(:at AS timestamptz)"),
+                {"at": at},
+            )
+
+
+@pg
+def test_last_modified_advances_on_every_lease_transition(pg_db):
+    from crate.db.queries.subsonic_global import get_global_catalog_last_modified
+
+    w = _browse_world()
+    peer = w["hidden_peer"]
+    _freeze_catalog()
+    # Spaced an hour apart in the past, so each step is strictly later.
+    _set_lease(  # granted 4 h ago, still valid
+        peer,
+        "lease_revoked_at = NULL, "
+        "lease_expires_at = NOW() - INTERVAL '4 hours' + INTERVAL '24 hours'",
+    )
+    _set_lease(w["ok_peer"], "lease_expires_at = TIMESTAMPTZ '2020-01-02'")
+    granted = get_global_catalog_last_modified()
+    assert granted == get_global_catalog_last_modified()  # stable while unchanged
+
+    _set_lease(peer, "lease_revoked_at = NOW() - INTERVAL '3 hours'")
+    revoked = get_global_catalog_last_modified()
+    assert revoked > granted
+
+    _set_lease(  # restored: the renewal clears the revocation
+        peer,
+        "lease_revoked_at = NULL, "
+        "lease_expires_at = NOW() - INTERVAL '2 hours' + INTERVAL '24 hours'",
+    )
+    restored = get_global_catalog_last_modified()
+    assert restored > revoked
+
+    # The lease ran out (no renewal): hidden since its expiry.
+    _set_lease(peer, "lease_expires_at = NOW() - INTERVAL '1 hour'")
+    assert get_global_catalog_last_modified() > restored
+
+
+@pg
+def test_last_modified_ignores_routine_sync_writes(pg_db):
+    from crate.db.queries.subsonic_global import get_global_catalog_last_modified
+
+    w = _browse_world()
+    _freeze_catalog()
+    before = get_global_catalog_last_modified()
+    # Every sync run bumps the cursor's updated_at and generation; that is
+    # not a visibility change and must not make clients refetch.
+    _set_lease(
+        w["ok_peer"], "updated_at = NOW(), sync_generation = sync_generation + 1"
+    )
+    assert get_global_catalog_last_modified() == before
