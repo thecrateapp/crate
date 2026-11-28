@@ -238,6 +238,9 @@ public class CrateNativePlaybackService extends MediaSessionService {
             }
         };
 
+    // The Cast queue refill (CQ) reads the queue through this provider.
+    private final NativeCastQueueSource.Provider castQueueProvider = this::castQueueSnapshot;
+
     public final class LocalBinder extends Binder {
         CrateNativePlaybackService getService() {
             return CrateNativePlaybackService.this;
@@ -249,6 +252,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
         super.onCreate();
         stopLegacyPlaybackService();
         deviceProfileStore = DeviceProfileStore.get(this);
+        NativeCastQueueSource.attach(castQueueProvider);
         streamCache = NativeStreamCache.shared(this);
         if (streamCache != null) {
             streamPrefetcher = new NativeStreamCache.Prefetcher(
@@ -1293,8 +1297,20 @@ public class CrateNativePlaybackService extends MediaSessionService {
         );
     }
 
+    @Nullable
+    private NativeCastQueueSource.Snapshot castQueueSnapshot() {
+        if (player == null) return null;
+        return new NativeCastQueueSource.Snapshot(
+            queueState.revision(),
+            queueState.snapshot(),
+            repeatModeName(player.getRepeatMode())
+        );
+    }
+
     private void persistCheckpoint() {
         if (checkpointStore == null || player == null) return;
+        // Every queue, cursor and repeat change lands here.
+        NativeCastQueueSource.notifyChanged();
         // Every queue or cursor change checkpoints, so the prefetch plan
         // follows the same moments.
         schedulePrefetch();
@@ -1389,6 +1405,7 @@ public class CrateNativePlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        NativeCastQueueSource.detach(castQueueProvider);
         disarmNetworkRecovery();
         if (streamPrefetcher != null) {
             streamPrefetcher.release();

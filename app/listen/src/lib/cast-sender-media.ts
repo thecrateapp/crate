@@ -17,6 +17,8 @@ import type {
 } from "./cast-sender-types";
 
 export const DEFAULT_CAST_TARGET_ID = "google-cast:default";
+// The server's maximum: a queued item may start well after its ticket was issued.
+export const CAST_TICKET_LIFETIME_SECONDS = 3600;
 export const DEFAULT_RECEIVER_CAPABILITIES = {
   formats: ["mp3", "aac", "m4a"],
   content_types: ["audio/mpeg", "audio/aac", "audio/mp4"],
@@ -135,6 +137,10 @@ export function buildNativePayload(
     artworkUrl,
     duration: mediaDurationSeconds(media, track),
     currentTime: payload.currentTime,
+    ...(track.id ? { queueTrackId: track.id } : {}),
+    ...(typeof payload.currentIndex === "number"
+      ? { queueIndex: payload.currentIndex }
+      : {}),
   };
 }
 
@@ -269,6 +275,7 @@ export function buildCastTicketRequest(
   const request: CastTicketRequest = {
     purpose: "google_cast",
     target_device_id: targetDeviceId,
+    expires_in_seconds: CAST_TICKET_LIFETIME_SECONDS,
     delivery: "auto",
     receiver_capabilities: DEFAULT_RECEIVER_CAPABILITIES,
   };

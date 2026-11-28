@@ -319,6 +319,9 @@ function subscribeNativeCastPlaybackState(
         : nativeState?.currentIndex !== undefined
           ? { currentIndex: nativeState.currentIndex }
           : {}),
+      ...(!status && nativeState?.queueTrackId
+        ? { queueTrackId: nativeState.queueTrackId }
+        : {}),
       currentTime: duration > 0 ? Math.min(currentTime, duration) : currentTime,
       duration,
       isBuffering: status
