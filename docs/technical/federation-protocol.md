@@ -111,11 +111,61 @@ through its `catalog.search` grant. Its cached live answers are dropped when it
 is revoked. Playback never trusts the lease: every stream revalidates with the
 owner and fails closed.
 
-Known limitation. The canonical global-catalogue listings (global search,
-browse, Subsonic, genre, decade and artist pages) do not filter by lease yet.
-A revoked or expired peer's remote-only entities can stay listed while their
-detail and playback are refused. A per-peer read-time filter at the listing
-entry points is planned as FED4b.
+### Hiding lease-invalid peers from canonical listings (FED4b)
+
+The canonical global-catalogue listings filter by lease at read time. An entity
+is listed while at least one live source is local or belongs to a peer whose
+lease is valid; an entity whose every live source belongs to a revoked or
+expired peer is skipped. Rows with a mix of sources stay and keep their valid
+sources.
+
+Hidden:
+
+- Global search: FastAPI (documents and legacy paths) and the Go read plane.
+- Browse: genres, decades, moods and the artist filters.
+- Artist and album pages: their children (albums, tracks).
+- Radio.
+- Subsonic listings, including similar artists.
+- The Home and Explore catalogue feeders.
+- The library genre detail and the genre snapshot (the read plane's genre
+  list).
+
+Not hidden: references a user owns, namely likes, playlists, crates and the
+library. They still list, and opening one whose peer is hidden still fails
+closed (detail and playback are refused, as before).
+
+- **Nothing is deleted.** No row, tombstone or cursor changes. A renewal
+  restores the listings.
+- **Zero cost when no peer is hidden.** The query text is unchanged and the
+  predicate is not rendered.
+- **Hidden-peer set.** The set of revoked or expired peers is memoised for 5 s
+  per process. A transition clears the memo in the worker, in the API processes
+  and in the projector, so a transition is not delayed by the memo.
+- **Transitions.** Three crossings count: revoked, restored (including a
+  renewal after a plain expiry) and expired. Revoked and restored are detected
+  by the lease renewal. An expiry has no request to carry it, so a sweep
+  announces it once per crossing within the next sync run, before and after the
+  peer loop; a marker (`lease_expiry_announced_at`, migration `172`) makes the
+  announcement idempotent. Each transition purges the peer's content cache,
+  refreshes the genre snapshot and clears the browse, mood, explore and search
+  response caches.
+- **Audit.** `peer.catalog_access_revoked` and `peer.catalog_access_restored`
+  (see FED4) plus `peer.catalog_access_expired`, recorded once per expiry
+  crossing. Each also emits a global-catalogue source-changed event.
+- **Subsonic.** `ifModifiedSince` advances on transitions, so clients refetch
+  after a peer is hidden or restored. It also moves on routine renewals, which
+  costs one extra client refetch.
+- **Go read plane.** It mirrors the predicate (hidden-peer set, keep predicate,
+  NULL-safe source skip). Since FED4b its documents search path works: it used
+  an invalid LIKE escape and always failed over to the legacy path, and that
+  is fixed. Its result payload shape on this path was not exercised before, so
+  smoke-test search in Listen and Admin.
+
+Caveats. Kept rows may still carry hidden-peer data in their source counts,
+availability and payload. Genre album track counts subtract the hidden-only
+tracks, so they can undercount when the stored counts disagree with the
+replicated rows; the feeders' album durations may include hidden-only tracks. A
+genre known only to a hidden peer returns 404 in the library genre detail.
 
 ### Idempotent delta consumer
 
