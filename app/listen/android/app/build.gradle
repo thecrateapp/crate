@@ -71,6 +71,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    testOptions {
+        // Robolectric service tests (the media library service) read the
+        // app's strings and manifest.
+        unitTests.includeAndroidResources = true
+    }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "app.cratemusic.crate"

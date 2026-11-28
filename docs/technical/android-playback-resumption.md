@@ -24,6 +24,13 @@ If Crate cannot renew authorization, the checkpoint remains paused and the app
 shows an actionable error. Loading a normal queue replaces the checkpoint and
 clears the authorization-pending state.
 
+Checkpoint tracks also keep their library entity uid. A queue native started
+itself (revision `native:<uuid>`, from Android Auto or another media browser)
+is never handed to JS: with a device profile, a play request rebuilds it
+through `POST /api/me/device/queue` at the saved track and position. Android
+Auto's resume item uses the same rebuild for queues JS loaded. See
+[Android Auto media library](android-auto.md).
+
 ## Stream cache
 
 Streamed tracks are kept in a Media3 `SimpleCache` in the app cache directory

@@ -24,6 +24,9 @@ final class PlaybackCheckpointStore {
         final String album;
         final String artwork;
         final long durationMs;
+        // The library entity uid (not a secret): lets the service re-resolve a
+        // native-owned queue through the device API after process death.
+        final String entityUid;
 
         SafeTrack(
             String id,
@@ -33,6 +36,19 @@ final class PlaybackCheckpointStore {
             String artwork,
             long durationMs
         ) {
+            this(id, title, artist, album, artwork, durationMs, "");
+        }
+
+        SafeTrack(
+            String id,
+            String title,
+            String artist,
+            String album,
+            String artwork,
+            long durationMs,
+            String entityUid
+        ) {
+            this.entityUid = safeValue(entityUid);
             this.id = safeValue(id);
             this.title = safeValue(title);
             this.artist = safeValue(artist);
@@ -112,6 +128,9 @@ final class PlaybackCheckpointStore {
                 prefix + "durationMs",
                 Long.toString(track.durationMs)
             );
+            if (!track.entityUid.isEmpty()) {
+                properties.setProperty(prefix + "entityUid", track.entityUid);
+            }
         }
         try {
             StringWriter writer = new StringWriter();
@@ -140,7 +159,8 @@ final class PlaybackCheckpointStore {
                         boundedLong(
                             properties.getProperty(prefix + "durationMs"),
                             0L
-                        )
+                        ),
+                        properties.getProperty(prefix + "entityUid", "")
                     )
                 );
             }
