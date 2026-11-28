@@ -83,6 +83,42 @@ sign in** (`R.string.crate_library_sign_in`), when:
 Opening that item answers `ERROR_SESSION_AUTHENTICATION_EXPIRED` with the same
 message. Nothing retries on its own.
 
+## Devices in Settings (D6)
+
+Listen Settings > Connections opens with one **Devices** section
+(`components/settings/DevicesSection.tsx`). It replaced the Crate Connect
+devices list, and the player's output menu links to it (**Manage devices**).
+
+- **One row per physical device.** The section reads `GET /api/me/devices`
+  (Crate Connect) and `GET /api/auth/device-tokens` (device tokens) and joins
+  them on the client (`devices-model.ts`). A phone mints its token under its
+  Connect id written in the token alphabet: `listen:<uuid>` becomes
+  `listen-<uuid>` (`nativeDeviceIdForListenDevice`). When the Connect id does
+  not fit `^[A-Za-z0-9_-]{8,128}$` (only when localStorage failed), the phone
+  keeps its random per-install id and gets a row of its own.
+- **Badges.** _This device_, _Connect active_ / _Crate Connect_, and _Android
+  Auto and Cast_ for a device with a token. Devices with only a token, or only
+  Connect, still appear; an idle Connect-only device drops out after five
+  minutes, as before. With Crate Connect release-gated off, the section stays
+  (it is always the unruled first section of Connections) and lists only
+  devices with Android Auto and Cast access, without the Connect toggle. A server
+  without device tokens (404/405) lists Connect devices only.
+- **Revoke** (another device), behind a confirmation: deletes its Connect
+  registration and every token with its device id (a 404 counts as done).
+  If the app is still signed in there, it mints a new token the next time it
+  opens; signing the device out completely means ending its session.
+- **Reset access keys** (this device): revokes this phone's tokens and calls
+  `reprovisionNativeDeviceProfile`, which clears the native profile and mints a
+  fresh token for the live session. The Connect registration stays, because the
+  running app owns it. A browser without tokens cannot reset anything.
+- **Migration.** A profile minted before D6 under the random id moves on the
+  next sync: JS mints a token under the Connect id, swaps the native profile,
+  and only then revokes the old token with the session. A failed revocation is
+  kept in `crate-native-device-pending-revocations` and retried on every sync;
+  the old token also dies with its session.
+
+No backend change was needed: both lists and both revocations already existed.
+
 ## Playing from the car
 
 1. Android Auto calls `setMediaItems` (or the legacy `playFromMediaId`) with a

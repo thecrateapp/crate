@@ -110,6 +110,26 @@ describe("PlaybackTargetPanel", () => {
     ])
       expect(button).toBeDisabled();
   });
+  it("offers Manage devices only when the host can open Settings", () => {
+    const onManageDevices = vi.fn();
+    const onTarget = vi.fn();
+    const { unmount } = renderWithListenProviders(
+      <PlaybackTargetPanel
+        {...props}
+        onTarget={onTarget}
+        onManageDevices={onManageDevices}
+      />,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage devices" }));
+    expect(onManageDevices).toHaveBeenCalledTimes(1);
+    expect(onTarget).not.toHaveBeenCalled();
+    unmount();
+
+    renderWithListenProviders(<PlaybackTargetPanel {...props} />);
+    expect(
+      screen.queryByRole("menuitem", { name: "Manage devices" }),
+    ).not.toBeInTheDocument();
+  });
   it("uses the full-width loading state without showing stale targets", () => {
     renderWithListenProviders(<PlaybackTargetPanel {...props} loading />);
     expect(

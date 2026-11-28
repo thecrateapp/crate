@@ -4,7 +4,7 @@ import { FormField } from "@crate/ui/primitives/FormField";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { StatusDot } from "@crate/ui/primitives/StatusDot";
 import { EmptyState, ErrorState, LoadingState } from "@crate/ui/domain/states";
-import { CRATE_ICON_SIZE, Power, Square } from "@crate/ui/icons";
+import { CRATE_ICON_SIZE, Power, Settings, Square } from "@crate/ui/icons";
 import type {
   PlaybackTarget,
   PlaybackTargetGroup,
@@ -21,6 +21,8 @@ export interface PlaybackTargetPanelProps {
   onTarget: (target: PlaybackTarget) => void;
   onDisconnectCast: () => void;
   onStopCast: () => void;
+  /** Opens Settings > Devices; the entry is hidden without it. */
+  onManageDevices?: () => void;
 }
 const GROUP_KEYS: Record<string, string> = {
   local: "player.output.group.local",
@@ -38,6 +40,7 @@ export function PlaybackTargetPanel({
   onTarget,
   onDisconnectCast,
   onStopCast,
+  onManageDevices,
 }: PlaybackTargetPanelProps) {
   const { t } = useTranslation();
   const busy = Boolean(pendingTargetId || castAction);
@@ -144,6 +147,20 @@ export function PlaybackTargetPanel({
                   </div>
                 )}
               </FormField>
+            ) : null}
+            {onManageDevices ? (
+              <div className="border-t border-border-quiet pt-2">
+                <AppMenuButton
+                  role="menuitem"
+                  onClick={onManageDevices}
+                  className="min-h-11 py-2"
+                >
+                  <Settings size={CRATE_ICON_SIZE.sm} aria-hidden="true" />
+                  <MonoLabel as="span" className="text-inherit">
+                    {t("player.output.manageDevices")}
+                  </MonoLabel>
+                </AppMenuButton>
+              </div>
             ) : null}
           </div>
         </>

@@ -31,7 +31,7 @@ const allCatalogs: Record<string, CatalogMessages> = {
 };
 const fullyLocalizedPrefixes = [
   "settings.interface.",
-  "settings.connectDevices.",
+  "settings.devices.",
   "settings.playback.",
   "settings.bandcamp.",
   "settings.account.",
@@ -44,6 +44,9 @@ const completedSettingsEnglishFallbackAllowlist = new Set<string>([
   // Interface and System are also the correct French and German terms.
   "settings.interface.title",
   "settings.interface.values.system",
+  // Product name, the same in every locale.
+  "settings.devices.connectToggle",
+  "settings.devices.badges.connect",
   "settings.account.instagram",
   "settings.playback.crossfade",
   "settings.playback.smartMix",

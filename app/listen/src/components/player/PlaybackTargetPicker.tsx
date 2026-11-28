@@ -34,6 +34,7 @@ export function PlaybackTargetPicker({
   onTarget,
   onDisconnectCast,
   onStopCast,
+  onManageDevices,
   ...panel
 }: PickerProps) {
   const [open, setOpen] = useState(false);
@@ -187,6 +188,14 @@ export function PlaybackTargetPicker({
                 onTarget={(target) => void finish(() => onTarget(target))}
                 onDisconnectCast={() => void finish(onDisconnectCast)}
                 onStopCast={() => void finish(onStopCast)}
+                onManageDevices={
+                  onManageDevices
+                    ? () => {
+                        close();
+                        onManageDevices();
+                      }
+                    : undefined
+                }
               />
             </PlaybackTargetPopover>,
             document.body,

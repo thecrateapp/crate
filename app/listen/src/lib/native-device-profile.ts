@@ -16,6 +16,7 @@ import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
 import { api } from "@/lib/api";
 import { isAndroidNative } from "@/lib/capacitor-runtime";
+import { getListenDeviceFingerprint } from "@/lib/listen-device";
 import {
   setActiveNativeDeviceProfile,
   type ActiveNativeDeviceProfile,
@@ -93,6 +94,9 @@ export type NativeDeviceSyncResult =
 const CrateDevice = registerPlugin<CrateDevicePlugin>("CrateDevice");
 
 export const NATIVE_DEVICE_ID_KEY = "crate-native-device-id";
+/** Replaced tokens whose revocation failed; retried on the next sync. */
+export const NATIVE_DEVICE_PENDING_REVOCATIONS_KEY =
+  "crate-native-device-pending-revocations";
 /** Mint a new token when the stored one expires within this window. */
 export const NATIVE_DEVICE_REMINT_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** A token the service reports as rejected is re-minted at most this often. */
@@ -155,6 +159,29 @@ export function getOrCreateNativeDeviceId(): string {
     // An unpersisted id only means the next mint names a new device.
   }
   return created;
+}
+
+/**
+ * The Crate Connect device id ("listen:<uuid>") written in the device-token
+ * alphabet ("listen-<uuid>"), so Settings can join a phone's Connect
+ * registration and its device token. Null when it still does not fit.
+ */
+export function nativeDeviceIdForListenDevice(
+  listenDeviceId: string | null | undefined,
+): string | null {
+  const candidate = (listenDeviceId ?? "").trim().replace(/:/g, "-");
+  return DEVICE_ID_PATTERN.test(candidate) ? candidate : null;
+}
+
+/**
+ * The id a device token is minted under: the Connect fingerprint when it
+ * fits the token alphabet, else the random per-install id.
+ */
+export function preferredNativeDeviceId(): string {
+  return (
+    nativeDeviceIdForListenDevice(getListenDeviceFingerprint()) ??
+    getOrCreateNativeDeviceId()
+  );
 }
 
 /** "Android: <model>" from the WebView user agent, when it names one. */
@@ -229,8 +256,21 @@ function revokeDeviceToken(
   serverId: string | undefined,
   tokenId: number | undefined,
 ): Promise<void> {
+  return attemptRevocation(serverId, tokenId).then(() => undefined);
+}
+
+/**
+ * True once the token is gone: revoked (2xx), unknown to the server (404) or
+ * dead with its session (401). Network errors and other statuses are false.
+ */
+function attemptRevocation(
+  serverId: string | undefined,
+  tokenId: number | undefined,
+): Promise<boolean> {
   const server: ServerConfig | null = serverId ? getServerById(serverId) : null;
-  if (!server?.token || typeof tokenId !== "number") return Promise.resolve();
+  if (!server?.token || typeof tokenId !== "number") {
+    return Promise.resolve(false);
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REVOKE_TIMEOUT_MS);
   return fetch(`${trimServerUrl(server.url)}${DEVICE_TOKENS_PATH}/${tokenId}`, {
@@ -239,9 +279,76 @@ function revokeDeviceToken(
     headers: { Authorization: `Bearer ${server.token}` },
     signal: controller.signal,
   })
-    .then(() => undefined)
-    .catch(() => undefined)
+    .then((response) => response.ok || [401, 404].includes(response.status))
+    .catch(() => false)
     .finally(() => clearTimeout(timeout));
+}
+
+interface PendingRevocation {
+  serverId: string;
+  tokenId: number;
+}
+
+function readPendingRevocations(): PendingRevocation[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      localStorage.getItem(NATIVE_DEVICE_PENDING_REVOCATIONS_KEY) ?? "[]",
+    );
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is PendingRevocation =>
+        typeof entry?.serverId === "string" &&
+        typeof entry?.tokenId === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writePendingRevocations(entries: PendingRevocation[]): void {
+  try {
+    if (entries.length) {
+      localStorage.setItem(
+        NATIVE_DEVICE_PENDING_REVOCATIONS_KEY,
+        JSON.stringify(entries.slice(-20)),
+      );
+    } else {
+      localStorage.removeItem(NATIVE_DEVICE_PENDING_REVOCATIONS_KEY);
+    }
+  } catch {
+    // The replaced token still dies with its session.
+  }
+}
+
+function samePending(a: PendingRevocation, b: PendingRevocation): boolean {
+  return a.serverId === b.serverId && a.tokenId === b.tokenId;
+}
+
+/** Revokes a token a new mint replaced; a failure is retried next sync. */
+async function revokeReplacedToken(entry: PendingRevocation): Promise<void> {
+  if (await attemptRevocation(entry.serverId, entry.tokenId)) return;
+  const pending = readPendingRevocations();
+  if (!pending.some((item) => samePending(item, entry))) {
+    writePendingRevocations([...pending, entry]);
+  }
+}
+
+/** Retries the replaced-token revocations of one server. */
+async function flushPendingRevocations(serverId: string): Promise<void> {
+  const pending = readPendingRevocations().filter(
+    (entry) => entry.serverId === serverId,
+  );
+  if (!pending.length) return;
+  const outcomes = await Promise.all(
+    pending.map((entry) => attemptRevocation(entry.serverId, entry.tokenId)),
+  );
+  const done = pending.filter((_, index) => outcomes[index]);
+  if (!done.length) return;
+  writePendingRevocations(
+    readPendingRevocations().filter(
+      (entry) => !done.some((item) => samePending(item, entry)),
+    ),
+  );
 }
 
 async function clearNative(): Promise<void> {
@@ -270,6 +377,7 @@ async function runSync(
   const server = getCurrentServer();
   if (stale() || !server?.token) return "inactive";
   if (unsupportedServers.has(server.id)) return "unsupported";
+  void flushPendingRevocations(server.id);
 
   let status = await readStatus();
   if (stale()) return "inactive";
@@ -284,8 +392,15 @@ async function runSync(
   }
 
   const now = Date.now();
+  // A profile minted under the old random id moves to the Connect id, so
+  // Settings shows one row per phone (D6).
+  const migrate =
+    status.hasProfile &&
+    typeof status.deviceId === "string" &&
+    status.deviceId !== preferredNativeDeviceId();
   let mint =
     Boolean(options.force) ||
+    migrate ||
     !status.hasProfile ||
     typeof status.expiresAtMs !== "number" ||
     status.expiresAtMs - now < NATIVE_DEVICE_REMINT_WINDOW_MS;
@@ -328,7 +443,7 @@ async function mintProfile(
   previous: NativeDeviceProfileStatus,
   stale: () => boolean,
 ): Promise<NativeDeviceSyncResult> {
-  const deviceId = getOrCreateNativeDeviceId();
+  const deviceId = preferredNativeDeviceId();
   let created: DeviceTokenCreated;
   try {
     created = await api<DeviceTokenCreated>(DEVICE_TOKENS_PATH, "POST", {
@@ -379,6 +494,21 @@ async function mintProfile(
       return "inactive";
     }
     remember(status);
+    // A mint under the same id replaced the old token on the server. A token
+    // under another id (the pre-D6 random one) is revoked only now, once the
+    // new one is in place.
+    if (
+      previous.hasProfile &&
+      previous.serverId === server.id &&
+      typeof previous.tokenId === "number" &&
+      previous.tokenId !== created.id &&
+      previous.deviceId !== deviceId
+    ) {
+      void revokeReplacedToken({
+        serverId: server.id,
+        tokenId: previous.tokenId,
+      });
+    }
     return "minted";
   } catch {
     void revokeDeviceToken(server.id, created.id);
@@ -424,6 +554,31 @@ export function retireNativeDeviceProfile(): Promise<void> {
     }
     await clearNative();
     await revocation;
+  });
+}
+
+/**
+ * The Devices settings revoked a token of this phone (D6). When it is the
+ * token the native profile holds, the profile is cleared at once, so the
+ * service stops sending a dead credential, and a fresh token is minted for
+ * the live session so the car keeps working. A token of an older session on
+ * this phone leaves the active profile alone.
+ */
+export function reprovisionNativeDeviceProfile(
+  revokedTokenId: number,
+): Promise<NativeDeviceSyncResult> {
+  if (!isNativeDeviceProfileRuntime()) return Promise.resolve("inactive");
+  const startedAt = generation;
+  return enqueue(async () => {
+    if (startedAt !== generation) return "inactive";
+    const status = await readStatus();
+    if (startedAt !== generation) return "inactive";
+    if (status.hasProfile && status.tokenId !== revokedTokenId) {
+      remember(status);
+      return "active";
+    }
+    await clearNative();
+    return runSync({ force: true }, startedAt);
   });
 }
 

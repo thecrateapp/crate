@@ -84,7 +84,9 @@ play event goes through JS.
   `POST /api/playback/continuation`, `POST /api/me/cast/tickets`, `GET /api/capabilities`,
   `GET /api/auth/me`. Nothing that writes the library, settings or other users.
 - Listed and revocable in a new Listen Settings section, **Devices** (D6), separate from the
-  existing access-token list.
+  existing access-token list. Devices replaces the Crate Connect devices list: the phone mints
+  its token under its Connect id (`listen:<uuid>` written as `listen-<uuid>`), so Settings shows
+  one row per device with its Connect and Android Auto and Cast access.
 - Read plane: routes it serves must accept `native_device` tokens or fall through to FastAPI for
   them. Verify which before AA3; the read plane does not validate `crv_` today
   (`readplane/internal/routes/catalog.go:578-581`).
@@ -224,9 +226,9 @@ callbacks, JUnit for pure classes, Vitest for the JS wiring.
 
 ## Resolved questions (Diego, 2026-11-28)
 
-| #   | Question                                                            | Decision                                                                                                                                                 |
-| --- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D6  | Settings UI for devices                                             | A new **Devices** section in Listen Settings.                                                                                                            |
-| D7  | Should the device token also authorize streams of JS-loaded queues? | **Yes.** Streams never depend on the 1 h session JWT; `NativeStreamAuthorization` loses its continuation fallback.                                       |
-| D8  | Home sections in the car                                            | Mixes, recent and radio; no essentials or suggestions.                                                                                                   |
-| D9  | Distribution                                                        | APK first (D1); Crate **will move to the Play Store** later. Build to Android for Cars quality guidelines from AA1 so the move does not need a redesign. |
+| #   | Question                                                            | Decision                                                                                                                                                                                                                                                 |
+| --- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D6  | Settings UI for devices                                             | One **Devices** section in Listen Settings that replaces the Crate Connect devices list: one row per device, joining its Connect registration and its device tokens on the Connect id (amended 2026-11-29). Details in `docs/technical/android-auto.md`. |
+| D7  | Should the device token also authorize streams of JS-loaded queues? | **Yes.** Streams never depend on the 1 h session JWT; `NativeStreamAuthorization` loses its continuation fallback.                                                                                                                                       |
+| D8  | Home sections in the car                                            | Mixes, recent and radio; no essentials or suggestions.                                                                                                                                                                                                   |
+| D9  | Distribution                                                        | APK first (D1); Crate **will move to the Play Store** later. Build to Android for Cars quality guidelines from AA1 so the move does not need a redesign.                                                                                                 |

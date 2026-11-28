@@ -1,5 +1,5 @@
 const COMPLETED_LOCALIZATION_PREFIXES = [
-  "settings.connectDevices.",
+  "settings.devices.",
   "settings.playback.",
   "settings.bandcamp.",
   "settings.account.",
@@ -66,6 +66,8 @@ const COMPLETED_LOCALIZATION_PREFIXES = [
 ] as const;
 
 export const COMPLETED_ENGLISH_FALLBACK_ALLOWLIST = new Set<string>([
+  "settings.devices.connectToggle",
+  "settings.devices.badges.connect",
   "settings.playback.crossfade",
   "settings.playback.smartMixBeatmatch",
   "settings.sleep.modes.15min",

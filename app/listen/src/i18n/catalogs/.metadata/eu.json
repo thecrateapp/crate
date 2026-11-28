@@ -4535,6 +4535,10 @@
     "sourceHash": "sha256:c49189c075d7a2351b8eec6669b3bbf0ac66d1f5fef6bdae85f2eb9596c444ed",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "player.output.manageDevices": {
+    "sourceHash": "sha256:c563d8e415cd40861b1c967e403e07a75275a1ca752eefa915089347cf71929b",
+    "reviewedAt": "2026-11-28T23:45:09.976Z"
+  },
   "player.output.providerFailed": {
     "sourceHash": "sha256:41386a143671cdf1daf4690f9b28aec3a93323e985b40be5ff8dd5e000a68e69",
     "reviewedAt": "2026-10-20T22:25:47.949Z"
@@ -6335,65 +6339,117 @@
     "sourceHash": "sha256:008b664adc36aa6362be8a65caed47c0e6de0812cc262894c4432520a07c43df",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
-  "settings.connectDevices.description": {
-    "sourceHash": "sha256:e485450bd50d4e3c3384223ecc2ad33ec79f468cbbdcc4e313030bb49a5b0794",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.badges.connect": {
+    "sourceHash": "sha256:8cd8ef80cff5b3ccf74887d68e6ce5a00f648bea68b9a7cd7b860586907f4600",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.empty": {
-    "sourceHash": "sha256:99b004d737b972cca79139045512bdd37ebaab1ec86702f7b878b86786b474ff",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.badges.connectActive": {
+    "sourceHash": "sha256:ac3d8f221b3a28638fafd06bb71326c5dad44cff21526368250140752325b807",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.lastSeen": {
-    "sourceHash": "sha256:0326b734ca64c99c58ed51c16b457d4c1f8d0261fa8cc9fc3a1d44d9931a55a5",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.badges.native": {
+    "sourceHash": "sha256:b61aaec42370869856cf717ff1ce724aaa81457d3879dbda57521ebf8dd9b0ab",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.loading": {
-    "sourceHash": "sha256:950a12e852ec35a997638d89862f47825c20678e6bdc236c9301bff46a359d78",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.badges.thisDevice": {
+    "sourceHash": "sha256:c88f5367efdb7490b956309c1882671fdb39c5735c379beca7b30571fd8d52c8",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.revoke": {
-    "sourceHash": "sha256:8c6480da15b81596a5332e9c9ccb4de931b679ea0ffe5ad1f9fe10a1fa41c7a6",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.connectToggle": {
+    "sourceHash": "sha256:597ef759799be8b8c9cae7b859cfe4bc8852cb3ab2247e4a8014120269dc3959",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.revokeConfirmDescription": {
-    "sourceHash": "sha256:2a951624de1d866725188571a299c1bf184954b5c607307aca7f9b40af856d09",
-    "reviewedAt": "2026-10-07T13:21:25.887Z"
+  "settings.devices.connectToggleDescription": {
+    "sourceHash": "sha256:6c23ffcdebcd671feb9e92a1f194bb10c3bf4749d68e0db3ae1d8db21ea0bf62",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.revokeConfirmTitle": {
-    "sourceHash": "sha256:4ad68eebe03f9be78548c1c3bd2d376aa952397bdff62f48a24082c226a3a1c9",
-    "reviewedAt": "2026-10-07T13:21:25.887Z"
+  "settings.devices.description": {
+    "sourceHash": "sha256:4447359147bdb10112b0ea357cf412a35732b86ae03ec612f9bf0646659ab429",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.revokeNamed": {
-    "sourceHash": "sha256:4f736fd9a5d97de0a2a0903861a1c2cb1d84d144c48d81d8f5d38dd7b2db2137",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.empty": {
+    "sourceHash": "sha256:dfaa8f2fccb2dfb3f9e76af8bdea4307fdce3c6024511609479a173412c36cc9",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.title": {
-    "sourceHash": "sha256:dd29f8fed720eb64d31970907259ff7f953dd333002cdafa5b600bf8044c3b0a",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.lastSeen": {
+    "sourceHash": "sha256:db810e4d8730bb1752433fd34c71ae54ecd0eee591b2c73e1771428a462cd912",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.toasts.disabled": {
-    "sourceHash": "sha256:a37d2f6744ce05499b2a8e5028bc6bf22bc21bce8deff451a2a257b4f96cf879",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.loading": {
+    "sourceHash": "sha256:be78bc8dc467d3f16e718e4f3f2631f4f6ea3c8c1a1cffa58949b23ad83f968e",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.toasts.enabled": {
-    "sourceHash": "sha256:f18e6923df62b2f46a94bdbf01af6c5921e9932cf78c3b0f475f27d0077943f5",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.neverSeen": {
+    "sourceHash": "sha256:c9f0f436a124e2831e54870d35421fa1eaa351aa2cc2f363825d58f7dce30605",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.toasts.loadFailed": {
-    "sourceHash": "sha256:9b65b757e631965e828a64189f61d06767b169fddcd9b98d6725d07a7385a9e7",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.reset": {
+    "sourceHash": "sha256:8d82ed2b561942eebe084fd1e76e0f723da981ede32e036cd6ef53e31d298b38",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.toasts.revoked": {
-    "sourceHash": "sha256:87307c095c03a2b30534289ad625972bd206a3c0b101076c56cc9bb7bdd4c0b1",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.resetConfirmDescription": {
+    "sourceHash": "sha256:0f299b2f52461d6083ec760a409345e50f8921ccafa6e743559d3d6e069d160c",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.toasts.revokeFailed": {
-    "sourceHash": "sha256:0a05c7f7bd04a471f45e2a089506471b197b2420ce13dbe09199a45813aadc19",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.resetConfirmTitle": {
+    "sourceHash": "sha256:40c7df2303bf404806d659c94434a32227f28ee74a89b489f0a18324d7c77715",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
-  "settings.connectDevices.toasts.updateFailed": {
-    "sourceHash": "sha256:f9d5ace371c155e30960ce669ab2048c2d4a3d81adc312235444baa6801d2767",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
+  "settings.devices.resetNamed": {
+    "sourceHash": "sha256:3ac306ae090db78fd1f3c7c6eb4165697dc2ed1a1f55886ad9ae9b088218ed7e",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.revoke": {
+    "sourceHash": "sha256:5924ef6c177ae5c4812faf4963745f59948e698b482fe4af19e2a080df40b060",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.revokeConfirmDescription": {
+    "sourceHash": "sha256:ef186745422c19fee93791c84331736fcbf20753d3221b308220631e27f986ac",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.revokeConfirmTitle": {
+    "sourceHash": "sha256:7f60a2cf96b3b6cac719e4cde7d7689effbf41fb6e4efc83b80d2daa17e89536",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.revokeNamed": {
+    "sourceHash": "sha256:3fb8360322c81904d81297afb64c5cdaa41576f0e0d0348b5c9a5274cbd4737b",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.title": {
+    "sourceHash": "sha256:472ad20bfed926b1cc725b4c8d5191aa6c2015c0a3c9ecade4421c519483ac53",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.connectDisabled": {
+    "sourceHash": "sha256:2eec9670684cb41bf282acd35b9040322e2e118351b083ebdd3ad759ef36fde5",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.connectEnabled": {
+    "sourceHash": "sha256:354ddc6dda8773b69903d83dd9ce8e347a172b5ef3c99401664daf5c1b53cb3c",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.connectUpdateFailed": {
+    "sourceHash": "sha256:80931035f7bf4e12b9723c936c3066ba63174a499de91b06c5a7cafb8612c08f",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.loadFailed": {
+    "sourceHash": "sha256:1c12eb51745ab5a511834c1bfbdffc2c228c2f1818fd5780ca2764433ac1f8af",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.reset": {
+    "sourceHash": "sha256:252d3cf542e7f43eb5748f9ca717f1af446c696d1286178a7331392f2193b9ba",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.resetFailed": {
+    "sourceHash": "sha256:a41856cd7ef05a7c94014de821694afbb4de41a8f920cd138ba4d163bff4fca3",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.revoked": {
+    "sourceHash": "sha256:cc4da65dda5f9cf936b50471be5f531d4f9aeed9d1872b94f1ff60016da6f34f",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
+  },
+  "settings.devices.toasts.revokeFailed": {
+    "sourceHash": "sha256:fb59b91db061740054b0cc9eaf0eb05d34992265829a0fba7f80e5bf18596c16",
+    "reviewedAt": "2026-11-28T23:44:07.225Z"
   },
   "settings.interface.densityLabel": {
     "sourceHash": "sha256:a119666bb2bf6d84d0d46af6561e6812696395e4984ee88567c2d322927f3643",

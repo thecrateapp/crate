@@ -92,12 +92,19 @@ const filesToForbiddenCopy: Record<string, string[]> = {
     "Fresh additions arriving in the shared Crate library.",
     "No recent global additions yet.",
   ],
-  "components/settings/ConnectDevicesSection.tsx": [
-    "Failed to load Crate Connect devices",
+  "components/settings/DevicesSection.tsx": [
+    "Failed to load devices",
     "Failed to revoke device",
     "Failed to update Crate Connect",
+    "Access keys reset",
+    "Revoke this device?",
+  ],
+  "components/settings/DevicesView.tsx": [
     "Loading devices...",
-    "No active Crate Connect devices right now.",
+    "This device",
+    "Android Auto and Cast",
+    "Reset access keys",
+    "Revoke device",
   ],
   "components/social/ProfileHoverCard.tsx": [
     "Still finding their sound",
