@@ -6,6 +6,11 @@ import json
 
 from sqlalchemy import text
 
+from crate.db.queries.federation_visibility import (
+    hidden_peer_uids,
+    remote_visibility_sql,
+    visibility_params,
+)
 from crate.db.tx import optional_scope, read_scope
 from crate.federation.global_matching import normalize_name
 from crate.genre_covers import genre_cover_public_url
@@ -35,7 +40,13 @@ def search_global_catalog(
         "limit": capped_limit,
     }
     with read_scope() as session:
-        rows = session.execute(_SEARCH_DOCUMENTS_SQL, params).mappings().all()
+        hidden = hidden_peer_uids(session=session)
+        documents_sql = _search_documents_sql(hidden)
+        rows = (
+            session.execute(documents_sql, {**params, **visibility_params(hidden)})
+            .mappings()
+            .all()
+        )
 
     projection_ready = any(
         row["entity_type"] == "__projection__" and row["projection_ready"]
@@ -81,10 +92,15 @@ def _search_global_catalog_legacy(
         "limit": capped_limit,
     }
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+        params = {**params, **visibility_params(hidden)}
         artists = [
             _artist_payload(row, include_sources=include_sources)
             for row in session.execute(
-                _SEARCH_ARTISTS_SQL, {**params, "entity_type": "artist"}
+                _search_legacy_sql(
+                    _SEARCH_ARTISTS_SQL, "a", "global_artist_uid", "artist", hidden
+                ),
+                {**params, "entity_type": "artist"},
             )
             .mappings()
             .all()
@@ -92,7 +108,10 @@ def _search_global_catalog_legacy(
         albums = [
             _album_payload(row, include_sources=include_sources)
             for row in session.execute(
-                _SEARCH_ALBUMS_SQL, {**params, "entity_type": "album"}
+                _search_legacy_sql(
+                    _SEARCH_ALBUMS_SQL, "a", "global_album_uid", "album", hidden
+                ),
+                {**params, "entity_type": "album"},
             )
             .mappings()
             .all()
@@ -100,7 +119,10 @@ def _search_global_catalog_legacy(
         tracks = [
             _track_payload(row, include_sources=include_sources)
             for row in session.execute(
-                _SEARCH_TRACKS_SQL, {**params, "entity_type": "track"}
+                _search_legacy_sql(
+                    _SEARCH_TRACKS_SQL, "t", "global_track_uid", "track", hidden
+                ),
+                {**params, "entity_type": "track"},
             )
             .mappings()
             .all()
@@ -108,8 +130,7 @@ def _search_global_catalog_legacy(
     return {"artists": artists, "albums": albums, "tracks": tracks}
 
 
-_SEARCH_DOCUMENTS_SQL = text(
-    """
+_SEARCH_DOCUMENTS_TEMPLATE = """
     WITH projection AS (
         SELECT status IN ('ready', 'refreshing', 'degraded') AS ready
         FROM global_catalog_search_projection_state
@@ -141,6 +162,7 @@ _SEARCH_DOCUMENTS_SQL = text(
               OR document.search_text ILIKE :pattern ESCAPE '\\'
               OR document.normalized_text ILIKE :normalized_pattern ESCAPE '\\'
           )
+          AND @@REMOTE_VISIBILITY@@
     ), combined AS (
         SELECT entity_type, payload_json, source_count, projection_ready,
                kind_rank, false AS projection_row
@@ -155,7 +177,46 @@ _SEARCH_DOCUMENTS_SQL = text(
     FROM combined
     ORDER BY projection_row, entity_type, kind_rank
     """
+
+
+def _search_documents_sql(hidden: frozenset[str]):
+    """Search-documents statement; the anti-join exists only while a peer is hidden."""
+    if not hidden:
+        return _SEARCH_DOCUMENTS_SQL
+    visibility = remote_visibility_sql(
+        entity_alias="document",
+        uid_column="global_entity_uid",
+        entity_type_column="document.entity_type",
+        hidden=hidden,
+    )
+    return text(_SEARCH_DOCUMENTS_TEMPLATE.replace("@@REMOTE_VISIBILITY@@", visibility))
+
+
+_SEARCH_DOCUMENTS_SQL = text(
+    _SEARCH_DOCUMENTS_TEMPLATE.replace("@@REMOTE_VISIBILITY@@", "TRUE")
 )
+
+
+def _search_legacy_sql(
+    template: str, alias: str, uid_column: str, entity_type: str, hidden: frozenset[str]
+):
+    """Legacy search statement filtered by visibility (unchanged when none hidden)."""
+    visibility = remote_visibility_sql(
+        entity_alias=alias,
+        uid_column=uid_column,
+        entity_type=entity_type,
+        hidden=hidden,
+    )
+    lateral_skip = (
+        "AND source.node_uid <> ALL(CAST(:hidden_peer_uids AS uuid[]))"
+        if hidden
+        else ""
+    )
+    return text(
+        template.replace("@@REMOTE_VISIBILITY@@", visibility).replace(
+            "@@PREFERRED_SKIP@@", lateral_skip
+        )
+    )
 
 
 _SOURCE_HEALTH_SQL = """
@@ -168,8 +229,7 @@ _SOURCE_HEALTH_SQL = """
 """
 
 
-_SEARCH_ARTISTS_SQL = text(
-    f"""
+_SEARCH_ARTISTS_SQL = f"""
     WITH source_health AS ({_SOURCE_HEALTH_SQL})
     SELECT
         a.global_artist_uid::text AS global_artist_uid,
@@ -184,18 +244,17 @@ _SEARCH_ARTISTS_SQL = text(
         COALESCE(sh.has_healthy_source, false) AS has_healthy_source
     FROM global_catalog_artists a
     LEFT JOIN source_health sh ON sh.global_entity_uid = a.global_artist_uid
-    WHERE a.search_vector @@ plainto_tsquery('simple', :query)
+    WHERE (a.search_vector @@ plainto_tsquery('simple', :query)
        OR a.canonical_name ILIKE :pattern ESCAPE '\\'
-       OR a.normalized_name ILIKE :normalized_pattern ESCAPE '\\'
+       OR a.normalized_name ILIKE :normalized_pattern ESCAPE '\\')
+      AND @@REMOTE_VISIBILITY@@
     ORDER BY a.has_local DESC, COALESCE(sh.has_healthy_source, false) DESC,
              a.source_count DESC, a.canonical_name ASC
     LIMIT :limit
     """
-)
 
 
-_SEARCH_ALBUMS_SQL = text(
-    f"""
+_SEARCH_ALBUMS_SQL = f"""
     WITH source_health AS ({_SOURCE_HEALTH_SQL})
     SELECT
         a.global_album_uid::text AS global_album_uid,
@@ -215,19 +274,18 @@ _SEARCH_ALBUMS_SQL = text(
         COALESCE(sh.has_healthy_source, false) AS has_healthy_source
     FROM global_catalog_albums a
     LEFT JOIN source_health sh ON sh.global_entity_uid = a.global_album_uid
-    WHERE a.search_vector @@ plainto_tsquery('simple', :query)
+    WHERE (a.search_vector @@ plainto_tsquery('simple', :query)
        OR a.canonical_name ILIKE :pattern ESCAPE '\\'
        OR a.artist_name ILIKE :pattern ESCAPE '\\'
-       OR a.normalized_name ILIKE :normalized_pattern ESCAPE '\\'
+       OR a.normalized_name ILIKE :normalized_pattern ESCAPE '\\')
+      AND @@REMOTE_VISIBILITY@@
     ORDER BY a.has_local DESC, COALESCE(sh.has_healthy_source, false) DESC,
              a.source_count DESC, a.artist_name ASC, a.canonical_name ASC
     LIMIT :limit
     """
-)
 
 
-_SEARCH_TRACKS_SQL = text(
-    f"""
+_SEARCH_TRACKS_SQL = f"""
     WITH source_health AS ({_SOURCE_HEALTH_SQL})
     SELECT
         t.global_track_uid::text AS global_track_uid,
@@ -257,21 +315,22 @@ _SEARCH_TRACKS_SQL = text(
         SELECT source_payload_json FROM global_catalog_sources source
         WHERE source.entity_type = 'track' AND source.global_entity_uid = t.global_track_uid
           AND NOT source.source_stale AND source.source_deleted_at IS NULL
+          @@PREFERRED_SKIP@@
         ORDER BY (source.source_kind = 'local') DESC, source.preferred_for_playback DESC,
                  source.preferred_for_display DESC, source.updated_at DESC
         LIMIT 1
     ) preferred_quality ON true
     LEFT JOIN source_health sh ON sh.global_entity_uid = t.global_track_uid
-    WHERE t.search_vector @@ plainto_tsquery('simple', :query)
+    WHERE (t.search_vector @@ plainto_tsquery('simple', :query)
        OR t.canonical_title ILIKE :pattern ESCAPE '\\'
        OR t.artist_name ILIKE :pattern ESCAPE '\\'
        OR t.album_name ILIKE :pattern ESCAPE '\\'
-       OR t.normalized_title ILIKE :normalized_pattern ESCAPE '\\'
+       OR t.normalized_title ILIKE :normalized_pattern ESCAPE '\\')
+      AND @@REMOTE_VISIBILITY@@
     ORDER BY t.has_local DESC, COALESCE(sh.has_healthy_source, false) DESC,
              t.source_count DESC, t.artist_name ASC, t.canonical_title ASC
     LIMIT :limit
     """
-)
 
 
 def get_global_catalog_counts() -> dict[str, int]:
