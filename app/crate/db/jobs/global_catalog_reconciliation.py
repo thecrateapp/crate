@@ -705,7 +705,10 @@ def prune_local_catalog_sources_batch(
 def prune_remote_catalog_sources_batch(
     *, batch_size: int = 500, cursor: int | None = None
 ) -> dict[str, Any]:
-    """Tombstone one keyset batch no longer backed by an approved peer item."""
+    """Tombstone one keyset batch no longer backed by an approved peer item.
+
+    A peer switched to ``on_demand`` backs nothing here: its rows are frozen.
+    """
     after_id = max(0, int(cursor or 0))
     capped_batch = max(1, int(batch_size))
     with transaction_scope() as session:
@@ -732,6 +735,8 @@ def prune_remote_catalog_sources_batch(
                           AND item.deleted_at IS NULL
                           AND peer.trust_state = 'approved'
                           AND peer.disabled_at IS NULL
+                          AND peer.policy_json->>'replication'
+                              IS DISTINCT FROM 'on_demand'
                       )
                     ORDER BY source.id
                     LIMIT :limit

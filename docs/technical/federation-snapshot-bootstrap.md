@@ -171,9 +171,13 @@ pairings keep their replica) or `"on_demand"`. An administrator changes it with
 and the `task_id` of the sync queued when the mode becomes `full` for an
 approved, enabled peer. The change is audited as `peer.replication_updated`.
 
-An `on_demand` peer is not synced and not served from the source index. Its rows
-are kept, so switching back to `full` resumes from deltas when the stored cursor
-is still valid. There is no Admin UI for it.
+An `on_demand` peer is not synced and not served from the source index. Its
+rows also leave the global catalogue: the remote-source queries skip it, so the
+next reconciliation tombstones its projected sources instead of showing frozen
+rows in browse, home and global search. Its `federation_catalog_items` rows are
+kept, so switching back to `full` resumes from deltas when the stored cursor is
+still valid, and the next reconciliation projects them again. There is no Admin
+UI for it.
 
 ## Search from the replica
 
