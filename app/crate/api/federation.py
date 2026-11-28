@@ -1574,12 +1574,22 @@ async def catalog_summary(request: Request):
 def _snapshot_manifest_for_peer(
     peer: dict[str, Any],
 ) -> tuple[bool, str, dict[str, Any] | None]:
-    """(allowed, scope_digest, row): a missing row enqueues a build, never builds."""
+    """(allowed, scope_digest, row): a missing row enqueues a build, never builds.
+
+    A ready generation behind the change-retention floor counts as missing:
+    its delta catch-up would answer 410 (the same ``sequence < floor - 1``
+    test ``/catalog/delta`` applies), so a receiver would download it whole
+    for nothing. The builder rebuilds every such generation.
+    """
     scoped = peer_sync_policy(peer)
     if scoped is None:
         return False, "", None
     digest = catalog_scope_digest(scoped[0])
     row = get_ready_catalog_snapshot(digest)
+    if row is not None:
+        floor = catalog_retention_floor()
+        if floor and int(row["watermark"]) < floor - 1:
+            row = None
     if row is None:
         # The scheduler's key: a request never queues a second refresh
         # beside the scheduled one.

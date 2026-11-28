@@ -73,12 +73,12 @@ and answers 304 to a matching `If-None-Match`.
 `GET /api/federation/v1/catalog/snapshot/{generation_uid}/blocks/{index}?token=`
 streams one block file.
 
-| Status | Code                     | Meaning                                                          |
-| ------ | ------------------------ | ---------------------------------------------------------------- |
-| 404    | `snapshot_pending`       | No generation is ready. The request queues a deduplicated build. |
-| 403    | `invalid_snapshot_token` | Token expired, forged, for another peer or another generation.   |
-| 410    | `snapshot_scope_changed` | The peer's grant changed since the manifest.                     |
-| 410    | `snapshot_retired`       | The generation was pruned or rebuilt.                            |
+| Status | Code                     | Meaning                                                                                                                 |
+| ------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| 404    | `snapshot_pending`       | No generation is ready, or the ready one is behind the change-retention floor. The request queues a deduplicated build. |
+| 403    | `invalid_snapshot_token` | Token expired, forged, for another peer or another generation.                                                          |
+| 410    | `snapshot_scope_changed` | The peer's grant changed since the manifest.                                                                            |
+| 410    | `snapshot_retired`       | The generation was pruned or rebuilt.                                                                                   |
 
 ### Tokens
 

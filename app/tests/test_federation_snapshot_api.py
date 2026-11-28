@@ -163,6 +163,31 @@ def test_manifest_pending_enqueues_and_never_builds(pg_db, world, monkeypatch):
     ]
 
 
+def test_manifest_behind_the_retention_floor_is_pending(pg_db, world, monkeypatch):
+    """M3: a generation whose watermark fell below the change-retention floor
+    can no longer catch up with deltas, so it is not offered: the route
+    answers snapshot_pending and queues the rebuild instead."""
+    _seed(pg_db)
+    row = _ready(world)
+    # /catalog/delta answers 410 for a cursor below floor - 1.
+    monkeypatch.setattr(
+        federation, "catalog_retention_floor", lambda: int(row["watermark"]) + 2
+    )
+    response = _manifest()
+    assert response.status_code == 404
+    assert _body(response)["code"] == "snapshot_pending"
+    assert [args for args, _ in world.enqueued] == [
+        ("federation_build_catalog_snapshots", {})
+    ]
+
+    monkeypatch.setattr(
+        federation, "catalog_retention_floor", lambda: int(row["watermark"]) + 1
+    )
+    world.enqueued.clear()
+    assert _manifest().status_code == 200
+    assert world.enqueued == []
+
+
 def test_manifest_304_on_same_generation(pg_db, world):
     _seed(pg_db)
     row = _ready(world)
