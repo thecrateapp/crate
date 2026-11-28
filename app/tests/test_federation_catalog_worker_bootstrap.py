@@ -240,6 +240,23 @@ def test_expired_delta_cursor_recovers_with_bootstrap(sync_worker):
     assert "/catalog/manifest?" in sync_worker.paths[1]
 
 
+def test_valid_no_change_cursor_never_bootstraps(sync_worker):
+    cursor = "opaque-" + "x" * 50
+    sync_worker.stored = {"cursor": cursor, "last_full_verified_at": datetime.now(UTC)}
+    sync_worker.responses = [
+        _delta(next_cursor=cursor),
+        _delta(next_cursor=cursor),
+    ]
+
+    first = sync_worker.run()
+    second = sync_worker.run()
+
+    assert first["status"] == "completed"
+    assert second["status"] == "completed"
+    assert len(sync_worker.paths) == 2
+    assert all("/catalog/delta?" in path for path in sync_worker.paths)
+
+
 def test_delta_that_makes_no_progress_fails_instead_of_looping(sync_worker):
     cursor = "opaque-" + "x" * 50
     sync_worker.stored = {"cursor": cursor, "last_full_verified_at": datetime.now(UTC)}

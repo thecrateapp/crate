@@ -125,6 +125,7 @@ def test_delta_returns_full_tombstones_and_rejects_expired_cursor(monkeypatch):
 
     from crate.api import federation
     from crate.federation.catalog import encode_catalog_cursor
+    from crate.federation.catalog_scope import catalog_scope_digest
 
     async def peer(_request):
         return {"node_uid": "peer-a"}
@@ -154,8 +155,13 @@ def test_delta_returns_full_tombstones_and_rejects_expired_cursor(monkeypatch):
             }
         ],
     )
+    digest = catalog_scope_digest(
+        federation.catalog_policy_for_grant({}, None, include_genres=False)
+    )
     cursor = encode_catalog_cursor(
-        peer_uid="peer-a", mode="delta", position={"sequence": 10}
+        peer_uid="peer-a",
+        mode="delta",
+        position={"sequence": 10, "policy_digest": digest},
     )
 
     response = asyncio.run(federation.catalog_delta(object(), cursor=cursor, limit=50))
@@ -164,7 +170,9 @@ def test_delta_returns_full_tombstones_and_rejects_expired_cursor(monkeypatch):
     assert response["items"][0]["payload"]["deleted"] is True
 
     expired = encode_catalog_cursor(
-        peer_uid="peer-a", mode="delta", position={"sequence": 1}
+        peer_uid="peer-a",
+        mode="delta",
+        position={"sequence": 1, "policy_digest": digest},
     )
     with pytest.raises(HTTPException) as exc:
         asyncio.run(federation.catalog_delta(object(), cursor=expired, limit=50))
@@ -236,3 +244,37 @@ def test_delta_denial_raises_the_audited_403(monkeypatch):
         asyncio.run(federation.catalog_delta(object(), cursor="", limit=10))
     assert exc.value.status_code == 403
     assert audited == ["catalog.sync"]
+
+
+def test_delta_cursor_without_policy_digest_requires_full_sync(monkeypatch):
+    """A delta cursor minted without a scope digest cannot prove its scope is
+    unchanged, so it is treated exactly like a digest mismatch."""
+    import asyncio
+
+    from crate.api import federation
+    from crate.federation.catalog import encode_catalog_cursor
+
+    async def peer(_request):
+        return {"node_uid": "peer-a"}
+
+    monkeypatch.setenv(
+        "CRATE_FEDERATION_CURSOR_SECRET", "test-secret-at-least-32-bytes-long"
+    )
+    monkeypatch.setattr(federation, "_require_signed_node_request", peer)
+    monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
+    monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
+    monkeypatch.setattr(federation, "catalog_share_policy", dict)
+    monkeypatch.setattr(federation, "_catalog_summary_descriptor", lambda _peer: None)
+    monkeypatch.setattr(federation, "catalog_retention_floor", lambda: 0)
+    patch_sync_policy_from_router_stubs(monkeypatch, federation)
+    monkeypatch.setattr(federation, "catalog_high_water_mark", lambda: 12)
+    monkeypatch.setattr(federation, "list_catalog_changes", lambda **_kwargs: [])
+    cursor = encode_catalog_cursor(
+        peer_uid="peer-a", mode="delta", position={"sequence": 5}
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(federation.catalog_delta(object(), cursor=cursor, limit=50))
+
+    assert exc.value.status_code == 410
+    assert exc.value.detail["code"] == "full_sync_required"
