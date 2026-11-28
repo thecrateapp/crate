@@ -564,7 +564,8 @@ def test_resume_after_restart_skips_applied_blocks(peer):
     assert resumed["sync_session_uid"] == first["sync_session_uid"]
     assert resumed["sync_generation"] == restarted
     assert resumed["status"] == "importing"
-    assert resumed["manifest_json"]["blocks"][0]["token"] == "fresh-0"
+    # M2: the fresh tokens are used by this run only, never stored.
+    assert "token" not in resumed["manifest_json"]["blocks"][0]
 
     assert apply(0, restarted) == 0
     assert apply(2, restarted) == 1
@@ -1071,3 +1072,54 @@ def test_download_raises_http_errors_for_other_failures(monkeypatch, status, bod
             generation_uid=manifest["generation_uid"],
         )
     assert excinfo.value.response.status_code == status
+
+
+def test_stored_manifest_never_keeps_block_tokens(peer):
+    """M2: tokens are per-run and never read back, so they are not stored
+    (and cannot reach a logged SQL error). A resume still completes, since
+    each run brings its own fresh manifest."""
+    from crate.db.jobs.federation_snapshot_import import (
+        apply_snapshot_block,
+        begin_snapshot_import,
+        publish_snapshot_import,
+    )
+
+    blocks = [[_artist("a-1")], [_artist("a-2")]]
+    manifest, _ = _manifest(blocks, watermark=30)
+
+    def stored_blocks() -> list[dict]:
+        return _import_row(peer["uid"], manifest["generation_uid"])["manifest_json"][
+            "blocks"
+        ]
+
+    begin_snapshot_import(peer["uid"], manifest, sync_generation=peer["generation"])
+    assert manifest["blocks"][0]["token"] == "token-0"  # the caller's copy is intact
+    assert stored_blocks() and all("token" not in b for b in stored_blocks())
+    apply_snapshot_block(
+        node_uid=peer["uid"],
+        generation_uid=manifest["generation_uid"],
+        block_index=0,
+        items=blocks[0],
+        sync_generation=peer["generation"],
+    )
+
+    fresh = {
+        **manifest,
+        "blocks": [{**b, "token": f"fresh-{b['index']}"} for b in manifest["blocks"]],
+    }
+    row = begin_snapshot_import(peer["uid"], fresh, sync_generation=peer["generation"])
+    assert row["next_block"] == 1
+    assert all("token" not in b for b in stored_blocks())
+    apply_snapshot_block(
+        node_uid=peer["uid"],
+        generation_uid=manifest["generation_uid"],
+        block_index=1,
+        items=blocks[1],
+        sync_generation=peer["generation"],
+    )
+    published = publish_snapshot_import(
+        node_uid=peer["uid"],
+        generation_uid=manifest["generation_uid"],
+        sync_generation=peer["generation"],
+    )
+    assert published["items"] == 2

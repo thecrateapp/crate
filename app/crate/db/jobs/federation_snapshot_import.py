@@ -149,6 +149,22 @@ def _mark_superseded(current: Session, node_uid: str, generation_uid: str) -> No
     )
 
 
+def _manifest_without_tokens(manifest: dict) -> dict:
+    """The manifest as stored: block tokens are per-run and never read back."""
+    blocks = manifest.get("blocks")
+    if not isinstance(blocks, list):
+        return dict(manifest)
+    return {
+        **manifest,
+        "blocks": [
+            {key: value for key, value in block.items() if key != "token"}
+            if isinstance(block, dict)
+            else block
+            for block in blocks
+        ],
+    }
+
+
 def begin_snapshot_import(
     node_uid: str,
     manifest: dict,
@@ -162,7 +178,8 @@ def begin_snapshot_import(
       generation still ``importing`` for the peer is marked ``superseded``.
     * The same generation while ``importing`` keeps ``next_block`` and
       ``sync_session_uid``; it stores the new ``sync_generation`` and the new
-      manifest (fresh block tokens).
+      manifest. Block tokens are never stored: each run downloads with the
+      tokens of the manifest it fetched.
     * A ``failed`` or ``superseded`` import of the same generation restarts at
       block 0 under a fresh ``sync_session_uid``.
     * The already published generation is returned unchanged while the cursor
@@ -188,7 +205,9 @@ def begin_snapshot_import(
         "watermark": watermark,
         "total_items": total_items,
         "block_count": block_count,
-        "manifest": json.dumps(manifest, sort_keys=True, default=str),
+        "manifest": json.dumps(
+            _manifest_without_tokens(manifest), sort_keys=True, default=str
+        ),
         "sync_session_uid": str(uuid.uuid4()),
         "sync_generation": int(sync_generation),
     }
