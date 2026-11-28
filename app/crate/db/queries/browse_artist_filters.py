@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from crate.db.queries.federation_visibility import (
+    hidden_peer_uids,
+    hidden_source_skip_sql,
+    visibility_params,
+)
 from crate.db.tx import read_scope
 from crate.genre_taxonomy import resolve_genre_slug, slugify_genre
 
@@ -192,7 +197,10 @@ def _merge_remote_global_genres(
         return
 
     decade_sql = ""
-    params: dict[str, int] = {}
+    # FED4b: a hidden peer's sources contribute no genres or artists.
+    hidden = hidden_peer_uids(session=session)
+    source_skip = hidden_source_skip_sql(source_alias="src", hidden=hidden)
+    params: dict = dict(visibility_params(hidden))
     if decade:
         if decade_start is None or decade_end is None:
             return
@@ -233,6 +241,7 @@ def _merge_remote_global_genres(
                   AND src.source_kind = 'federated'
                   AND src.source_deleted_at IS NULL
                   AND NOT src.source_stale
+                  {source_skip}
                   AND NOT a.has_local
                   AND TRIM(genre.value) != ''
                   {decade_sql}

@@ -34,6 +34,13 @@ _SCOPE_CACHE_PREFIXES = {
     "crates": ("crate:",),
     "curation": ("curation:",),
     "artist_bio": ("enrichment:", "lastfm:artist:", "listen:artist_page:"),
+    # Cached browse responses built from the global catalogue; a lease
+    # transition (FED4b) or a reconcile changes which remote entities they list.
+    "global_catalog": (
+        "listen:browse_filters:",
+        "listen:browse_moods:",
+        "listen:explore_page:",
+    ),
 }
 
 
@@ -62,6 +69,12 @@ def apply_remote_invalidation_event(raw_event: str | bytes | dict[str, Any]) -> 
     scope = str(event.get("scope") or "")
     if not scope:
         return
+    if scope in {"*", "global_catalog"}:
+        # FED4b: the next listing in this process re-reads the hidden peers
+        # instead of rebuilding a cleared response from a stale memo.
+        from crate.db.queries import federation_visibility
+
+        federation_visibility.clear_hidden_peer_cache()
     if scope == "*":
         _mem_clear()
         return

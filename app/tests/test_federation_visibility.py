@@ -200,3 +200,16 @@ def test_memo_ttl(monkeypatch):
     fv.clear_hidden_peer_cache()
     assert fv.hidden_peer_uids(session=_S()) == frozenset({"n3"})
     fv.clear_hidden_peer_cache()
+
+
+def test_source_skip_is_empty_when_nothing_hidden_and_null_safe_otherwise():
+    from crate.db.queries.federation_visibility import hidden_source_skip_sql
+
+    assert hidden_source_skip_sql(source_alias="src", hidden=frozenset()) == ""
+    clause = hidden_source_skip_sql(source_alias="src", hidden=frozenset({"p"}))
+    assert clause == (
+        "AND (src.node_uid IS NULL "
+        "OR src.node_uid <> ALL(CAST(:hidden_peer_uids AS uuid[])))"
+    )
+    with pytest.raises(ValueError):
+        hidden_source_skip_sql(source_alias="src; DROP", hidden=frozenset({"p"}))

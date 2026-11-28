@@ -108,6 +108,24 @@ def remote_visibility_sql(
     )
 
 
+def hidden_source_skip_sql(*, source_alias: str, hidden: frozenset[str]) -> str:
+    """``AND`` clause dropping one source row of a hidden peer (per-source filter).
+
+    NULL-safe, so local sources (no ``node_uid``) always pass. Empty when no
+    peer is hidden; otherwise the caller binds ``visibility_params(hidden)``.
+    """
+    if not isinstance(source_alias, str) or not _IDENTIFIER.fullmatch(source_alias):
+        raise ValueError(
+            f"source_alias must be a plain SQL identifier: {source_alias!r}"
+        )
+    if not hidden:
+        return ""
+    return (
+        f"AND ({source_alias}.node_uid IS NULL "
+        f"OR {source_alias}.node_uid <> ALL(CAST(:hidden_peer_uids AS uuid[])))"
+    )
+
+
 def visibility_params(hidden: frozenset[str]) -> dict:
     """Bind parameters for ``remote_visibility_sql``."""
     return {"hidden_peer_uids": sorted(hidden)} if hidden else {}
@@ -117,6 +135,7 @@ __all__ = [
     "HIDDEN_PEERS_TTL_S",
     "clear_hidden_peer_cache",
     "hidden_peer_uids",
+    "hidden_source_skip_sql",
     "remote_visibility_sql",
     "visibility_params",
 ]

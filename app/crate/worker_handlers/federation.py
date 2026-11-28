@@ -89,6 +89,25 @@ def _announce_catalog_access(
         )
     except Exception:
         log.debug("Unable to emit a catalog lease transition", exc_info=True)
+    _broadcast_catalog_visibility_change()
+
+
+def _broadcast_catalog_visibility_change() -> None:
+    """Drop cached browse responses that list remote entities (FED4b, G2).
+
+    The ``global_catalog`` scope clears the browse-filter, mood and Explore
+    caches in every process and marks home snapshots stale; the genre snapshot
+    is refreshed by the projector from the lease event. Never fails the sync.
+    """
+    from crate.api.cache_events import broadcast_invalidation
+
+    try:
+        broadcast_invalidation("global_catalog")
+    except Exception as exc:
+        log.warning(
+            "Unable to broadcast a catalog visibility change (%s)",
+            type(exc).__name__,
+        )
 
 
 def _announce_expired_leases() -> list[str]:
@@ -143,6 +162,7 @@ def _announce_expired_leases() -> list[str]:
         clear_hidden_peer_cache()
     except Exception as exc:
         log.warning("Unable to clear the hidden-peer cache (%s)", type(exc).__name__)
+    _broadcast_catalog_visibility_change()
     return [node_uid for node_uid, _ in claimed]
 
 
