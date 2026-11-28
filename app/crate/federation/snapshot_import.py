@@ -409,12 +409,13 @@ def run_snapshot_bootstrap(
       retried forever). Also ``reason`` ``pending`` when the owner is still
       building it after ``SNAPSHOT_PENDING_MAX_S`` of polling every
       ``SNAPSHOT_PENDING_POLL_S``, or once ``pending_deadline`` (the run's
-      shared pending budget) has passed.
+      shared pending budget) has passed, and ``reason`` ``retired`` when the
+      generation was retired again after one restart with a new manifest
+      (for example a ready generation whose files are gone).
     * ``stopped``: ``should_stop()`` asked to stop; the import stays
       ``importing`` and the next run resumes at ``next_block``.
-    * ``failed``: the peer's scope changed (or the generation was retired)
-      again after one restart with a new manifest; ``error`` says why. The
-      cursor is untouched.
+    * ``failed``: the peer's scope changed again after one restart with a new
+      manifest; ``error`` says why. The cursor is untouched.
 
     Network and HTTP errors propagate (without the block token) and leave
     the import resumable; ``CatalogSyncFenced`` propagates untouched.
@@ -457,6 +458,13 @@ def run_snapshot_bootstrap(
                 reason,
                 sync_generation=sync_generation,
             )
+            if restarted and isinstance(exc, SnapshotRetired):
+                log.warning(
+                    "Snapshot from peer %s was retired again after a restart; "
+                    "using the manifest bootstrap",
+                    node_uid,
+                )
+                return {"status": "unsupported", "reason": "retired"}
             if restarted:
                 return {
                     "status": "failed",

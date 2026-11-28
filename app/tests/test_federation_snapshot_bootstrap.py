@@ -495,6 +495,37 @@ def test_second_scope_change_records_a_failed_sync(owner):
     assert MANIFEST_PATH not in _routes(owner.paths)
 
 
+def test_second_retirement_falls_back_to_the_manifest(owner):
+    """R16: a generation retired twice in one run (for example a ready row
+    whose files are gone) must not end the run as failed."""
+    from crate.federation.snapshot_format import SnapshotRetired
+
+    first, first_blocks = _snapshot([[_artist("a-1")]], watermark=10)
+    second, second_blocks = _snapshot([[_artist("a-1")]], watermark=12)
+    owner.serve(first, first_blocks)
+    owner.serve(second, second_blocks)
+    for manifest in (first, second):
+        owner.block_errors[(manifest["generation_uid"], 0)] = [
+            SnapshotRetired("generation retired")
+        ]
+    owner.manifest.append(_manifest_page("legacy-artist"))
+
+    result = owner.sync()
+
+    assert result["status"] == "completed"
+    assert result.get("mode") != "snapshot"
+    assert owner.snapshot == []
+    assert _routes(owner.paths) == [
+        SNAPSHOT_PATH,
+        SNAPSHOT_PATH,
+        MANIFEST_PATH,
+        DELTA_PATH,
+    ]
+    imports = _imports(owner.uid)
+    assert {row["status"] for row in imports.values()} == {"failed"}
+    assert set(_items(owner.uid)) == {"legacy-artist"}
+
+
 def test_should_stop_leaves_import_resumable(owner):
     from crate.federation.snapshot_import import run_snapshot_bootstrap
 

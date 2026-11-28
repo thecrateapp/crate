@@ -52,6 +52,7 @@
 ## Global Constraints
 
 - **Requests never build a snapshot (FED-D9).** `GET /catalog/snapshot` returns 404 `{"code": "snapshot_pending"}` and calls `create_task_dedup("federation_build_catalog_snapshots", {}, dedup_key="federation:catalog-snapshots")`.
+  - Final review (R16): the key is now `schedule:federation_build_catalog_snapshots`, the scheduler's key, so a request never queues a second refresh beside the scheduled one.
 - **The API writes no files.** Only the maintenance worker writes `cache_root()/federation-snapshots`, and the API container mounts `/cache` read-only (root `AGENTS.md`).
 - **Block format:**
   - at most `SNAPSHOT_BLOCK_ITEMS = 5000` items per block;

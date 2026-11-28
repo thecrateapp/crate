@@ -68,7 +68,7 @@ class _World:
             "watermark": self.hwm,
             "total_items": 0,
             "block_items": 5000,
-            "blocks": [],
+            "blocks": [{"index": 0, "file": "block-00000.ndjson.gz", "items": 0}],
             "storage_dir": generation,
             "status": "ready",
         }
@@ -228,6 +228,50 @@ def test_one_failing_scope_does_not_stop_the_others_or_cleanup(world, monkeypatc
     head = get_ready_catalog_snapshot(broken)
     assert head["generation_uid"] == kept_head["generation_uid"]
     assert (world.root / head["storage_dir"]).exists()
+
+
+def test_skips_the_run_while_another_refresh_holds_the_lock(world):
+    """R16: the API and the scheduler may both enqueue a refresh; only one
+    builds, retires or sweeps at a time."""
+    from crate.db.jobs.federation_catalog_snapshots import (
+        catalog_snapshot_refresh_lock,
+    )
+
+    world.peers["p1"] = OPEN
+    orphan = world.root / str(uuid.uuid4())
+    orphan.mkdir()
+    with catalog_snapshot_refresh_lock() as acquired:
+        assert acquired is True
+        result = snapshot_builder.refresh_catalog_snapshots()
+    assert result == {"skipped": "locked"}
+    assert world.builds == 0
+    assert orphan.exists()
+    # Released: the next run builds.
+    assert snapshot_builder.refresh_catalog_snapshots()["built"] == [
+        catalog_scope_digest(OPEN)
+    ]
+
+
+@pytest.mark.parametrize("missing", ["directory", "block"])
+def test_rebuilds_a_ready_generation_whose_files_are_missing(world, missing):
+    import shutil
+
+    world.peers["p1"] = OPEN
+    digest = catalog_scope_digest(OPEN)
+    snapshot_builder.refresh_catalog_snapshots()
+    broken = get_ready_catalog_snapshot(digest)
+    generation_dir = world.root / broken["storage_dir"]
+    if missing == "directory":
+        shutil.rmtree(generation_dir)
+    else:
+        (generation_dir / "block-00000.ndjson.gz").unlink()
+
+    result = snapshot_builder.refresh_catalog_snapshots()
+
+    assert result["built"] == [digest]
+    head = get_ready_catalog_snapshot(digest)
+    assert head["generation_uid"] != broken["generation_uid"]
+    assert (world.root / head["storage_dir"] / "block-00000.ndjson.gz").exists()
 
 
 def test_task_is_registered_and_scheduled():

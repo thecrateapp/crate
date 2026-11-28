@@ -14,6 +14,7 @@ from crate.db.jobs.federation_catalog_changes import (
     catalog_retention_floor,
 )
 from crate.db.jobs.federation_catalog_snapshots import (
+    catalog_snapshot_refresh_lock,
     delete_catalog_snapshots_except,
     record_catalog_snapshot,
     retire_catalog_snapshots,
@@ -167,8 +168,19 @@ def _live_scopes() -> dict[str, tuple[dict, bool]]:
     return scopes
 
 
-def _needs_build(head: dict | None, now: datetime) -> bool:
-    if head is None:
+def _files_missing(root: Path, head: dict) -> bool:
+    """True when the generation's directory or any of its block files is gone."""
+    generation_dir = root / str(head.get("storage_dir") or "")
+    if not head.get("storage_dir") or not generation_dir.is_dir():
+        return True
+    return any(
+        not (generation_dir / str(block.get("file") or "")).is_file()
+        for block in head.get("blocks") or []
+    )
+
+
+def _needs_build(head: dict | None, now: datetime, root: Path) -> bool:
+    if head is None or _files_missing(root, head):
         return True
     watermark = int(head["watermark"])
     if watermark < catalog_retention_floor():
@@ -219,11 +231,20 @@ def refresh_catalog_snapshots(
 ) -> dict:
     """Keep one fresh ready generation per live scope; retire and clean the rest.
 
-    A scope whose build fails is listed under ``failed`` and skipped: the
+    Only one refresh runs at a time: while another holds the refresh lock this
+    returns ``{"skipped": "locked"}`` without building, retiring or sweeping.
+    A ready generation whose files are missing is rebuilt. A scope whose build fails is listed under ``failed`` and skipped: the
     other scopes still build, and retirement, removal of unused scopes and the
     orphan sweep still run. A failed scope stays live, so its last ready
     generation (if any) keeps being served.
     """
+    with catalog_snapshot_refresh_lock() as acquired:
+        if not acquired:
+            return {"skipped": "locked"}
+        return _refresh_locked(should_stop=should_stop, now=now)
+
+
+def _refresh_locked(*, should_stop: Callable[[], bool], now: datetime | None) -> dict:
     now = now or datetime.now(timezone.utc)
     root = snapshot_root()
     scopes = _live_scopes()
@@ -237,7 +258,7 @@ def refresh_catalog_snapshots(
             stopped = True
             break
         try:
-            if _needs_build(get_ready_catalog_snapshot(digest), now):
+            if _needs_build(get_ready_catalog_snapshot(digest), now, root):
                 build_catalog_snapshot(policy, include_genres, root=root)
                 built.append(digest)
             else:

@@ -52,6 +52,10 @@ that peer, not what this node serves it.
   change-retention floor, or when it is older than 24 h and the high-water mark
   has moved. The newest two generations per scope are kept, and scopes no
   longer used by any peer are removed with their files.
+- One refresh runs at a time. The API queues it with the scheduler's dedup key,
+  and the run holds a PostgreSQL advisory lock; a run that cannot take it
+  returns `{"skipped": "locked"}` without building, retiring or sweeping.
+- A ready generation whose directory or any block file is missing is rebuilt.
 - A scope whose build fails is reported under `failed` and skipped. The other
   scopes still build, and retirement, scope removal and the orphan sweep still
   run. The failed scope keeps serving its last ready generation.
@@ -131,8 +135,9 @@ would move the cursor backwards.
 
 On 410 `snapshot_scope_changed` or `snapshot_retired` during a block download,
 the import is marked failed, the receiver fetches a new manifest and restarts
-once. A second 410 in the same run ends the run as `failed` with the cursor
-untouched. The two scopes are never mixed.
+once. A second `snapshot_scope_changed` in the same run ends the run as `failed`
+with the cursor untouched. A second `snapshot_retired` falls back to the
+manifest bootstrap in the same run. The two scopes are never mixed.
 
 ## Fallbacks to the manifest bootstrap
 
@@ -145,6 +150,7 @@ The sync uses the manifest bootstrap, in the same run, when:
 - the snapshot manifest answers 5xx or the connection fails, because an owner
   with a broken snapshot endpoint can still serve the manifest;
 - the import was `superseded` (the cursor already passed `S`);
+- the generation was retired again after one restart with a new manifest;
 - a block was rejected after its retry, the layout of a generation changed
   between manifests, or the import came out incomplete (the import is marked
   failed first, so it is not retried forever);

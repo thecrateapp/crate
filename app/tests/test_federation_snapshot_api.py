@@ -158,7 +158,7 @@ def test_manifest_pending_enqueues_and_never_builds(pg_db, world, monkeypatch):
     assert world.enqueued == [
         (
             ("federation_build_catalog_snapshots", {}),
-            {"dedup_key": "federation:catalog-snapshots"},
+            {"dedup_key": "schedule:federation_build_catalog_snapshots"},
         )
     ]
 

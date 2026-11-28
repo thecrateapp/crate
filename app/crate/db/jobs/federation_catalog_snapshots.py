@@ -9,8 +9,13 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from crate.db.advisory_locks import try_session_lock
 from crate.db.engine import get_session_factory
 from crate.db.tx import optional_scope
+
+# Session advisory lock held for a whole snapshot refresh run (hashed with
+# ``hashtext`` by ``try_session_lock``).
+CATALOG_SNAPSHOT_REFRESH_LOCK_KEY = "federation:catalog-snapshots:refresh"
 
 _INSERT_SQL = text(
     """
@@ -42,6 +47,19 @@ def snapshot_read_session() -> Iterator[Session]:
     finally:
         session.rollback()
         session.close()
+
+
+@contextmanager
+def catalog_snapshot_refresh_lock() -> Iterator[bool]:
+    """Try to hold the refresh lock for the block; yield whether it is held.
+
+    Two refreshes (the scheduled one and one the API queued) must never
+    build, retire or sweep at the same time: a sweep could delete a
+    generation another run just renamed into place. The lock lives on its own
+    connection, so a killed worker releases it with that connection.
+    """
+    with try_session_lock(CATALOG_SNAPSHOT_REFRESH_LOCK_KEY) as acquired:
+        yield acquired
 
 
 def record_catalog_snapshot(row: dict, *, session: Session | None = None) -> None:
@@ -118,6 +136,8 @@ def delete_catalog_snapshots_except(
 
 
 __all__ = [
+    "CATALOG_SNAPSHOT_REFRESH_LOCK_KEY",
+    "catalog_snapshot_refresh_lock",
     "delete_catalog_snapshots_except",
     "record_catalog_snapshot",
     "retire_catalog_snapshots",

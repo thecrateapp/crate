@@ -1581,10 +1581,12 @@ def _snapshot_manifest_for_peer(
     digest = catalog_scope_digest(scoped[0])
     row = get_ready_catalog_snapshot(digest)
     if row is None:
+        # The scheduler's key: a request never queues a second refresh
+        # beside the scheduled one.
         create_task_dedup(
             "federation_build_catalog_snapshots",
             {},
-            dedup_key="federation:catalog-snapshots",
+            dedup_key="schedule:federation_build_catalog_snapshots",
         )
     return True, digest, row
 
