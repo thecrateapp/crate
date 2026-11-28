@@ -5,6 +5,11 @@ from typing import Any
 from sqlalchemy import text
 
 from crate.subsonic.global_ids import EntityKind
+from crate.db.queries.federation_visibility import (
+    hidden_peer_uids,
+    hidden_source_skip_sql,
+    visibility_params,
+)
 from crate.db.tx import read_scope
 
 _AVAILABLE_SOURCE = """
@@ -16,9 +21,19 @@ _AVAILABLE_SOURCE = """
               AND source.entity_type = :entity_type
               AND NOT source.source_stale
               AND source.source_deleted_at IS NULL
+              {hidden_skip}
         )
     )
 """
+
+
+def _available(uid_column: str, hidden: frozenset[str] = frozenset()) -> str:
+    """Availability predicate; with hidden peers it skips their sources (NULL-safe)."""
+    return _AVAILABLE_SOURCE.format(
+        uid_column=uid_column,
+        hidden_skip=hidden_source_skip_sql(source_alias="source", hidden=hidden),
+    )
+
 
 _LOCAL_ENTITY_ID_BY_GLOBAL_UID: dict[EntityKind, tuple[str, str, str]] = {
     "artist": (
@@ -48,6 +63,8 @@ def get_local_entity_id_by_global_uid(
 
 def list_global_artists() -> list[dict]:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+        album_skip = hidden_source_skip_sql(source_alias="album_source", hidden=hidden)
         rows = session.execute(
             text(
                 f"""
@@ -67,14 +84,15 @@ def list_global_artists() -> list[dict]:
                           AND album_source.entity_type = 'album'
                           AND NOT album_source.source_stale
                           AND album_source.source_deleted_at IS NULL
+                          {album_skip}
                     )
                  )
-                WHERE {_AVAILABLE_SOURCE.format(uid_column="global_artist_uid")}
+                WHERE {_available("global_artist_uid", hidden)}
                 GROUP BY entity.global_artist_uid
                 ORDER BY entity.sort_name, entity.canonical_name
                 """
             ),
-            {"entity_type": "artist"},
+            {"entity_type": "artist", **visibility_params(hidden)},
         ).mappings()
         return [dict(row) for row in rows]
 
@@ -92,7 +110,7 @@ def get_global_artist(global_artist_uid: str) -> dict | None:
                            entity.has_remote
                     FROM global_catalog_artists entity
                     WHERE entity.global_artist_uid = CAST(:uid AS uuid)
-                      AND {_AVAILABLE_SOURCE.format(uid_column="global_artist_uid")}
+                      AND {_available("global_artist_uid")}
                     """
                 ),
                 {"uid": global_artist_uid, "entity_type": "artist"},
@@ -121,17 +139,22 @@ def _album_select() -> str:
 
 def list_global_artist_albums(global_artist_uid: str) -> list[dict]:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         rows = session.execute(
             text(
                 f"""
                 SELECT {_album_select()}
                 FROM global_catalog_albums entity
                 WHERE entity.global_artist_uid = CAST(:artist_uid AS uuid)
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_album_uid")}
+                  AND {_available("global_album_uid", hidden)}
                 ORDER BY entity.year DESC NULLS LAST, entity.canonical_name
                 """
             ),
-            {"artist_uid": global_artist_uid, "entity_type": "album"},
+            {
+                "artist_uid": global_artist_uid,
+                "entity_type": "album",
+                **visibility_params(hidden),
+            },
         ).mappings()
         return [dict(row) for row in rows]
 
@@ -145,7 +168,7 @@ def get_global_album(global_album_uid: str) -> dict | None:
                     SELECT {_album_select()}
                     FROM global_catalog_albums entity
                     WHERE entity.global_album_uid = CAST(:uid AS uuid)
-                      AND {_AVAILABLE_SOURCE.format(uid_column="global_album_uid")}
+                      AND {_available("global_album_uid")}
                     """
                 ),
                 {"uid": global_album_uid, "entity_type": "album"},
@@ -181,6 +204,7 @@ def _track_select() -> str:
 
 def list_global_album_tracks(global_album_uid: str) -> list[dict]:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         rows = session.execute(
             text(
                 f"""
@@ -191,13 +215,17 @@ def list_global_album_tracks(global_album_uid: str) -> list[dict]:
                 LEFT JOIN global_catalog_albums album
                   ON album.global_album_uid = entity.global_album_uid
                 WHERE entity.global_album_uid = CAST(:album_uid AS uuid)
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_track_uid")}
+                  AND {_available("global_track_uid", hidden)}
                 ORDER BY entity.disc_number NULLS FIRST,
                          entity.track_number NULLS FIRST,
                          entity.canonical_title
                 """
             ),
-            {"album_uid": global_album_uid, "entity_type": "track"},
+            {
+                "album_uid": global_album_uid,
+                "entity_type": "track",
+                **visibility_params(hidden),
+            },
         ).mappings()
         return [dict(row) for row in rows]
 
@@ -215,7 +243,7 @@ def get_global_track(global_track_uid: str) -> dict | None:
                     LEFT JOIN global_catalog_albums album
                       ON album.global_album_uid = entity.global_album_uid
                     WHERE entity.global_track_uid = CAST(:uid AS uuid)
-                      AND {_AVAILABLE_SOURCE.format(uid_column="global_track_uid")}
+                      AND {_available("global_track_uid")}
                     """
                 ),
                 {"uid": global_track_uid, "entity_type": "track"},
@@ -279,7 +307,7 @@ def _get_global_entity_by_local_id(entity_type: str, local_id: int) -> dict | No
                     SELECT {projection}
                     FROM {table} entity
                     {joins}
-                    WHERE {_AVAILABLE_SOURCE.format(uid_column=uid_column)}
+                    WHERE {_available(uid_column)}
                       AND (
                           entity.{local_column} = :local_id
                           OR EXISTS (
@@ -378,8 +406,11 @@ def list_global_albums(
     if list_type == "byGenre" and not (genre or "").strip():
         raise ValueError("byGenre requires a genre")
 
-    filters = [f"({_AVAILABLE_SOURCE.format(uid_column='global_album_uid')})"]
+    with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+    filters = [f"({_available('global_album_uid', hidden)})"]
     params: dict[str, object] = {
+        **visibility_params(hidden),
         "entity_type": "album",
         "size": min(max(int(size), 1), 500),
         "offset": max(int(offset), 0),
@@ -458,6 +489,7 @@ def get_global_tracks_by_genre(
     genre: str, *, size: int, offset: int, music_folder_id: str | None = None
 ) -> list[dict]:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         rows = session.execute(
             text(
                 f"""
@@ -482,7 +514,7 @@ def get_global_tracks_by_genre(
                   ON local_track.id = entity.local_track_id
                 LEFT JOIN global_catalog_albums album
                   ON album.global_album_uid = entity.global_album_uid
-                WHERE ({_AVAILABLE_SOURCE.format(uid_column="global_track_uid")})
+                WHERE ({_available("global_track_uid", hidden)})
                   AND EXISTS (
                       SELECT 1 FROM global_catalog_entity_genres membership
                       WHERE membership.entity_type = 'track'
@@ -501,6 +533,7 @@ def get_global_tracks_by_genre(
                 """
             ),
             {
+                **visibility_params(hidden),
                 "genre": genre,
                 "entity_type": "track",
                 "size": min(max(int(size), 0), 500),
@@ -613,6 +646,9 @@ def search_global_catalog(
     newer_filter = "(:newer_than_ms IS NULL OR entity.created_at >= to_timestamp(:newer_than_ms / 1000.0))"
 
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+        album_skip = hidden_source_skip_sql(source_alias="source", hidden=hidden)
+        common_params.update(visibility_params(hidden))
         artists = (
             session.execute(
                 text(
@@ -630,6 +666,7 @@ def search_global_catalog(
                                    AND source.entity_type = 'album'
                                    AND NOT source.source_stale
                                    AND source.source_deleted_at IS NULL
+                                   {album_skip}
                              ))
                              AND (CAST(:music_folder_id AS TEXT) IS NULL OR album.has_local)
                        ) AS album_count
@@ -637,7 +674,7 @@ def search_global_catalog(
                 WHERE {artist_where}
                   AND {folder_filter}
                   AND {newer_filter}
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_artist_uid")}
+                  AND {_available("global_artist_uid", hidden)}
                 ORDER BY entity.has_local DESC, entity.sort_name, entity.canonical_name
                 LIMIT :limit OFFSET :offset
                 """
@@ -661,7 +698,7 @@ def search_global_catalog(
                 WHERE {album_where}
                   AND {folder_filter}
                   AND {newer_filter}
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_album_uid")}
+                  AND {_available("global_album_uid", hidden)}
                 ORDER BY entity.has_local DESC, entity.artist_name, entity.canonical_name
                 LIMIT :limit OFFSET :offset
                 """
@@ -689,7 +726,7 @@ def search_global_catalog(
                 WHERE {track_where}
                   AND {folder_filter}
                   AND {newer_filter}
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_track_uid")}
+                  AND {_available("global_track_uid", hidden)}
                 ORDER BY entity.has_local DESC, entity.artist_name, entity.canonical_title
                 LIMIT :limit OFFSET :offset
                 """
@@ -718,7 +755,7 @@ def search_global_catalog(
                 WHERE {track_where}
                   AND {folder_filter}
                   AND {newer_filter}
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_track_uid")}
+                  AND {_available("global_track_uid", hidden)}
                 """
                 ),
                 {**common_params, "entity_type": "track"},
@@ -744,7 +781,7 @@ def get_global_artist_metadata(global_artist_uid: str) -> dict | None:
                 LEFT JOIN library_artists local_artist
                   ON local_artist.id = entity.local_artist_id
                 WHERE entity.global_artist_uid = CAST(:uid AS UUID)
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_artist_uid")}
+                  AND {_available("global_artist_uid")}
                 """
                 ),
                 {"uid": global_artist_uid, "entity_type": "artist"},
@@ -772,7 +809,7 @@ def get_global_album_metadata(global_album_uid: str) -> dict | None:
                 LEFT JOIN library_albums local_album
                   ON local_album.id = entity.local_album_id
                 WHERE entity.global_album_uid = CAST(:uid AS UUID)
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_album_uid")}
+                  AND {_available("global_album_uid")}
                 """
                 ),
                 {"uid": global_album_uid, "entity_type": "album"},
@@ -801,7 +838,7 @@ def get_global_artists_by_names(
                 FROM global_catalog_artists entity
                 WHERE LOWER(entity.canonical_name) = ANY(CAST(:names AS TEXT[]))
                   AND (:include_not_present OR entity.has_local)
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_artist_uid")}
+                  AND {_available("global_artist_uid")}
                 ORDER BY entity.has_local DESC, entity.sort_name, entity.canonical_name
                 LIMIT :limit
                 """
@@ -827,8 +864,11 @@ def get_random_global_tracks(
     to_year: int | None = None,
     music_folder_id: str | None = None,
 ) -> list[dict]:
-    filters = [f"({_AVAILABLE_SOURCE.format(uid_column='global_track_uid')})"]
+    with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+    filters = [f"({_available('global_track_uid', hidden)})"]
     params: dict[str, object] = {
+        **visibility_params(hidden),
         "entity_type": "track",
         "limit": min(max(size, 0), 500),
     }
@@ -894,7 +934,7 @@ def get_starred_global_tracks(user_id: int, limit: int = 500) -> list[dict]:
                 LEFT JOIN global_catalog_albums album
                   ON album.global_album_uid = entity.global_album_uid
                 WHERE liked.user_id = :user_id
-                  AND {_AVAILABLE_SOURCE.format(uid_column="global_track_uid")}
+                  AND {_available("global_track_uid")}
                 ORDER BY liked.created_at DESC
                 LIMIT :limit
                 """

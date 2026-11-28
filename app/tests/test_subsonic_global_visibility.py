@@ -1,0 +1,179 @@
+"""Subsonic global listings hide remote-only entities of lease-invalid peers (FED4b)."""
+
+import pytest
+from sqlalchemy import text
+
+from tests.conftest import PG_AVAILABLE
+from tests.test_global_catalog_visibility import (
+    TERM,
+    _browse_world,
+    _canon_track,
+    _fresh_hidden_cache,  # noqa: F401  (autouse fixture)
+    _regrant,
+    _src,
+)
+
+pg = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
+
+
+def _genre_name() -> str:
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return session.execute(
+            text(
+                "SELECT name FROM genre_taxonomy_nodes "
+                "WHERE taxonomy_id = 'crate-core' AND slug = 'death-metal' "
+                "AND origin = 'core'"
+            )
+        ).scalar_one()
+
+
+def _uids(rows: list[dict], key: str) -> set[str]:
+    return {str(row[key]) for row in rows}
+
+
+@pg
+def test_artists_listing_hides_hidden_only_and_shrinks_album_count(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    rows = subsonic_global.list_global_artists()
+    by_uid = {str(r["global_artist_uid"]): r for r in rows}
+    assert w["artist_hidden"] not in by_uid
+    assert by_uid[w["artist_kept"]]["album_count"] == 1  # kept lp only
+
+
+@pg
+def test_artist_albums_hide_hidden_only(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    rows = subsonic_global.list_global_artist_albums(w["artist_kept"])
+    assert _uids(rows, "global_album_uid") == {w["album_kept"]}
+
+
+@pg
+def test_album_tracks_hide_hidden_only(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    rows = subsonic_global.list_global_album_tracks(w["album_kept"])
+    assert _uids(rows, "global_track_uid") == {w["track_kept"]}
+
+
+@pg
+def test_album_lists_hide_hidden_only(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    rows = subsonic_global.list_global_albums("alphabeticalByName", size=50, offset=0)
+    found = _uids(rows, "global_album_uid")
+    assert w["album_kept"] in found
+    assert not {w["album_hidden"], w["album_kept_ghost"]} & found
+    by_genre = subsonic_global.list_global_albums(
+        "byGenre", size=50, offset=0, genre=_genre_name()
+    )
+    assert _uids(by_genre, "global_album_uid") == {w["album_kept"]}
+
+
+@pg
+def test_tracks_by_genre_and_random_hide_hidden_only(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    rows = subsonic_global.get_global_tracks_by_genre(_genre_name(), size=50, offset=0)
+    assert _uids(rows, "global_track_uid") == {w["track_kept"]}
+    random_rows = subsonic_global.get_random_global_tracks(50, genre=_genre_name())
+    assert _uids(random_rows, "global_track_uid") == {w["track_kept"]}
+
+
+@pg
+def test_search_hides_hidden_only_and_keeps_local_and_visible(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    # A local track whose only federated source is the hidden peer stays.
+    local_track = _canon_track(
+        "local song", w["artist_kept"], w["album_kept"], 3, has_local=True
+    )
+    _src("track", local_track, w["hidden_peer"])
+    result = subsonic_global.search_global_catalog(TERM, include_track_total=True)
+    assert _uids(result["artists"], "global_artist_uid") == {w["artist_kept"]}
+    assert _uids(result["albums"], "global_album_uid") == {w["album_kept"]}
+    assert _uids(result["tracks"], "global_track_uid") == {
+        w["track_kept"],
+        local_track,
+    }
+    assert result["track_total"] == 2
+    # The inline album count of an artist skips hidden-only albums too.
+    assert result["artists"][0]["album_count"] == 1
+
+
+@pg
+def test_regrant_restores_listings(pg_db):
+    from crate.db.queries import subsonic_global
+
+    w = _browse_world()
+    _regrant(w)
+    found = _uids(subsonic_global.list_global_artists(), "global_artist_uid")
+    assert {w["artist_hidden"], w["artist_kept"]} <= found
+    albums = subsonic_global.list_global_artist_albums(w["artist_kept"])
+    assert _uids(albums, "global_album_uid") == {
+        w["album_kept"],
+        w["album_kept_ghost"],
+    }
+
+
+@pg
+def test_hidden_set_is_bound_only_when_something_is_hidden(pg_db, monkeypatch):
+    from crate.db.queries import subsonic_global
+
+    seen: list[tuple[str, dict]] = []
+
+    class _Spy:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self, statement, params=None):
+            seen.append((str(statement), dict(params or {})))
+            return self._inner.execute(statement, params)
+
+    real_scope = subsonic_global.read_scope
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def spy_scope():
+        with real_scope() as session:
+            yield _Spy(session)
+
+    monkeypatch.setattr(subsonic_global, "read_scope", spy_scope)
+
+    def run() -> list[tuple[str, dict]]:
+        seen.clear()
+        subsonic_global.list_global_artists()
+        subsonic_global.list_global_artist_albums(
+            "00000000-0000-0000-0000-000000000000"
+        )
+        subsonic_global.list_global_albums("newest", size=5, offset=0)
+        subsonic_global.get_global_tracks_by_genre("x", size=5, offset=0)
+        subsonic_global.search_global_catalog(TERM, include_track_total=True)
+        return [s for s in seen if "global_catalog_" in s[0]]
+
+    from crate.db.queries.federation_visibility import clear_hidden_peer_cache
+
+    clear_hidden_peer_cache()
+    statements = run()
+    assert statements
+    for sql, params in statements:
+        assert "hidden_peer_uids" not in sql
+        assert "hidden_peer_uids" not in params
+
+    _browse_world()
+    clear_hidden_peer_cache()
+    statements = run()
+    assert statements
+    for sql, params in statements:
+        assert "node_uid IS NULL" in sql
+        assert params["hidden_peer_uids"]
