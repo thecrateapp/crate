@@ -356,3 +356,58 @@ def test_release_does_not_clobber_a_newer_claim(pg_db):
     assert claim_expired_lease_announcements() == []
     assert release_lease_expiry_announcement(NODE, second_expiry) is True
     assert [u for u, _ in claim_expired_lease_announcements()] == [NODE]
+
+
+@pytest.mark.parametrize(
+    "expires_in,restored",
+    [(timedelta(hours=-1), True), (timedelta(hours=2), False)],
+    ids=["after-expiry", "half-life"],
+)
+def test_renewal_after_expiry_is_announced_as_a_restore(
+    pg_db, events, monkeypatch, expires_in, restored
+):
+    from crate import projector
+    from crate.db.repositories.federation_catalog_fence import (
+        begin_catalog_sync_session,
+    )
+    from crate.db.tx import read_scope, transaction_scope
+    from crate.worker_handlers import federation as handlers
+
+    broadcasts: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: broadcasts.append(scopes),
+    )
+    _cursor(expires_in=expires_in)
+    with transaction_scope() as session:
+        generation = begin_catalog_sync_session(NODE, session=session)
+    if restored:
+        assert hidden_peer_uids() == frozenset({NODE})
+
+    handlers._renew_catalog_lease(NODE, generation)
+
+    if not restored:
+        assert events == []
+        assert broadcasts == []
+        return
+    assert [e["reason"] for e in events] == ["lease_restored"]
+    assert broadcasts == [("global_catalog",)]
+    assert hidden_peer_uids() == frozenset()
+    actions, _ = projector._projection_actions(
+        {
+            "event_type": "global_catalog.source.changed",
+            "scope": "global_catalog",
+            "payload_json": {"node_uid": NODE, "reason": events[0]["reason"]},
+        }
+    )
+    assert ("global-catalog-genres", None) in actions
+    with read_scope() as session:
+        audited = session.execute(
+            text(
+                "SELECT count(*) FROM federation_audit_events "
+                "WHERE event_type = 'peer.catalog_access_restored' "
+                "AND node_uid = CAST(:n AS uuid)"
+            ),
+            {"n": NODE},
+        ).scalar_one()
+    assert audited == 1

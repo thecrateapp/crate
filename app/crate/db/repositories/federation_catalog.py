@@ -446,17 +446,19 @@ def renew_catalog_lease(
 
     Fenced like every session write. It writes only when the lease is missing,
     past half-life or revoked, so a no-change poll adds no lease write.
-    Returns ``"restored"`` when the write cleared a revocation (and its
-    backoff), ``"renewed"`` for any other write, and ``None`` when nothing
-    was due. ``now`` only sets the expiry; ``updated_at`` is the database's.
+    Returns ``"restored"`` when the peer was hidden before this write: it
+    cleared a revocation (and its backoff) or replaced an expired lease (G5).
+    ``"renewed"`` is any other write (a half-life renewal), ``None`` means
+    nothing was due. ``now`` only sets the expiry; ``updated_at`` is the
+    database's.
     """
     now = now or datetime.now(UTC)
     with optional_scope(session) as s:
         locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        previous_expiry = locked.get("lease_expires_at")
         restoring = locked.get("lease_revoked_at") is not None
-        if not (
-            restoring or lease_needs_renewal(locked.get("lease_expires_at"), now=now)
-        ):
+        expired = previous_expiry is not None and previous_expiry <= now
+        if not (restoring or lease_needs_renewal(previous_expiry, now=now)):
             return None
         s.execute(
             text(
@@ -471,7 +473,7 @@ def renew_catalog_lease(
                 "uid": node_uid,
             },
         )
-        return "restored" if restoring else "renewed"
+        return "restored" if restoring or expired else "renewed"
 
 
 def revoke_catalog_lease(

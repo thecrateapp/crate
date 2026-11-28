@@ -5,6 +5,7 @@ from sqlalchemy import text
 from crate.db.queries.federation_visibility import (
     hidden_peer_uids,
     hidden_source_skip_sql,
+    remote_visibility_sql,
     visibility_params,
 )
 from crate.db.tx import read_scope
@@ -204,14 +205,22 @@ def _merge_remote_global_genres(
     if decade:
         if decade_start is None or decade_end is None:
             return
-        decade_sql = """
+        # A hidden-only album does not place its artist in a decade.
+        album_visibility = remote_visibility_sql(
+            entity_alias="decade_albums",
+            uid_column="global_album_uid",
+            entity_type="album",
+            hidden=hidden,
+        )
+        decade_sql = f"""
             AND EXISTS (
                 SELECT 1
                 FROM global_catalog_albums decade_albums
                 WHERE decade_albums.global_artist_uid = a.global_artist_uid
-                  AND substring(COALESCE(decade_albums.year, ''), 1, 4) ~ '^[0-9]{4}$'
+                  AND substring(COALESCE(decade_albums.year, ''), 1, 4) ~ '^[0-9]{{4}}$'
                   AND CAST(substring(decade_albums.year, 1, 4) AS INTEGER)
                     BETWEEN :decade_start AND :decade_end
+                  AND {album_visibility}
             )
         """
         params["decade_start"] = decade_start

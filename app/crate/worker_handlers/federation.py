@@ -171,7 +171,8 @@ def _renew_catalog_lease(node_uid: str, sync_generation: int) -> None:
 
     Fenced by this run's generation; it writes only when the lease is
     missing, past half-life or revoked, so a no-change poll adds no write.
-    A renewal that clears a revocation is audited and announced.
+    A renewal that makes a hidden peer visible again (it cleared a
+    revocation or replaced an expired lease) is audited and announced.
     """
     from crate.db.repositories.federation_catalog import renew_catalog_lease
 

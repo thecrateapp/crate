@@ -911,7 +911,7 @@ _GLOBAL_GENRE_ALBUMS_TEMPLATE = """
             local_artist.slug AS artist_slug,
             album.canonical_name AS name,
             COALESCE(album.year, '') AS year,
-            COALESCE(album.track_count, 0)::integer AS track_count,
+            @@ALBUM_TRACK_COUNT@@::integer AS track_count,
             album.has_cover,
             CASE WHEN album.has_cover
                 THEN '/api/catalog/albums/' || album.global_album_uid::text || '/cover'
@@ -992,10 +992,25 @@ _GLOBAL_GENRE_ALBUMS_TEMPLATE = """
 
 
 def _global_genre_albums_sql(hidden: frozenset[str]):
-    """Genre members (albums), without hidden-only albums."""
+    """Genre members (albums), without hidden-only albums or tracks in the counts.
+
+    The stored ``track_count`` stays the count while no peer is hidden; while
+    one is, the album's hidden-only tracks are subtracted from it.
+    """
+    track_count = "COALESCE(album.track_count, 0)"
+    if hidden:
+        hidden_only = (
+            "SELECT COUNT(*) FROM global_catalog_tracks counted_track "
+            "WHERE counted_track.global_album_uid = album.global_album_uid "
+            f"AND NOT {_entity_visibility('counted_track', 'track', hidden)}"
+        )
+        track_count = f"GREATEST({track_count} - ({hidden_only}), 0)"
     return _render(
         _GLOBAL_GENRE_ALBUMS_TEMPLATE,
-        {"ALBUM_VISIBILITY": _entity_visibility("album", "album", hidden)},
+        {
+            "ALBUM_VISIBILITY": _entity_visibility("album", "album", hidden),
+            "ALBUM_TRACK_COUNT": track_count,
+        },
     )
 
 

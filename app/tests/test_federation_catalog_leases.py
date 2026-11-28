@@ -69,6 +69,25 @@ def test_renew_writes_only_when_due(peer):
     assert _row(node_uid)["lease_expires_at"] == later + timedelta(hours=24)
 
 
+def test_renew_after_expiry_restores(peer):
+    # G5: an expired lease hid the peer, so renewing it is a restore.
+    from crate.db.repositories.federation_catalog import renew_catalog_lease
+
+    node_uid, generation = peer
+    renew_catalog_lease(node_uid, sync_generation=generation, now=NOW)
+    expired = NOW + timedelta(hours=25)
+    assert (
+        renew_catalog_lease(node_uid, sync_generation=generation, now=expired)
+        == "restored"
+    )
+    assert _row(node_uid)["lease_expires_at"] == expired + timedelta(hours=24)
+    exactly = expired + timedelta(hours=24)
+    assert (
+        renew_catalog_lease(node_uid, sync_generation=generation, now=exactly)
+        == "restored"
+    )
+
+
 def test_renew_stamps_updated_at_from_the_database_clock(peer):
     # M1: the caller's clock only sets the lease expiry.
     from crate.db.repositories.federation_catalog import renew_catalog_lease

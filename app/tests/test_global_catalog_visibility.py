@@ -322,7 +322,9 @@ def _src(
         )
 
 
-def _album(name: str, artist_uid: str, *, year: str = "1995") -> str:
+def _album(
+    name: str, artist_uid: str, *, year: str = "1995", track_count: int | None = None
+) -> str:
     from crate.db.tx import transaction_scope
 
     uid = str(uuid.uuid4())
@@ -332,16 +334,24 @@ def _album(name: str, artist_uid: str, *, year: str = "1995") -> str:
                 "INSERT INTO global_catalog_albums "
                 "(global_album_uid, global_artist_uid, canonical_name, "
                 " normalized_name, artist_name, year, has_local, has_remote, "
-                " source_count) "
+                " source_count, track_count) "
                 "VALUES (CAST(:uid AS uuid), CAST(:artist AS uuid), :n, lower(:n), "
-                " 'x', :year, false, true, 1)"
+                " 'x', :year, false, true, 1, :tc)"
             ),
-            {"uid": uid, "artist": artist_uid, "n": f"{TERM} {name}", "year": year},
+            {
+                "uid": uid,
+                "artist": artist_uid,
+                "n": f"{TERM} {name}",
+                "year": year,
+                "tc": track_count,
+            },
         )
     return uid
 
 
-def _canon_track(name: str, artist_uid: str, album_uid: str, number: int) -> str:
+def _canon_track(
+    name: str, artist_uid: str, album_uid: str, number: int, *, has_local: bool = False
+) -> str:
     from crate.db.tx import transaction_scope
 
     uid = str(uuid.uuid4())
@@ -354,7 +364,7 @@ def _canon_track(name: str, artist_uid: str, album_uid: str, number: int) -> str
                 " track_number, has_local, has_remote, source_count) "
                 "VALUES (CAST(:uid AS uuid), CAST(:album AS uuid), "
                 " CAST(:artist AS uuid), :t, lower(:t), 'x', 'y', :num, "
-                " false, true, 1)"
+                " :hl, true, 1)"
             ),
             {
                 "uid": uid,
@@ -362,6 +372,7 @@ def _canon_track(name: str, artist_uid: str, album_uid: str, number: int) -> str
                 "artist": artist_uid,
                 "t": f"{TERM} {name}",
                 "num": number,
+                "hl": has_local,
             },
         )
     return uid
@@ -415,7 +426,8 @@ def _browse_world() -> dict[str, str]:
     w["artist_hidden"] = _artist("ghost", has_local=False, peers=[hidden_peer])
     w["artist_kept"] = _artist("kept", has_local=False, peers=[hidden_peer, ok_peer])
     w["album_hidden"] = _album("ghost lp", w["artist_hidden"])
-    w["album_kept"] = _album("kept lp", w["artist_kept"])
+    # The stored count includes the hidden-only track; listings must not.
+    w["album_kept"] = _album("kept lp", w["artist_kept"], track_count=2)
     w["album_kept_ghost"] = _album("kept ghost lp", w["artist_kept"], year="1996")
     w["track_hidden"] = _canon_track("ghost song", w["artist_kept"], w["album_kept"], 1)
     w["track_kept"] = _canon_track("kept song", w["artist_kept"], w["album_kept"], 2)
@@ -495,6 +507,8 @@ def test_genre_counts_exclude_hidden_only_entities(pg_db):
     detail = get_global_genre_detail(GENRE_SLUG)
     assert detail["artist_count"] == 1
     assert detail["album_count"] == 1
+    assert detail["track_count"] == 1
+    assert [a["track_count"] for a in detail["albums"]] == [1]
     kept = next(
         a for a in detail["artists"] if a["global_artist_uid"] == w["artist_kept"]
     )
@@ -515,12 +529,13 @@ def test_genre_counts_exclude_hidden_only_entities(pg_db):
         3,
         2,
     )
-    parents = [
-        r
-        for r in get_global_genre_detail(GENRE_SLUG)["related_genres"]
-        if r["relation_type"] == "parent"
-    ]
+    detail = get_global_genre_detail(GENRE_SLUG)
+    parents = [r for r in detail["related_genres"] if r["relation_type"] == "parent"]
     assert {(r["artist_count"], r["album_count"]) for r in parents} == {(2, 3)}
+    kept_album = next(
+        a for a in detail["albums"] if a["global_album_uid"] == w["album_kept"]
+    )
+    assert kept_album["track_count"] == 2
 
 
 @pg
@@ -597,7 +612,12 @@ def _artist_genre_world() -> dict[str, str]:
     _src("artist", ghost, hidden_peer, payload={"genres": ["zorbcore"]})
     _src("artist", kept, hidden_peer, payload={"genres": ["ghostwave"]})
     _src("artist", kept, ok_peer, payload={"genres": ["zorbcore"]})
-    return {"ghost": ghost, "kept": kept}
+    return {
+        "ghost": ghost,
+        "kept": kept,
+        "hidden_peer": hidden_peer,
+        "ok_peer": ok_peer,
+    }
 
 
 @pg
@@ -862,3 +882,68 @@ def test_lease_expiry_broadcasts_global_catalog_invalidation(monkeypatch):
     )
     assert federation._announce_expired_leases() == []
     assert broadcasts == []
+
+
+def _local_src(uid: str, payload: dict) -> None:
+    import json
+
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "INSERT INTO global_catalog_sources "
+                "(entity_type, global_entity_uid, source_kind, local_entity_uid, "
+                " match_key, source_payload_json) "
+                "VALUES ('track', CAST(:uid AS uuid), 'local', CAST(:local AS uuid), "
+                " :mk, CAST(:payload AS jsonb))"
+            ),
+            {
+                "uid": uid,
+                "local": str(uuid.uuid4()),
+                "mk": f"mk-{uuid.uuid4()}",
+                "payload": json.dumps(payload),
+            },
+        )
+
+
+@pg
+@pytest.mark.parametrize("surface", ["album_detail", "artist_page", "radio"])
+def test_local_track_keeps_local_quality_while_a_peer_is_hidden(pg_db, surface):
+    from crate.db.queries.global_catalog import (
+        get_global_album_detail,
+        get_global_artist_page,
+        get_global_radio_seed_tracks,
+    )
+
+    w = _browse_world()
+    local = _canon_track(
+        "local song", w["artist_kept"], w["album_kept"], 3, has_local=True
+    )
+    _local_src(local, {"format": "flac"})
+    _src("track", local, w["hidden_peer"], payload={"format": "mp3"}, preferred=True)
+    if surface == "album_detail":
+        tracks = get_global_album_detail(w["album_kept"])["tracks"]
+    elif surface == "artist_page":
+        tracks = get_global_artist_page(w["artist_kept"])["top_tracks"]
+    else:
+        tracks = get_global_radio_seed_tracks("album", w["album_kept"])["tracks"]
+    by_uid = {t["global_track_uid"]: t for t in tracks}
+    assert by_uid[local]["format"] == "flac"
+
+
+@pg
+def test_browse_filter_genres_decade_ignores_hidden_only_albums(pg_db):
+    from crate.db.queries.browse_artist_filters import get_browse_filter_genres
+
+    w = _artist_genre_world()
+    hidden_peer, ok_peer = w["hidden_peer"], w["ok_peer"]
+    nineties = _album("kept ghost lp", w["kept"], year="1994")
+    _src("album", nineties, hidden_peer)
+    noughties = _album("kept lp", w["kept"], year="2004")
+    _src("album", noughties, ok_peer)
+
+    assert "zorbcore" in {g["name"] for g in get_browse_filter_genres(decade="2000s")}
+    assert "zorbcore" not in {
+        g["name"] for g in get_browse_filter_genres(decade="1990s")
+    }
