@@ -513,7 +513,10 @@ def eligible_search_peers(peers: Iterable[dict]) -> list[dict]:
 
 def _get_approved_peers_for_search() -> list[dict]:
     """Return approved peers that should receive search queries."""
-    return eligible_search_peers(repo.list_search_candidate_peers())
+    # Live search keeps its own scope (design §8): the owner checks
+    # catalog.search on every query, so the metadata lease (catalog.sync) is
+    # not read here. A revocation only purges cached answers (F7).
+    return eligible_search_peers(repo.list_peers(trust_state="approved"))
 
 
 def _merge_results(

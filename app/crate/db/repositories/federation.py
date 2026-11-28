@@ -179,31 +179,6 @@ def list_peers(
         return [dict(r) for r in rows]
 
 
-def list_search_candidate_peers() -> list[dict]:
-    """Approved peers minus those whose metadata lease is revoked (FED-D7).
-
-    One query. A revoked peer is neither queried live nor served from the
-    fan-out cache; an expired lease still fans out, the owner decides when it
-    is back. A peer without a cursor row (on_demand) is unaffected.
-    """
-    with read_scope() as s:
-        rows = (
-            s.execute(
-                text(
-                    "SELECT peer.* FROM federation_nodes AS peer "
-                    "LEFT JOIN federation_catalog_cursors AS lease "
-                    "ON lease.node_uid = peer.node_uid "
-                    "WHERE peer.trust_state = 'approved' "
-                    "AND lease.lease_revoked_at IS NULL "
-                    "ORDER BY peer.created_at DESC"
-                )
-            )
-            .mappings()
-            .all()
-        )
-        return [dict(r) for r in rows]
-
-
 def get_peer(node_uid: str) -> dict | None:
     with read_scope() as s:
         row = (

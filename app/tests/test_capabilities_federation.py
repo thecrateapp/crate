@@ -24,7 +24,7 @@ def federation(monkeypatch):
 
     monkeypatch.setattr(capabilities, "get_local_node", local_node)
     monkeypatch.setattr(
-        capabilities, "list_search_candidate_peers", lambda: list(state["peers"])
+        capabilities, "list_peers", lambda trust_state=None: list(state["peers"])
     )
     monkeypatch.setattr(capabilities, "get_smart_mix_structure_percent", lambda: None)
     return state
@@ -78,12 +78,3 @@ def test_the_schema_documents_the_federation_block(test_app):
         "min_query_length",
         "window_ms",
     }
-
-
-def test_peers_all_filtered_by_a_revoked_lease_keep_the_canonical_search(
-    test_app, federation
-):
-    # list_search_candidate_peers drops lease-revoked peers; none left, no stream.
-    federation["peers"] = []
-
-    assert _federation(test_app)["search_stream"] is False

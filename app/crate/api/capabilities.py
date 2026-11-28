@@ -30,10 +30,7 @@ from crate.db.queries.smart_mix_admin import (
     get_smart_mix_refinement_latency_ms,
     get_smart_mix_structure_percent,
 )
-from crate.db.repositories.federation import (
-    get_local_node,
-    list_search_candidate_peers,
-)
+from crate.db.repositories.federation import get_local_node, list_peers
 from crate.db.repositories.smart_mix_stems import stem_uploads_enabled
 from crate.federation.results_envelope import RESULTS_CONTRACT
 from crate.federation.search_fanout import DEFAULT_SETTINGS, eligible_search_peers
@@ -147,7 +144,7 @@ def _federated_search_available(request: Request) -> bool:
     try:
         if not get_local_node():
             return False
-        return bool(eligible_search_peers(list_search_candidate_peers()))
+        return bool(eligible_search_peers(list_peers(trust_state="approved")))
     except Exception:
         # Capabilities bootstrap every client: an unreadable federation state
         # keeps Listen on the canonical search.

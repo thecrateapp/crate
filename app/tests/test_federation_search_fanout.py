@@ -457,13 +457,25 @@ def _approved_peer_with_lease(assignment: str | None) -> dict:
     return {"node_uid": node_uid}
 
 
-def test_revoked_peer_is_not_fanned_out_or_served_from_cache(pg_db):
+def test_revoked_peer_is_still_a_live_candidate_without_its_cached_answers(
+    pg_db, monkeypatch
+):
+    # F7: live search keeps its own scope (catalog.search, checked by the owner
+    # on every query); a revoked metadata lease only purges cached answers.
     del pg_db
     revoked = _approved_peer_with_lease("lease_revoked_at = NOW()")
     live = _approved_peer_with_lease(None)
 
     peers = search_fanout._get_approved_peers_for_search()
-    assert {str(p["node_uid"]) for p in peers} == {live["node_uid"]}
+    assert {str(p["node_uid"]) for p in peers} >= {
+        revoked["node_uid"],
+        live["node_uid"],
+    }
+    peers = [
+        p
+        for p in peers
+        if str(p["node_uid"]) in {revoked["node_uid"], live["node_uid"]}
+    ]
 
     cache = MemoryFanoutCache()
     for peer in (revoked, live):
@@ -474,10 +486,26 @@ def test_revoked_peer_is_not_fanned_out_or_served_from_cache(pg_db):
         cache.set(
             key, search_fanout._cache_entry(_answer(_track(peer, "Isolation")), 60), 60
         )
+    # What the worker does on a new revocation.
+    assert search_fanout.forget_peer_search_cache(revoked["node_uid"], cache=cache) == 1
 
-    outcomes = _collect(peers, cache=cache)
+    calls: list[str] = []
 
-    assert [o.node_uid for _, o in outcomes] == [live["node_uid"]]
+    def fake_query_peer(peer, query, limit, local_node, user, timeout_s):
+        del query, limit, local_node, user, timeout_s
+        calls.append(str(peer["node_uid"]))
+        return PeerAnswer(status="failed")
+
+    monkeypatch.setattr(search_fanout, "_query_peer", fake_query_peer)
+
+    outcomes = {str(o.node_uid): o for _, o in _collect(peers, cache=cache)}
+
+    # The revoked peer is asked live (its cached answer is gone); the other
+    # peer is still served from the cache.
+    assert calls == [revoked["node_uid"]]
+    assert set(outcomes) == {revoked["node_uid"], live["node_uid"]}
+    assert outcomes[live["node_uid"]].status == "cached"
+    assert outcomes[revoked["node_uid"]].status == "failed"
 
 
 def test_expired_lease_peer_still_fans_out_live(pg_db, monkeypatch):
