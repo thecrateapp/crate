@@ -50,7 +50,15 @@ class TestExploreFiltersContract:
             ]
         )
 
-        with patch("crate.db.queries.browse_artist_filters.read_scope", mock_scope):
+        # FED4b: nothing is hidden; the scripted session cannot answer the
+        # hidden-peer lookup, and a cold memo would consume a result set.
+        with (
+            patch("crate.db.queries.browse_artist_filters.read_scope", mock_scope),
+            patch(
+                "crate.db.queries.browse_artist_filters.hidden_peer_uids",
+                return_value=frozenset(),
+            ),
+        ):
             resp = test_app.get("/api/browse/filters")
             assert resp.status_code == 200
             data = resp.json()
