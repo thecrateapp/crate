@@ -22,6 +22,11 @@ from crate.db.repositories.federation_catalog_fence import (
 from crate.db.repositories.global_content_cache import invalidate_source_cache
 from crate.db.tx import optional_scope, read_scope, transaction_scope
 from crate.federation.events import emit_global_catalog_source_changed
+from crate.federation.leases import (
+    LEASE_VALID_SQL,  # noqa: F401  (re-exported for the read paths)
+    METADATA_LEASE_TTL,
+    lease_needs_renewal,
+)
 
 log = logging.getLogger(__name__)
 
@@ -422,6 +427,57 @@ def upsert_cursor(
             .one()
         )
         return dict(row)
+
+
+def renew_catalog_lease(
+    node_uid: str,
+    *,
+    sync_generation: int,
+    now: datetime | None = None,
+    session: Session | None = None,
+) -> bool:
+    """Renew the peer's metadata lease after a successful, authorised exchange.
+
+    Fenced like every session write. It writes only when the lease is missing,
+    past half-life or revoked, so a no-change poll adds no lease write. Returns
+    whether it wrote.
+    """
+    now = now or datetime.now(UTC)
+    with optional_scope(session) as s:
+        locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        if not (
+            lease_needs_renewal(locked.get("lease_expires_at"), now=now)
+            or locked.get("lease_revoked_at") is not None
+        ):
+            return False
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expires_at = :expires_at, lease_revoked_at = NULL, "
+                "updated_at = :now WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"expires_at": now + METADATA_LEASE_TTL, "now": now, "uid": node_uid},
+        )
+        return True
+
+
+def revoke_catalog_lease(
+    node_uid: str,
+    *,
+    sync_generation: int,
+    session: Session | None = None,
+) -> None:
+    """Hide the peer's rows: the owner answered 401 or 403. Rows are kept."""
+    with optional_scope(session) as s:
+        fence_catalog_sync_write(s, node_uid, sync_generation)
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_revoked_at = NOW(), updated_at = NOW() "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": node_uid},
+        )
 
 
 def save_catalog_sync_checkpoint(

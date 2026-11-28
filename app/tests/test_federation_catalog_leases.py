@@ -1,0 +1,103 @@
+"""FED4: fenced per-peer lease writes on the catalog cursor."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from tests.conftest import approve_federation_node
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def peer(pg_db):
+    from crate.db.repositories.federation_catalog_fence import (
+        begin_catalog_sync_session,
+    )
+    from crate.db.tx import transaction_scope
+
+    del pg_db
+    node_uid = str(uuid4())
+    with transaction_scope() as session:
+        approve_federation_node(session, node_uid)
+        generation = begin_catalog_sync_session(node_uid, session=session)
+    return node_uid, generation
+
+
+def _row(node_uid):
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return (
+            session.execute(
+                text(
+                    "SELECT lease_expires_at, lease_revoked_at, updated_at "
+                    "FROM federation_catalog_cursors WHERE node_uid = CAST(:n AS uuid)"
+                ),
+                {"n": node_uid},
+            )
+            .mappings()
+            .one()
+        )
+
+
+def test_renew_writes_only_when_due(peer):
+    from crate.db.repositories.federation_catalog import renew_catalog_lease
+
+    node_uid, generation = peer
+    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is True
+    first = _row(node_uid)
+    assert first["lease_expires_at"] == NOW + timedelta(hours=24)
+
+    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is False
+    again = _row(node_uid)
+    assert again["lease_expires_at"] == first["lease_expires_at"]
+    assert again["updated_at"] == first["updated_at"]
+
+    later = NOW + timedelta(hours=13)
+    assert renew_catalog_lease(node_uid, sync_generation=generation, now=later) is True
+    assert _row(node_uid)["lease_expires_at"] == later + timedelta(hours=24)
+
+
+def test_revoke_then_renew_clears_revocation(peer):
+    from crate.db.repositories.federation_catalog import (
+        renew_catalog_lease,
+        revoke_catalog_lease,
+    )
+
+    node_uid, generation = peer
+    renew_catalog_lease(node_uid, sync_generation=generation, now=NOW)
+    revoke_catalog_lease(node_uid, sync_generation=generation)
+    assert _row(node_uid)["lease_revoked_at"] is not None
+
+    # Fresh lease, but revoked: renewal still writes and clears the revocation.
+    assert renew_catalog_lease(node_uid, sync_generation=generation, now=NOW) is True
+    row = _row(node_uid)
+    assert row["lease_revoked_at"] is None
+    assert row["lease_expires_at"] == NOW + timedelta(hours=24)
+
+
+def test_lease_writes_are_fenced(peer):
+    from crate.db.repositories.federation_catalog import (
+        renew_catalog_lease,
+        revoke_catalog_lease,
+    )
+    from crate.db.repositories.federation_catalog_fence import (
+        CatalogSyncFenced,
+        begin_catalog_sync_session,
+    )
+
+    node_uid, stale = peer
+    current = begin_catalog_sync_session(node_uid)
+    assert current > stale
+    before = _row(node_uid)
+
+    with pytest.raises(CatalogSyncFenced):
+        renew_catalog_lease(node_uid, sync_generation=stale, now=NOW)
+    with pytest.raises(CatalogSyncFenced):
+        revoke_catalog_lease(node_uid, sync_generation=stale)
+    assert _row(node_uid) == before

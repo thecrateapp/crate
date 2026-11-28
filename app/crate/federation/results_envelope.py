@@ -13,17 +13,19 @@ already consumes (``origin: "remote"`` items with ``node_uid`` and
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from crate.federation.leases import METADATA_LEASE_TTL
 
 log = logging.getLogger(__name__)
 
 RESULTS_CONTRACT = "crate.federation.results/1"
 # FED-D7 (decided by Diego, 2026-11-12): metadata leases last 24 h. Revocations
 # are pushed through the delta feed; the lease only bounds an unreachable owner.
-SEARCH_LEASE_TTL = timedelta(hours=24)
+SEARCH_LEASE_TTL = METADATA_LEASE_TTL
 
 EntityType = Literal["artist", "album", "track"]
 ENTITY_TYPES: tuple[EntityType, ...] = ("artist", "album", "track")
