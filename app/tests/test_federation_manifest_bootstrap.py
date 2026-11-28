@@ -6,29 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-
-def _sync_policy_from_router_stubs(federation):
-    """peer_sync_policy built from the router-level stubs these tests patch."""
-
-    def build(peer):
-        decision = federation._require_capability(peer, "catalog.sync")
-        genres_allowed = federation._peer_has_capability(
-            peer, "catalog.metadata.genres"
-        )
-        metadata_decision = (
-            federation._require_capability(peer, "catalog.metadata.genres")
-            if genres_allowed
-            else None
-        )
-        policy = federation.catalog_policy_for_grant(
-            federation.catalog_share_policy(),
-            decision,
-            include_genres=genres_allowed,
-            metadata_decision=metadata_decision,
-        )
-        return policy, genres_allowed
-
-    return build
+from tests.federation_policy_stubs import sync_policy_from_router_stubs
 
 
 @pytest.fixture
@@ -51,7 +29,7 @@ def manifest_api(monkeypatch):
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
     monkeypatch.setattr(
-        federation, "peer_sync_policy", _sync_policy_from_router_stubs(federation)
+        federation, "peer_sync_policy", sync_policy_from_router_stubs(federation)
     )
     monkeypatch.setattr(federation, "_catalog_summary_descriptor", lambda _peer: None)
     monkeypatch.setattr(

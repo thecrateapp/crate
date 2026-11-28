@@ -1741,22 +1741,14 @@ async def catalog_snapshot_block(
 @router.get("/catalog/delta")
 async def catalog_delta(request: Request, cursor: str = "", limit: int = 100):
     peer = await _require_signed_node_request(request)
-    decision = await asyncio.to_thread(_require_capability, peer, "catalog.sync")
-    genres_allowed = await asyncio.to_thread(
-        _peer_has_capability, peer, "catalog.metadata.genres"
-    )
-    metadata_decision = (
-        await asyncio.to_thread(_require_capability, peer, "catalog.metadata.genres")
-        if genres_allowed
-        else None
-    )
-    policy = await asyncio.to_thread(catalog_share_policy)
-    policy = catalog_policy_for_grant(
-        policy,
-        decision,
-        include_genres=genres_allowed,
-        metadata_decision=metadata_decision,
-    )
+    # The same scope the manifest and the snapshot manifest use, so a delta
+    # cursor minted by either one decodes here without a scope change.
+    scoped = await asyncio.to_thread(peer_sync_policy, peer)
+    if scoped is None:
+        # Denied: raise the audited 403 exactly as the manifest does.
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    policy, genres_allowed = scoped
     policy_digest = catalog_scope_digest(policy)
     from crate.federation.catalog import (
         InvalidCatalogCursor,
