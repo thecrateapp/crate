@@ -43,8 +43,15 @@ def _announce_catalog_access(
     projector refresh the ops and global-catalogue surfaces, as peer-health
     transitions do. Neither may fail the sync: the lease write is committed.
     """
+    from crate.db.queries.federation_visibility import clear_hidden_peer_cache
+    from crate.db.repositories.global_content_cache import invalidate_source_cache
     from crate.federation.events import emit_global_catalog_source_changed
 
+    # FED4b: this process memoises the hidden-peer set; a revoked peer's
+    # cached content facets must not outlive the revocation.
+    clear_hidden_peer_cache()
+    if not restored:
+        invalidate_source_cache(node_uid)
     metadata: dict = {"node_uid": node_uid}
     if http_status is not None:
         metadata["http_status"] = int(http_status)
@@ -68,6 +75,37 @@ def _announce_catalog_access(
         )
     except Exception:
         log.debug("Unable to emit a catalog lease transition", exc_info=True)
+
+
+def _announce_expired_leases() -> list[str]:
+    """Announce each lease that merely expired, once per crossing (FED4b).
+
+    An owner that went quiet never answers 401/403, so nothing else would tell
+    the projector its replica is now hidden. The claim marks and returns the
+    new crossings in one statement; each gets a ``lease_expired`` event, a
+    content-cache purge, and this process forgets its hidden-peer memo.
+    """
+    from crate.db.queries.federation_visibility import clear_hidden_peer_cache
+    from crate.db.repositories.federation_catalog import (
+        claim_expired_lease_announcements,
+    )
+    from crate.db.repositories.global_content_cache import invalidate_source_cache
+    from crate.federation.events import emit_global_catalog_source_changed
+
+    expired = claim_expired_lease_announcements()
+    if not expired:
+        return []
+    clear_hidden_peer_cache()
+    for node_uid in expired:
+        try:
+            invalidate_source_cache(node_uid)
+            emit_global_catalog_source_changed(
+                node_uid=node_uid, reason="lease_expired"
+            )
+        except Exception:
+            log.debug("Unable to announce a catalog lease expiry", exc_info=True)
+        log.info("Peer %s metadata lease expired; its replica is hidden", node_uid)
+    return expired
 
 
 def _renew_catalog_lease(node_uid: str, sync_generation: int) -> None:
@@ -159,6 +197,10 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
             total_synced += int(result.get("synced") or 0)
             progress.done += 1
             emit_progress(task_id, progress, force=True)
+        try:
+            _announce_expired_leases()
+        except Exception:
+            log.warning("Unable to announce expired catalog leases", exc_info=True)
         return {"peers": len(results), "synced": total_synced, "results": results}
 
     progress.total = 1

@@ -1,0 +1,238 @@
+"""FED4b: lease transitions refresh caches, and an expiry is announced once."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from importlib import import_module
+
+import pytest
+from sqlalchemy import text
+
+from crate.db.queries.federation_visibility import (
+    clear_hidden_peer_cache,
+    hidden_peer_uids,
+)
+from tests.conftest import approve_federation_node
+from tests.test_agent_access_migration import RecordingExecutor
+
+NODE = "33333333-3333-3333-3333-333333333333"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_hidden_cache():
+    clear_hidden_peer_cache()
+    yield
+    clear_hidden_peer_cache()
+
+
+@pytest.fixture
+def events(monkeypatch):
+    seen: list[dict] = []
+    monkeypatch.setattr(
+        "crate.federation.events.emit_global_catalog_source_changed",
+        lambda **kw: seen.append(kw),
+    )
+    return seen
+
+
+def _cursor(node: str = NODE, *, expires_in: timedelta, revoked: bool = False):
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        approve_federation_node(session, node)
+        session.execute(
+            text(
+                "INSERT INTO federation_catalog_cursors "
+                "(node_uid, lease_expires_at, lease_revoked_at) VALUES "
+                "(CAST(:n AS uuid), NOW() + make_interval(secs => :s), "
+                "CASE WHEN :r THEN NOW() END) "
+                "ON CONFLICT (node_uid) DO UPDATE SET "
+                "lease_expires_at = EXCLUDED.lease_expires_at, "
+                "lease_revoked_at = EXCLUDED.lease_revoked_at"
+            ),
+            {"n": node, "s": expires_in.total_seconds(), "r": revoked},
+        )
+
+
+def _set_expiry(node: str, expires_in: timedelta):
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expires_at = NOW() + make_interval(secs => :s) "
+                "WHERE node_uid = CAST(:n AS uuid)"
+            ),
+            {"n": node, "s": expires_in.total_seconds()},
+        )
+
+
+def test_expiry_is_announced_once(pg_db, events, monkeypatch):
+    from crate.worker_handlers import federation as handlers
+
+    monkeypatch.setattr(
+        "crate.db.repositories.global_content_cache.invalidate_source_cache",
+        lambda uid, *a: 0,
+    )
+    _cursor(expires_in=timedelta(hours=-1))
+    assert handlers._announce_expired_leases() == [NODE]
+    assert handlers._announce_expired_leases() == []
+    assert [e["reason"] for e in events] == ["lease_expired"]
+    assert events[0]["node_uid"] == NODE
+
+    # A renewal writes a later expiry; its own crossing is announced again.
+    _set_expiry(NODE, timedelta(hours=24))
+    assert handlers._announce_expired_leases() == []
+    _set_expiry(NODE, timedelta(seconds=-5))
+    assert handlers._announce_expired_leases() == [NODE]
+    assert [e["reason"] for e in events] == ["lease_expired", "lease_expired"]
+
+
+def test_valid_and_revoked_leases_are_not_announced_as_expired(pg_db, events):
+    from crate.worker_handlers import federation as handlers
+
+    other = str(uuid.uuid4())
+    _cursor(expires_in=timedelta(hours=5))
+    _cursor(other, expires_in=timedelta(hours=-5), revoked=True)
+    assert handlers._announce_expired_leases() == []
+    assert events == []
+
+
+def test_concurrent_claims_announce_a_crossing_once(pg_db):
+    from crate.db.repositories.federation_catalog import (
+        claim_expired_lease_announcements,
+    )
+
+    _cursor(expires_in=timedelta(hours=-1))
+    first = claim_expired_lease_announcements()
+    second = claim_expired_lease_announcements()
+    assert first == [NODE] and second == []
+
+
+def test_expiry_refreshes_hidden_cache_and_purges_content(pg_db, events):
+    from crate.db.repositories.global_content_cache import (
+        get_cached_json_facet,
+        store_json_facet,
+    )
+    from crate.worker_handlers import federation as handlers
+
+    selection = {
+        "entity_type": "album",
+        "global_entity_uid": str(uuid.uuid4()),
+        "facet": "tracks",
+        "node_uid": NODE,
+        "remote_entity_uid": "r1",
+    }
+    _cursor(expires_in=timedelta(hours=5))
+    store_json_facet(selection, {"ok": True})
+    assert hidden_peer_uids() == frozenset()  # memoised
+    _set_expiry(NODE, timedelta(seconds=-1))
+    handlers._announce_expired_leases()
+    assert hidden_peer_uids() == frozenset({NODE})
+    assert get_cached_json_facet(selection) is None
+
+
+def test_revocation_purges_content_cache(pg_db, events):
+    from crate.db.repositories.global_content_cache import (
+        get_cached_json_facet,
+        store_json_facet,
+    )
+    from crate.worker_handlers import federation as handlers
+
+    selection = {
+        "entity_type": "album",
+        "global_entity_uid": str(uuid.uuid4()),
+        "facet": "tracks",
+        "node_uid": NODE,
+        "remote_entity_uid": "r1",
+    }
+    _cursor(expires_in=timedelta(hours=5))
+    store_json_facet(selection, {"ok": True})
+    assert get_cached_json_facet(selection) is not None
+    handlers._announce_catalog_access(NODE, restored=False, http_status=403)
+    assert get_cached_json_facet(selection) is None
+    assert [e["reason"] for e in events] == ["lease_revoked"]
+
+
+def test_restore_clears_hidden_cache_without_purging(pg_db, events):
+    from crate.worker_handlers import federation as handlers
+
+    _cursor(expires_in=timedelta(hours=5), revoked=True)
+    assert hidden_peer_uids() == frozenset({NODE})
+    _cursor(expires_in=timedelta(hours=5))
+    handlers._announce_catalog_access(NODE, restored=True)
+    assert hidden_peer_uids() == frozenset()
+    assert [e["reason"] for e in events] == ["lease_restored"]
+
+
+def test_lease_events_refresh_genre_snapshot(monkeypatch):
+    from crate import projector
+
+    for reason in ("lease_revoked", "lease_restored", "lease_expired"):
+        actions, _ = projector._projection_actions(
+            {
+                "event_type": "global_catalog.source.changed",
+                "scope": "global_catalog",
+                "payload_json": {"node_uid": NODE, "reason": reason},
+            }
+        )
+        assert ("global-catalog-genres", None) in actions
+        assert ("ops", None) in actions
+    actions, _ = projector._projection_actions(
+        {
+            "event_type": "global_catalog.source.changed",
+            "scope": "global_catalog",
+            "payload_json": {"node_uid": NODE, "reason": "item_upserted"},
+        }
+    )
+    assert ("global-catalog-genres", None) not in actions
+
+    calls = []
+    monkeypatch.setattr(
+        projector, "refresh_global_catalog_genre_snapshots", lambda: calls.append(1)
+    )
+    assert projector._execute_projection_action(("global-catalog-genres", None)) == (
+        0,
+        0,
+    )
+    assert calls == [1]
+
+
+def test_migration_172_up_and_down(monkeypatch, pg_db):
+    from crate.db.schema_sections.federation_catalog_lease_expiry_v172 import (
+        create_federation_catalog_lease_expiry_v172_schema,
+        drop_federation_catalog_lease_expiry_v172_schema,
+    )
+    from crate.db.tx import transaction_scope
+    from tests.test_agent_access_migration import SessionExecutor
+
+    migration = import_module(
+        "crate.db.migrations.versions.172_federation_lease_expiry_marker"
+    )
+    assert migration.revision == "172" and migration.down_revision == "171"
+    migrated, section = RecordingExecutor(), RecordingExecutor()
+    monkeypatch.setattr(migration, "op", migrated)
+    migration.upgrade()
+    create_federation_catalog_lease_expiry_v172_schema(section)
+    assert migrated.statements == section.statements
+    assert "lease_expiry_announced_at" in migrated.statements[0]
+    down, expected = RecordingExecutor(), RecordingExecutor()
+    monkeypatch.setattr(migration, "op", down)
+    migration.downgrade()
+    drop_federation_catalog_lease_expiry_v172_schema(expected)
+    assert down.statements == expected.statements
+
+    column = (
+        "SELECT count(*) FROM information_schema.columns WHERE "
+        "table_name = 'federation_catalog_cursors' "
+        "AND column_name = 'lease_expiry_announced_at'"
+    )
+    with transaction_scope() as session:
+        executor = SessionExecutor(session)
+        drop_federation_catalog_lease_expiry_v172_schema(executor)
+        assert session.execute(text(column)).scalar() == 0
+        create_federation_catalog_lease_expiry_v172_schema(executor)
+        create_federation_catalog_lease_expiry_v172_schema(executor)
+        assert session.execute(text(column)).scalar() == 1

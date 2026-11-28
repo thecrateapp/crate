@@ -513,6 +513,29 @@ def revoke_catalog_lease(
         return locked.get("lease_revoked_at") is None
 
 
+def claim_expired_lease_announcements(*, session: Session | None = None) -> list[str]:
+    """Claim each lease expiry that has not been announced yet (FED4b).
+
+    One conditional ``UPDATE ... RETURNING`` marks every peer whose lease is
+    not revoked, is past ``lease_expires_at`` and whose marker differs from
+    that expiry. Only the rows it returns are the caller's to announce, so two
+    concurrent sync runs never announce the same crossing twice. A renewal
+    writes a later ``lease_expires_at``, which makes the marker differ again.
+    """
+    with optional_scope(session) as s:
+        rows = s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expiry_announced_at = lease_expires_at "
+                "WHERE lease_revoked_at IS NULL "
+                "AND lease_expires_at IS NOT NULL AND lease_expires_at <= NOW() "
+                "AND lease_expiry_announced_at IS DISTINCT FROM lease_expires_at "
+                "RETURNING node_uid"
+            )
+        ).all()
+        return [str(row[0]) for row in rows]
+
+
 def save_catalog_sync_checkpoint(
     node_uid: str,
     *,
