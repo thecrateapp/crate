@@ -198,6 +198,53 @@ token>` to the profile's server with 10 s connect and 15 s read timeouts and
   server's session and before the session itself is revoked, then clear the
   profile. A session that ends unauthenticated clears the profile too.
 
+### Android Cast on the Default Media Receiver (CQ)
+
+Until a registered Crate receiver ID exists (Cast console issue 591015514),
+Android casts to Google's Default Media Receiver (`CC1AD845`). That receiver
+cannot fetch Crate's queue itself, so the phone keeps a bounded window of it
+loaded and extends it natively, which keeps working with the WebView frozen.
+
+- **Start.** JS still requests the current track's ticket (now with
+  `expires_in_seconds: 3600`, the server's maximum) and resolves its metadata
+  and artwork, then calls `CrateCast.requestSession` with `queueTrackId` (the
+  queue track's id) and `queueIndex`. `CrateCastPlugin` loads it with
+  `queueLoad` as the first item of a window, marking the item's `customData`
+  with `crateWindow: {trackId, queueIndex, revision}`.
+- **Refill.** `CastQueueRefill` (one per process, owned by
+  `CastQueueRefillHost`, which follows the Cast `SessionManager` rather than
+  the Capacitor bridge) keeps the receiver holding the item playing, the next
+  two tracks and one played item for "previous". It re-plans with the pure
+  `CastQueueWindowPlanner` on every receiver item or queue change
+  (`RemoteMediaClient` and `MediaQueue` callbacks, through
+  `RemoteCastReceiverQueue`), on every native queue, cursor or repeat change
+  (`NativeCastQueueSource`, fed by `CrateNativePlaybackService`) and on device
+  profile changes, and applies one step at a time: fix the receiver repeat mode,
+  remove stale items, or append the next track with `queueInsertItems`. Each
+  step re-plans from the receiver's latest state, so rapid skips never
+  duplicate or reorder items.
+- **Next tracks.** They come from the queue the native player holds (the queue
+  JS pushed, shuffle already applied), read natively. Repeat "all" wraps in the
+  planner, repeat "one" sets the receiver to repeat the item, and a queue edit
+  while casting replaces the upcoming items that no longer follow.
+- **Tickets.** `CastTicketClient` calls `POST /api/me/cast/tickets` with the
+  device token (on the allowlist above) for a one-hour ticket, then reads the
+  public `metadata_url` without credentials for the content type and tags.
+  Tickets are cached per track while they have more than 15 minutes left. A 401
+  clears the profile through `DeviceApiClient` and pauses the refill until JS
+  hands a new profile; network and server errors retry with backoff (2 s
+  doubling to 60 s); a receiver-safe variant that is still preparing (425)
+  retries after 5 s; 403/404 or a track with no library reference (catalog or
+  offline-only) is skipped. Ticket URLs and the token are never logged.
+- **Playback state.** For a window item the plugin reports `queueTrackId` and
+  the track's position in Crate's queue instead of the receiver's index, and JS
+  maps it to its own queue (`castQueueIndex`).
+- **Limits.** Refilled items carry no artwork: the receiver cannot authorize
+  cover routes and media-access tickets stay session-only. Tracks the native
+  queue gains only through JS continuation are not appended while JS is frozen.
+  The custom receiver path (`CAST_CUSTOM_RECEIVER_ENABLED`) is unchanged and
+  loads the whole receiver-owned queue.
+
 ## Device browse, search and queue API
 
 The compact API the Android media service (Android Auto, Assistant, Wear)
