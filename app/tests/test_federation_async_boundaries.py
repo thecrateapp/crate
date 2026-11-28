@@ -107,12 +107,18 @@ def test_federated_search_stream_offloads_its_database_reads() -> None:
         "_routing_decision",
         "_search_source_index",
         "_stale_replica_node_uids",
+        "album_counts",
         "load_context",
+        "local_album_counts",
         "local_search",
         "replica_ready",
         "replica_ready_node_uids",
+        "search",
         "search_replicas",
         "search_source_index",
+        "stale_lookup",
+        "stale_node_uids",
+        "summaries",
     }
     violations = [
         f"{function.name}:{call.lineno}:{ast.unparse(call.func)}"

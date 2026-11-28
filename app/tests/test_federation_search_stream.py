@@ -371,7 +371,10 @@ def test_replica_without_hits_still_counts_when_the_network_is_asked(
     }
 
 
-def test_replica_without_hits_and_no_fanout_is_skipped(monkeypatch, peers):
+def test_replica_without_hits_and_no_fanout_still_states_its_coverage(
+    monkeypatch, peers
+):
+    # The replicas were consulted: an empty answer never claims absence.
     _never_live(monkeypatch, {"replica"})
 
     events = _events(
@@ -380,8 +383,34 @@ def test_replica_without_hits_and_no_fanout_is_skipped(monkeypatch, peers):
     )
 
     assert [name for _, name, _ in events] == ["local", "done"]
-    assert events[-1][2]["coverage"]["state"] == "skipped"
-    assert events[-1][2]["coverage"]["reason"] == "no_peers"
+    coverage = events[-1][2]["coverage"]
+    assert coverage["state"] == "complete"
+    assert coverage["reason"] == "replica"
+    assert coverage["peers_total"] == 1
+    assert coverage["peers_answered"] == 1
+
+
+def test_a_failed_source_index_search_never_logs_the_query(monkeypatch, peers, caplog):
+    secret = "unmistakable private query"
+
+    def leaky_search(query, *, node_uids, limit_per_type):
+        raise RuntimeError(f"statement timeout [parameters: {{'fts': '{query}'}}]")
+
+    asked = _never_live(monkeypatch, set())
+
+    with caplog.at_level("DEBUG", logger="crate.federation"):
+        events = _events(
+            query=secret,
+            peers=[PEERS[0]],
+            replica_ready=lambda uids: set(uids),
+            search_replicas=leaky_search,
+        )
+
+    assert asked == ["fast"]
+    assert events[-1][1] == "done"
+    assert "Source index unavailable" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert secret not in caplog.text
 
 
 def test_stale_replica_peer_still_fans_out(monkeypatch, peers):

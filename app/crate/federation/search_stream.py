@@ -297,6 +297,9 @@ async def federated_search_events(
         groups = RemoteResultGroups(local=local)
         replicas: list[dict] = []
         replica_results: dict[str, list[dict]] = {}
+        # Replica answers are gated per node (what the owner shares with this
+        # node via catalog.sync), like the global catalog projection; the owner
+        # re-checks availability at play time.
         try:
             replicas = await asyncio.to_thread(
                 _replica_peers,
@@ -314,18 +317,23 @@ async def federated_search_events(
                     limit=limit,
                     search=search_replicas or _search_source_index,
                 )
-        except Exception:
+        except Exception as exc:
             # The replica is an optimisation: without it every peer is asked.
-            log.warning("Source index unavailable; asking peers live", exc_info=True)
+            # Only the class name: DB errors carry the bound query (FED-D16).
+            log.warning(
+                "Source index unavailable (%s); asking peers live",
+                type(exc).__name__,
+            )
             replicas, replica_results = [], {}
-        replica_coverage = [coverage_peer(peer, "answered") for peer in replicas]
-        if _local_total(replica_results):
+        if replicas:
+            # Consulted replicas always state their coverage, hits or not.
             coverage = SearchCoverage(
                 state="searching",
                 reason=REPLICA_REASON,
                 window_ms=window_ms,
-                peers=list(replica_coverage),
+                peers=[coverage_peer(peer, "answered") for peer in replicas],
             )
+        if coverage is not None and _local_total(replica_results):
             groups.add(replica_results)
             yield (
                 "remote",
@@ -355,7 +363,7 @@ async def federated_search_events(
                     state="searching",
                     reason=decision.reason,
                     window_ms=window_ms,
-                    peers=replica_coverage + pending,
+                    peers=pending,
                 )
             else:
                 coverage.reason = decision.reason

@@ -109,17 +109,20 @@ def test_source_index_search_ranks_per_type_in_one_query(pg_db):
     del pg_db
     from crate.db.queries.federation_source_index import search_source_index
 
-    first, second = _peer(), _peer()
-    _joy_division_catalogue(first)
-    _joy_division_catalogue(second, suffix=" live")
+    weak, strong = _peer(), _peer()
+    # The weak peer's rows are inserted first, so a tie on id would keep them;
+    # the strong peer repeats the terms and must win on rank.
+    _joy_division_catalogue(weak)
+    _joy_division_catalogue(strong, suffix=" Joy Division")
 
     with recorded_statements() as statements:
         rows = search_source_index(
-            "joy division", node_uids=[first, second], limit_per_type=1
+            "joy division", node_uids=[weak, strong], limit_per_type=1
         )
 
     assert sorted(row["entity_type"] for row in rows) == ["album", "artist", "track"]
-    assert {row["node_uid"] for row in rows} <= {first, second}
+    assert {row["node_uid"] for row in rows} == {strong}
+    assert all(row["title"].endswith(" Joy Division") for row in rows)
     assert all(row["remote_entity_uid"] for row in rows)
     index_reads = [sql for sql in statements if "federation_catalog_items" in sql]
     assert len(index_reads) == 1
