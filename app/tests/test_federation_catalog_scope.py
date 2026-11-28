@@ -64,7 +64,16 @@ def test_scope_digest_matches_delta_cursor(monkeypatch):
     monkeypatch.setattr(federation, "catalog_high_water_mark", lambda: 5)
     monkeypatch.setattr(federation, "list_catalog_changes", lambda **_kwargs: [])
     cursor = encode_catalog_cursor(
-        peer_uid="peer-a", mode="delta", position={"sequence": 1}
+        peer_uid="peer-a",
+        mode="delta",
+        position={
+            "sequence": 1,
+            "policy_digest": catalog_scope.catalog_scope_digest(
+                catalog_scope.catalog_policy_for_grant(
+                    policy, None, include_genres=False
+                )
+            ),
+        },
     )
 
     response = asyncio.run(federation.catalog_delta(object(), cursor=cursor, limit=10))
@@ -282,7 +291,14 @@ def test_a_summary_descriptor_db_failure_fails_the_delta_page(monkeypatch):
     monkeypatch.setattr(federation, "peer_search_policy", lambda _peer: {})
     monkeypatch.setattr(federation, "list_catalog_summary_heads", broken_heads)
     cursor = encode_catalog_cursor(
-        peer_uid="peer-a", mode="delta", position={"sequence": 1}
+        peer_uid="peer-a",
+        mode="delta",
+        position={
+            "sequence": 1,
+            "policy_digest": catalog_scope.catalog_scope_digest(
+                catalog_scope.catalog_policy_for_grant({}, None, include_genres=False)
+            ),
+        },
     )
 
     with pytest.raises(RuntimeError, match="database is down"):

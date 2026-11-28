@@ -374,8 +374,13 @@ def test_delta_empty_read_does_not_loop_on_a_concurrently_published_watermark(
     monkeypatch.setattr(manifest_api, "catalog_retention_floor", lambda: 0)
     monkeypatch.setattr(manifest_api, "list_catalog_changes", lambda **_kwargs: [])
     monkeypatch.setattr(manifest_api, "catalog_high_water_mark", lambda: 6)
+    from crate.federation.catalog_scope import catalog_scope_digest
+
+    policy, _genres = manifest_api.peer_sync_policy({"node_uid": "peer-a"})
     cursor = encode_catalog_cursor(
-        peer_uid="peer-a", mode="delta", position={"sequence": 5}
+        peer_uid="peer-a",
+        mode="delta",
+        position={"sequence": 5, "policy_digest": catalog_scope_digest(policy)},
     )
 
     page = asyncio.run(manifest_api.catalog_delta(object(), cursor=cursor))
