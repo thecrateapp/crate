@@ -513,7 +513,9 @@ def revoke_catalog_lease(
         return locked.get("lease_revoked_at") is None
 
 
-def claim_expired_lease_announcements(*, session: Session | None = None) -> list[str]:
+def claim_expired_lease_announcements(
+    *, session: Session | None = None
+) -> list[tuple[str, datetime]]:
     """Claim each lease expiry that has not been announced yet (FED4b).
 
     One conditional ``UPDATE ... RETURNING`` marks every peer whose lease is
@@ -521,6 +523,8 @@ def claim_expired_lease_announcements(*, session: Session | None = None) -> list
     that expiry. Only the rows it returns are the caller's to announce, so two
     concurrent sync runs never announce the same crossing twice. A renewal
     writes a later ``lease_expires_at``, which makes the marker differ again.
+    Returns ``(node_uid, claimed lease_expires_at)`` pairs; the expiry lets a
+    failed announcement be released by compare-and-clear.
     """
     with optional_scope(session) as s:
         rows = s.execute(
