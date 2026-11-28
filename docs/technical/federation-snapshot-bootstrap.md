@@ -201,7 +201,7 @@ the bootstrap time below: the replica is searchable as soon as publish commits.
 `app/tests/test_federation_snapshot_capacity.py` runs the owner and the importing
 peer in one disposable PostgreSQL. It seeds the owner's library, builds a
 snapshot, imports every block as an approved peer, publishes, and then runs 20
-sampled track-title searches against the source index until all of them hit. The
+sampled track-title searches against the source index; all 20 must hit. The
 always-on `test_snapshot_bootstrap_end_to_end_small` does this with 2,000 items.
 The opt-in capacity run:
 
@@ -212,29 +212,37 @@ cd app && CRATE_FEDERATION_SNAPSHOT_CAPACITY=1 \
 ```
 
 `CRATE_FEDERATION_SNAPSHOT_BUDGET_S` makes the run assert `total_s` against a
-budget. Transfer is modelled, not measured: `total_bytes * 8 / 100e6 + blocks *
-0.030` (laptop profile: 100 Mbit/s, 30 ms RTT per block).
+budget. Transfer is modelled, not measured, for the reference profile of
+100 Mbit/s with a 30 ms round trip per block:
+`total_bytes * 8 / 100e6 + blocks * 0.030`.
 
 Profile: 1,050 artists, 11,000 albums and 140,000 tracks (152,050 items) from
-`tests/load/federation_catalog_profile.py`, in 31 blocks of 6,807,263 bytes
-(about 6.5 MiB) compressed. Measured on the development laptop on 2026-11-28
-against a Testcontainers PostgreSQL.
+`tests/load/federation_catalog_profile.py`, in 31 blocks of 6,807,858 bytes
+(about 6.5 MiB) compressed. Measured on 2026-11-28 on the development laptop:
+an Intel Core Ultra 9 185H (16 cores, 22 threads), 30 GiB of RAM and an NVMe
+SSD, against PostgreSQL 15 in a Testcontainers container on that SSD. Owner and
+peer share that one database.
 
 | Phase               | Seconds | Note                                                |
 | ------------------- | ------- | --------------------------------------------------- |
-| Generation (owner)  | 145.0   | One reader, one repeatable-read transaction         |
+| Generation (owner)  | 5.7     | One reader, one repeatable-read transaction         |
 | Transfer (modelled) | 1.5     | 100 Mbit/s plus 30 ms per block                     |
-| Import (receiver)   | 18.1    | Download-free: read, verify, stage, upsert, publish |
-| Search availability | 2.1     | 20 of 20 sampled queries hit                        |
-| **Total**           | 166.6   | Gate FG2 asks for 600 s or less                     |
+| Import (receiver)   | 18.7    | Download-free: read, verify, stage, upsert, publish |
+| Search availability | 2.0     | 20 of 20 sampled queries hit                        |
+| **Total**           | 27.8    | Gate FG2 asks for 600 s or less                     |
 
-Generation is the dominant phase and is paid by the owner ahead of time, not by
-the joining peer: the worker builds it before any peer asks and a peer downloads
-a ready generation. A peer joining after a generation exists waits for transfer,
-import and search only (about 22 s on this profile). A first joiner of a scope
-that has no generation waits for the build, up to the 300 s pending window per
-run. The generation time exceeds the 60 s threshold that the plan set for
-adding parallel snapshot readers; that decision is open.
+The import is now the dominant phase. Generation is paid by the owner ahead of
+time: the worker builds it before any peer asks, and a peer downloads a ready
+generation. A peer joining after a generation exists waits for transfer,
+import and search only (about 22 s on this profile). The first peer to join a
+scope that has no generation also waits for the build. That wait counts against
+the 300 s pending window per peer and the run's shared 300 s budget; past them
+the receiver uses the manifest bootstrap.
+
+An earlier measurement put generation at 145 s. Almost all of it was the core
+taxonomy descriptor, rebuilt and verified once per row; it is now built once per
+process. At 5.7 s, generation is well under the 60 s threshold the plan set for
+adding parallel snapshot readers, so the build keeps one reader.
 
 ## Related
 
