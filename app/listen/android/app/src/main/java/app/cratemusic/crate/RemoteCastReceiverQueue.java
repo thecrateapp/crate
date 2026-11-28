@@ -1,5 +1,6 @@
 package app.cratemusic.crate;
 
+import android.net.Uri;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -11,6 +12,7 @@ import com.google.android.gms.cast.MediaStatus;
 import com.google.android.gms.cast.framework.media.MediaQueue;
 import com.google.android.gms.cast.framework.media.RemoteMediaClient;
 import com.google.android.gms.common.api.PendingResult;
+import com.google.android.gms.common.images.WebImage;
 
 import org.json.JSONObject;
 
@@ -170,6 +172,7 @@ final class RemoteCastReceiverQueue implements CastQueueRefill.ReceiverQueue {
         metadata.putString(MediaMetadata.KEY_TITLE, media.title);
         metadata.putString(MediaMetadata.KEY_ARTIST, media.artist);
         metadata.putString(MediaMetadata.KEY_ALBUM_TITLE, media.album);
+        if (entry.artworkUrl != null) metadata.addImage(new WebImage(Uri.parse(entry.artworkUrl)));
         JSONObject customData = CastQueueRefill.windowCustomData(
             entry.target.trackId,
             entry.target.queueIndex,

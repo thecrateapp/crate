@@ -143,6 +143,14 @@ final class DeviceApiClient {
         listeners.remove(listener);
     }
 
+    // The active profile's server URL, or null without a usable profile.
+    @Nullable
+    String serverUrl() {
+        DeviceProfileStore.Profile profile = store.current();
+        if (profile == null || profile.isExpired(clock.nowWallMs())) return null;
+        return profile.serverUrl;
+    }
+
     Result get(String path) {
         return send("GET", path, null, null);
     }

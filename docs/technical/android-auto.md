@@ -104,7 +104,10 @@ message. Nothing retries on its own.
 
 A car-started queue is published to the Cast queue refill like any other
 (`NativeCastQueueSource`, from `persistCheckpoint`): its tracks carry entity
-uids and absolute stream URLs, so casting it to the default receiver works.
+uids and absolute stream URLs, so casting it to the default receiver works. Its
+absolute artwork URLs get device-token `artwork` tickets in the same way, so
+refilled receiver items show their covers (see "Android Cast on the Default
+Media Receiver (CQ)" in `07-auth-users-social-and-sessions.md`).
 
 Radios and mixes play the 50 tracks the queue endpoint returns. Their
 continuation descriptor is kept on the resolution but not yet used for a native

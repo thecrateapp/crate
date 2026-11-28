@@ -8,10 +8,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,10 +24,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // (phase CQ). On every receiver item change, native queue change or repeat
 // change it re-plans with CastQueueWindowPlanner and applies one step: fix the
 // repeat mode, drop stale items, or append the next track with a ticket asked
-// for with the device token. One step runs at a time and every step re-plans
-// from the receiver's latest state, so rapid skips never duplicate or reorder
-// items. Nothing here needs JS, so it keeps going with the WebView frozen.
-// Main thread, except ticket requests, which run on the background executor.
+// for with the device token. Before asking for stream tickets it mints, in one
+// request, artwork tickets for the window's covers so the receiver shows them;
+// artwork failures only leave items without an image. One step runs at a time
+// and every step re-plans from the receiver's latest state, so rapid skips
+// never duplicate or reorder items. Nothing here needs JS, so it keeps going
+// with the WebView frozen. Main thread, except ticket requests, which run on
+// the background executor.
 final class CastQueueRefill {
     private static final String TAG = "CrateCastQueue";
     static final String WINDOW_KEY = "crateWindow";
@@ -37,6 +42,13 @@ final class CastQueueRefill {
     // How long to wait for the receiver to report an applied insert/removal.
     static final long RECEIVER_SETTLE_MS = 3_000L;
     private static final int MAX_CACHED_TICKETS = 16;
+    // Covers to mint per artwork request, from the first insert onwards: one
+    // request then serves many skips (albums share a cover, so most windows
+    // need far fewer).
+    static final int ARTWORK_LOOKAHEAD = 32;
+    // After a failed artwork request, queue without images for this long.
+    static final long ARTWORK_RETRY_MS = 5 * 60_000L;
+    private static final int MAX_CACHED_ARTWORK = 256;
 
     interface Completion {
         void complete(boolean ok);
@@ -74,6 +86,11 @@ final class CastQueueRefill {
         CastTicketClient.Result request(NativeTrack track);
     }
 
+    // Artwork tickets keyed by artwork URL; URLs without one are left out.
+    interface ArtworkSource {
+        Map<String, String> request(List<String> artworkUrls);
+    }
+
     interface Scheduler {
         void post(Runnable task);
 
@@ -88,16 +105,43 @@ final class CastQueueRefill {
         final CastQueueWindowPlanner.Target target;
         final CastTicketClient.Media media;
         final String revision;
+        // The cover the receiver fetches with a ticket, or null for none.
+        @Nullable
+        final String artworkUrl;
 
         WindowEntry(CastQueueWindowPlanner.Target target, CastTicketClient.Media media, String revision) {
+            this(target, media, revision, null);
+        }
+
+        WindowEntry(
+            CastQueueWindowPlanner.Target target,
+            CastTicketClient.Media media,
+            String revision,
+            @Nullable String artworkUrl
+        ) {
             this.target = target;
             this.media = media;
             this.revision = revision;
+            this.artworkUrl = artworkUrl;
+        }
+    }
+
+    // A minted artwork ticket, or a failed one (ticket null) not to ask for
+    // again before untilMs.
+    private static final class ArtworkTicket {
+        @Nullable
+        final String ticket;
+        final long untilMs;
+
+        ArtworkTicket(@Nullable String ticket, long untilMs) {
+            this.ticket = ticket;
+            this.untilMs = untilMs;
         }
     }
 
     private final QueueSource queueSource;
     private final TicketSource tickets;
+    private final ArtworkSource artwork;
     private final Scheduler scheduler;
     private final Executor background;
     private final AtomicBoolean reconcileScheduled = new AtomicBoolean(false);
@@ -106,6 +150,7 @@ final class CastQueueRefill {
     private final Map<String, CastTicketClient.Media> ticketCache = new LinkedHashMap<>();
     private final Map<String, Integer> retryAttempts = new HashMap<>();
     private final Set<String> unavailableTrackIds = new HashSet<>();
+    private final Map<String, ArtworkTicket> artworkCache = new LinkedHashMap<>();
 
     @Nullable
     private ReceiverQueue receiver;
@@ -121,11 +166,13 @@ final class CastQueueRefill {
     CastQueueRefill(
         QueueSource queueSource,
         TicketSource tickets,
+        ArtworkSource artwork,
         Scheduler scheduler,
         Executor background
     ) {
         this.queueSource = queueSource;
         this.tickets = tickets;
+        this.artwork = artwork;
         this.scheduler = scheduler;
         this.background = background;
     }
@@ -249,11 +296,30 @@ final class CastQueueRefill {
         }
         if (plan.inserts.isEmpty() || stoppedWithoutProfile) return;
 
+        List<String> artworkUrls = artworkToRequest(snapshot, plan.inserts, now);
+        if (!artworkUrls.isEmpty()) {
+            busy = true;
+            background.execute(() -> {
+                Map<String, String> minted;
+                try {
+                    minted = artwork.request(artworkUrls);
+                } catch (RuntimeException error) {
+                    minted = null;
+                }
+                Map<String, String> outcome = minted == null ? Collections.emptyMap() : minted;
+                scheduler.post(() -> onArtwork(stepGeneration, artworkUrls, outcome));
+            });
+            return;
+        }
+
         List<WindowEntry> ready = new ArrayList<>();
         for (CastQueueWindowPlanner.Target target : plan.inserts) {
             CastTicketClient.Media media = cachedMedia(target.trackId, now);
             if (media == null) break;
-            ready.add(new WindowEntry(target, media, snapshot.revision));
+            NativeTrack track = snapshot.tracks.get(target.queueIndex);
+            ready.add(
+                new WindowEntry(target, media, snapshot.revision, receiverArtworkUrl(track, media, now))
+            );
         }
         if (!ready.isEmpty()) {
             busy = true;
@@ -312,6 +378,71 @@ final class CastQueueRefill {
                 break;
         }
         requestReconcile();
+    }
+
+    private void onArtwork(int stepGeneration, List<String> requested, Map<String, String> minted) {
+        long now = scheduler.nowMs();
+        int failed = 0;
+        for (String url : requested) {
+            String ticket = minted.get(url);
+            boolean ok = ticket != null && !ticket.isEmpty();
+            if (!ok) failed++;
+            artworkCache.remove(url);
+            artworkCache.put(
+                url,
+                ok
+                    ? new ArtworkTicket(ticket, now + CastArtworkClient.TICKET_LIFETIME_MS)
+                    : new ArtworkTicket(null, now + ARTWORK_RETRY_MS)
+            );
+        }
+        Iterator<String> oldest = artworkCache.keySet().iterator();
+        while (artworkCache.size() > MAX_CACHED_ARTWORK && oldest.hasNext()) {
+            oldest.next();
+            oldest.remove();
+        }
+        if (failed > 0) {
+            Log.i(TAG, "No Cast artwork ticket for " + failed + " covers; queueing them without artwork.");
+        }
+        if (stepGeneration != generation) return;
+        busy = false;
+        requestReconcile();
+    }
+
+    // The artwork URLs of the inserts and of the tracks after them that have
+    // neither a live ticket nor a recent failure, in queue order.
+    private List<String> artworkToRequest(
+        NativeCastQueueSource.Snapshot snapshot,
+        List<CastQueueWindowPlanner.Target> inserts,
+        long now
+    ) {
+        Set<String> urls = new LinkedHashSet<>();
+        for (CastQueueWindowPlanner.Target target : inserts) {
+            addArtwork(urls, snapshot, target.queueIndex, now);
+        }
+        int start = inserts.get(0).queueIndex;
+        int end = Math.min(snapshot.tracks.size(), start + ARTWORK_LOOKAHEAD);
+        for (int index = start; index < end && urls.size() < CastArtworkClient.MAX_TARGETS; index++) {
+            addArtwork(urls, snapshot, index, now);
+        }
+        List<String> list = new ArrayList<>(urls);
+        return list.size() > CastArtworkClient.MAX_TARGETS
+            ? new ArrayList<>(list.subList(0, CastArtworkClient.MAX_TARGETS))
+            : list;
+    }
+
+    private void addArtwork(Set<String> urls, NativeCastQueueSource.Snapshot snapshot, int index, long now) {
+        if (index < 0 || index >= snapshot.tracks.size()) return;
+        String url = snapshot.tracks.get(index).artwork;
+        if (url.isEmpty()) return;
+        ArtworkTicket cached = artworkCache.get(url);
+        if (cached == null || cached.untilMs <= now) urls.add(url);
+    }
+
+    @Nullable
+    private String receiverArtworkUrl(NativeTrack track, CastTicketClient.Media media, long now) {
+        ArtworkTicket cached = track.artwork.isEmpty() ? null : artworkCache.get(track.artwork);
+        if (cached == null || cached.ticket == null || cached.untilMs <= now) return null;
+        return CastArtworkClient.receiverUrl(track.artwork, media.streamUrl, cached.ticket);
     }
 
     private void finishStep(int stepGeneration, boolean ok, int expectedCount) {
