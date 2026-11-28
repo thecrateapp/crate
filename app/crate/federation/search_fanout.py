@@ -535,6 +535,8 @@ def _source_of(item: dict) -> dict[str, Any]:
     }
     if isinstance(item.get("availability"), dict):
         source["availability"] = item["availability"]
+    if item.get("via"):
+        source["via"] = item["via"]
     return source
 
 
@@ -544,6 +546,10 @@ class RemoteResultGroups:
     The first peer's item represents the entity; later peers add a source.
     Artists and albums the local library already has are left out, as the older
     merge did; tracks are kept, since another copy is another playback source.
+
+    ``via`` (FED3) says how a source answered: ``"replica"`` for the local
+    source index, absent for a live answer. Each source carries its own; the
+    item keeps one only while every source shares it.
     """
 
     def __init__(self, *, local: dict[str, list[dict]]) -> None:
@@ -569,6 +575,8 @@ class RemoteResultGroups:
                     for source in existing["sources"]
                 ):
                     existing["sources"].append(_source_of(item))
+                    if existing.get("via") != item.get("via"):
+                        existing.pop("via", None)
 
     def snapshot(self) -> dict[str, list[dict]]:
         return {

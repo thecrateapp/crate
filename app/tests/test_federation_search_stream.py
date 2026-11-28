@@ -51,7 +51,15 @@ def peers(monkeypatch):
 
 
 def _events(
-    local=EMPTY, *, query="joy division", user=None, peers=PEERS, node=LOCAL_NODE
+    local=EMPTY,
+    *,
+    query="joy division",
+    user=None,
+    peers=PEERS,
+    node=LOCAL_NODE,
+    replica_ready=lambda _uids: set(),
+    search_replicas=None,
+    stale=frozenset(),
 ):
     async def run():
         collected = []
@@ -64,8 +72,10 @@ def _events(
             load_context=lambda: (node, peers),
             settings=QUICK,
             cache=MemoryFanoutCache(),
-            stale_node_uids=lambda _uids: set(),
+            stale_node_uids=lambda uids: {uid for uid in uids if uid in stale},
             summaries=lambda _uids: {},
+            replica_ready=replica_ready,
+            search_replicas=search_replicas or (lambda *_args, **_kwargs: []),
         ):
             collected.append((time.monotonic() - started, name, payload))
         return collected
@@ -187,6 +197,7 @@ def test_the_endpoint_streams_server_sent_events(monkeypatch, peers):
     monkeypatch.setattr(search_stream, "_load_context", lambda: (LOCAL_NODE, PEERS[:1]))
     monkeypatch.setattr(search_stream, "_stale_replica_node_uids", lambda _uids: set())
     monkeypatch.setattr(search_stream, "_load_summaries", lambda _uids: {})
+    monkeypatch.setattr(search_stream, "_replica_ready_node_uids", lambda _uids: set())
     monkeypatch.setattr(search_fanout, "DEFAULT_CACHE", MemoryFanoutCache())
 
     response = catalog.catalog_search_stream(object(), q="joy division", limit=20)
@@ -248,3 +259,225 @@ def test_a_failure_during_the_fan_out_ends_with_the_coverage_so_far(monkeypatch,
     assert coverage["state"] == "partial"
     assert coverage["peers_answered"] == 1
     assert coverage["peers_timed_out"] == 2
+
+
+# ── Replicated peers answer from the source index (FED3, Task 8) ─────────
+
+REPLICA = {"node_uid": "replica", "display_name": "Replica"}
+
+
+def _replica_row(node_uid: str, title: str = "Isolation") -> dict:
+    return {
+        "node_uid": node_uid,
+        "remote_entity_uid": f"{node_uid}-{title}",
+        "entity_type": "track",
+        "title": title,
+        "artist": "Joy Division",
+        "album": "Closer",
+        "year": "1980",
+        "duration_seconds": 173,
+        "track_number": 3,
+        "disc_number": 1,
+    }
+
+
+def _never_live(monkeypatch, forbidden: set[str]) -> list[str]:
+    asked: list[str] = []
+    real = search_stream.stream_peer_outcomes
+
+    async def guarded(query, peers, **kwargs):
+        uids = [str(peer["node_uid"]) for peer in peers]
+        assert not forbidden & set(uids), f"replica peer queried live: {uids}"
+        asked.extend(uids)
+        async for outcome in real(query, peers, **kwargs):
+            yield outcome
+
+    monkeypatch.setattr(search_stream, "stream_peer_outcomes", guarded)
+    return asked
+
+
+def test_replica_peer_answers_without_fanout(monkeypatch, peers):
+    asked = _never_live(monkeypatch, {"replica"})
+    calls = []
+
+    def search_replicas(query, *, node_uids, limit_per_type):
+        calls.append((query, list(node_uids), limit_per_type))
+        return [_replica_row("replica")]
+
+    events = _events(
+        peers=[REPLICA],
+        replica_ready=lambda uids: set(uids),
+        search_replicas=search_replicas,
+    )
+
+    assert [name for _, name, _ in events] == ["local", "remote", "done"]
+    assert calls == [("joy division", ["replica"], 20)]
+    assert asked == []
+    remote = events[1][2]
+    [track] = remote["results"]["tracks"]
+    assert track["via"] == "replica"
+    assert track["title"] == "Isolation"
+    assert track["duration"] == 173
+    assert track["sources"][0]["node_uid"] == "replica"
+    assert track["sources"][0]["via"] == "replica"
+    assert remote["coverage"]["peers_answered"] == 1
+    coverage = events[-1][2]["coverage"]
+    assert coverage["state"] == "complete"
+    assert coverage["reason"] == "replica"
+    assert coverage["peers"] == [
+        {"node_uid": "replica", "node_name": "Replica", "status": "answered"}
+    ]
+
+
+def test_replica_peers_leave_the_fanout_and_count_as_answered(monkeypatch, peers):
+    asked = _never_live(monkeypatch, {"replica"})
+
+    events = _events(
+        peers=[REPLICA, PEERS[0]],
+        replica_ready=lambda uids: {"replica"} & set(uids),
+        search_replicas=lambda *_a, **_k: [_replica_row("replica", "Atmosphere")],
+    )
+
+    assert asked == ["fast"]
+    names = [name for _, name, _ in events]
+    assert names[:2] == ["local", "remote"]
+    assert names[-1] == "done"
+    final = events[-1][2]["coverage"]
+    assert final["state"] == "complete"
+    assert final["reason"] == "few_local_results"
+    assert {peer["node_uid"]: peer["status"] for peer in final["peers"]} == {
+        "replica": "answered",
+        "fast": "answered",
+    }
+    last_remote = [payload for _, name, payload in events if name == "remote"][-1]
+    titles = sorted(track["title"] for track in last_remote["results"]["tracks"])
+    assert titles == ["Atmosphere", "Isolation"]
+
+
+def test_replica_without_hits_still_counts_when_the_network_is_asked(
+    monkeypatch, peers
+):
+    _never_live(monkeypatch, {"replica"})
+
+    events = _events(
+        peers=[REPLICA, PEERS[0]],
+        replica_ready=lambda uids: {"replica"} & set(uids),
+    )
+
+    final = events[-1][2]["coverage"]
+    assert {peer["node_uid"]: peer["status"] for peer in final["peers"]} == {
+        "replica": "answered",
+        "fast": "answered",
+    }
+
+
+def test_replica_without_hits_and_no_fanout_is_skipped(monkeypatch, peers):
+    _never_live(monkeypatch, {"replica"})
+
+    events = _events(
+        peers=[REPLICA],
+        replica_ready=lambda uids: set(uids),
+    )
+
+    assert [name for _, name, _ in events] == ["local", "done"]
+    assert events[-1][2]["coverage"]["state"] == "skipped"
+    assert events[-1][2]["coverage"]["reason"] == "no_peers"
+
+
+def test_stale_replica_peer_still_fans_out(monkeypatch, peers):
+    stale_peer = {"node_uid": "fast", "display_name": "Fast"}
+    searched = []
+
+    def search_replicas(query, *, node_uids, limit_per_type):
+        searched.append(list(node_uids))
+        return []
+
+    asked = _never_live(monkeypatch, set())
+
+    events = _events(
+        peers=[stale_peer],
+        replica_ready=lambda uids: set(uids),
+        search_replicas=search_replicas,
+        stale={"fast"},
+    )
+
+    assert searched == []
+    assert asked == ["fast"]
+    [track] = [payload for _, name, payload in events if name == "remote"][-1][
+        "results"
+    ]["tracks"]
+    assert "via" not in track
+    assert track["sources"][0]["node_uid"] == "fast"
+
+
+def test_on_demand_peer_is_never_answered_from_the_replica(monkeypatch, peers):
+    on_demand = {
+        "node_uid": "fast",
+        "display_name": "Fast",
+        "policy_json": {"replication": "on_demand"},
+    }
+    readiness_asked = []
+
+    def replica_ready(uids):
+        readiness_asked.append(list(uids))
+        return set(uids)
+
+    asked = _never_live(monkeypatch, set())
+
+    _events(peers=[on_demand], replica_ready=replica_ready)
+
+    assert readiness_asked == []
+    assert asked == ["fast"]
+
+
+def test_replica_and_live_results_merge_in_one_group(monkeypatch, peers):
+    _never_live(monkeypatch, {"replica"})
+
+    events = _events(
+        peers=[REPLICA, PEERS[0]],
+        replica_ready=lambda uids: {"replica"} & set(uids),
+        search_replicas=lambda *_a, **_k: [_replica_row("replica")],
+    )
+
+    last_remote = [payload for _, name, payload in events if name == "remote"][-1]
+    [track] = last_remote["results"]["tracks"]
+    assert [source["node_uid"] for source in track["sources"]] == ["replica", "fast"]
+    assert track["sources"][0]["via"] == "replica"
+    assert "via" not in track["sources"][1]
+    # Not only a replica answer any more: the item-level tag is dropped.
+    assert "via" not in track
+
+
+def test_a_broken_replica_lookup_falls_back_to_the_live_fanout(monkeypatch, peers):
+    def broken(_uids):
+        raise RuntimeError("database down")
+
+    asked = _never_live(monkeypatch, set())
+
+    events = _events(peers=[PEERS[0]], replica_ready=broken)
+
+    assert asked == ["fast"]
+    assert events[-1][2]["coverage"]["peers_answered"] == 1
+
+
+def test_access_tokens_never_read_the_replica(peers):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("access tokens stay local")
+
+    events = _events(
+        user={"id": 7, "auth_type": "access_token"},
+        replica_ready=forbidden,
+        search_replicas=forbidden,
+    )
+
+    assert [name for _, name, _ in events] == ["local", "done"]
+    assert events[-1][2]["coverage"]["reason"] == "local_only"
+
+
+def test_short_queries_never_read_the_replica(peers):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("short queries stay local")
+
+    events = _events(query="jo", replica_ready=forbidden, search_replicas=forbidden)
+
+    assert events[-1][2]["coverage"]["reason"] == "query_too_short"

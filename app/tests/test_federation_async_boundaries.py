@@ -87,3 +87,39 @@ def test_async_federation_routes_do_not_call_blocking_services_directly() -> Non
                 violations.append(f"{function.name}:{call.lineno}:{name}")
 
     assert violations == []
+
+
+SEARCH_STREAM_PATH = (
+    Path(__file__).resolve().parents[1] / "crate/federation/search_stream.py"
+)
+
+
+def test_federated_search_stream_offloads_its_database_reads() -> None:
+    """The SSE generator runs on the event loop; every DB read goes to a thread."""
+    tree = ast.parse(SEARCH_STREAM_PATH.read_text())
+    blocking_names = {
+        "_load_album_counts",
+        "_load_context",
+        "_load_summaries",
+        "_replica_peers",
+        "_replica_ready_node_uids",
+        "_replica_results",
+        "_routing_decision",
+        "_search_source_index",
+        "_stale_replica_node_uids",
+        "load_context",
+        "local_search",
+        "replica_ready",
+        "replica_ready_node_uids",
+        "search_replicas",
+        "search_source_index",
+    }
+    violations = [
+        f"{function.name}:{call.lineno}:{ast.unparse(call.func)}"
+        for function in ast.walk(tree)
+        if isinstance(function, ast.AsyncFunctionDef)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call) and ast.unparse(call.func) in blocking_names
+    ]
+
+    assert violations == []
