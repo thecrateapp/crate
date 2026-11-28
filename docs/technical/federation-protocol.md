@@ -58,6 +58,10 @@ idempotent. A missing/expired cursor requires a documented full reconciliation,
 not a table truncation. The global catalog keeps source provenance and resolves
 stable global identities separately from local library ownership.
 
+A first or repaired bootstrap prefers the owner's block snapshot over manifest
+pages and falls back to the manifest when it is unavailable. See
+[Federation snapshot bootstrap](federation-snapshot-bootstrap.md).
+
 Catalog read responses surface an explicit serving mode. Local fallback,
 global-ready, refreshing and degraded behavior are an API contract; callers
 must not invent a `catalog_warming` failure state.
@@ -75,7 +79,7 @@ with different scopes get different filters, and a denied entity contributes no
 bits to a restricted peer's filter.
 
 - `200`: `{"contract", "etag", "source_sequence", "built_at", "params",
-  "bloom", "artist_album_counts"}` with a quoted `ETag` header. `bloom` is the
+"bloom", "artist_album_counts"}` with a quoted `ETag` header. `bloom` is the
   base64 filter, `params` holds `m` and `k`, `artist_album_counts` maps hashed
   artist keys to album counts. No names or query text are stored.
 - `304`: `If-None-Match` carries the current etag (bare or quoted). The body is

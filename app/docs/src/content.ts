@@ -216,6 +216,10 @@ const loaders: Record<string, MarkdownLoader> = {
     import("../../../docs/technical/federation-threat-model.md?raw").then(
       (module) => module.default,
     ),
+  "docs/technical/federation-snapshot-bootstrap.md": () =>
+    import("../../../docs/technical/federation-snapshot-bootstrap.md?raw").then(
+      (module) => module.default,
+    ),
   "docs/technical/federation-upgrade-and-rollback.md": () =>
     import("../../../docs/technical/federation-upgrade-and-rollback.md?raw").then(
       (module) => module.default,
