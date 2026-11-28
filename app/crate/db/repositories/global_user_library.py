@@ -154,7 +154,12 @@ def list_global_collection_albums(limit: int = 500) -> list[dict[str, Any]]:
                 "WHERE hidden_track.global_album_uid = a.global_album_uid "
                 f"AND NOT {entity_visibility_sql('hidden_track', 'track', hidden)}"
             )
-            stored_track_count = f"GREATEST(a.track_count - ({hidden_only}), 0)"
+            # NULL stays NULL, so the outer COALESCE still falls back to the
+            # (filtered) computed count; GREATEST alone would turn it into 0.
+            stored_track_count = (
+                "CASE WHEN a.track_count IS NOT NULL THEN "
+                f"GREATEST(a.track_count - ({hidden_only}), 0) END"
+            )
         rows = (
             session.execute(
                 text(

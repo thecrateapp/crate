@@ -133,6 +133,24 @@ def test_album_feeder_hides_hidden_only_albums(pg_db):
 
 
 @pg
+def test_album_feeder_counts_tracks_when_no_count_is_stored(pg_db):
+    """A NULL stored count falls back to the filtered computed count."""
+    w = _browse_world()
+    album = _album("uncounted lp", w["artist_kept"], track_count=None)
+    _src("album", album, w["ok_peer"])
+    ghost = _canon_track("uncounted ghost", w["artist_kept"], album, 1)
+    kept = _canon_track("uncounted kept", w["artist_kept"], album, 2)
+    _src("track", ghost, w["hidden_peer"])
+    _src("track", kept, w["ok_peer"])
+    rows = {r["global_album_uid"]: r for r in _feeders()["albums"]()}
+    assert rows[album]["track_count"] == 1
+
+    _regrant(w)
+    rows = {r["global_album_uid"]: r for r in _feeders()["albums"]()}
+    assert rows[album]["track_count"] == 2
+
+
+@pg
 @pytest.mark.parametrize("feeder", ["artists", "recent_artists", "albums"])
 def test_feeder_sql_unchanged_when_nothing_hidden(pg_db, feeder):
     w = _browse_world()
