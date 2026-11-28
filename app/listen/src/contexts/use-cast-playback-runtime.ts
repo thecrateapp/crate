@@ -26,6 +26,31 @@ interface UseCastPlaybackRuntimeOptions {
   setVolumeState: Dispatch<SetStateAction<number>>;
 }
 
+// The default receiver plays a window of the queue (CQ), so its own index is
+// not Crate's: find the reported track in the queue, nearest to the index the
+// native side resolved when a track appears twice.
+export function castQueueIndex(
+  queue: readonly unknown[] | undefined,
+  state: { currentIndex?: number; queueTrackId?: string },
+): number | undefined {
+  if (!state.queueTrackId || !queue) return state.currentIndex;
+  const hint = state.currentIndex ?? -1;
+  if (
+    hint >= 0 &&
+    (queue[hint] as { id?: unknown } | undefined)?.id === state.queueTrackId
+  ) {
+    return hint;
+  }
+  let best: number | undefined;
+  queue.forEach((track, index) => {
+    if ((track as { id?: unknown } | undefined)?.id !== state.queueTrackId)
+      return;
+    if (best === undefined || Math.abs(index - hint) < Math.abs(best - hint))
+      best = index;
+  });
+  return best;
+}
+
 export function useCastPlaybackRuntime({
   queueRef,
   onQueueEnded,
@@ -69,6 +94,10 @@ export function useCastPlaybackRuntime({
           return;
         }
         wasActive.current = true;
+        const currentIndex = castQueueIndex(
+          callbacks.current.queueRef?.current,
+          state,
+        );
         const ended =
           wasPlaying.current &&
           state.playerState !== "PAUSED" &&
@@ -76,15 +105,15 @@ export function useCastPlaybackRuntime({
           !state.isBuffering &&
           (state.mediaFinished ??
             (state.duration > 0 && state.currentTime >= state.duration - 2)) &&
-          state.currentIndex ===
+          currentIndex ===
             (callbacks.current.queueRef?.current.length ?? 0) - 1;
         if (state.playerState === "PAUSED") callbacks.current.onPause?.();
         if (!wasPlaying.current && state.isPlaying)
           callbacks.current.onResume?.();
         if (state.isPlaying || state.playerState === "PAUSED" || ended)
           wasPlaying.current = state.isPlaying;
-        if (state.currentIndex !== undefined) {
-          commitCurrentIndex(state.currentIndex);
+        if (currentIndex !== undefined) {
+          commitCurrentIndex(currentIndex);
         }
         commitCurrentTime(state.currentTime);
         if (state.duration > 0) commitDuration(state.duration);
