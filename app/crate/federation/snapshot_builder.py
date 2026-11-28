@@ -160,7 +160,8 @@ def _live_scopes() -> dict[str, tuple[dict, bool]]:
     for peer in repo.list_peers(trust_state="approved"):
         if peer.get("disabled_at") or not peer.get("node_uid"):
             continue
-        resolved = peer_sync_policy(peer)
+        # A background check: denials record no auth_denial risk signal.
+        resolved = peer_sync_policy(peer, observe=False)
         if resolved is None:
             continue
         policy, include_genres = resolved

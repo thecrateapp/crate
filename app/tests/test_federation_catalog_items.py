@@ -269,3 +269,37 @@ def test_genre_assertions_reuse_one_taxonomy_descriptor(monkeypatch):
         }
     # Each assertion owns its taxonomy dict; the cached one is never shared.
     assert typed[0]["taxonomy"] is not catalog_items._core_taxonomy()[0]
+
+
+@pytest.mark.parametrize("observe", [True, False])
+def test_peer_sync_policy_observe_controls_risk_signals(monkeypatch, observe):
+    """M1: a background build checks every peer hourly; its denials must not
+    record auth_denial risk signals the way a real request does."""
+    from crate.federation import abuse
+
+    signals: list[tuple] = []
+    monkeypatch.setattr(
+        abuse, "observe_risk_signal", lambda *args, **kwargs: signals.append(args)
+    )
+    _patch_peer(monkeypatch, [_grant("catalog.search")])
+
+    assert catalog_scope.peer_sync_policy(_peer(), observe=observe) is None
+    assert bool(signals) is observe
+
+
+def test_snapshot_builder_checks_peers_without_observing(monkeypatch):
+    from crate.federation import snapshot_builder
+
+    seen: list[dict] = []
+    monkeypatch.setattr(
+        snapshot_builder.repo, "list_peers", lambda trust_state=None: [_peer()]
+    )
+
+    def policy(peer, **kwargs):
+        seen.append(kwargs)
+        return None
+
+    monkeypatch.setattr(snapshot_builder, "peer_sync_policy", policy)
+
+    assert snapshot_builder._live_scopes() == {}
+    assert seen == [{"observe": False}]

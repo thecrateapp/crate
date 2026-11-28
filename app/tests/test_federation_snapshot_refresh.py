@@ -41,7 +41,7 @@ class _World:
         monkeypatch.setattr(
             snapshot_builder,
             "peer_sync_policy",
-            lambda peer: (
+            lambda peer, **_kwargs: (
                 (self.peers[peer["node_uid"]], False)
                 if self.peers[peer["node_uid"]] is not None
                 else None
