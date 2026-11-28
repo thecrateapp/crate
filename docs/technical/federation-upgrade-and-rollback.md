@@ -5,8 +5,16 @@ section: federation
 audience: [developer, operator]
 status: canonical
 order: 300
-verified: 2026-07-21
-sources: [scripts/deploy.sh, scripts/deploy-remote.sh, app/crate/db/migrations]
+verified: 2026-11-28
+sources:
+  [
+    scripts/deploy.sh,
+    scripts/deploy-remote.sh,
+    app/crate/db/migrations,
+    app/crate/federation/snapshot_builder.py,
+    app/crate/federation/snapshot_import.py,
+    app/crate/federation/replication.py,
+  ]
 ---
 
 # Federation upgrade and rollback
@@ -75,6 +83,53 @@ checkpoint or write its catalog rows while it is approved; an old image can
 still disable it. The generation never decreases. Run the explicit `160 → 159`
 downgrade before restarting pre-`160` receivers against this database; it
 removes the guards and the column.
+
+### Snapshot bootstrap and the source index (migration `170`, FED3)
+
+Migration `170` is additive. It creates `federation_catalog_snapshots` (the
+owner's generations) and `federation_snapshot_imports` (the receiver's import
+progress) and changes no existing table. The opaque delta cursor format is
+unchanged, and `/catalog/delta` resolves the same scope digest as before.
+
+**An image-only rollback across `170` is safe.** Older images ignore both
+tables and the `/cache/federation-snapshots` directory. The explicit
+`170 → 169` downgrade drops both tables, so it loses the owner's generations
+and the receiver's import history. It keeps every replica row in
+`federation_catalog_items` and every cursor in `federation_catalog_cursors`, so
+peers continue from deltas. After either rollback the block files under
+`/cache/federation-snapshots` are orphans and can be deleted. If the node is
+upgraded again instead, the first refresh sweeps every directory no snapshot
+row names and builds new generations.
+
+**An image rollback changes what the replication mode does.** Older images
+ignore `policy_json.replication`. They sync `on_demand` peers again, and they
+project those peers' rows into the global catalogue again. The mode value stays
+stored, so it takes effect again when the node returns to a FED3 image.
+
+**Mixed versions work in both directions.**
+
+- A FED3 receiver syncing from an older owner gets a 404 without the
+  `snapshot_pending` code from `/catalog/snapshot`. It falls back to the
+  manifest bootstrap in the same run.
+- An older receiver syncing from a FED3 owner is unaffected. It never calls the
+  snapshot routes, and the manifest and delta routes keep their contract.
+
+**Search changes at deploy, with no opt-in.** Every existing peer that already
+has `full_sync_completed_at` (a manifest sync under FED2) counts as a ready
+replica straight away. It leaves the live search fan-out and is answered from
+the local source index. Those answers use this node's node-level scope, not the
+asking user's grants (R12), and they carry no live availability check. A peer
+whose replica is stale still gets the live fan-out.
+
+**Containment is per peer.** The only switch is
+`PATCH /api/admin/federation/nodes/{node_uid}/replication` with
+`{"mode": "on_demand"}`. It also stops that peer's catalog sync. It removes the
+peer's rows from replica search at once, and from the global catalogue (browse,
+home and global search) at the next reconciliation. The rows stay in
+`federation_catalog_items`, so `{"mode": "full"}` resumes from deltas and the
+next reconciliation projects them again. No node-wide setting turns replica
+answers off. To keep a peer syncing but skip its snapshot, run
+`federation_sync_catalog` with `force_manifest`.
 
 ## Canary evidence
 
