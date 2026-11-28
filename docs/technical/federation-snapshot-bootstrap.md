@@ -106,7 +106,10 @@ whose owner answers `snapshot_pending` falls back to the manifest at once.
    import is failed.
 3. **Publish.** `publish_snapshot_import` verifies every block was applied,
    tombstones the rows of that peer the generation did not contain, sets the
-   cursor to `S` and marks the import `published`, in one transaction.
+   cursor to `S` and marks the import `published`, in one transaction. Publish
+   is an authorised exchange, so it starts the peer's 24 h metadata lease (see
+   [Federation protocol](federation-protocol.md#metadata-leases-and-revocation-fed4)).
+   A `401` from the snapshot route revokes the lease instead of falling back.
 4. **Catch up.** The sync continues from `delta_cursor` with the ordinary delta
    feed, so everything after `S` arrives as deltas.
 
