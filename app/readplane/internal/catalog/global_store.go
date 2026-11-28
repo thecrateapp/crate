@@ -107,7 +107,33 @@ func (s *Store) GlobalSearch(ctx context.Context, query string, limit int) (map[
 	normalizedLike := "%" + escapeGlobalSearchLike(normalizeGlobalSearchQuery(q)) + "%"
 	queryCtx, cancel := postgres.WithTimeout(ctx, s.queryTimeout)
 	defer cancel()
-	documentRows, err := rowsToMaps(s.pool.Query(queryCtx, `
+	hidden, err := s.hiddenPeerUIDs(queryCtx)
+	if err != nil {
+		return nil, err
+	}
+	documentSQL, documentArgs := globalSearchDocumentsStatement(hidden, q, like, normalizedLike, cappedLimit)
+	documentRows, err := rowsToMaps(s.pool.Query(queryCtx, documentSQL, documentArgs...))
+	if err == nil {
+		if payload, ready := partitionGlobalSearchDocumentRows(documentRows); ready {
+			return payload, nil
+		}
+	}
+	return s.globalSearchLegacy(ctx, q, cappedLimit)
+}
+
+// globalSearchDocumentsStatement renders the documents query and its arguments.
+// With no hidden peer the SQL is the original and no extra argument is bound.
+func globalSearchDocumentsStatement(hidden []string, q, like, normalizedLike string, limit int) (string, []any) {
+	args := []any{q, like, normalizedLike, limit}
+	visibility := ""
+	if len(hidden) > 0 {
+		visibility = "\n\t\t\t  AND " + remoteVisibilitySQL("document", "global_entity_uid", "document.entity_type", "$5")
+		args = append(args, hidden)
+	}
+	return renderSearchSQL(globalSearchDocumentsSQL, map[string]string{"VISIBILITY": visibility}), args
+}
+
+const globalSearchDocumentsSQL = `
 		WITH projection AS (
 			SELECT status IN ('ready', 'refreshing', 'degraded') AS ready
 			FROM global_catalog_search_projection_state
@@ -130,7 +156,7 @@ func (s *Store) GlobalSearch(ctx context.Context, query string, limit int) (map[
 				document.search_vector @@ websearch_to_tsquery('simple', $1)
 				OR document.search_text ILIKE $2 ESCAPE '\\'
 				OR document.normalized_text ILIKE $3 ESCAPE '\\'
-			  )
+			  )@@VISIBILITY@@
 		), combined AS (
 			SELECT entity_type, payload_json, projection_ready, kind_rank,
 			       false AS projection_row
@@ -143,20 +169,24 @@ func (s *Store) GlobalSearch(ctx context.Context, query string, limit int) (map[
 		SELECT entity_type, payload_json, projection_ready
 		FROM combined
 		ORDER BY projection_row, entity_type, kind_rank
-	`, q, like, normalizedLike, cappedLimit))
-	if err == nil {
-		if payload, ready := partitionGlobalSearchDocumentRows(documentRows); ready {
-			return payload, nil
-		}
-	}
-	return s.globalSearchLegacy(ctx, q, cappedLimit)
-}
+	`
 
 func (s *Store) globalSearchLegacy(ctx context.Context, q string, cappedLimit int) (map[string]any, error) {
 	like := "%" + escapeGlobalSearchLike(q) + "%"
 	normalizedLike := "%" + escapeGlobalSearchLike(normalizeGlobalSearchQuery(q)) + "%"
 	ctx, cancel := postgres.WithTimeout(ctx, s.queryTimeout)
 	defer cancel()
+
+	hidden, err := s.hiddenPeerUIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	args := []any{q, like, normalizedLike, cappedLimit}
+	hiddenParam := ""
+	if len(hidden) > 0 {
+		args = append(args, hidden)
+		hiddenParam = "$5"
+	}
 
 	var artists []map[string]any
 	var albums []map[string]any
@@ -165,7 +195,49 @@ func (s *Store) globalSearchLegacy(ctx context.Context, q string, cappedLimit in
 
 	group.Go(func() error {
 		var err error
-		artists, err = rowsToMaps(s.pool.Query(groupCtx, `
+		artists, err = rowsToMaps(s.pool.Query(groupCtx, legacySearchSQL("artist", hiddenParam), args...))
+		if err != nil {
+			return err
+		}
+		for index, artist := range artists {
+			artists[index] = globalArtistSearchPayload(artist)
+		}
+		return nil
+	})
+
+	group.Go(func() error {
+		var err error
+		albums, err = rowsToMaps(s.pool.Query(groupCtx, legacySearchSQL("album", hiddenParam), args...))
+		if err != nil {
+			return err
+		}
+		for index, album := range albums {
+			albums[index] = globalAlbumSearchPayload(album)
+		}
+		return nil
+	})
+
+	group.Go(func() error {
+		var err error
+		tracks, err = rowsToMaps(s.pool.Query(groupCtx, legacySearchSQL("track", hiddenParam), args...))
+		if err != nil {
+			return err
+		}
+		for index, track := range tracks {
+			tracks[index] = globalTrackSearchPayload(track)
+		}
+		return nil
+	})
+
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	return map[string]any{"artists": artists, "albums": albums, "tracks": tracks}, nil
+}
+
+// Legacy search statements. @@OPEN@@/@@CLOSE@@ wrap the text predicate and @@SKIP@@
+// filters hidden peers' sources; all three render empty when no peer is hidden.
+const globalSearchLegacyArtistSQL = `
 			WITH source_health AS (
 				SELECT global_entity_uid,
 				       BOOL_OR(NOT source_stale AND source_deleted_at IS NULL) AS has_healthy_source
@@ -181,25 +253,15 @@ func (s *Store) globalSearchLegacy(ctx context.Context, q string, cappedLimit in
 			       a.has_photo, COALESCE(sh.has_healthy_source, false) AS has_healthy_source
 			FROM global_catalog_artists a
 			LEFT JOIN source_health sh ON sh.global_entity_uid = a.global_artist_uid
-			WHERE a.search_vector @@ plainto_tsquery('simple', $1)
+			WHERE @@OPEN@@a.search_vector @@ plainto_tsquery('simple', $1)
 			   OR a.canonical_name ILIKE $2 ESCAPE '\'
-			   OR a.normalized_name ILIKE $3 ESCAPE '\'
+			   OR a.normalized_name ILIKE $3 ESCAPE '\'@@CLOSE@@
 			ORDER BY a.has_local DESC, COALESCE(sh.has_healthy_source, false) DESC,
 			         a.source_count DESC, a.canonical_name ASC
 			LIMIT $4
-		`, q, like, normalizedLike, cappedLimit))
-		if err != nil {
-			return err
-		}
-		for index, artist := range artists {
-			artists[index] = globalArtistSearchPayload(artist)
-		}
-		return nil
-	})
+		`
 
-	group.Go(func() error {
-		var err error
-		albums, err = rowsToMaps(s.pool.Query(groupCtx, `
+const globalSearchLegacyAlbumSQL = `
 			WITH source_health AS (
 				SELECT global_entity_uid,
 				       BOOL_OR(NOT source_stale AND source_deleted_at IS NULL) AS has_healthy_source
@@ -215,25 +277,15 @@ func (s *Store) globalSearchLegacy(ctx context.Context, q string, cappedLimit in
 			       a.has_cover, COALESCE(sh.has_healthy_source, false) AS has_healthy_source
 			FROM global_catalog_albums a
 			LEFT JOIN source_health sh ON sh.global_entity_uid = a.global_album_uid
-			WHERE a.search_vector @@ plainto_tsquery('simple', $1)
+			WHERE @@OPEN@@a.search_vector @@ plainto_tsquery('simple', $1)
 			   OR a.canonical_name ILIKE $2 ESCAPE '\' OR a.artist_name ILIKE $2 ESCAPE '\'
-			   OR a.normalized_name ILIKE $3 ESCAPE '\'
+			   OR a.normalized_name ILIKE $3 ESCAPE '\'@@CLOSE@@
 			ORDER BY a.has_local DESC, COALESCE(sh.has_healthy_source, false) DESC,
 			         a.source_count DESC, a.artist_name ASC, a.canonical_name ASC
 			LIMIT $4
-		`, q, like, normalizedLike, cappedLimit))
-		if err != nil {
-			return err
-		}
-		for index, album := range albums {
-			albums[index] = globalAlbumSearchPayload(album)
-		}
-		return nil
-	})
+		`
 
-	group.Go(func() error {
-		var err error
-		tracks, err = rowsToMaps(s.pool.Query(groupCtx, `
+const globalSearchLegacyTrackSQL = `
 			WITH source_health AS (
 				SELECT global_entity_uid,
 				       BOOL_OR(NOT source_stale AND source_deleted_at IS NULL) AS has_healthy_source
@@ -260,32 +312,37 @@ func (s *Store) globalSearchLegacy(ctx context.Context, q string, cappedLimit in
             LEFT JOIN LATERAL (
                 SELECT source_payload_json FROM global_catalog_sources source
                 WHERE source.entity_type = 'track' AND source.global_entity_uid = t.global_track_uid
-                  AND NOT source.source_stale AND source.source_deleted_at IS NULL
+                  AND NOT source.source_stale AND source.source_deleted_at IS NULL@@SKIP@@
                 ORDER BY (source.source_kind = 'local') DESC, source.preferred_for_playback DESC,
                          source.preferred_for_display DESC, source.updated_at DESC
                 LIMIT 1
             ) preferred_quality ON true
 			LEFT JOIN source_health sh ON sh.global_entity_uid = t.global_track_uid
-			WHERE t.search_vector @@ plainto_tsquery('simple', $1)
+			WHERE @@OPEN@@t.search_vector @@ plainto_tsquery('simple', $1)
 			   OR t.canonical_title ILIKE $2 ESCAPE '\' OR t.artist_name ILIKE $2 ESCAPE '\' OR t.album_name ILIKE $2 ESCAPE '\'
-			   OR t.normalized_title ILIKE $3 ESCAPE '\'
+			   OR t.normalized_title ILIKE $3 ESCAPE '\'@@CLOSE@@
 			ORDER BY t.has_local DESC, COALESCE(sh.has_healthy_source, false) DESC,
 			         t.source_count DESC, t.artist_name ASC, t.canonical_title ASC
 			LIMIT $4
-		`, q, like, normalizedLike, cappedLimit))
-		if err != nil {
-			return err
-		}
-		for index, track := range tracks {
-			tracks[index] = globalTrackSearchPayload(track)
-		}
-		return nil
-	})
+		`
 
-	if err := group.Wait(); err != nil {
-		return nil, err
+// legacySearchSQL renders one legacy statement. hiddenParam is the placeholder
+// of the hidden-peer array, or "" when no peer is hidden (SQL then unchanged).
+func legacySearchSQL(kind, hiddenParam string) string {
+	template := map[string]string{
+		"artist": globalSearchLegacyArtistSQL,
+		"album":  globalSearchLegacyAlbumSQL,
+		"track":  globalSearchLegacyTrackSQL,
+	}[kind]
+	repl := map[string]string{"OPEN": "", "CLOSE": "", "SKIP": ""}
+	if hiddenParam != "" {
+		alias := map[string]string{"artist": "a", "album": "a", "track": "t"}[kind]
+		uid := "global_" + kind + "_uid"
+		repl["OPEN"] = remoteVisibilitySQL(alias, uid, "'"+kind+"'", hiddenParam) + "\n\t\t\t  AND ("
+		repl["CLOSE"] = ")"
+		repl["SKIP"] = "\n\t\t\t\t  " + hiddenSourceSkipSQL("source", hiddenParam)
 	}
-	return map[string]any{"artists": artists, "albums": albums, "tracks": tracks}, nil
+	return renderSearchSQL(template, repl)
 }
 
 func partitionGlobalSearchDocumentRows(rows []map[string]any) (map[string]any, bool) {

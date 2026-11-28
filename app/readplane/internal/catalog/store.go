@@ -352,6 +352,7 @@ type Store struct {
 	artistTopTracksFn          func(context.Context, string, int) ([]map[string]any, error)
 	favoritesFn                func(context.Context, int64) (map[string]any, error)
 	trackInfoFn                func(context.Context, int64, string, any) (map[string]any, error)
+	hiddenPeers                hiddenPeerCache
 }
 
 type historyFallbackRef struct {
