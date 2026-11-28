@@ -65,6 +65,21 @@ def test_record_and_read_snapshots(pg_db):
     assert [r["watermark"] for r in list_ready_catalog_snapshots()] == [9, 5, 1]
 
 
+def test_snapshot_status_only_allows_ready(pg_db):
+    """M4: retired generations are deleted, never kept, so 'retired' is not a
+    valid status."""
+    row = _row("a", 5)
+    record_catalog_snapshot(row)
+    with pytest.raises(IntegrityError), transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE federation_catalog_snapshots SET status = 'retired' "
+                "WHERE generation_uid = CAST(:g AS uuid)"
+            ),
+            {"g": row["generation_uid"]},
+        )
+
+
 def test_retire_keeps_newest_two(pg_db):
     rows = [_row("a", w) for w in (1, 2, 3, 4)]
     for row in rows:

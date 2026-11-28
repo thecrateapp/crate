@@ -136,7 +136,7 @@ A behaviour-preserving move, so the snapshot worker emits exactly what `/catalog
     - `generation_uid UUID PRIMARY KEY`, `scope_digest TEXT NOT NULL`, `contract TEXT NOT NULL`, `schema_version INTEGER NOT NULL`;
     - `watermark BIGINT NOT NULL`, `total_items INTEGER NOT NULL`, `block_items INTEGER NOT NULL`;
     - `blocks_json JSONB NOT NULL DEFAULT '[]'` (`[{index, items, bytes, sha256}]`), `storage_dir TEXT NOT NULL` (relative to the snapshot root);
-    - `status TEXT NOT NULL CHECK (status IN ('ready','retired'))`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
+    - `status TEXT NOT NULL CHECK (status IN ('ready'))` (final review M4: retired generations are deleted, so `retired` was dropped while 170 is unreleased), `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`;
     - index `(scope_digest, status, watermark DESC)`.
   - **`federation_snapshot_imports`** (receiver):
     - `node_uid UUID NOT NULL REFERENCES federation_nodes(node_uid) ON DELETE CASCADE`, `generation_uid UUID NOT NULL`, `PRIMARY KEY (node_uid, generation_uid)`;

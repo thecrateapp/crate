@@ -21,7 +21,7 @@ FEDERATION_SNAPSHOTS_STATEMENTS = (
         block_items INTEGER NOT NULL,
         blocks_json JSONB NOT NULL DEFAULT '[]',
         storage_dir TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('ready', 'retired')),
+        status TEXT NOT NULL CHECK (status IN ('ready')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
