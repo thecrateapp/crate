@@ -292,3 +292,8 @@ def test_resolved_compose_keeps_the_socket_with_traefik_and_the_proxy(tmp_path, 
         for name, service in services.items()
         if service.get("environment", {}).get("DOCKER_HOST", "").endswith(":2376")
     } == {"crate-worker"}
+    # The fast worker keeps crate-worker's dependency gating (conditions included),
+    # minus the proxy it must not wait for.
+    worker_depends = dict(services["crate-worker"]["depends_on"])
+    worker_depends.pop(PROXY)
+    assert services["crate-fast-worker"]["depends_on"] == worker_depends
