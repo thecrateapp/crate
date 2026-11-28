@@ -49,6 +49,14 @@ def iter_remote_sources(
     entity_type: str | None = None,
     after_id: int = 0,
 ) -> Iterator[dict[str, Any]]:
+    """Yield the live federated rows that feed global-catalogue upserts.
+
+    Lease-filtered (FED-D7): rows of a peer whose lease is revoked or expired
+    are skipped, as are those of disabled, unapproved and on_demand peers. So
+    a row missing here is not a row deleted at the owner: never use its
+    absence to decide tombstones; look the row up with
+    ``get_remote_source(..., honour_lease=False)`` instead.
+    """
     conditions = [
         "item.id > :after_id",
         "item.deleted_at IS NULL",
