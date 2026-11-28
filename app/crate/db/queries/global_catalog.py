@@ -208,7 +208,7 @@ def _search_legacy_sql(
         hidden=hidden,
     )
     lateral_skip = (
-        "AND source.node_uid <> ALL(CAST(:hidden_peer_uids AS uuid[]))"
+        "AND (source.node_uid IS NULL OR source.node_uid <> ALL(CAST(:hidden_peer_uids AS uuid[])))"
         if hidden
         else ""
     )
