@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 
 from crate.db.jobs.federation_catalog_changes import catalog_high_water_mark
@@ -14,11 +14,71 @@ from crate.db.jobs.federation_catalog_digests import (
     scopes_needing_digest_build,
 )
 from crate.db.jobs.federation_catalog_snapshots import snapshot_read_session
-from crate.federation.catalog_scope import catalog_scope_digest
-from crate.federation.integrity import DigestCollector
+from crate.db.queries.federation_manifest import list_federation_manifest_bucket_rows
+from crate.federation.catalog_items import shape_manifest_item
+from crate.federation.catalog_scope import catalog_policy_params, catalog_scope_digest
+from crate.federation.integrity import DigestCollector, bucket_uid_bounds
 from crate.federation.snapshot_builder import _live_scopes, iter_scope_manifest_items
 
 log = logging.getLogger(__name__)
+
+_BUCKET_PAGE_SIZE = 1000
+
+
+def add_item_to_collector(collector: DigestCollector, item: dict) -> None:
+    """Feed one shaped manifest item to a collector.
+
+    The one field mapping shared by the owner's set builder and the bucket
+    route, so their digests cannot diverge.
+    """
+    collector.add(
+        str(item["entity_type"]),
+        str(item["remote_entity_uid"]),
+        title=item.get("title"),
+        artist=item.get("artist"),
+        album=item.get("album"),
+        year=item.get("year"),
+        track_number=item.get("track_number"),
+        disc_number=item.get("disc_number"),
+    )
+
+
+def iter_bucket_manifest_items(
+    policy: dict,
+    include_genres: bool,
+    *,
+    entity_type: str,
+    prefix: str,
+    session,
+    page_size: int | None = None,
+) -> Iterator[dict]:
+    """Yield the shaped manifest items of one bucket in uid order.
+
+    Keyset pages of ``page_size`` rows (1,000 by default) on ``session``.
+    """
+    params = catalog_policy_params(policy)
+    lower, upper = bucket_uid_bounds(prefix)
+    size = page_size or _BUCKET_PAGE_SIZE
+    after = ""
+    while True:
+        rows = list_federation_manifest_bucket_rows(
+            entity_type=entity_type,
+            lower_uid=lower,
+            upper_uid=upper,
+            after_entity_uid=after,
+            limit=size,
+            policy_params=params,
+            session=session,
+        )
+        for row in rows:
+            item = shape_manifest_item(
+                row, policy=policy, include_genres=include_genres
+            )
+            if item is not None:
+                yield item
+        if len(rows) < size:
+            return
+        after = str(rows[-1]["remote_entity_uid"])
 
 
 def build_catalog_digest_set(
@@ -39,16 +99,7 @@ def build_catalog_digest_set(
         for item in iter_scope_manifest_items(
             policy, include_genres, session=session, on_page=on_page
         ):
-            collector.add(
-                str(item["entity_type"]),
-                str(item["remote_entity_uid"]),
-                title=item.get("title"),
-                artist=item.get("artist"),
-                album=item.get("album"),
-                year=item.get("year"),
-                track_number=item.get("track_number"),
-                disc_number=item.get("disc_number"),
-            )
+            add_item_to_collector(collector, item)
     prefix_lens, buckets = collector.finish()
     row = {
         "scope_digest": catalog_scope_digest(policy),
@@ -103,4 +154,9 @@ def refresh_catalog_digest_sets(
         return result
 
 
-__all__ = ["build_catalog_digest_set", "refresh_catalog_digest_sets"]
+__all__ = [
+    "add_item_to_collector",
+    "build_catalog_digest_set",
+    "iter_bucket_manifest_items",
+    "refresh_catalog_digest_sets",
+]
