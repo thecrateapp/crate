@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -27,7 +27,7 @@ def _environment(services, name):
     ],
 )
 def test_inference_services_receive_explicit_credential_ring(filename, prefix):
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     expected = {
         prefix + name
         for name in (
@@ -70,7 +70,7 @@ def _worker_queues(service) -> set[str]:
     ],
 )
 def test_only_crate_worker_consumes_the_ai_lanes(filename, consumers):
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     for lane in ("ai", "ai_bulk"):
         assert {
             name
@@ -94,7 +94,7 @@ def test_only_crate_worker_consumes_the_ai_lanes(filename, consumers):
     ],
 )
 def test_crate_worker_health_requires_ai_lane_consumers(filename):
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     queues = services["crate-worker"]["environment"]["CRATE_READINESS_QUEUES"]
     assert {"ai", "ai_bulk"} <= set(queues.split(","))
     for name, service in services.items():
@@ -106,7 +106,7 @@ def test_crate_worker_health_requires_ai_lane_consumers(filename):
 
 
 def test_install_manifest_declares_ai_lane_tuning():
-    manifest = yaml.safe_load((ROOT / "deploy/install/integrations.yaml").read_text())
+    manifest = load_compose((ROOT / "deploy/install/integrations.yaml").read_text())
     assert {"CRATE_AI_WORKER_THREADS", "CRATE_AI_BULK_WORKER_THREADS"} <= set(
         manifest["tuning"]
     )
@@ -128,7 +128,7 @@ def test_install_manifest_declares_ai_lane_tuning():
 def test_crate_worker_stop_grace_covers_the_pool_drain(filename, services):
     from crate.worker import POOL_STOP_GRACE_SECONDS
 
-    compose = yaml.safe_load((ROOT / filename).read_text())["services"]
+    compose = load_compose((ROOT / filename).read_text())["services"]
     for name in services:
         grace = str(compose[name].get("stop_grace_period") or "")
         assert grace.endswith(("s", "m")), name
@@ -162,5 +162,5 @@ def _megabytes(value: str) -> int:
     ],
 )
 def test_crate_worker_memory_covers_the_ai_pools(filename, service, minimum):
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     assert _megabytes(services[service]["mem_limit"]) >= minimum

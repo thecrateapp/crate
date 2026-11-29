@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-test("1AB embeds the three real Dashboard blocks and preserves prior checkpoints", async ({
+import { expect, test, type Locator } from "@playwright/test";
+test("1AB embeds the real system overview Dashboard and preserves prior checkpoints", async ({
   page,
 }) => {
   await page.goto("/?tab=albums&listenTab=history#dashboard-admin");
@@ -9,18 +9,31 @@ test("1AB embeds the three real Dashboard blocks and preserves prior checkpoints
   await expect(
     section
       .frameLocator("iframe")
-      .getByRole("region", { name: "System", exact: true }),
+      .getByRole("region", { name: "Subsystems", exact: true }),
   ).toBeVisible();
   await expect(page.locator("#analisis-admin")).toHaveCount(1);
   await expect(page.locator("footer")).toContainText("1AA publicado");
   await expect(page.locator("footer")).toContainText("1AB publicado");
 });
-for (const width of [1440, 768, 390])
-  test.describe(`Three-block Dashboard ${width}`, () => {
+for (const width of [1440, 768, 390]) {
+  const touch = width === 390;
+  async function expectTouchTargets(scope: Locator) {
+    if (!touch) return;
+    const targets = await scope.locator("button,a").all();
+    expect(targets.length).toBeGreaterThan(0);
+    for (const target of targets) {
+      const box = await target.boundingBox();
+      expect(
+        Math.min(box!.height, box!.width),
+        await target.evaluate((n) => `${n.textContent} ${n.className}`),
+      ).toBeGreaterThanOrEqual(44);
+    }
+  }
+  test.describe(`System overview Dashboard ${width}`, () => {
     test.use({
       viewport: { width, height: 1100 },
-      isMobile: width === 390,
-      hasTouch: width === 390,
+      isMobile: touch,
+      hasTouch: touch,
     });
     test("keeps measured states, progress, keyboard, maintenance and an uncluttered responsive page", async ({
       page,
@@ -40,8 +53,11 @@ for (const width of [1440, 768, 390])
         exact: true,
       });
       await expect(real.getByRole("region")).toHaveCount(3);
+      await expect(real.getByText("Working", { exact: true })).toBeVisible();
       await expect(
-        real.getByText("Reported services responding", { exact: true }),
+        real.getByText("10 subsystems checked · 1 without signal", {
+          exact: false,
+        }),
       ).toBeVisible();
       await expect(
         real.getByRole("progressbar", {
@@ -72,11 +88,10 @@ for (const width of [1440, 768, 390])
               n.children[0]!.getBoundingClientRect().bottom,
           ),
         );
-      expect(pairs).toEqual([8, 8]);
-      for (const target of await real.locator("button,a").all()) {
-        const box = await target.boundingBox();
-        expect(Math.min(box!.height, box!.width)).toBeGreaterThanOrEqual(44);
-      }
+      expect(pairs).toEqual([8]);
+      // 44 px tap targets apply to touch (coarse pointer) only; desktop
+      // controls keep their compact size (Diego, 2026-11-29).
+      await expectTouchTargets(real);
       await real
         .getByRole("link", { name: "Artist enrichment", exact: true })
         .click();
@@ -151,43 +166,98 @@ for (const width of [1440, 768, 390])
       ).toHaveCount(0);
       await panel.press("Escape");
       await expect(panel).toHaveCount(0);
-      await page
-        .getByRole("radio", { name: "Interrupción", exact: true })
-        .click();
+      await page.getByRole("radio", { name: "Problemas", exact: true }).click();
       await expect(
-        real.getByText("PostgreSQL reported offline", { exact: true }),
+        real.getByText("6 problems · 1 critical", { exact: true }),
       ).toBeVisible();
       const regions = await real
         .getByRole("region")
         .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
       expect(regions).toEqual([
-        "System",
-        "Needs attention",
+        "Problems",
+        "Subsystems",
         "Work in progress",
+        "Pulse",
       ]);
+      const problems = real.getByRole("region", {
+        name: "Problems",
+        exact: true,
+      });
+      await expect(
+        problems.getByText("Artist enrichment is failing", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        problems.getByRole("button", {
+          name: "Silence: Artist enrichment is failing",
+          exact: true,
+        }),
+      ).toBeVisible();
+      const silencedToggle = problems.getByRole("button", {
+        name: "1 silenced",
+        exact: true,
+      });
+      await silencedToggle.click();
+      await expect(
+        problems.getByText("Warning · silenced", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        problems.getByRole("button", {
+          name: "Unsilence: Analysis is behind",
+          exact: true,
+        }),
+      ).toBeVisible();
+      const more = problems.getByRole("button", {
+        name: "and 1 more",
+        exact: true,
+      });
+      await expect(more).toBeVisible();
+      // Silence, Unsilence, "1 silenced" and "and 1 more" are all rendered here.
+      await expectTouchTargets(problems);
+      await more.click();
+      await expect(
+        problems.getByText("Instance key expires in 5 days", { exact: true }),
+      ).toBeVisible();
+      await page
+        .getByRole("radio", { name: "Evaluación detenida", exact: true })
+        .click();
+      await expect(
+        real.getByText("1 problem · 1 critical", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        real.getByText("Health evaluation has not run for 4 min", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        real.getByRole("button", { name: /^Silence: /, exact: false }),
+      ).toHaveCount(0);
+      await expect(real.getByText("stale input", { exact: true })).toHaveCount(
+        10,
+      );
+      await expect(
+        real.getByText("Usage pulse not reported.", { exact: true }),
+      ).toBeVisible();
       await page
         .getByRole("radio", { name: "Desactualizado", exact: true })
         .click();
       await expect(
-        real.getByText("Report out of date", { exact: true }),
+        real.getByText("No recent data", { exact: true }),
       ).toBeVisible();
       await expect(
-        real.getByText("PostgreSQL reported offline", { exact: true }),
+        real.getByText("6 problems · 1 critical", { exact: true }),
       ).toHaveCount(0);
       await real.getByRole("button", { name: "Refresh", exact: true }).click();
-      await expect(
-        real.getByText("Reported services responding", { exact: true }),
-      ).toBeVisible();
+      await expect(real.getByText("Working", { exact: true })).toBeVisible();
       await page.getByRole("radio", { name: "Parcial", exact: true }).click();
-      await expect(real.getByText("Unreported", { exact: true })).toHaveCount(
-        2,
-      );
+      await expect(
+        real.getByText("— running · — waiting", { exact: true }),
+      ).toBeVisible();
       await expect(
         real.getByText("Task queue totals unavailable.", { exact: true }),
       ).toBeVisible();
       await page.getByRole("radio", { name: "En reposo", exact: true }).click();
       await expect(
-        real.getByText("No task rows reported.", { exact: true }),
+        real.getByText("No task rows reported", { exact: true }),
       ).toBeVisible();
       await expect(real.getByRole("progressbar")).toHaveCount(0);
       await page.getByRole("radio", { name: "Cargando", exact: true }).click();
@@ -211,6 +281,7 @@ for (const width of [1440, 768, 390])
       expect(network).toEqual([]);
     });
   });
+}
 test("expires the displayed report without another network request", async ({
   page,
 }) => {
@@ -220,11 +291,7 @@ test("expires the displayed report without another network request", async ({
     name: "Página real de Admin",
     exact: true,
   });
-  await expect(
-    real.getByText("Reported services responding", { exact: true }),
-  ).toBeVisible();
+  await expect(real.getByText("Working", { exact: true })).toBeVisible();
   await page.clock.fastForward(61001);
-  await expect(
-    real.getByText("Report out of date", { exact: true }),
-  ).toBeVisible();
+  await expect(real.getByText("No recent data", { exact: true })).toBeVisible();
 });

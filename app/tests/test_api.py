@@ -1673,7 +1673,6 @@ class TestTasksAPI:
                     "pending": {"fast": 0, "default": 0, "heavy": 0},
                 },
                 "db_heavy_gate": {"active": 0, "pending": 0, "blocking": False},
-                "systems": {"postgres": True, "watcher": True},
             },
             "history": [],
         }

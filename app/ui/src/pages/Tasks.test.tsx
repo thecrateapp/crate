@@ -74,7 +74,6 @@ function taskSnapshot(progress: Record<string, unknown>) {
       worker_slots: { max: 3, active: 1 },
       queue_breakdown: { running: queues, pending: queues },
       db_heavy_gate: { active: 0, pending: 0, blocking: false },
-      systems: { postgres: true, watcher: true },
     },
     history: [task],
   };

@@ -487,6 +487,8 @@ def _run_service_loop(config: dict, stop_event: threading.Event):
     last_status_update = 0
     last_analysis_status_update = 0
     last_health_update = 0
+    last_overview_update = 0.0
+    last_overview_slow = 0.0
     last_metrics_flush = 0
     last_metrics_prune = 0
     metrics_prune_thread = None
@@ -636,10 +638,6 @@ def _run_service_loop(config: dict, stop_event: threading.Event):
                         if scan_running
                         else {},
                     },
-                    "systems": {
-                        "postgres": True,
-                        "watcher": True,
-                    },
                 }
                 set_cache(
                     "worker_status",
@@ -691,6 +689,24 @@ def _run_service_loop(config: dict, stop_event: threading.Event):
                 set_ops_runtime_state("health", evaluate_health().snapshot())
             except Exception:
                 log.debug("Health snapshot refresh failed", exc_info=True)
+
+        # System overview: collect -> evaluate -> store every 60s; the slow checks
+        # (playback, library) and the usage pulse refresh every 5 minutes.
+        if now - last_overview_update > 60:
+            last_overview_update = now
+            include_slow = now - last_overview_slow >= 300
+            try:
+                from datetime import datetime, timezone
+
+                from crate.ops_overview.service import run_overview_evaluation
+
+                run_overview_evaluation(
+                    datetime.now(timezone.utc), include_slow=include_slow
+                )
+                if include_slow:
+                    last_overview_slow = now
+            except Exception:
+                log.warning("System overview evaluation failed", exc_info=True)
 
         # Metrics flush every 5 minutes
         if now - last_metrics_flush > 300:

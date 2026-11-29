@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,7 +76,7 @@ def test_listen_proxy_uses_bounded_route_specific_readplane_locations():
 
 
 def test_api_domain_routes_readplane_classes_with_explicit_priority():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     labels = compose["services"]["crate-readplane"]["labels"]
 
     for router in ("interactive", "sse", "stream"):
@@ -105,7 +105,7 @@ def test_api_domain_routes_readplane_classes_with_explicit_priority():
 
 def test_traefik_v3_method_matchers_keep_get_and_head_routers_enabled():
     for compose_name in ("docker-compose.yaml", "docker-compose.home.yaml"):
-        compose = yaml.safe_load((ROOT / compose_name).read_text())
+        compose = load_compose((ROOT / compose_name).read_text())
         labels = compose["services"]["crate-readplane"]["labels"]
 
         for router_name in ("interactive", "stream"):
@@ -152,7 +152,7 @@ def test_fastapi_only_routes_stay_off_the_readplane(fastapi_paths):
         assert not matched(lambda p: p == exact or (prefix and p.startswith(prefix)))
 
     for compose_name in ("docker-compose.yaml", "docker-compose.home.yaml"):
-        compose = yaml.safe_load((ROOT / compose_name).read_text())
+        compose = load_compose((ROOT / compose_name).read_text())
         labels = compose["services"]["crate-readplane"]["labels"]
         for key, rule in labels.items():
             if not key.endswith(".rule"):

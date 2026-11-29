@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 OBSERVABILITY = ROOT / "deploy/observability"
@@ -27,7 +27,7 @@ REQUIRED_SERVICES = {
 
 def _overlay():
     assert OVERLAY.is_file(), "The opt-in observability overlay must exist"
-    return yaml.safe_load(OVERLAY.read_text())
+    return load_compose(OVERLAY.read_text())
 
 
 def _command(service):
@@ -441,7 +441,7 @@ def test_docker_proxy_only_allows_observation(method, path, expected):
 
 def test_prometheus_scrapes_only_infrastructure_with_bounded_intervals():
     _overlay()
-    config = yaml.safe_load((OBSERVABILITY / "prometheus.yml").read_text())
+    config = load_compose((OBSERVABILITY / "prometheus.yml").read_text())
     assert config["global"]["scrape_interval"] in {"15s", "30s"}
     jobs = config["scrape_configs"]
     targets = {
@@ -486,7 +486,7 @@ def test_prometheus_scrapes_only_infrastructure_with_bounded_intervals():
     ],
 )
 def test_cadvisor_only_keeps_crate_and_explicit_companion_services(service, expected):
-    config = yaml.safe_load((OBSERVABILITY / "prometheus.yml").read_text())
+    config = load_compose((OBSERVABILITY / "prometheus.yml").read_text())
     cadvisor = next(
         job for job in config["scrape_configs"] if job["job_name"] == "cadvisor"
     )
@@ -507,7 +507,7 @@ def test_grafana_dashboards_share_the_provisioned_datasource_and_cover_infrastru
     datasources = [
         source
         for file in files
-        for source in yaml.safe_load(file.read_text())["datasources"]
+        for source in load_compose(file.read_text())["datasources"]
     ]
     assert any(
         source["uid"] == "crate-prometheus" and source["type"] == "prometheus"
@@ -624,7 +624,7 @@ def test_only_prometheus_joins_the_internal_query_network():
 
 
 def test_projector_overlay_only_adds_the_query_network_and_prometheus_url():
-    overlay = yaml.safe_load((ROOT / PROJECTOR_OVERLAY).read_text())
+    overlay = load_compose((ROOT / PROJECTOR_OVERLAY).read_text())
     assert set(overlay["services"]) == {"crate-projector"}
     projector = overlay["services"]["crate-projector"]
     assert projector["networks"] == ["crate", "prometheus-query"]
@@ -662,7 +662,7 @@ SUPERVISOR_OVERLAY = "deploy/observability/compose.supervisor-prometheus.yaml"
 
 
 def test_supervisor_overlay_only_adds_the_query_network():
-    overlay = yaml.safe_load((ROOT / SUPERVISOR_OVERLAY).read_text())
+    overlay = load_compose((ROOT / SUPERVISOR_OVERLAY).read_text())
     assert overlay["services"] == {
         "crate-operator-supervisor": {"networks": ["crate", "prometheus-query"]}
     }
@@ -699,7 +699,7 @@ TRAEFIK_OVERLAY = "deploy/observability/compose.traefik-metrics.yaml"
 
 
 def test_traefik_router_metrics_are_discovered_without_a_permanent_target():
-    config = yaml.safe_load((OBSERVABILITY / "prometheus.yml").read_text())
+    config = load_compose((OBSERVABILITY / "prometheus.yml").read_text())
     job = next(job for job in config["scrape_configs"] if job["job_name"] == "traefik")
     assert "static_configs" not in job
     assert job["dns_sd_configs"] == [
@@ -727,7 +727,7 @@ def test_only_prometheus_joins_the_internal_traefik_metrics_network():
 
 
 def test_traefik_overlay_only_adds_the_metrics_network():
-    overlay = yaml.safe_load((ROOT / TRAEFIK_OVERLAY).read_text())
+    overlay = load_compose((ROOT / TRAEFIK_OVERLAY).read_text())
     assert set(overlay["services"]) == {"traefik"}
     assert overlay["services"]["traefik"] == {"networks": ["crate", "traefik-metrics"]}
     network = overlay["networks"]["traefik-metrics"]
@@ -769,7 +769,7 @@ def test_app_metrics_overlay_only_opens_internal_endpoints():
     directory = re.search(r'^DEFAULT_DIRECTORY = "([^"]+)"$', server, re.M)
     assert directory
 
-    overlay = yaml.safe_load((ROOT / APP_METRICS_OVERLAY).read_text())
+    overlay = load_compose((ROOT / APP_METRICS_OVERLAY).read_text())
     services = overlay["services"]
 
     assert set(services) == PYTHON_METRIC_SERVICES | {
@@ -809,7 +809,9 @@ def test_resolved_app_metrics_keep_networks_and_publish_nothing(tmp_path):
 
     app = PYTHON_METRIC_SERVICES | {"crate-readplane", "crate-media-worker"}
     for name in app:
-        private = {"docker-api"} if name == "crate-api" else set()
+        private = {"crate-api": {"docker-api"}, "crate-worker": {"docker-ro"}}.get(
+            name, set()
+        )
         assert set(services[name]["networks"]) == {"crate", "app-metrics"} | private, (
             name
         )
@@ -839,7 +841,7 @@ def test_only_prometheus_joins_the_internal_app_metrics_network():
 
 
 def test_prometheus_discovers_only_app_metrics_ports_and_loads_the_rules():
-    config = yaml.safe_load((OBSERVABILITY / "prometheus.yml").read_text())
+    config = load_compose((OBSERVABILITY / "prometheus.yml").read_text())
     job = next(
         job for job in config["scrape_configs"] if job["job_name"] == "crate-app"
     )
@@ -870,7 +872,7 @@ def test_prometheus_discovers_only_app_metrics_ports_and_loads_the_rules():
 
 
 def test_recording_rules_never_turn_missing_traffic_into_zero():
-    rules = yaml.safe_load((OBSERVABILITY / "recording-rules.yml").read_text())
+    rules = load_compose((OBSERVABILITY / "recording-rules.yml").read_text())
     expressions = [rule["expr"] for group in rules["groups"] for rule in group["rules"]]
     assert expressions
     for expression in expressions:

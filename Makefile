@@ -31,6 +31,10 @@ NC     := \033[0m
 DC_DEV := $(DC) -f docker-compose.dev.yaml -f docker-compose.readplane.dev.yaml
 DEV_CONTAINERS := crate-dev-api crate-dev-readplane crate-dev-worker crate-dev-fast-worker crate-dev-projector crate-dev-maintenance-worker crate-dev-analysis-worker crate-dev-playback-worker crate-dev-media-worker crate-dev-cast-receiver crate-dev-postgres crate-dev-redis crate-dev-redis-durable crate-dev-slskd crate-dev-caddy crate-dev-readplane-proxy
 
+.PHONY: visual-baselines
+visual-baselines: ## Record Playwright visual baselines in the CI image via Docker (SUITE=admin|listen|all)
+	@node scripts/design-system/record-visual-baselines.mjs $(or $(SUITE),all)
+
 .PHONY: dev
 dev: ## Start backend (Postgres + Redis + API + Worker + Readplane + Caddy) and frontend dev servers
 	@# Kill any leftover Vite processes from previous runs via PID files

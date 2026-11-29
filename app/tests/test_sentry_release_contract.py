@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -175,7 +175,7 @@ def test_metadata_only_change_restarts_worker_roles_without_pulling_images(tmp_p
 
 
 def test_compose_uses_matching_image_release_with_manual_fallback():
-    services = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
+    services = load_compose((ROOT / "docker-compose.yaml").read_text())["services"]
     expected = {
         "crate-api": "api",
         "crate-readplane": "readplane",

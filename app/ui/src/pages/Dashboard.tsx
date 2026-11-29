@@ -12,11 +12,14 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { getDashboardModel } from "@/components/admin/dashboard-model";
+import { getOverviewModel } from "@/components/admin/overview/overview-model";
+import { OverviewProblems } from "@/components/admin/overview/OverviewProblems";
+import { OverviewDot } from "@/components/admin/overview/OverviewStateMark";
+import { OverviewSubsystems } from "@/components/admin/overview/OverviewSubsystems";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOpsSnapshot } from "@/contexts/OpsSnapshotContext";
 import { api } from "@/lib/api";
 import { waitForTask } from "@/lib/tasks";
-import { cn } from "@/lib/utils";
 import { InstrumentPanel } from "@crate/ui/primitives/InstrumentPanel";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
@@ -34,6 +37,8 @@ function ReportTime({ value }: { value: string | null }) {
     <span>Time unavailable</span>
   );
 }
+const VISIBLE_TASKS = 3;
+
 export function Dashboard() {
   const {
     data: opsSnapshot,
@@ -80,10 +85,11 @@ export function Dashboard() {
         onRetry={() => void refresh(true)}
       />
     );
-  const model = getDashboardModel(opsSnapshot, snapshotError, Date.now());
+  const now = Date.now();
+  const model = getDashboardModel(opsSnapshot, snapshotError, now);
+  const overview = getOverviewModel(opsSnapshot.overview, model.freshness, now);
+  const muted = model.freshness !== "current";
   const canTasks = hasCapability("ops.tasks.manage"),
-    canSystem = hasCapability("ops.health.view"),
-    canStack = hasCapability("ops.runtime.manage"),
     canAnalysis = hasCapability("library.analysis.manage");
   const canSync = hasCapability("library.import.manage"),
     canMaintain = isAdmin && hasCapability("library.maintenance.manage");
@@ -139,49 +145,6 @@ export function Dashboard() {
         );
     }
   }
-  const attentionBlock = (
-    <InstrumentPanel
-      as="section"
-      headingLevel={2}
-      summary="Needs attention"
-      label={{ accent: "03", children: "Needs attention" }}
-    >
-      {model.attention.length ? (
-        <ul className="divide-y divide-border-quiet border-y border-border-quiet">
-          {model.attention.map((item) => (
-            <li
-              key={item.id}
-              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0">
-                <p className="m-0 flex items-baseline gap-2 text-sm font-medium">
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-state-warning"
-                  />
-                  {item.label} reported offline
-                </p>
-                <p className="mt-1 text-sm text-text-muted">{item.detail}</p>
-              </div>
-              {canSystem ? (
-                <Button asChild variant="ghost" className="shrink-0 self-start">
-                  <Link to="/system">Inspect system</Link>
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="m-0 text-sm text-text-muted">
-          {model.freshness !== "current"
-            ? "Current interruptions cannot be assessed from this report."
-            : model.signals.some((signal) => signal.state === "unknown")
-              ? "No offline status in the available signals. Unreported services are not assessed."
-              : "No service interruption reported."}
-        </p>
-      )}
-    </InstrumentPanel>
-  );
   return (
     <div className="grid min-w-0 gap-8 pb-6">
       <PageHeaderLayout
@@ -212,96 +175,37 @@ export function Dashboard() {
         }
       >
         <div>
-          <h1 className="crate-page-title">
-            Dashboard
-          </h1>
-          <p className="mt-3 text-sm text-text-muted">
-            Service signals, reported work and interruptions.
+          <h1 className="crate-page-title">Dashboard</h1>
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-3 flex items-baseline gap-2 text-base font-medium text-text-primary"
+          >
+            <OverviewDot tone={overview.tone} />
+            <span>{overview.sentence}</span>
           </p>
+          {overview.scope ? (
+            <p className="mt-1 font-mono text-label font-normal tabular-nums text-text-muted">
+              {overview.scope}
+            </p>
+          ) : null}
         </div>
       </PageHeaderLayout>
-      <InstrumentPanel
-        as="section"
-        headingLevel={2}
-        summary="System"
-        label={{ accent: "01", children: "System" }}
-        meta={
-          model.freshness === "current"
-            ? "Current report"
-            : model.freshness === "stale"
-              ? "Outdated report"
-              : "Freshness unknown"
-        }
-      >
-        <p
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className={cn(
-            "m-0 font-display text-3xl font-bold leading-tight tracking-tight",
-            model.attention.length > 0
-              ? "text-state-warning-text"
-              : "text-text-primary",
-          )}
-        >
-          {model.headline}
-        </p>
-        <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3">
-          {model.signals.map((signal) => (
-            <div
-              key={signal.id}
-              className="flex flex-wrap items-baseline gap-2"
-            >
-              <dt className="font-mono text-label font-normal uppercase tracking-caps text-text-subtle">
-                {signal.label}
-              </dt>
-              <dd
-                className={cn(
-                  "m-0 font-mono text-label font-normal tabular-nums",
-                  model.freshness !== "current" || signal.state === "unknown"
-                    ? "text-text-muted"
-                    : signal.state === "offline"
-                      ? "text-state-warning-text"
-                      : "text-accent-action-hi",
-                )}
-              >
-                {signal.state === "unknown"
-                  ? "Unreported"
-                  : `${model.freshness !== "current" ? "Last reported " : ""}${signal.state}`}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <div className="mt-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="crate-form-field">
-            <MonoLabel as="div">Last report</MonoLabel>
-            <div className="font-mono text-label font-normal tabular-nums text-text-muted">
-              <ReportTime value={model.builtAt} />
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {canSystem ? (
-              <Button asChild variant="ghost">
-                <Link to="/system">System details</Link>
-              </Button>
-            ) : null}
-            {canStack ? (
-              <Button asChild variant="ghost">
-                <Link to="/stack">Services</Link>
-              </Button>
-            ) : null}
-          </div>
-        </div>
-        <p className="mt-4 text-sm text-text-muted">
-          Worker availability is not reported here.
-        </p>
-      </InstrumentPanel>
-      {model.attention.length > 0 ? attentionBlock : null}
+      <OverviewProblems
+        problems={overview.problems}
+        allProblems={overview.allProblems}
+        moreCount={overview.moreCount}
+        silenced={overview.silenced}
+        now={now}
+        muted={muted}
+        onChange={() => void refresh(true)}
+      />
+      <OverviewSubsystems subsystems={overview.subsystems} muted={muted} />
       <InstrumentPanel
         as="section"
         headingLevel={2}
         summary="Work in progress"
-        label={{ accent: "02", children: "Work in progress" }}
+        label={{ accent: "03", children: "Work in progress" }}
         meta={`${model.freshness !== "current" ? "Last report · " : ""}${model.running ?? "—"} running · ${model.waiting ?? "—"} waiting`}
       >
         {model.running === null || model.waiting === null ? (
@@ -311,7 +215,7 @@ export function Dashboard() {
         ) : null}
         {model.work.length > 0 ? (
           <ul className="divide-y divide-border-quiet border-y border-border-quiet">
-            {model.work.slice(0, 5).map((task) => (
+            {model.work.slice(0, VISIBLE_TASKS).map((task) => (
               <li key={task.id} className="grid min-w-0 gap-3 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -368,9 +272,9 @@ export function Dashboard() {
         ) : (
           <EmptyState title="No task rows reported" />
         )}
-        {model.work.length > 5 ? (
+        {model.work.length > VISIBLE_TASKS ? (
           <p className="mt-3 text-sm text-text-muted">
-            Showing 5 of {model.work.length} reported tasks.
+            Showing {VISIBLE_TASKS} of {model.work.length} reported tasks.
           </p>
         ) : null}
         {model.analysisReported && model.analysisFreshness !== "current" ? (
@@ -438,7 +342,16 @@ export function Dashboard() {
           </div>
         </div>
       </InstrumentPanel>
-      {model.attention.length === 0 ? attentionBlock : null}
+      <InstrumentPanel
+        as="section"
+        headingLevel={2}
+        summary="Pulse"
+        label={{ accent: "04", children: "Pulse" }}
+      >
+        <p className="m-0 break-words font-mono text-label font-normal tabular-nums text-text-muted">
+          {overview.pulse ?? "Usage pulse not reported."}
+        </p>
+      </InstrumentPanel>
       <AppModal
         open={maintenanceOpen && (canSync || canMaintain)}
         onClose={() => setMaintenanceOpen(false)}

@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / "deploy/observability"
@@ -18,12 +18,12 @@ RPC = "/containerd.services.containers.v1.Containers/Get"
 
 def _adapter():
     assert ADAPTER.is_file(), "The explicit containerd adapter must exist"
-    return yaml.safe_load(ADAPTER.read_text())
+    return load_compose(ADAPTER.read_text())
 
 
 def test_containerd_reuses_existing_services_images_and_resources():
     adapter = _adapter()
-    base = yaml.safe_load((DIRECTORY / "compose.observability.yaml").read_text())
+    base = load_compose((DIRECTORY / "compose.observability.yaml").read_text())
     assert set(adapter["services"]) == {
         "crate-cadvisor",
         "crate-observability-docker-proxy",
@@ -184,7 +184,7 @@ def test_containerd_override_resolves_without_adding_services_or_public_ports(
     )
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
-    original = yaml.safe_load((DIRECTORY / "compose.observability.yaml").read_text())[
+    original = load_compose((DIRECTORY / "compose.observability.yaml").read_text())[
         "services"
     ]
     for name, service in original.items():

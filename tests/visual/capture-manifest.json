@@ -1,6 +1,7 @@
 {
-  "commit": "34af6de44815ecab038e75648a705887f3712db0",
+  "commit": "b38e954697a327062d350c5989586d84677f199e",
   "image": "mcr.microsoft.com/playwright:v1.63.0-noble",
   "platform": "linux",
-  "arch": "x64"
+  "arch": "x64",
+  "source": "local"
 }

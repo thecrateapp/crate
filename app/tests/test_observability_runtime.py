@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 OBSERVABILITY = ROOT / "deploy/observability"
@@ -327,7 +328,7 @@ def monitoring_runtime(tmp_path_factory):
             "GRANT pg_monitor TO crate_observer;",
         )
         services = list(
-            yaml.safe_load((OBSERVABILITY / "compose.observability.yaml").read_text())[
+            load_compose((OBSERVABILITY / "compose.observability.yaml").read_text())[
                 "services"
             ]
         )

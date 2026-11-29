@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCESS_TOKEN_ROUTER = "traefik.http.routers.crate-api-access-token"
@@ -13,7 +13,7 @@ READPLANE_ROUTERS = (
 
 
 def _labels(compose_file: str, service: str) -> dict:
-    compose = yaml.safe_load((ROOT / compose_file).read_text())
+    compose = load_compose((ROOT / compose_file).read_text())
     return compose["services"][service]["labels"]
 
 

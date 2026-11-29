@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,7 +84,7 @@ def test_readplane_operational_thresholds_are_exposed_in_every_runtime() -> None
         ),
     }
     for compose_name, service_names in runtimes.items():
-        compose = yaml.safe_load((ROOT / compose_name).read_text())
+        compose = load_compose((ROOT / compose_name).read_text())
         for service_name in service_names:
             environment = compose["services"][service_name]["environment"]
             assert required <= _environment_keys(environment), (

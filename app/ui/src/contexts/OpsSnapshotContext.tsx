@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { api } from "@/lib/api";
+import type { OpsOverview } from "@/components/admin/overview/overview-model";
 import { useAuth } from "@/contexts/AuthContext";
 
 export interface OpsSnapshotMetadata {
@@ -111,10 +112,6 @@ export interface OpsLiveActivity {
     updated_at: string;
   }[];
   worker_slots: { max: number; active: number };
-  systems: {
-    postgres: boolean;
-    watcher: boolean;
-  };
 }
 
 export interface AnalysisStatusSnapshot {
@@ -250,6 +247,7 @@ export interface OpsSnapshotData {
     streams_3m: number;
   };
   eventing: OpsEventingSnapshot;
+  overview?: OpsOverview | null;
 }
 
 interface OpsSnapshotContextValue {

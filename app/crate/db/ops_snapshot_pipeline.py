@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from crate.db.import_queue_read_models import count_import_queue_items
 from crate.db.health import get_issue_counts
+from crate.db.ops_overview_snapshot import build_overview_section
 from crate.db.ops_runtime import get_ops_runtime_state, set_ops_runtime_state
 from crate.db.ops_runtime_views import get_worker_live_state
 from crate.db.ops_snapshot_activity import (
@@ -100,6 +102,9 @@ def build_ops_snapshot_payload() -> dict[str, Any]:
         "upcoming_shows": build_upcoming_shows_payload(),
         "runtime": build_runtime_payload(),
         "eventing": build_eventing_payload(),
+        "overview": build_overview_section(
+            get_ops_runtime_state("system_overview"), datetime.now(timezone.utc)
+        ),
     }
     set_ops_runtime_state("public_status", status)
     return payload

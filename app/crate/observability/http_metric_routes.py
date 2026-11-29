@@ -166,6 +166,7 @@ HTTP_ROUTES = frozenset(
         "/api/admin/metrics/timeseries",
         "/api/admin/ops-snapshot",
         "/api/admin/ops-stream",
+        "/api/admin/ops/problems/:param/silence",
         "/api/admin/playback-delivery",
         "/api/admin/playback-delivery/warmup",
         "/api/admin/smart-mix/activity",
