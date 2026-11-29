@@ -78,6 +78,7 @@ from crate.federation.integrity import (
     DIGEST_SET_MAX_AGE,
     INTEGRITY_BUCKETS_PER_REQUEST,
     INTEGRITY_CONTRACT,
+    MAX_BUCKET_RESPONSE_ITEMS,
     DigestCollector,
     parse_bucket_id,
 )
@@ -1771,7 +1772,11 @@ def _parse_bucket_ids(raw: str) -> list[tuple[str, str, str]] | None:
 def _integrity_buckets_for_peer(
     peer: dict[str, Any], scope_digest: str, wanted: list[tuple[str, str, str]]
 ) -> tuple[str, dict[str, Any] | None]:
-    """("denied" | "scope_changed" | "ok", payload) read in one snapshot."""
+    """("denied" | "scope_changed" | "too_large" | "ok", payload), one snapshot.
+
+    Reading stops as soon as the running item total exceeds
+    ``MAX_BUCKET_RESPONSE_ITEMS``, whatever prefixes were asked for.
+    """
     scoped = peer_sync_policy(peer)
     if scoped is None:
         return "denied", None
@@ -1779,20 +1784,23 @@ def _integrity_buckets_for_peer(
     if catalog_scope_digest(policy) != scope_digest:
         return "scope_changed", None
     buckets: dict[str, Any] = {}
+    total = 0
     with snapshot_read_session() as session:
         watermark = catalog_high_water_mark(session=session)
         for bucket_id, entity_type, prefix in wanted:
             collector = DigestCollector()
-            items = list(
-                iter_bucket_manifest_items(
-                    policy,
-                    include_genres,
-                    entity_type=entity_type,
-                    prefix=prefix,
-                    session=session,
-                )
-            )
-            for item in items:
+            items: list[dict] = []
+            for item in iter_bucket_manifest_items(
+                policy,
+                include_genres,
+                entity_type=entity_type,
+                prefix=prefix,
+                session=session,
+            ):
+                total += 1
+                if total > MAX_BUCKET_RESPONSE_ITEMS:
+                    return "too_large", None
+                items.append(item)
                 add_item_to_collector(collector, item)
             _, digests = collector.finish({entity_type: len(prefix)})
             buckets[bucket_id] = {"digest": digests.get(bucket_id), "items": items}
@@ -1824,6 +1832,12 @@ async def catalog_integrity_buckets(
     if state == "denied":
         await asyncio.to_thread(_require_capability, peer, "catalog.sync")
         raise HTTPException(status_code=403, detail="capability_denied")
+    if state == "too_large":
+        return _snapshot_coded_error(
+            413,
+            "bucket_response_too_large",
+            "The requested buckets hold too many items; ask for finer buckets",
+        )
     if state == "scope_changed" or payload is None:
         return _snapshot_coded_error(
             410, "integrity_scope_changed", "The catalog scope changed"

@@ -71,7 +71,7 @@ def world(monkeypatch):
     return _World(monkeypatch)
 
 
-def _seed(pg_db, albums=6, tracks=40) -> None:
+def _seed(pg_db, albums=6, tracks=40, zero_uids=0) -> None:
     pg_db.upsert_artist({"name": "Integrity Artist"})
     ids = []
     for i in range(albums):
@@ -98,7 +98,11 @@ def _seed(pg_db, albums=6, tracks=40) -> None:
                 "duration": 100.0,
                 "format": "flac",
                 "track_number": t,
-                "entity_uid": str(uuid.uuid4()),
+                "entity_uid": (
+                    f"0{t:07x}-0000-4000-8000-000000000000"
+                    if t < zero_uids
+                    else str(uuid.uuid4())
+                ),
             }
         )
     publish_pending_catalog_changes()
@@ -235,7 +239,7 @@ def test_bucket_route_returns_items_and_digest(pg_db, world):
 
 
 def test_iter_bucket_manifest_items_pages_in_order(pg_db):
-    _seed(pg_db)
+    _seed(pg_db, zero_uids=7)
     with snapshot_read_session() as session:
         items = list(
             iter_bucket_manifest_items(
@@ -252,10 +256,34 @@ def test_iter_bucket_manifest_items_pages_in_order(pg_db):
                 OPEN, True, entity_type="track", prefix="0", session=session
             )
         )
+    assert len(items) >= 7 > 3
     assert items == wide
     uids = [i["remote_entity_uid"] for i in items]
     assert uids == sorted(uids)
     assert all(u.startswith("0") for u in uids)
+
+
+def test_bucket_route_caps_response_and_stops_reading(pg_db, world, monkeypatch):
+    _seed(pg_db, zero_uids=7)
+    world.as_peer()
+    monkeypatch.setattr(federation, "MAX_BUCKET_RESPONSE_ITEMS", 5)
+    read = []
+    real = federation.iter_bucket_manifest_items
+
+    def spy(*args, **kwargs):
+        for item in real(*args, **kwargs):
+            read.append(item)
+            yield item
+
+    monkeypatch.setattr(federation, "iter_bucket_manifest_items", spy)
+    response = _buckets("track:0,track:1,track:2,track:3")
+    assert response.status_code == 413
+    assert _body(response)["code"] == "bucket_response_too_large"
+    assert len(read) == 6  # stopped at cap + 1, not the whole catalogue
+
+    read.clear()
+    monkeypatch.setattr(federation, "MAX_BUCKET_RESPONSE_ITEMS", 4096)
+    assert _buckets("track:0").status_code == 200
 
 
 def test_bucket_route_validates_ids(pg_db, world):
