@@ -62,7 +62,7 @@ class IntegrityRepairStale(RuntimeError):
     """The receiver applied changes newer than the owner's bucket response."""
 
 
-def add_row_to_collector(collector: DigestCollector, row: Mapping[str, Any]) -> None:
+def add_row_to_collector(collector: DigestCollector, row: Mapping[Any, Any]) -> None:
     """Feed one stored replica row to a collector.
 
     The one receiver-side field mapping, the counterpart of the owner's
