@@ -20,7 +20,9 @@ CORE = frozenset(
 
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     if signals.stack is None:
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="Docker unreachable")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="Docker unreachable"
+        )
     entries = (signals.stack.get("inventory") or {}).get("services") or []
     problems: list[Problem] = []
     running = 0

@@ -46,7 +46,9 @@ def _as_aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def is_stale(updated_at: datetime | str | None, cadence_seconds: int, now: datetime) -> bool:
+def is_stale(
+    updated_at: datetime | str | None, cadence_seconds: int, now: datetime
+) -> bool:
     """True when the value is missing or older than 3 * cadence_seconds."""
     if updated_at is None:
         return True
@@ -107,7 +109,11 @@ def safe_check(
     except Exception:
         log.exception("ops overview check %s failed", id)
         return SubsystemResult(
-            id=id, label=label, href=href, figure=None, no_signal_reason="evaluation error"
+            id=id,
+            label=label,
+            href=href,
+            figure=None,
+            no_signal_reason="evaluation error",
         )
 
 

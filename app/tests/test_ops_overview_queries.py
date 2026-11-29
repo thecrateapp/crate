@@ -30,7 +30,9 @@ def _insert_task(task_id: str, status: str, updated_at: datetime) -> None:
         )
 
 
-def _insert_import(path: str, status: str, discovered: datetime, updated: datetime) -> None:
+def _insert_import(
+    path: str, status: str, discovered: datetime, updated: datetime
+) -> None:
     with transaction_scope() as session:
         session.execute(
             text(
@@ -72,13 +74,17 @@ def test_count_play_events_between_is_half_open(pg_db):
     _insert_play(now - timedelta(days=7, hours=1))
 
     assert count_play_events_between(now - timedelta(hours=24), now) == 1
-    assert count_play_events_between(now - timedelta(days=8), now - timedelta(days=7)) == 1
+    assert (
+        count_play_events_between(now - timedelta(days=8), now - timedelta(days=7)) == 1
+    )
 
 
 def test_import_queue_counts_and_oldest_pending(pg_db):
     now = _now()
     oldest = now - timedelta(days=3)
-    _insert_import("/a", "imported", now - timedelta(days=1), now - timedelta(minutes=5))
+    _insert_import(
+        "/a", "imported", now - timedelta(days=1), now - timedelta(minutes=5)
+    )
     _insert_import("/b", "imported", now - timedelta(days=1), now - timedelta(hours=5))
     _insert_import("/c", "pending", oldest, now)
     _insert_import("/d", "pending", now - timedelta(hours=1), now)

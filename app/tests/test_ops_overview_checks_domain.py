@@ -25,8 +25,14 @@ def keys(result):
 
 # errors
 def summary(**kw):
-    base = {"configured": True, "open": 5, "critical_open": 0, "untriaged": 0,
-            "new_24h": 0, "regressed_24h": 0}
+    base = {
+        "configured": True,
+        "open": 5,
+        "critical_open": 0,
+        "untriaged": 0,
+        "new_24h": 0,
+        "regressed_24h": 0,
+    }
     base.update(kw)
     return base
 
@@ -46,7 +52,12 @@ def test_errors_ok_figure():
 
 def test_errors_critical_and_untriaged():
     r = errors.check(
-        Signals(error_summary=summary(critical_open=2, untriaged=3, new_24h=4, regressed_24h=1)), NOW
+        Signals(
+            error_summary=summary(
+                critical_open=2, untriaged=3, new_24h=4, regressed_24h=1
+            )
+        ),
+        NOW,
     )
     assert keys(r) == ["errors:critical", "errors:untriaged"]
     assert r.problems[0].severity == "critical"
@@ -68,14 +79,21 @@ def entry(key, level, title="T", text="X"):
 
 
 def alerts(*open_, age=30):
-    return {"updated_at": ago(seconds=age), "open": list(open_), "open_count": len(open_)}
+    return {
+        "updated_at": ago(seconds=age),
+        "open": list(open_),
+        "open_count": len(open_),
+    }
 
 
 def test_backups_missing_and_stale():
     assert backups.check(Signals(), NOW).no_signal_reason == "No data"
     r = backups.check(Signals(backup_alerts=alerts(age=901)), NOW)
     assert r.no_signal_reason and r.figure is None
-    assert backups.check(Signals(backup_alerts=alerts(age=899)), NOW).no_signal_reason is None
+    assert (
+        backups.check(Signals(backup_alerts=alerts(age=899)), NOW).no_signal_reason
+        is None
+    )
 
 
 def test_backups_ok():
@@ -86,10 +104,12 @@ def test_backups_ok():
 
 def test_backups_level_mapping():
     r = backups.check(
-        Signals(backup_alerts=alerts(
-            entry("destination_failing:local", "danger", "Dest failing", "boom"),
-            entry("copy_late:12", "warning", "Copy late", "slow"),
-        )),
+        Signals(
+            backup_alerts=alerts(
+                entry("destination_failing:local", "danger", "Dest failing", "boom"),
+                entry("copy_late:12", "warning", "Copy late", "slow"),
+            )
+        ),
         NOW,
     )
     assert keys(r) == ["backups:destination_failing:local", "backups:copy_late:12"]
@@ -105,9 +125,23 @@ def test_playback_missing():
 
 
 def test_playback_ok_and_problems():
-    r = playback.check(Signals(playback={"stats": {"failed": 0, "pending_stale": 0, "coverage_percent": 97.5}}), NOW)
+    r = playback.check(
+        Signals(
+            playback={
+                "stats": {"failed": 0, "pending_stale": 0, "coverage_percent": 97.5}
+            }
+        ),
+        NOW,
+    )
     assert r.problems == () and r.figure == "97.5 % ready"
-    r = playback.check(Signals(playback={"stats": {"failed": 3, "pending_stale": 2, "coverage_percent": 90}}), NOW)
+    r = playback.check(
+        Signals(
+            playback={
+                "stats": {"failed": 3, "pending_stale": 2, "coverage_percent": 90}
+            }
+        ),
+        NOW,
+    )
     assert keys(r) == ["playback:failed", "playback:stuck"]
     assert r.problems[0].title == "3 stream variants failed"
     assert r.problems[0].detail == "Those tracks fall back to direct streaming."
@@ -124,22 +158,35 @@ def test_playback_missing_numbers_do_not_render_none():
 
 # library
 def analysis(**kw):
-    base = {"updated_at": ago(seconds=30), "total": 200, "analysis_done": 100,
-            "analysis_pending": 0, "analysis_active": 0, "analysis_failed": 0,
-            "bliss_failed": 0, "last_analyzed": {"updated_at": ago(minutes=5)}}
+    base = {
+        "updated_at": ago(seconds=30),
+        "total": 200,
+        "analysis_done": 100,
+        "analysis_pending": 0,
+        "analysis_active": 0,
+        "analysis_failed": 0,
+        "bliss_failed": 0,
+        "last_analyzed": {"updated_at": ago(minutes=5)},
+    }
     base.update(kw)
     return base
 
 
 def test_library_missing_and_stale():
     assert library.check(Signals(), NOW).no_signal_reason == "No data"
-    r = library.check(Signals(analysis_status=analysis(updated_at=ago(seconds=361))), NOW)
+    r = library.check(
+        Signals(analysis_status=analysis(updated_at=ago(seconds=361))), NOW
+    )
     assert r.no_signal_reason and r.figure is None
 
 
 def test_library_figure_floor_and_issues():
     r = library.check(
-        Signals(analysis_status=analysis(total=3, analysis_done=2), issue_counts={"a": 2, "b": 3}), NOW
+        Signals(
+            analysis_status=analysis(total=3, analysis_done=2),
+            issue_counts={"a": 2, "b": 3},
+        ),
+        NOW,
     )
     assert r.figure == "analysis 66 % · 5 open issues"
     assert (r.id, r.href) == ("library", "/analysis")
@@ -156,16 +203,24 @@ def test_library_figure_without_issue_counts_omits_issues():
 
 
 def test_library_failures():
-    r = library.check(Signals(analysis_status=analysis(analysis_failed=4, bliss_failed=2)), NOW)
+    r = library.check(
+        Signals(analysis_status=analysis(analysis_failed=4, bliss_failed=2)), NOW
+    )
     assert keys(r) == ["library:analysis_failed", "library:bliss_failed"]
     assert r.problems[0].title == "4 tracks failed analysis"
     assert r.problems[1].title == "2 tracks failed Bliss analysis"
-    assert r.problems[0].detail == r.problems[1].detail == "See Analysis for the affected tracks."
+    assert (
+        r.problems[0].detail
+        == r.problems[1].detail
+        == "See Analysis for the affected tracks."
+    )
 
 
 def test_library_stall_boundary():
     def stalled(minutes):
-        a = analysis(analysis_pending=9, last_analyzed={"updated_at": ago(minutes=minutes)})
+        a = analysis(
+            analysis_pending=9, last_analyzed={"updated_at": ago(minutes=minutes)}
+        )
         return library.check(Signals(analysis_status=a), NOW)
 
     assert keys(stalled(59)) == []
@@ -194,16 +249,26 @@ def test_federation_missing():
 def test_federation_hidden_states():
     for state in ("unconfigured_singleton", "disabled", "healthy_singleton"):
         r = federation.check(
-            Signals(federation={"state": state, "peer_count": 0},
-                    key_health={"status": "degraded", "reason": "x"}), NOW
+            Signals(
+                federation={"state": state, "peer_count": 0},
+                key_health={"status": "degraded", "reason": "x"},
+            ),
+            NOW,
         )
         assert r.hidden and r.problems == (), state
 
 
 def test_federation_healthy():
     r = federation.check(
-        Signals(federation={"state": "healthy", "peer_count": 3, "healthy_peer_count": 3,
-                            "unhealthy_peer_count": 0}), NOW
+        Signals(
+            federation={
+                "state": "healthy",
+                "peer_count": 3,
+                "healthy_peer_count": 3,
+                "unhealthy_peer_count": 0,
+            }
+        ),
+        NOW,
     )
     assert not r.hidden and r.problems == () and r.figure == "3/3 healthy"
     assert (r.id, r.href) == ("federation", "/federation")
@@ -211,9 +276,16 @@ def test_federation_healthy():
 
 def test_federation_degraded_and_keys():
     r = federation.check(
-        Signals(federation={"state": "degraded", "peer_count": 4, "healthy_peer_count": 3,
-                            "unhealthy_peer_count": 1},
-                key_health={"status": "degraded", "reason": "Key expires soon"}), NOW
+        Signals(
+            federation={
+                "state": "degraded",
+                "peer_count": 4,
+                "healthy_peer_count": 3,
+                "unhealthy_peer_count": 1,
+            },
+            key_health={"status": "degraded", "reason": "Key expires soon"},
+        ),
+        NOW,
     )
     assert keys(r) == ["federation:peers", "federation:keys"]
     assert r.problems[0].title == "1 of 4 peers unhealthy"
@@ -225,8 +297,15 @@ def test_federation_degraded_and_keys():
 
 def test_federation_unavailable_and_missing_key_health():
     r = federation.check(
-        Signals(federation={"state": "unavailable", "peer_count": 2, "healthy_peer_count": 0,
-                            "unhealthy_peer_count": 2}), NOW
+        Signals(
+            federation={
+                "state": "unavailable",
+                "peer_count": 2,
+                "healthy_peer_count": 0,
+                "unhealthy_peer_count": 2,
+            }
+        ),
+        NOW,
     )
     assert keys(r) == ["federation:peers"]
 
@@ -246,11 +325,19 @@ def test_acquisition_ok():
 def test_acquisition_stale_boundary():
     week = timedelta(days=7)
     just_under = acquisition.check(
-        Signals(imports_pending=4, oldest_pending_import_at=NOW - week + timedelta(minutes=1)), NOW
+        Signals(
+            imports_pending=4,
+            oldest_pending_import_at=NOW - week + timedelta(minutes=1),
+        ),
+        NOW,
     )
     assert just_under.problems == ()
     over = acquisition.check(
-        Signals(imports_pending=4, oldest_pending_import_at=NOW - week - timedelta(minutes=1)), NOW
+        Signals(
+            imports_pending=4,
+            oldest_pending_import_at=NOW - week - timedelta(minutes=1),
+        ),
+        NOW,
     )
     assert keys(over) == ["acquisition:stale_imports"]
     assert over.problems[0].title == "4 staged imports waiting, oldest 7 d"

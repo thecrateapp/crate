@@ -13,7 +13,9 @@ LAG_WINDOW = 5
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     ev = signals.eventing
     if not ev:
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="No eventing data")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="No eventing data"
+        )
     domain = ev.get("domain_events") or {}
     outbox = ev.get("outbox") or {}
     problems: list[Problem] = []
@@ -52,4 +54,6 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
             "Event consumer falling behind",
             f"Lag grew in each of the last {LAG_WINDOW} checks.",
         )
-    return SubsystemResult(ID, LABEL, HREF, f"{dead} dead letters", problems=tuple(problems))
+    return SubsystemResult(
+        ID, LABEL, HREF, f"{dead} dead letters", problems=tuple(problems)
+    )

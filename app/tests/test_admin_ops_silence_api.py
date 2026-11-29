@@ -86,9 +86,7 @@ def _silence_row(key: str):
 
 def test_silence_requires_runtime_manage(api):
     api.session["caps"] = set()
-    resp = api.post(
-        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"}
-    )
+    resp = api.post(f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"})
     assert resp.status_code == 403
     assert api.delete(f"/api/admin/ops/problems/{KEY}/silence").status_code == 403
 
@@ -102,9 +100,7 @@ def test_silence_unknown_problem_is_404(api):
 
 
 def test_silence_rejects_unknown_duration(api):
-    resp = api.post(
-        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "1y"}
-    )
+    resp = api.post(f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "1y"})
     assert resp.status_code == 422
 
 
@@ -118,9 +114,7 @@ def test_silence_accepts_keys_with_colons_and_ids(api):
 
 
 def test_silence_24h_sets_until_about_a_day_ahead(api):
-    resp = api.post(
-        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"}
-    )
+    resp = api.post(f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"})
     assert resp.status_code == 204
     until = datetime.fromisoformat(_stored_problem(KEY)["silenced"]["until"])
     delta = until - datetime.now(timezone.utc)

@@ -1,7 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
 from crate.ops_overview.evaluate import evaluate
-from crate.ops_overview.model import Problem, Silence, SubsystemResult, is_stale, safe_check
+from crate.ops_overview.model import (
+    Problem,
+    Silence,
+    SubsystemResult,
+    is_stale,
+    safe_check,
+)
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 
@@ -15,11 +21,20 @@ def _r(id, *problems, **kw):
 
 
 def _ev(results, previous=None, silences=(), pulse=None, history=None):
-    return evaluate(results, previous=previous, silences=silences, pulse=pulse, now=NOW, history=history)
+    return evaluate(
+        results,
+        previous=previous,
+        silences=silences,
+        pulse=pulse,
+        now=NOW,
+        history=history,
+    )
 
 
 def test_verdict_takes_worst():
-    payload, _ = _ev([_r("a", _p("a:1", "warning", "a")), _r("b", _p("b:1", "critical", "b"))])
+    payload, _ = _ev(
+        [_r("a", _p("a:1", "warning", "a")), _r("b", _p("b:1", "critical", "b"))]
+    )
     assert payload["verdict"] == "critical"
     assert [p["key"] for p in payload["problems"]] == ["b:1", "a:1"]
 
@@ -50,9 +65,18 @@ def test_hidden_excluded():
 def test_ordering_critical_first_then_older_since():
     old = (NOW - timedelta(hours=2)).isoformat()
     older = (NOW - timedelta(hours=5)).isoformat()
-    prev = {"problems": [{"key": "w:old", "since": old}, {"key": "w:older", "since": older}]}
+    prev = {
+        "problems": [{"key": "w:old", "since": old}, {"key": "w:older", "since": older}]
+    }
     payload, _ = _ev(
-        [_r("w", _p("w:old", "warning", "w"), _p("w:older", "warning", "w"), _p("w:crit", "critical", "w"))],
+        [
+            _r(
+                "w",
+                _p("w:old", "warning", "w"),
+                _p("w:older", "warning", "w"),
+                _p("w:crit", "critical", "w"),
+            )
+        ],
         previous=prev,
     )
     assert [p["key"] for p in payload["problems"]] == ["w:crit", "w:older", "w:old"]
@@ -61,18 +85,31 @@ def test_ordering_critical_first_then_older_since():
 def test_since_restarts_when_a_problem_returns():
     since = (NOW - timedelta(hours=3)).isoformat()
     prev = {"problems": [{"key": "a:kept", "since": since}]}
-    payload, _ = _ev([_r("a", _p("a:kept", "warning", "a"), _p("a:new", "warning", "a"))], previous=prev)
+    payload, _ = _ev(
+        [_r("a", _p("a:kept", "warning", "a"), _p("a:new", "warning", "a"))],
+        previous=prev,
+    )
     by = {p["key"]: p for p in payload["problems"]}
     assert by["a:kept"]["since"] == since
     assert by["a:new"]["since"] == NOW.isoformat()
     # the problem disappears, then returns: previous no longer holds it
-    payload2, _ = _ev([_r("a", _p("a:kept", "warning", "a"))], previous={"problems": []})
+    payload2, _ = _ev(
+        [_r("a", _p("a:kept", "warning", "a"))], previous={"problems": []}
+    )
     assert payload2["problems"][0]["since"] == NOW.isoformat()
 
 
 def test_top_level_shape_and_passthrough():
     payload, delete = _ev([_r("a")], pulse={"x": 1})
-    assert set(payload) == {"evaluated_at", "verdict", "scope", "subsystems", "problems", "pulse", "history"}
+    assert set(payload) == {
+        "evaluated_at",
+        "verdict",
+        "scope",
+        "subsystems",
+        "problems",
+        "pulse",
+        "history",
+    }
     assert payload["evaluated_at"] == NOW.isoformat()
     assert payload["pulse"] == {"x": 1} and payload["history"] == {}
     assert delete == []

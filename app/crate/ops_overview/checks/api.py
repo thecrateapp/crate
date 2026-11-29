@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from crate.ops_overview.model import Problem, SubsystemResult, format_number, health_usable
+from crate.ops_overview.model import (
+    Problem,
+    SubsystemResult,
+    format_number,
+    health_usable,
+)
 from crate.ops_overview.signals import Signals
 
 ID, LABEL, HREF = "api", "API", "/system"
@@ -11,7 +16,9 @@ ID, LABEL, HREF = "api", "API", "/system"
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     health = signals.health
     if not health_usable(health, now):
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="Health data unavailable")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="Health data unavailable"
+        )
     problems: list[Problem] = []
     for breach in health.get("breaches") or []:
         name = breach.get("name")

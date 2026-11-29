@@ -19,9 +19,14 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
     if oldest is not None and oldest > STALE_SECONDS:
         problems.append(
             Problem(
-                "acquisition:stale_imports", ID, "warning",
+                "acquisition:stale_imports",
+                ID,
+                "warning",
                 f"{pending} staged imports waiting, oldest {format_age(oldest)}",
-                "Review them in Staged Imports.", HREF,
+                "Review them in Staged Imports.",
+                HREF,
             )
         )
-    return SubsystemResult(ID, LABEL, HREF, f"{pending} pending", problems=tuple(problems))
+    return SubsystemResult(
+        ID, LABEL, HREF, f"{pending} pending", problems=tuple(problems)
+    )

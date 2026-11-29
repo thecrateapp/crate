@@ -13,7 +13,9 @@ UNHEALTHY_STATES = {"degraded", "unavailable"}
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     fed = signals.federation
     if not fed:
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="No federation data")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="No federation data"
+        )
     state = fed.get("state")
     if state in HIDDEN_STATES:
         return SubsystemResult(ID, LABEL, HREF, None, hidden=True)
@@ -25,17 +27,26 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         unhealthy = fed.get("unhealthy_peer_count") or 0
         problems.append(
             Problem(
-                "federation:peers", ID, "warning",
+                "federation:peers",
+                ID,
+                "warning",
                 f"{unhealthy} of {peers} peers unhealthy",
-                "Federated catalog and streams may be incomplete.", HREF,
+                "Federated catalog and streams may be incomplete.",
+                HREF,
             )
         )
     keys = signals.key_health
     if keys and keys.get("status") == "degraded":
         problems.append(
             Problem(
-                "federation:keys", ID, "warning",
-                "Federation keys degraded", keys.get("reason") or "", HREF,
+                "federation:keys",
+                ID,
+                "warning",
+                "Federation keys degraded",
+                keys.get("reason") or "",
+                HREF,
             )
         )
-    return SubsystemResult(ID, LABEL, HREF, f"{healthy}/{peers} healthy", problems=tuple(problems))
+    return SubsystemResult(
+        ID, LABEL, HREF, f"{healthy}/{peers} healthy", problems=tuple(problems)
+    )

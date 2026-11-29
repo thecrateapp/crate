@@ -13,7 +13,10 @@ def _p(key="storage:disk:/music", severity="warning"):
 def test_future_until_applies():
     s = Silence("storage:disk:/music", "warning", NOW + timedelta(hours=1), 7)
     out, delete = apply_silences([_p()], [s], NOW)
-    assert out[0]["silenced"] == {"until": (NOW + timedelta(hours=1)).isoformat(), "by": 7}
+    assert out[0]["silenced"] == {
+        "until": (NOW + timedelta(hours=1)).isoformat(),
+        "by": 7,
+    }
     assert out[0]["escalated"] is False
     assert delete == []
 
@@ -50,5 +53,12 @@ def test_until_change_applies_when_present():
 def test_dict_shape():
     out, _ = apply_silences([_p()], [], NOW)
     assert set(out[0]) == {
-        "key", "subsystem", "severity", "title", "detail", "href", "silenced", "escalated",
+        "key",
+        "subsystem",
+        "severity",
+        "title",
+        "detail",
+        "href",
+        "silenced",
+        "escalated",
     }

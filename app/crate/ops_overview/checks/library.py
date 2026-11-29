@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from crate.ops_overview.model import Problem, SubsystemResult, age_seconds, format_age, is_stale
+from crate.ops_overview.model import (
+    Problem,
+    SubsystemResult,
+    age_seconds,
+    format_age,
+    is_stale,
+)
 from crate.ops_overview.signals import Signals
 
 ID, LABEL, HREF = "library", "Library and analysis", "/analysis"
@@ -16,7 +22,9 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
     if not status:
         return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="No data")
     if is_stale(status.get("updated_at"), CADENCE_SECONDS, now):
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="Analysis status is stale")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="Analysis status is stale"
+        )
 
     problems: list[Problem] = []
 

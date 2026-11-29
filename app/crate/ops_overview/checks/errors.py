@@ -24,8 +24,12 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
     if critical > 0:
         problems.append(
             Problem(
-                "errors:critical", ID, "critical",
-                f"{critical} critical errors open", "Open the Error Inbox to triage.", HREF,
+                "errors:critical",
+                ID,
+                "critical",
+                f"{critical} critical errors open",
+                "Open the Error Inbox to triage.",
+                HREF,
             )
         )
     new = summary.get("new_24h") or 0
@@ -33,8 +37,12 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
     if (summary.get("untriaged") or 0) > 0 and new + regressed > 0:
         problems.append(
             Problem(
-                "errors:untriaged", ID, "warning",
-                f"{new} new and {regressed} regressed errors in 24 h", "Not triaged yet.", HREF,
+                "errors:untriaged",
+                ID,
+                "warning",
+                f"{new} new and {regressed} regressed errors in 24 h",
+                "Not triaged yet.",
+                HREF,
             )
         )
     figure = f"{summary.get('open') or 0} open · {critical} critical"

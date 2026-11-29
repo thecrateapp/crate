@@ -50,8 +50,12 @@ def test_second_upsert_replaces_until_and_severity(pg_db):
     )
 
     until = datetime.now(timezone.utc) + timedelta(hours=1)
-    upsert_problem_silence("a", silenced_severity="warning", until=until, created_by=None)
-    upsert_problem_silence("a", silenced_severity="critical", until=None, created_by=None)
+    upsert_problem_silence(
+        "a", silenced_severity="warning", until=until, created_by=None
+    )
+    upsert_problem_silence(
+        "a", silenced_severity="critical", until=None, created_by=None
+    )
     rows = list_problem_silences()
     assert len(rows) == 1
     assert rows[0]["silenced_severity"] == "critical"
@@ -66,7 +70,9 @@ def test_delete_returns_deleted_count(pg_db):
     )
 
     for key in ("a", "b", "c"):
-        upsert_problem_silence(key, silenced_severity="warning", until=None, created_by=None)
+        upsert_problem_silence(
+            key, silenced_severity="warning", until=None, created_by=None
+        )
     assert delete_problem_silences(["a", "b", "zzz"]) == 2
     assert [r["problem_key"] for r in list_problem_silences()] == ["c"]
     assert delete_problem_silences([]) == 0

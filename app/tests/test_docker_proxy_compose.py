@@ -285,7 +285,9 @@ def test_resolved_compose_keeps_the_socket_with_traefik_and_the_proxy(tmp_path, 
     assert set(services[PROXY]["networks"]) == {"docker-api", "docker-ro"}
     # `extends` leaks crate-worker's listener into crate-fast-worker unless overridden.
     assert {
-        name for name, service in services.items() if "docker-ro" in service.get("networks", {})
+        name
+        for name, service in services.items()
+        if "docker-ro" in service.get("networks", {})
     } == {PROXY, "crate-worker"}
     assert {
         name

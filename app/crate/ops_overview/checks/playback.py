@@ -18,17 +18,24 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
     if failed > 0:
         problems.append(
             Problem(
-                "playback:failed", ID, "warning",
+                "playback:failed",
+                ID,
+                "warning",
                 f"{failed} stream variants failed",
-                "Those tracks fall back to direct streaming.", HREF,
+                "Those tracks fall back to direct streaming.",
+                HREF,
             )
         )
     stale = stats.get("pending_stale") or 0
     if stale > 0:
         problems.append(
             Problem(
-                "playback:stuck", ID, "warning",
-                f"{stale} prepares stuck", "Playback preparation is not progressing.", HREF,
+                "playback:stuck",
+                ID,
+                "warning",
+                f"{stale} prepares stuck",
+                "Playback preparation is not progressing.",
+                HREF,
             )
         )
     coverage = stats.get("coverage_percent")

@@ -15,14 +15,19 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
     if not state:
         return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="No data")
     if is_stale(state.get("updated_at"), CADENCE_SECONDS, now):
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="Backup state is stale")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="Backup state is stale"
+        )
 
     entries = state.get("open") or []
     problems = tuple(
         Problem(
-            f"backups:{entry.get('key')}", ID,
+            f"backups:{entry.get('key')}",
+            ID,
             _SEVERITY.get(entry.get("level"), "warning"),  # type: ignore[arg-type]
-            entry.get("title") or "Backup alert", entry.get("text") or "", HREF,
+            entry.get("title") or "Backup alert",
+            entry.get("text") or "",
+            HREF,
         )
         for entry in entries
     )

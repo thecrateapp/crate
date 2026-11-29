@@ -4,7 +4,12 @@ import math
 import re
 from datetime import datetime
 
-from crate.ops_overview.model import Problem, SubsystemResult, format_number, health_usable
+from crate.ops_overview.model import (
+    Problem,
+    SubsystemResult,
+    format_number,
+    health_usable,
+)
 from crate.ops_overview.signals import Signals
 
 ID, LABEL, HREF = "storage", "Storage", "/system"
@@ -14,9 +19,13 @@ FILLING_DAYS = 14
 
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     if not health_usable(signals.health, now):
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="Health data unavailable")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="Health data unavailable"
+        )
     if signals.storage is None:
-        return SubsystemResult(ID, LABEL, HREF, None, no_signal_reason="No storage data")
+        return SubsystemResult(
+            ID, LABEL, HREF, None, no_signal_reason="No storage data"
+        )
     storage = signals.storage
     problems: list[Problem] = []
     breached: set[str] = set()
@@ -35,7 +44,9 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
                 ID,
                 "warning" if match.group(2) == "warning" else "critical",
                 f"{label.title()} disk at {format_number(percent)} %",
-                f"Free space: {format_number(free)} GB." if free is not None else "Free space is low.",
+                f"Free space: {format_number(free)} GB."
+                if free is not None
+                else "Free space is low.",
                 HREF,
             )
         )
