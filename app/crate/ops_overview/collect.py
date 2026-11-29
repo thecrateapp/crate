@@ -113,6 +113,11 @@ def collect_signals(
             "oldest_pending_import", oldest_pending_import_at
         ),
         events_lag_history=_events_lag_history(eventing, previous),
+        services_down_before=frozenset(
+            str(name)
+            for name in ((previous or {}).get("history") or {}).get("services_down")
+            or []
+        ),
     )
 
 

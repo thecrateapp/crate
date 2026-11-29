@@ -61,7 +61,8 @@ def test_services_stopped_core_and_non_core():
         Signals(
             stack=stack(
                 svc("crate-api", "exited"), svc("slskd", "exited"), svc("crate-ui")
-            )
+            ),
+            services_down_before=frozenset({"crate-api", "slskd"}),
         ),
         NOW,
     )
@@ -72,6 +73,41 @@ def test_services_stopped_core_and_non_core():
     assert by["services:stopped:slskd"].detail == "Its feature is unavailable."
     assert by["services:stopped:slskd"].title == "slskd is not running"
     assert r.figure == "1/3 running"
+
+
+def test_services_first_stop_waits_for_a_second_evaluation():
+    # A container recreated by a deploy is briefly not running; one sighting is not a problem.
+    r = services.check(
+        Signals(
+            stack=stack(
+                svc("crate-api", "exited"), svc("slskd", "exited"), svc("crate-ui")
+            )
+        ),
+        NOW,
+    )
+    assert r.problems == ()
+    assert r.figure == "1/3 running"
+
+
+def test_services_stop_reported_only_for_services_down_twice():
+    r = services.check(
+        Signals(
+            stack=stack(svc("crate-api", "exited"), svc("slskd", "exited")),
+            services_down_before=frozenset({"slskd", "crate-worker"}),
+        ),
+        NOW,
+    )
+    assert keys(r) == ["services:stopped:slskd"]
+
+
+def test_down_services_lists_names_not_running():
+    signals = Signals(
+        stack=stack(
+            svc("slskd", "exited"), svc("crate-ui"), svc("crate-api", "restarting")
+        )
+    )
+    assert services.down_services(signals) == ["crate-api", "slskd"]
+    assert services.down_services(Signals()) == []
 
 
 def test_services_unhealthy():

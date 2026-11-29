@@ -25,6 +25,8 @@ class Signals:
     imports_pending: int | None = None
     oldest_pending_import_at: datetime | None = None
     events_lag_history: tuple[int, ...] = ()
+    # Services seen not running in the previous evaluation (debounces deploy recreations).
+    services_down_before: frozenset[str] = frozenset()
 
 
 __all__ = ["Signals"]

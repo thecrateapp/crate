@@ -18,21 +18,42 @@ CORE = frozenset(
 )
 
 
+def _entries(signals: Signals) -> list[dict]:
+    if signals.stack is None:
+        return []
+    return (signals.stack.get("inventory") or {}).get("services") or []
+
+
+def _name(entry: dict) -> str | None:
+    return entry.get("service") or entry.get("container_name")
+
+
+def down_services(signals: Signals) -> list[str]:
+    """Names of services not running now; stored in history for the next evaluation."""
+    return sorted(
+        name
+        for entry in _entries(signals)
+        if (name := _name(entry)) and entry.get("runtime_state") != "running"
+    )
+
+
 def check(signals: Signals, now: datetime) -> SubsystemResult:
     if signals.stack is None:
         return SubsystemResult(
             ID, LABEL, HREF, None, no_signal_reason="Docker unreachable"
         )
-    entries = (signals.stack.get("inventory") or {}).get("services") or []
+    entries = _entries(signals)
     problems: list[Problem] = []
     running = 0
     for entry in entries:
-        name = entry.get("service") or entry.get("container_name")
+        name = _name(entry)
         if not name:
             continue
         if entry.get("runtime_state") == "running":
             running += 1
-        else:
+        elif name in signals.services_down_before:
+            # Only a service still down one evaluation later is a problem: a deploy
+            # recreating a container must not raise a false alarm.
             core = name in CORE
             problems.append(
                 Problem(
