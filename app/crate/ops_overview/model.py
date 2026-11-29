@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal, TypeGuard
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ def format_age(seconds: float) -> str:
     return f"{seconds // 86400} d"
 
 
-def format_number(value: float | int) -> str:
+def format_number(value: float | int | None) -> str:
     """Render integral floats without a trailing .0."""
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
@@ -92,7 +92,7 @@ def age_seconds(value: datetime | str | None, now: datetime) -> float | None:
     return (_as_aware(now) - _as_aware(value)).total_seconds()
 
 
-def health_usable(health: dict | None, now: datetime) -> bool:
+def health_usable(health: dict | None, now: datetime) -> TypeGuard[dict[str, Any]]:
     """True when the health snapshot exists, is not unavailable/stale and is fresh."""
     if not health:
         return False
