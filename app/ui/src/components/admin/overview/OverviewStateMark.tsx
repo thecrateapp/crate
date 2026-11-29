@@ -1,4 +1,5 @@
 import { cn } from "@crate/ui/lib/cn";
+import { severityTextClass } from "../status-indicators";
 import type { OpsOverviewState } from "./overview-model";
 
 export type OverviewTone = "ok" | "warning" | "critical" | "muted";
@@ -10,17 +11,11 @@ const WORDS: Record<OpsOverviewState, string> = {
   no_signal: "No signal",
 };
 
-const DOT: Record<OverviewTone, string> = {
-  ok: "bg-accent-action-hi",
-  warning: "bg-state-warning",
-  critical: "bg-state-danger",
-  muted: "bg-text-muted",
-};
-
+// Red and amber come only from the Admin severity scale; OK and no signal stay neutral.
 const TEXT: Record<OverviewTone, string> = {
   ok: "text-accent-action-hi",
-  warning: "text-state-warning-text",
-  critical: "text-state-danger-text",
+  warning: severityTextClass("warn"),
+  critical: severityTextClass("critical"),
   muted: "text-text-muted",
 };
 
@@ -28,15 +23,15 @@ function overviewTone(state: OpsOverviewState, muted = false): OverviewTone {
   return muted || state === "no_signal" ? "muted" : state;
 }
 
-/** Colour accompanies the word, never replaces it. */
+/** Colour accompanies the word, never replaces it. The dot takes the text colour. */
 export function OverviewDot({ tone }: { tone: OverviewTone }) {
   return (
     <span
       aria-hidden="true"
       data-overview-tone={tone}
       className={cn(
-        "inline-block size-1.5 shrink-0 self-center rounded-full",
-        DOT[tone],
+        "inline-block size-1.5 shrink-0 self-center rounded-full bg-current",
+        TEXT[tone],
       )}
     />
   );
