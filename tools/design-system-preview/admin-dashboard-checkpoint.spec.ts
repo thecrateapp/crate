@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 test("1AB embeds the real system overview Dashboard and preserves prior checkpoints", async ({
   page,
 }) => {
@@ -15,12 +15,25 @@ test("1AB embeds the real system overview Dashboard and preserves prior checkpoi
   await expect(page.locator("footer")).toContainText("1AA publicado");
   await expect(page.locator("footer")).toContainText("1AB publicado");
 });
-for (const width of [1440, 768, 390])
+for (const width of [1440, 768, 390]) {
+  const touch = width === 390;
+  async function expectTouchTargets(scope: Locator) {
+    if (!touch) return;
+    const targets = await scope.locator("button,a").all();
+    expect(targets.length).toBeGreaterThan(0);
+    for (const target of targets) {
+      const box = await target.boundingBox();
+      expect(
+        Math.min(box!.height, box!.width),
+        await target.evaluate((n) => `${n.textContent} ${n.className}`),
+      ).toBeGreaterThanOrEqual(44);
+    }
+  }
   test.describe(`System overview Dashboard ${width}`, () => {
     test.use({
       viewport: { width, height: 1100 },
-      isMobile: width === 390,
-      hasTouch: width === 390,
+      isMobile: touch,
+      hasTouch: touch,
     });
     test("keeps measured states, progress, keyboard, maintenance and an uncluttered responsive page", async ({
       page,
@@ -76,13 +89,9 @@ for (const width of [1440, 768, 390])
           ),
         );
       expect(pairs).toEqual([8]);
-      for (const target of await real.locator("button,a").all()) {
-        const box = await target.boundingBox();
-        expect(
-          Math.min(box!.height, box!.width),
-          await target.evaluate((n) => `${n.textContent} ${n.className}`),
-        ).toBeGreaterThanOrEqual(44);
-      }
+      // 44 px tap targets apply to touch (coarse pointer) only; desktop
+      // controls keep their compact size (Diego, 2026-11-29).
+      await expectTouchTargets(real);
       await real
         .getByRole("link", { name: "Artist enrichment", exact: true })
         .click();
@@ -159,7 +168,7 @@ for (const width of [1440, 768, 390])
       await expect(panel).toHaveCount(0);
       await page.getByRole("radio", { name: "Problemas", exact: true }).click();
       await expect(
-        real.getByText("2 problems · 1 critical", { exact: true }),
+        real.getByText("6 problems · 1 critical", { exact: true }),
       ).toBeVisible();
       const regions = await real
         .getByRole("region")
@@ -197,6 +206,17 @@ for (const width of [1440, 768, 390])
           exact: true,
         }),
       ).toBeVisible();
+      const more = problems.getByRole("button", {
+        name: "and 1 more",
+        exact: true,
+      });
+      await expect(more).toBeVisible();
+      // Silence, Unsilence, "1 silenced" and "and 1 more" are all rendered here.
+      await expectTouchTargets(problems);
+      await more.click();
+      await expect(
+        problems.getByText("Instance key expires in 5 days", { exact: true }),
+      ).toBeVisible();
       await page
         .getByRole("radio", { name: "Evaluación detenida", exact: true })
         .click();
@@ -224,7 +244,7 @@ for (const width of [1440, 768, 390])
         real.getByText("No recent data", { exact: true }),
       ).toBeVisible();
       await expect(
-        real.getByText("2 problems · 1 critical", { exact: true }),
+        real.getByText("6 problems · 1 critical", { exact: true }),
       ).toHaveCount(0);
       await real.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(real.getByText("Working", { exact: true })).toBeVisible();
@@ -261,6 +281,7 @@ for (const width of [1440, 768, 390])
       expect(network).toEqual([]);
     });
   });
+}
 test("expires the displayed report without another network request", async ({
   page,
 }) => {
