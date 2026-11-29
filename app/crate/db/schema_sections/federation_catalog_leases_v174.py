@@ -20,12 +20,12 @@ FEDERATION_CATALOG_LEASES_STATEMENTS = (
 )
 
 
-def create_federation_catalog_leases_v171_schema(cur) -> None:
+def create_federation_catalog_leases_v174_schema(cur) -> None:
     for statement in FEDERATION_CATALOG_LEASES_STATEMENTS:
         cur.execute(statement)
 
 
-def drop_federation_catalog_leases_v171_schema(cur) -> None:
+def drop_federation_catalog_leases_v174_schema(cur) -> None:
     cur.execute(
         "ALTER TABLE federation_catalog_cursors "
         "DROP COLUMN IF EXISTS lease_revoked_at, "
@@ -35,6 +35,6 @@ def drop_federation_catalog_leases_v171_schema(cur) -> None:
 
 __all__ = [
     "FEDERATION_CATALOG_LEASES_STATEMENTS",
-    "create_federation_catalog_leases_v171_schema",
-    "drop_federation_catalog_leases_v171_schema",
+    "create_federation_catalog_leases_v174_schema",
+    "drop_federation_catalog_leases_v174_schema",
 ]

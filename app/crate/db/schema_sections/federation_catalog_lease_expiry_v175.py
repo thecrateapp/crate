@@ -13,12 +13,12 @@ FEDERATION_CATALOG_LEASE_EXPIRY_STATEMENTS = (
 )
 
 
-def create_federation_catalog_lease_expiry_v172_schema(cur) -> None:
+def create_federation_catalog_lease_expiry_v175_schema(cur) -> None:
     for statement in FEDERATION_CATALOG_LEASE_EXPIRY_STATEMENTS:
         cur.execute(statement)
 
 
-def drop_federation_catalog_lease_expiry_v172_schema(cur) -> None:
+def drop_federation_catalog_lease_expiry_v175_schema(cur) -> None:
     cur.execute(
         "ALTER TABLE federation_catalog_cursors "
         "DROP COLUMN IF EXISTS lease_expiry_announced_at"
@@ -27,6 +27,6 @@ def drop_federation_catalog_lease_expiry_v172_schema(cur) -> None:
 
 __all__ = [
     "FEDERATION_CATALOG_LEASE_EXPIRY_STATEMENTS",
-    "create_federation_catalog_lease_expiry_v172_schema",
-    "drop_federation_catalog_lease_expiry_v172_schema",
+    "create_federation_catalog_lease_expiry_v175_schema",
+    "drop_federation_catalog_lease_expiry_v175_schema",
 ]

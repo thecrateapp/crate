@@ -57,18 +57,18 @@ FEDERATION_SNAPSHOTS_STATEMENTS = (
 )
 
 
-def create_federation_snapshots_v170_schema(cur) -> None:
+def create_federation_snapshots_v173_schema(cur) -> None:
     for statement in FEDERATION_SNAPSHOTS_STATEMENTS:
         cur.execute(statement)
 
 
-def drop_federation_snapshots_v170_schema(cur) -> None:
+def drop_federation_snapshots_v173_schema(cur) -> None:
     cur.execute("DROP TABLE IF EXISTS federation_snapshot_imports")
     cur.execute("DROP TABLE IF EXISTS federation_catalog_snapshots")
 
 
 __all__ = [
     "FEDERATION_SNAPSHOTS_STATEMENTS",
-    "create_federation_snapshots_v170_schema",
-    "drop_federation_snapshots_v170_schema",
+    "create_federation_snapshots_v173_schema",
+    "drop_federation_snapshots_v173_schema",
 ]

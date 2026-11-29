@@ -145,7 +145,7 @@ closed (detail and playback are refused, as before).
   renewal after a plain expiry) and expired. Revoked and restored are detected
   by the lease renewal. An expiry has no request to carry it, so a sweep
   announces it once per crossing within the next sync run, before and after the
-  peer loop; a marker (`lease_expiry_announced_at`, migration `172`) makes the
+  peer loop; a marker (`lease_expiry_announced_at`, migration `175`) makes the
   announcement idempotent. Each transition purges the peer's content cache,
   refreshes the genre snapshot and clears the browse, mood, explore and search
   response caches.

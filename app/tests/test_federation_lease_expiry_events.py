@@ -200,28 +200,28 @@ def test_lease_events_refresh_genre_snapshot(monkeypatch):
     assert calls == [1]
 
 
-def test_migration_172_up_and_down(monkeypatch, pg_db):
-    from crate.db.schema_sections.federation_catalog_lease_expiry_v172 import (
-        create_federation_catalog_lease_expiry_v172_schema,
-        drop_federation_catalog_lease_expiry_v172_schema,
+def test_migration_175_up_and_down(monkeypatch, pg_db):
+    from crate.db.schema_sections.federation_catalog_lease_expiry_v175 import (
+        create_federation_catalog_lease_expiry_v175_schema,
+        drop_federation_catalog_lease_expiry_v175_schema,
     )
     from crate.db.tx import transaction_scope
     from tests.test_agent_access_migration import SessionExecutor
 
     migration = import_module(
-        "crate.db.migrations.versions.172_federation_lease_expiry_marker"
+        "crate.db.migrations.versions.175_federation_lease_expiry_marker"
     )
-    assert migration.revision == "172" and migration.down_revision == "171"
+    assert migration.revision == "175" and migration.down_revision == "174"
     migrated, section = RecordingExecutor(), RecordingExecutor()
     monkeypatch.setattr(migration, "op", migrated)
     migration.upgrade()
-    create_federation_catalog_lease_expiry_v172_schema(section)
+    create_federation_catalog_lease_expiry_v175_schema(section)
     assert migrated.statements == section.statements
     assert "lease_expiry_announced_at" in migrated.statements[0]
     down, expected = RecordingExecutor(), RecordingExecutor()
     monkeypatch.setattr(migration, "op", down)
     migration.downgrade()
-    drop_federation_catalog_lease_expiry_v172_schema(expected)
+    drop_federation_catalog_lease_expiry_v175_schema(expected)
     assert down.statements == expected.statements
 
     column = (
@@ -231,10 +231,10 @@ def test_migration_172_up_and_down(monkeypatch, pg_db):
     )
     with transaction_scope() as session:
         executor = SessionExecutor(session)
-        drop_federation_catalog_lease_expiry_v172_schema(executor)
+        drop_federation_catalog_lease_expiry_v175_schema(executor)
         assert session.execute(text(column)).scalar() == 0
-        create_federation_catalog_lease_expiry_v172_schema(executor)
-        create_federation_catalog_lease_expiry_v172_schema(executor)
+        create_federation_catalog_lease_expiry_v175_schema(executor)
+        create_federation_catalog_lease_expiry_v175_schema(executor)
         assert session.execute(text(column)).scalar() == 1
 
 
