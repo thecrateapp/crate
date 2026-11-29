@@ -154,7 +154,7 @@ elif argv[0] == "compose":
     command = argv[argv.index("--profile") + 2 :]
     images = {
         name: service["image"]
-        for name, service in load_compose(
+        for name, service in yaml.safe_load(
             (project / "deploy/observability/compose.observability.yaml").read_text()
         )["services"].items()
     }
