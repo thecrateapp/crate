@@ -144,16 +144,17 @@ export function OverviewProblems({
         </ul>
       ) : null}
       {moreCount > 0 ? (
-        <Button
-          type="button"
-          variant="ghost"
-          className="mt-2"
-          aria-expanded={expanded}
-          aria-controls={openListId}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "Show fewer" : `and ${moreCount} more`}
-        </Button>
+        <div className="mt-2">
+          <Button
+            type="button"
+            variant="ghost"
+            aria-expanded={expanded}
+            aria-controls={openListId}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "Show fewer" : `and ${moreCount} more`}
+          </Button>
+        </div>
       ) : null}
       {silenced.length > 0 ? (
         <div className="mt-2">
