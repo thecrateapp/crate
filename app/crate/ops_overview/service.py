@@ -211,7 +211,10 @@ def run_overview_evaluation(now: datetime, *, include_slow: bool) -> dict:
         silences=silences,
         pulse=pulse,
         now=now,
-        history={"events_lag": list(signals.events_lag_history)},
+        history={
+            "events_lag": list(signals.events_lag_history),
+            "services_down": services.down_services(signals),
+        },
     )
     emit = _mark_event(payload, (previous or {}).get("history"), now)
     save_overview(payload, delete_silence_keys=delete_keys, emit_event=emit)

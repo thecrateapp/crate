@@ -139,6 +139,7 @@ def test_run_overview_evaluation_persists_state_event_and_prunes_expired_silence
     assert stored["verdict"] == "warning"
     assert stored["evaluated_at"] == NOW.isoformat()
     assert stored["history"]["events_lag"] == [5]
+    assert isinstance(stored["history"]["services_down"], list)
     assert stored["history"]["last_event_at"] == NOW.isoformat()
     assert len(stored["history"]["content_hash"]) == 64
 
@@ -330,6 +331,20 @@ def test_events_lag_history_keeps_four_previous_entries_plus_current(sources):
         NOW, include_slow=False, previous=previous
     )
     assert signals.events_lag_history == (2, 3, 4, 5, 5)
+
+
+def test_services_down_before_comes_from_previous_history(sources):
+    previous = {"history": {"services_down": ["slskd", "crate-api"]}}
+    signals = sources.collect.collect_signals(
+        NOW, include_slow=False, previous=previous
+    )
+    assert signals.services_down_before == frozenset({"slskd", "crate-api"})
+    assert (
+        sources.collect.collect_signals(
+            NOW, include_slow=False, previous=None
+        ).services_down_before
+        == frozenset()
+    )
 
 
 def test_reapply_silences_marks_problem_silenced_and_changes_verdict(pg_db, sources):
