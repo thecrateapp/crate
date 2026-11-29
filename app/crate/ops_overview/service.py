@@ -48,7 +48,9 @@ CHECKS = (
     acquisition,
 )
 SLOW_CHECK_IDS = frozenset({"playback", "library"})
-EVENT_HEARTBEAT_SECONDS = 120
+# Below 2 x the 60 s evaluation cadence so loop jitter still lands the heartbeat
+# well inside the 150 s ops snapshot max age.
+EVENT_HEARTBEAT_SECONDS = 110
 _CONTENT_FIELDS = ("verdict", "scope", "subsystems", "problems", "pulse")
 
 

@@ -186,7 +186,7 @@ def test_unchanged_overview_within_heartbeat_emits_no_event(pg_db, sources):
     from crate.ops_overview.service import run_overview_evaluation
 
     run_overview_evaluation(NOW, include_slow=True)
-    later = NOW + timedelta(seconds=119)
+    later = NOW + timedelta(seconds=109)
     run_overview_evaluation(later, include_slow=False)
 
     assert len(_outbox_events("ops.overview.evaluated")) == 1
@@ -219,7 +219,7 @@ def test_changed_overview_emits_an_event(pg_db, sources, monkeypatch):
     assert [e["payload_json"]["verdict"] for e in events] == ["warning", "critical"]
 
 
-def test_unchanged_overview_emits_a_heartbeat_event_after_120_s(pg_db, sources):
+def test_unchanged_overview_emits_a_heartbeat_event_after_110_s(pg_db, sources):
     from crate.db.ops_runtime import get_ops_runtime_state
     from crate.ops_overview.service import run_overview_evaluation
 
@@ -227,7 +227,7 @@ def test_unchanged_overview_emits_a_heartbeat_event_after_120_s(pg_db, sources):
     run_overview_evaluation(NOW + timedelta(seconds=60), include_slow=False)
     assert len(_outbox_events("ops.overview.evaluated")) == 1
 
-    beat = NOW + timedelta(seconds=120)
+    beat = NOW + timedelta(seconds=110)
     run_overview_evaluation(beat, include_slow=False)
 
     assert len(_outbox_events("ops.overview.evaluated")) == 2

@@ -423,4 +423,6 @@ def test_ops_snapshot_max_age_outlives_the_overview_event_heartbeat(monkeypatch)
     ops_snapshot.get_cached_ops_snapshot()
 
     assert seen["max_age_seconds"] == 150
-    assert seen["max_age_seconds"] > EVENT_HEARTBEAT_SECONDS
+    assert EVENT_HEARTBEAT_SECONDS == 110
+    # One full 60 s evaluation of slack, minus jitter, past the heartbeat.
+    assert seen["max_age_seconds"] - EVENT_HEARTBEAT_SECONDS >= 40
