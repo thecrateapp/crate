@@ -12,6 +12,10 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { getDashboardModel } from "@/components/admin/dashboard-model";
+import { getOverviewModel } from "@/components/admin/overview/overview-model";
+import { OverviewProblems } from "@/components/admin/overview/OverviewProblems";
+import { OverviewDot } from "@/components/admin/overview/OverviewStateMark";
+import { OverviewSubsystems } from "@/components/admin/overview/OverviewSubsystems";
 import { useAuth } from "@/contexts/AuthContext";
 import { useOpsSnapshot } from "@/contexts/OpsSnapshotContext";
 import { api } from "@/lib/api";
@@ -33,6 +37,8 @@ function ReportTime({ value }: { value: string | null }) {
     <span>Time unavailable</span>
   );
 }
+const VISIBLE_TASKS = 3;
+
 export function Dashboard() {
   const {
     data: opsSnapshot,
@@ -79,10 +85,11 @@ export function Dashboard() {
         onRetry={() => void refresh(true)}
       />
     );
-  const model = getDashboardModel(opsSnapshot, snapshotError, Date.now());
+  const now = Date.now();
+  const model = getDashboardModel(opsSnapshot, snapshotError, now);
+  const overview = getOverviewModel(opsSnapshot.overview, model.freshness, now);
+  const muted = model.freshness !== "current";
   const canTasks = hasCapability("ops.tasks.manage"),
-    canSystem = hasCapability("ops.health.view"),
-    canStack = hasCapability("ops.runtime.manage"),
     canAnalysis = hasCapability("library.analysis.manage");
   const canSync = hasCapability("library.import.manage"),
     canMaintain = isAdmin && hasCapability("library.maintenance.manage");
@@ -169,53 +176,36 @@ export function Dashboard() {
       >
         <div>
           <h1 className="crate-page-title">Dashboard</h1>
-          <p className="mt-3 text-sm text-text-muted">
-            Service signals, reported work and interruptions.
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-3 flex items-baseline gap-2 text-base font-medium text-text-primary"
+          >
+            <OverviewDot tone={overview.tone} />
+            <span>{overview.sentence}</span>
           </p>
+          {overview.scope ? (
+            <p className="mt-1 font-mono text-label font-normal tabular-nums text-text-muted">
+              {overview.scope}
+            </p>
+          ) : null}
         </div>
       </PageHeaderLayout>
-      <InstrumentPanel
-        as="section"
-        headingLevel={2}
-        summary="System"
-        label={{ accent: "01", children: "System" }}
-        meta={
-          model.freshness === "current"
-            ? "Current report"
-            : model.freshness === "stale"
-              ? "Outdated report"
-              : "Freshness unknown"
-        }
-      >
-        <div className="mt-6 flex flex-wrap items-end justify-between gap-4">
-          <div className="crate-form-field">
-            <MonoLabel as="div">Last report</MonoLabel>
-            <div className="font-mono text-label font-normal tabular-nums text-text-muted">
-              <ReportTime value={model.builtAt} />
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {canSystem ? (
-              <Button asChild variant="ghost">
-                <Link to="/system">System details</Link>
-              </Button>
-            ) : null}
-            {canStack ? (
-              <Button asChild variant="ghost">
-                <Link to="/stack">Services</Link>
-              </Button>
-            ) : null}
-          </div>
-        </div>
-        <p className="mt-4 text-sm text-text-muted">
-          Worker availability is not reported here.
-        </p>
-      </InstrumentPanel>
+      <OverviewProblems
+        problems={overview.problems}
+        allProblems={overview.allProblems}
+        moreCount={overview.moreCount}
+        silenced={overview.silenced}
+        now={now}
+        muted={muted}
+        onChange={() => void refresh(true)}
+      />
+      <OverviewSubsystems subsystems={overview.subsystems} muted={muted} />
       <InstrumentPanel
         as="section"
         headingLevel={2}
         summary="Work in progress"
-        label={{ accent: "02", children: "Work in progress" }}
+        label={{ accent: "03", children: "Work in progress" }}
         meta={`${model.freshness !== "current" ? "Last report · " : ""}${model.running ?? "—"} running · ${model.waiting ?? "—"} waiting`}
       >
         {model.running === null || model.waiting === null ? (
@@ -225,7 +215,7 @@ export function Dashboard() {
         ) : null}
         {model.work.length > 0 ? (
           <ul className="divide-y divide-border-quiet border-y border-border-quiet">
-            {model.work.slice(0, 5).map((task) => (
+            {model.work.slice(0, VISIBLE_TASKS).map((task) => (
               <li key={task.id} className="grid min-w-0 gap-3 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -282,9 +272,9 @@ export function Dashboard() {
         ) : (
           <EmptyState title="No task rows reported" />
         )}
-        {model.work.length > 5 ? (
+        {model.work.length > VISIBLE_TASKS ? (
           <p className="mt-3 text-sm text-text-muted">
-            Showing 5 of {model.work.length} reported tasks.
+            Showing {VISIBLE_TASKS} of {model.work.length} reported tasks.
           </p>
         ) : null}
         {model.analysisReported && model.analysisFreshness !== "current" ? (
@@ -351,6 +341,16 @@ export function Dashboard() {
             ) : null}
           </div>
         </div>
+      </InstrumentPanel>
+      <InstrumentPanel
+        as="section"
+        headingLevel={2}
+        summary="Pulse"
+        label={{ accent: "04", children: "Pulse" }}
+      >
+        <p className="m-0 break-words font-mono text-label font-normal tabular-nums text-text-muted">
+          {overview.pulse ?? "Usage pulse not reported."}
+        </p>
       </InstrumentPanel>
       <AppModal
         open={maintenanceOpen && (canSync || canMaintain)}

@@ -97,7 +97,7 @@ export function getDashboardModel(
     deadline = date(data.snapshot?.stale_after);
   const expired =
     data.snapshot?.stale === true || (deadline !== null && deadline <= now);
-  const freshness =
+  const freshness: "current" | "stale" | "unknown" =
     error || expired
       ? "stale"
       : built === null || deadline === null || built > now || deadline <= built
