@@ -133,6 +133,11 @@ def api_admin_ops_silence_problem(
     summary="Remove the silence of an overview problem",
 )
 def api_admin_ops_unsilence_problem(key: str, request: Request):
+    """Remove the silence of an overview problem.
+
+    Idempotent: deleting an unknown key, or one that is not silenced, is also a 204,
+    so a repeated or racing unsilence never fails.
+    """
     require_any_permission(request, ("ops.runtime.manage",))
     delete_problem_silences([key])
     reapply_silences(datetime.now(timezone.utc))

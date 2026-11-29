@@ -49,7 +49,8 @@ def _state(now: datetime) -> dict:
 
 
 @pytest.fixture
-def api(pg_db, test_app, monkeypatch):
+def api_without_overview(pg_db, test_app, monkeypatch):
+    """Authenticated client with no stored overview yet."""
     session = {"caps": {RUNTIME}}
 
     async def resolve_user(self, request):
@@ -64,11 +65,16 @@ def api(pg_db, test_app, monkeypatch):
         "crate.api.permissions.has_capability",
         lambda user, cap: bool(user) and cap in session["caps"],
     )
+    test_app.session = session
+    return test_app
+
+
+@pytest.fixture
+def api(api_without_overview):
     from crate.db.repositories.ops_overview_state import save_overview
 
     save_overview(_state(datetime.now(timezone.utc)), delete_silence_keys=[])
-    test_app.session = session
-    return test_app
+    return api_without_overview
 
 
 def _stored_problem(key: str) -> dict:
@@ -178,3 +184,24 @@ def test_ops_snapshot_serves_a_silenced_problem(api, monkeypatch):
     problem = next(p for p in resp.json()["overview"]["problems"] if p["key"] == KEY)
     assert isinstance(problem["silenced"]["by"], int)
     assert problem["silenced"]["by"] == _silence_row(KEY)["created_by"]
+
+
+def test_silence_without_a_stored_overview_is_404(api_without_overview):
+    resp = api_without_overview.post(
+        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"}
+    )
+    assert resp.status_code == 404
+    assert _silence_row(KEY) is None
+
+
+def test_ops_snapshot_without_a_stored_overview_serves_null(api_without_overview):
+    resp = api_without_overview.get("/api/admin/ops-snapshot?fresh=true")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["overview"] is None
+
+
+def test_delete_of_an_unknown_key_is_an_idempotent_204(api):
+    resp = api.delete("/api/admin/ops/problems/nope:missing/silence")
+    assert resp.status_code == 204
+    assert _stored_problem(KEY)["silenced"] is None
