@@ -64,7 +64,7 @@ Subsystem and problem states: `ok`, `warning`, `critical`, `no_signal`.
 
 | Subsystem | Critical | Warning | Source | Cadence |
 |---|---|---|---|---|
-| Services | `api`, `postgres`, `redis`, `worker` or `projector` container stopped | any other container stopped or unhealthy | stack snapshot (Docker); `no_signal` when Docker is unreachable | 60 s |
+| Services | `api`, `postgres`, `redis`, `worker` or `projector` container stopped in two consecutive evaluations | any other container stopped in two consecutive evaluations, or unhealthy | stack snapshot (Docker); `no_signal` when Docker is unreachable. A single sighting of a stopped container (a deploy recreating it) is not a problem. | 60 s |
 | Workers and queues | `worker_live` not updated for more than 3 min | queue depth over the existing threshold (50); oldest pending task over 30 min; more than 10 failed tasks in the last hour | `worker_live`, `evaluate_health`, new failed-task and oldest-pending queries | 60 s |
 | Events | event Redis disconnected | dead letters > 0; outbox oldest pending > 5 min; consumer lag higher in each of the last 5 evaluations | `eventing` section of the ops snapshot | 60 s |
 | API | 5xx rate over the existing threshold (5 %) | max latency over the existing threshold (3 s) | `evaluate_health` | 60 s |
