@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from crate.ops_overview.model import Problem, SubsystemResult
+from crate.ops_overview.model import Problem, SubsystemResult, is_stale
 from crate.ops_overview.signals import Signals
 
 ID, LABEL, HREF = "errors", "Errors", "/errors"
+SYNC_CADENCE_SECONDS = 300
 
 
 def _no_signal(reason: str) -> SubsystemResult:
@@ -18,6 +19,9 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         return _no_signal("No data")
     if summary.get("configured") is False:
         return _no_signal("Error Inbox not configured")
+    # Counts from an inbox that stopped syncing (3 missed syncs) are not current.
+    if is_stale(summary.get("last_synced_at"), SYNC_CADENCE_SECONDS, now):
+        return _no_signal("stale input")
 
     problems: list[Problem] = []
     critical = summary.get("critical_open") or 0

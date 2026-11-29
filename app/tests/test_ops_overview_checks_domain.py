@@ -27,6 +27,7 @@ def keys(result):
 def summary(**kw):
     base = {
         "configured": True,
+        "last_synced_at": ago(seconds=60).isoformat(),
         "open": 5,
         "critical_open": 0,
         "untriaged": 0,
@@ -42,6 +43,29 @@ def test_errors_missing_and_unconfigured():
     assert r.no_signal_reason == "No data" and r.figure is None
     r = errors.check(Signals(error_summary=summary(configured=False)), NOW)
     assert r.no_signal_reason == "Error Inbox not configured" and r.figure is None
+
+
+def test_errors_stale_sync_is_no_signal():
+    fresh = errors.check(
+        Signals(error_summary=summary(last_synced_at=ago(seconds=899).isoformat())),
+        NOW,
+    )
+    assert fresh.no_signal_reason is None and fresh.figure == "5 open · 0 critical"
+    stale = errors.check(
+        Signals(
+            error_summary=summary(
+                last_synced_at=ago(seconds=901).isoformat(), critical_open=2
+            )
+        ),
+        NOW,
+    )
+    assert stale.no_signal_reason == "stale input"
+    assert stale.problems == () and stale.figure is None
+
+
+def test_errors_never_synced_is_no_signal():
+    r = errors.check(Signals(error_summary=summary(last_synced_at=None)), NOW)
+    assert r.no_signal_reason == "stale input"
 
 
 def test_errors_ok_figure():
