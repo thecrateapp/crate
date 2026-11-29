@@ -5,7 +5,8 @@ so Android Auto (and other media browsers: Assistant, Wear, the system media
 controls) can browse the listener's library, search it and start playback
 without the WebView. This is phase AA1 of
 `docs/plans/2026-11-28-android-auto-design.md`; the device token and device
-profile it relies on are AA2, the server API is AA3.
+profile it relies on are AA2, the server API is AA3. Voice requests, the
+native refill of radios and mixes and JS adopting car queues are AA4.
 
 ## Pieces
 
@@ -14,6 +15,7 @@ profile it relies on are AA2, the server API is AA3.
 | `CrateNativePlaybackService` | Extends `MediaLibraryService` and owns one `MediaLibrarySession` over the existing facade player. Notification, Smart Mix decks, checkpoint, network recovery and stream cache are kept. |
 | `CrateLibraryCallback`       | The library callbacks: root, children, item, search, set and add media items. Session callbacks (connection, the resume-authorization gate) stay in the service and are delegated to.    |
 | `DeviceLibraryRepository`    | Calls `/api/me/device/browse`, `/search` and `/queue` through `DeviceApiClient` and the device token, with an in-memory ETag cache. Blocking; runs on a two-thread executor.             |
+| `VoiceSearchResolver`        | Turns a voice request into a queue request through the repository's search and browse (AA4, see "Voice requests").                                                                       |
 | `CrateMixPlayer`             | Its command interceptor hands media items the library resolved to the service (`interceptSetMediaItems`, `interceptAddMediaItems`) instead of to a deck.                                 |
 
 The manifest exports the service with the `androidx.media3.session.MediaLibraryService`,
@@ -44,8 +46,9 @@ Media ids are the device API's item ids, plus a few local ones:
 
 The composite track id lets a tap on a track play its whole container from that
 track (`POST /api/me/device/queue {node: <container>, start_item_id: track:<uid>}`).
-A track found by search plays alone (`item_ids: [track:<uid>]`). Folders, the sign-in
-item and voice requests (`RequestMetadata.searchQuery`, phase AA4) are refused.
+A track found by search plays alone (`item_ids: [track:<uid>]`). Folders and the
+sign-in item are refused; voice requests (an empty media id with
+`RequestMetadata.searchQuery`) go through "Voice requests" below.
 
 Content style: the root hints ask for grids of browsable items (albums, artists,
 playlists) and lists of playable ones (tracks). `library` lists its folders as a list;
@@ -145,9 +148,77 @@ absolute artwork URLs get device-token `artwork` tickets in the same way, so
 refilled receiver items show their covers (see "Android Cast on the Default
 Media Receiver (CQ)" in `07-auth-users-social-and-sessions.md`).
 
-Radios and mixes play the 50 tracks the queue endpoint returns. Their
-continuation descriptor is kept on the resolution but not yet used for a native
-refill (AA4).
+## Continuing car queues (AA4)
+
+Native drives the continuation of the queues it starts itself (revision
+`native:*`), whether the app is in the foreground or not, because JS has no
+continuation context for them, even after adopting one:
+
+- **Smart Mix plans** for every native-owned queue go through
+  `POST /api/playback/transition-plans` with the device token
+  (`NativeContinuationClient.Config.forDevice`). The Smart Mix modes
+  (beatmatch, bass handoff, planner, crossfade length) come from the last
+  configuration JS sent; without one they stay off.
+- **Radios and mixes refill** through `POST /api/playback/continuation` with
+  the device token, ten tracks at a time when three or fewer are left, like JS
+  radios in the background. Continuation tracks now carry their album cover
+  path (`artwork`), so refilled tracks show artwork in the car.
+
+The backend part reuses the continuation-token machinery instead of a parallel
+one. `POST /api/me/device/queue`, called with a native device token, records the
+`seeded_radio` descriptor of the radio or mix it resolved on that token's own
+`user_access_tokens` row (the `continuation_descriptor` column JS continuation
+tokens use, migration 116). `/api/playback/continuation` accepts the device token
+(`_require_continuation_access`) and reads the descriptor from its row
+(`get_continuation_descriptor` covers both token types). One descriptor per
+device: the latest radio or mix wins; explicit track lists (a resume rebuild)
+leave it in place. Sessions still get the descriptor in the response only, and a
+session can still not call the continuation itself. No migration; it is one
+`UPDATE` of the caller's own row per radio start.
+
+While a native-owned queue plays, `setContinuation` from JS is ignored (JS's
+continuation token would refill it from JS's descriptor) and JS mints no
+continuation token for it. A refused request (a revoked device token, or a server
+older than AA4, which answers 403) stops that kind of request for the queue, with
+no `continuationAuthorizationRequired` to JS. The checkpoint records that the
+queue refills (`deviceRefill`), so a radio rebuilt after process death keeps
+refilling. Once JS loads a queue of its own, its revision and its configuration
+apply again.
+
+## Voice requests (AA4)
+
+"Hey Google, play Radiohead on Crate" reaches the session as `setMediaItems` (or
+the legacy `playFromSearch`) with one item whose media id is empty and whose
+`RequestMetadata.searchQuery` holds the query; the extras may carry a media focus
+(`android.intent.extra.focus`) and the title, album or artist Assistant parsed.
+`VoiceSearchResolver` turns it into a queue request on the library executor:
+
+1. **An empty query** ("play music on Crate") plays the first playable item of
+   Home (a mix, a station, a recent album), else of Recently played, else Liked.
+2. **Otherwise** `/api/me/device/search` runs on the query, or on the structured
+   title, album or artist when the request has a focus. The best match plays:
+   - a focus (song, album, artist) asks for that kind first;
+   - an item whose title is the query (case, accents and punctuation ignored)
+     beats partial matches, by the artist the request names when it names one;
+   - else the first track, else the first album, else the first artist.
+3. **What plays**: a track alone; an album from its first track; an artist their
+   radio, `station:artist:<uid>` (new in AA4: the queue endpoint resolves the
+   artist's uid to its library id), which refills like any car radio. On a
+   server older than AA4 the station answers 404 and the artist's top tracks play
+   instead.
+
+Failures fail the request and send the controller a non-fatal
+`MediaSession.sendError`, which the car shows: no or expired device profile, 401
+or 403 give "Open Crate on your phone to sign in"; a network failure or 5xx gives
+"Crate cannot reach your server right now"; no match gives "Crate found nothing to
+play for that" (`R.string.crate_library_no_results`). Signed out, no request is
+made at all.
+
+Assistant on the phone (not in the car) sends `MEDIA_PLAY_FROM_SEARCH` to
+`MainActivity`, which declares the intent filter (the Android Auto voice-support
+declaration) and forwards the query and extras to the service over its local
+binder (`playFromSearch`). The service resolves it the same way and starts a
+native-owned queue, which the opening WebView adopts.
 
 ## Resuming
 
@@ -177,13 +248,43 @@ JS loaded none of the `native:*` queues, so it must not overwrite them:
 - on a cold start, `use-restore-on-mount` adopts the persisted revision and reads
   native's state. When native holds a different queue whose revision starts with
   `native:` (`androidNativeEngine.getNativeOwnedQueue()`), it leaves that queue
-  playing instead of pushing the persisted one. The listener sees the car's music
-  continue; the app's own queue view stays on its persisted queue until JS can
-  adopt native-owned queues (AA4).
+  playing instead of pushing the persisted one, and adopts it (below).
 - a persisted queue without a native revision (sessions from before revisions
   were recorded) is still pushed synchronously, as before.
 
-Plays of native-owned queues are not reported yet (AA5).
+### JS adopts car queues (AA4)
+
+When the app opens while a native-owned queue plays, the app's queue becomes the
+car's queue (`useNativeOwnedQueueAdoption`):
+
+- **When**: on a cold start (with or without a persisted queue), on app resume
+  and visibility (the event bridge's adopt-then-reconcile), and live when native
+  reports a `native:*` revision JS has not adopted (a car or voice request while
+  the app is open), through `nativeQueueNeedsAdoption` on `stateChanged` and
+  `trackChanged`.
+- **How**: `CrateNativePlayback.getQueue` returns native's snapshot plus, for a
+  native-owned queue only, its tracks' metadata (id, entity uid, title, artist,
+  album, artwork, duration; no stream URLs or authorization) and the appended-log
+  sequence. JS builds `Track` objects (artwork as API paths), adopts the revision
+  (`androidNativeEngine.adoptNativeOwnedQueue`: its events become current, nothing
+  JS planned or configured for its previous queue carries over), clears the play
+  source and shuffle, and commits the queue and native's cursor. Persistence then
+  stores the car's queue under its `native:*` revision, so the stored queue is no
+  longer authoritative.
+- **It yields** when the listener started something else while native answered,
+  a queue is being prepared, or a Jam locks the queue. One adoption runs at a
+  time; an already adopted queue is left to the appended-track sync.
+- **Afterwards**: native keeps the queue's continuation. Tracks native refills
+  join the app's queue through the existing appended-track adoption, which skips
+  its radio-session check for native-owned revisions; a refill past the app's
+  queue length triggers that sync live. Next, previous, seek, reorder, insert and
+  remove address the adopted revision as usual. Playing something else loads a JS
+  queue with a JS revision, and JS's continuation applies again.
+
+Plays of native-owned queues are not reported by native yet (AA5). Once JS has
+adopted a queue, its play tracker follows that queue's events like any other, so
+the app reports those plays while it runs; AA5 must make JS skip `native:*`
+revisions when `NativePlayReporter` takes them over (D4).
 
 ## Testing with the Desktop Head Unit
 
@@ -192,7 +293,16 @@ requests), `CrateLibraryCallbackTest` (root, children, search, play requests,
 signed-out root, resume), `NativeLibraryServiceTest` (the session type and a car
 request loading a native-owned queue through the facade player),
 `NativeLibraryQueueTest`, `AndroidAutoManifestTest`, and in Listen
-`use-restore-on-mount.test.ts` and `android-native-engine.test.ts`.
+`use-restore-on-mount.test.ts` and `android-native-engine.test.ts`. AA4 adds
+`VoiceSearchResolverTest` (resolution order, focus, exact matches, Home
+fallback, failures), voice cases in `CrateLibraryCallbackTest`, the device-token
+refill, ignored JS configuration and `getQueue` in `NativeLibraryServiceTest`,
+`NativeContinuationClientTest` (device configuration, artwork),
+`PlaybackCheckpointStoreTest` (`deviceRefill`), and in Listen
+`use-native-owned-queue-adoption.test.ts`, the bridge's
+`nativeQueueNeedsAdoption` and the appended-track sync of adopted queues. On the
+server, `test_device_library_api.py` covers the descriptor recorded on the
+device token, its continuation with that token, and `station:artist:<uid>`.
 
 On a device, with the Desktop Head Unit (DHU):
 
@@ -225,13 +335,33 @@ AA1 gate on the DHU:
 - **App open**: with car playback running, open Crate on the phone: the car's
   queue keeps playing.
 
+AA4 gate on the DHU:
+
+- **Voice**: press the DHU's microphone and say "play", then a track title, an
+  album, an artist, and "on Crate"; then "play music on Crate". A track plays
+  alone, an album from its start, an artist's radio, something from Home. A
+  query that matches nothing shows "Crate found nothing to play for that". For
+  the phone path, run
+  `adb shell am start -a android.media.action.MEDIA_PLAY_FROM_SEARCH --es query "Album title"`.
+- **Radio refill**: start an artist radio from the car, skip to within three
+  tracks of the end with the phone screen off and with the app open in the
+  foreground: ten more tracks appear (logcat `CrateSmartMixQoE` lines
+  `continuation appended=`), with artwork on the car's now-playing screen. Kill
+  the process while it plays, resume from the car: the rebuilt queue still
+  refills.
+- **Adoption**: with a car queue playing, open Crate on the phone: the queue view
+  shows the car's tracks at the car's track, and refilled tracks join it. Skip,
+  reorder and remove a track in the app: the car follows. Play an album from the
+  app: the car shows the app's queue.
+
 `adb shell dumpsys media_session` lists the session and its controllers.
 
 ## Not yet (later phases)
 
-- Voice search and play (`onSetMediaItems` with a search query): AA4.
-- JS adoption of native-owned queues and native refill of radios and mixes: AA4.
-- Play reporting of native-owned queues: AA5.
+- Play reporting of native-owned queues by native (`NativePlayReporter`): AA5.
+  JS reports the plays of a car queue it adopted while it runs; AA5 moves them to
+  native and makes JS skip `native:*` revisions.
+- A track found by voice plays alone; there is no track radio in the device API.
 - Artwork in browse lists: the API returns canonical artwork paths that need the
   device token, which car hosts cannot send. Browse items carry no artwork yet;
   the now-playing screen has it through the session's authorized bitmap loader.
