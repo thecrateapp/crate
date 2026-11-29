@@ -150,13 +150,9 @@ export function PlaybackTargetPanel({
             ) : null}
             {onManageDevices ? (
               <div className="border-t border-border-quiet pt-2">
-                <AppMenuButton
-                  role="menuitem"
-                  onClick={onManageDevices}
-                  className="min-h-11 py-2"
-                >
+                <AppMenuButton role="menuitem" onClick={onManageDevices}>
                   <Settings size={CRATE_ICON_SIZE.sm} aria-hidden="true" />
-                  <MonoLabel as="span" className="text-inherit">
+                  <MonoLabel as="span">
                     {t("player.output.manageDevices")}
                   </MonoLabel>
                 </AppMenuButton>
