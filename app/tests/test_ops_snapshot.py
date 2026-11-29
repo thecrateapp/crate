@@ -266,9 +266,7 @@ def test_build_overview_section_stale_state_marks_workers_critical():
     from crate.db.ops_overview_snapshot import build_overview_section
 
     now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
-    section = build_overview_section(
-        _stalled_state(now - timedelta(seconds=181)), now
-    )
+    section = build_overview_section(_stalled_state(now - timedelta(seconds=181)), now)
 
     workers = section["subsystems"][0]
     assert workers["id"] == "workers"
@@ -284,9 +282,7 @@ def test_build_overview_section_stale_state_shows_other_subsystems_without_signa
     from crate.db.ops_overview_snapshot import build_overview_section
 
     now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
-    section = build_overview_section(
-        _stalled_state(now - timedelta(seconds=181)), now
-    )
+    section = build_overview_section(_stalled_state(now - timedelta(seconds=181)), now)
 
     others = section["subsystems"][1:]
     assert [s["id"] for s in others] == ["storage", "backups"]
@@ -303,9 +299,7 @@ def test_build_overview_section_stale_state_recomputes_scope_and_drops_pulse():
     from crate.db.ops_overview_snapshot import build_overview_section
 
     now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
-    section = build_overview_section(
-        _stalled_state(now - timedelta(seconds=181)), now
-    )
+    section = build_overview_section(_stalled_state(now - timedelta(seconds=181)), now)
 
     assert section["scope"] == {"checked": 1, "no_signal": 2}
     assert section["pulse"] is None
