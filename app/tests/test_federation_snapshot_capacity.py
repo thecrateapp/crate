@@ -79,6 +79,42 @@ def _manifest(row, node_uid) -> dict:
     }
 
 
+def _digest_measures(node_uid: str) -> dict:
+    """FED7: owner digest build, receiver digest and /catalog/integrity size.
+
+    Not part of ``total_s``: digests are built on demand, not on the bootstrap path.
+    """
+    from crate.db.repositories.federation_integrity import local_bucket_digests
+    from crate.federation.integrity import INTEGRITY_CONTRACT
+    from crate.federation.integrity_builder import build_catalog_digest_set
+
+    started = time.perf_counter()
+    row = build_catalog_digest_set({}, True)
+    digest_build_s = time.perf_counter() - started
+    started = time.perf_counter()
+    local = local_bucket_digests(node_uid, row["prefix_json"])
+    local_digest_s = time.perf_counter() - started
+    # The /catalog/integrity body, serialised as the route's JSONResponse does.
+    body = {
+        "contract": INTEGRITY_CONTRACT,
+        "scope_digest": row["scope_digest"],
+        "watermark": int(row["watermark"]),
+        "built_at": row["built_at"].isoformat(),
+        "total_items": int(row["total_items"]),
+        "prefix_lens": row["prefix_json"],
+        "buckets": row["buckets_json"],
+    }
+    return {
+        "digest_build_s": digest_build_s,
+        "local_digest_s": local_digest_s,
+        "digest_set_bytes": len(
+            json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
+        ),
+        "digest_buckets": len(row["buckets_json"]),
+        "digest_in_sync": local == row["buckets_json"],
+    }
+
+
 def _run(peer, artists, albums, tracks, tmp_path) -> dict:
     from crate.db.jobs.federation_snapshot_import import (
         apply_snapshot_block,
@@ -143,6 +179,7 @@ def _run(peer, artists, albums, tracks, tmp_path) -> dict:
     report["search_hits"] = f"{hits}/{len(sample_titles)}"
     assert len(sample_titles) == SAMPLES
     assert hits == len(sample_titles), report
+    report.update(_digest_measures(peer["uid"]))
     report["total_s"] = (
         report["generation_s"]
         + report["transfer_s"]
@@ -156,6 +193,8 @@ def test_snapshot_bootstrap_end_to_end_small(snapshot_peer, tmp_path):
     report = _run(snapshot_peer, 50, 450, 1500, tmp_path)
     assert report["items"] == 2000
     assert report["search_hits"] == f"{SAMPLES}/{SAMPLES}"
+    assert report["digest_in_sync"], report
+    assert report["digest_set_bytes"] > 0
 
 
 @pytest.mark.skipif(

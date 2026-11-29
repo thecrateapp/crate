@@ -161,6 +161,23 @@ and do not filter listings by lease, so revoked or expired peers appear in the
 canonical listings again until the upgrade is redone. Playback still fails
 closed.
 
+### Catalog integrity digests (migration `176`, FED7)
+
+Migration `176` adds the `federation_catalog_digest_sets` table (the owner's built
+digest sets and their build requests) and two columns on
+`federation_catalog_cursors`: `integrity_next_at` and `integrity_json` (the
+receiver's next due time and last check result). It backfills nothing; every
+replica is checked the first time a delta sync catches up after the upgrade.
+
+The `176 -> 175` downgrade drops the table and both columns. It loses only the
+digest sets and the last check result, all of which are rebuilt on demand; no
+catalogue row is touched.
+
+**Mixed versions are safe.** A new receiver asking an old owner gets a plain `404`
+or `405` and records `unsupported` (checked again in 24 h), with the sync result
+otherwise unchanged. An old receiver never calls the routes. An image-only
+rollback across `176` is safe: older images ignore the table and the columns.
+
 ## Canary evidence
 
 A canary needs both functional and operational proof: descriptor/grant behavior,

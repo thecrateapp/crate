@@ -123,6 +123,35 @@ and failures serve the last complete global catalog.
 4. Repair the bounded source failure and queue one supported reconciliation;
    do not truncate catalog or user-library tables as an incident shortcut.
 
+## Catalog integrity check (FED7)
+
+Each receiver stores its last integrity check in
+`federation_catalog_cursors.integrity_json` and the next due time in
+`integrity_next_at`. Read both for one peer:
+
+```sql
+SELECT integrity_json->>'status' AS status, integrity_json, integrity_next_at
+FROM federation_catalog_cursors WHERE node_uid = '<peer uid>';
+```
+
+The same summary (`status`, `mismatched`, `repaired`) is in the sync result under
+`integrity`. The check runs only after a delta sync that has caught up.
+
+| `status`             | What it means                                                                                            | What to do                                                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `completed`          | In sync, or the differing buckets were repaired (`repaired`, `upserted`, `tombstoned`).                  | Nothing. A non-empty `unrepaired` list names buckets that could not be fetched; if it persists across days, queue a `federation_sync_catalog` with `force_full`.       |
+| `unsupported`        | The owner runs an older release or does not grant `catalog.sync` for integrity.                          | Nothing; it is checked again in 24 h. It never revokes the lease.                                                                                                      |
+| `full_repair_queued` | More than 256 buckets differed, so one `force_full` sync was queued.                                     | Watch that sync finish; the next check runs after the following caught-up delta.                                                                                       |
+| `pending`            | No fresh owner digest set yet, the check was stopped, or the replica is ahead of the set.                | Nothing; it retries in 10 minutes. The owner builds a set on the first request, which can take several seconds on a large library.                                     |
+| `behind`             | The replica has not yet applied the changes the owner's set already includes.                            | Nothing; deltas are catching up. Repeated `behind` means the delta sync is lagging, so diagnose that first.                                                            |
+| `scope_changed`      | The owner's sharing scope changed while the check ran.                                                   | Nothing; it retries in 10 minutes against the new scope.                                                                                                               |
+| `stale`              | Deltas applied while a repair was in flight, so it was refused.                                          | Nothing; it retries in 10 minutes and deltas correct the rows meanwhile.                                                                                               |
+| `failed`             | Network error, malformed answer or another error; `error` holds only the exception class or HTTP status. | It retries in 1 h. If it persists, check the owner's reachability and the `catalog.sync` grant, then the worker log line `Catalog integrity check of peer ... failed`. |
+
+A `full_repair_queued` or `failed` status never changes the catalog sync's own
+status. To force a check now, set `integrity_next_at = NULL` for the peer; the next
+caught-up delta sync runs it.
+
 ## Playback preparation incident
 
 Check `federation.playback.prepare.requested`, result counters,
