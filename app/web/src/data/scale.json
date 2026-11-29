@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 9894,
+  "pytest": 9971,
   "vitest": 7566,
-  "goTests": 441,
+  "goTests": 447,
   "rustTests": 459,
   "taskTypes": 176,
-  "migrations": 171,
+  "migrations": 172,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
