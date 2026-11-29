@@ -1,13 +1,13 @@
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def _compose() -> dict:
-    return yaml.safe_load((ROOT / "docker-compose.federation-dev.yaml").read_text())
+    return load_compose((ROOT / "docker-compose.federation-dev.yaml").read_text())
 
 
 def test_federation_dev_harness_serves_node_a_admin():

@@ -8,13 +8,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import yaml
 
 from crate.backups.local import BackupError
 from crate.backups.settings import prepare_dumps_dir
 from crate.db.queries.backup_runs import list_backup_runs
 from crate.scheduler import DEFAULT_SCHEDULES, guarded_run_schedule, should_run
 from crate.worker_handlers import backups
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 FLAG = "CRATE_LOCAL_BACKUPS_ENABLED"
@@ -119,7 +119,7 @@ def _environment(service: dict) -> dict[str, str]:
 
 
 def test_production_compose_keeps_the_engine_off_beside_the_sidecar():
-    services = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
+    services = load_compose((ROOT / "docker-compose.yaml").read_text())["services"]
 
     assert "crate-postgres-backup" in services
     for name in ("crate-worker", "crate-maintenance-worker"):
@@ -134,7 +134,7 @@ def test_home_installs_keep_the_engine_on():
         ROOT / "app/installer/internal/assets/files/docker-compose.home.yaml",
     ):
         text = compose.read_text()
-        services = yaml.safe_load(text)["services"]
+        services = load_compose(text)["services"]
         assert "crate-postgres-backup" not in services
         assert FLAG not in text
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,7 +29,7 @@ def service_environment(services, name):
 def test_mcp_action_services_receive_oauth_authority_configuration(
     compose_name, prefix
 ):
-    services = yaml.safe_load((ROOT / compose_name).read_text())["services"]
+    services = load_compose((ROOT / compose_name).read_text())["services"]
     environments = {name: service_environment(services, name) for name in services}
     action_services = {
         name

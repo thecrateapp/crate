@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -868,8 +868,8 @@ def test_build_workflow_promotes_a_complete_manifest_after_selective_builds() ->
 
 def test_deploy_tooling_changes_skip_the_heavy_monitoring_matrix() -> None:
     workflows = ROOT / ".github/workflows"
-    heavy = yaml.safe_load((workflows / "test-observability.yml").read_text())
-    light = yaml.safe_load((workflows / "test-deploy-tooling.yml").read_text())
+    heavy = load_compose((workflows / "test-observability.yml").read_text())
+    light = load_compose((workflows / "test-deploy-tooling.yml").read_text())
     tooling = {
         "scripts/deploy-remote.sh": "app/tests/test_deploy_release_commands.py",
         "scripts/application_orphans.py": "app/tests/test_application_orphans.py",
@@ -976,7 +976,7 @@ def test_deploy_builds_candidate_from_the_remote_production_environment() -> Non
 def test_compose_supports_independent_immutable_image_references(
     compose_name: str, service_name: str, image_variable: str
 ) -> None:
-    compose = yaml.safe_load((ROOT / compose_name).read_text())
+    compose = load_compose((ROOT / compose_name).read_text())
     image = compose["services"][service_name]["image"]
 
     assert image.startswith(f"${{{image_variable}:-")
@@ -1123,7 +1123,7 @@ def test_ryoku_site_serves_every_media_type_it_links() -> None:
 
 
 def test_ryoku_site_routes_its_host_and_serves_host_media_read_only() -> None:
-    project = yaml.safe_load((ROOT / "docker-compose.project.yaml").read_text())
+    project = load_compose((ROOT / "docker-compose.project.yaml").read_text())
     service = project["services"]["crate-ryoku-site"]
 
     assert service["build"]["dockerfile"] == "app/ryoku/Dockerfile"
@@ -1208,7 +1208,7 @@ def test_image_rollback_restores_only_the_services_changed_by_the_release() -> N
 
 
 def test_production_compose_propagates_federation_identity_and_secrets() -> None:
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
 
     environments = {
         service_name: {
@@ -1659,7 +1659,7 @@ def test_preflight_requires_ai_consumers() -> None:
 
 
 def test_production_compose_satisfies_the_worker_queue_contract() -> None:
-    services = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
+    services = load_compose((ROOT / "docker-compose.yaml").read_text())["services"]
     result = _queue_contract(
         {
             name: {"command": service.get("command")}

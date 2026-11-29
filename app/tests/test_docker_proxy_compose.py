@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from crate.api.stack import ALLOWED_PREFIXES
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "deploy/docker-proxy/haproxy.cfg"
@@ -20,24 +21,8 @@ SOCKET_HOLDERS = {"traefik", PROXY}
 CONTAINER = "a" * 64
 
 
-class _ComposeLoader(yaml.SafeLoader):
-    """Safe loader that reads Compose's merge tags as the plain value they wrap."""
-
-
-def _plain(loader, node):
-    if isinstance(node, yaml.SequenceNode):
-        return loader.construct_sequence(node, deep=True)
-    if isinstance(node, yaml.MappingNode):
-        return loader.construct_mapping(node, deep=True)
-    return loader.construct_scalar(node)
-
-
-_ComposeLoader.add_constructor("!override", _plain)
-_ComposeLoader.add_constructor("!reset", _plain)
-
-
 def _compose(name):
-    return yaml.load((ROOT / name).read_text(), Loader=_ComposeLoader)  # noqa: S506 - safe subclass
+    return load_compose(ROOT / name)
 
 
 def _environment(service):

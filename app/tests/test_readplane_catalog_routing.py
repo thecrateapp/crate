@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_dev_caddy_routes_canonical_catalog_reads_through_readplane():
     caddyfile = (ROOT / "data/caddy/Caddyfile.readplane.dev").read_text()
-    compose = yaml.safe_load((ROOT / "docker-compose.readplane.dev.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.readplane.dev.yaml").read_text())
 
     assert "method GET" in caddyfile
     assert "/api/catalog/*" in caddyfile
@@ -62,7 +62,7 @@ def test_dynamic_and_admin_smart_mix_routes_stay_on_fastapi():
 
 
 def test_production_traefik_routes_canonical_catalog_gets_to_readplane():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     api_labels = compose["services"]["crate-api"]["labels"]
     readplane = compose["services"]["crate-readplane"]
     labels = readplane["labels"]
@@ -84,13 +84,13 @@ def test_production_traefik_routes_canonical_catalog_gets_to_readplane():
 
 
 def test_readplane_media_mounts_are_read_only_and_cutover_defaults_off():
-    production = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"][
+    production = load_compose((ROOT / "docker-compose.yaml").read_text())["services"][
         "crate-readplane"
     ]
-    home = yaml.safe_load((ROOT / "docker-compose.home.yaml").read_text())["services"][
+    home = load_compose((ROOT / "docker-compose.home.yaml").read_text())["services"][
         "crate-readplane"
     ]
-    development = yaml.safe_load(
+    development = load_compose(
         (ROOT / "docker-compose.readplane.dev.yaml").read_text()
     )["services"]["readplane"]
 

@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +45,7 @@ def test_admin_image_exposes_carto_key_to_vite_build() -> None:
 
 
 def test_admin_image_workflow_passes_carto_repository_variable() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/build-images.yml").read_text())
+    workflow = load_compose((ROOT / ".github/workflows/build-images.yml").read_text())
     build_step = next(
         step
         for step in workflow["jobs"]["build-ui"]["steps"]
@@ -59,7 +59,7 @@ def test_admin_image_workflow_passes_carto_repository_variable() -> None:
 
 
 def test_admin_compose_build_passes_carto_key_as_build_arg() -> None:
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     build_args = compose["services"]["crate-ui"]["build"].get("args")
 
     assert _build_arg_value(build_args, "VITE_CARTO_API_KEY") == (

@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -140,7 +140,7 @@ def test_image_context_is_an_allowlist(image: str) -> None:
 
 @pytest.mark.parametrize("image", IMAGES)
 def test_ci_builds_the_image_from_the_repository_root(image: str) -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/build-images.yml").read_text())
+    workflow = load_compose((ROOT / ".github/workflows/build-images.yml").read_text())
     build = next(
         step
         for step in workflow["jobs"][f"build-{image}"]["steps"]
@@ -157,7 +157,7 @@ def test_compose_builds_the_images_from_the_repository_root() -> None:
     dockerfiles = {f"{workspace}/Dockerfile" for workspace in IMAGES.values()}
     builds = []
     for compose_file in sorted(ROOT.glob("docker-compose*.yaml")):
-        services = yaml.safe_load(compose_file.read_text()).get("services", {})
+        services = load_compose(compose_file.read_text()).get("services", {})
         for name, service in services.items():
             build = service.get("build")
             if not isinstance(build, dict):

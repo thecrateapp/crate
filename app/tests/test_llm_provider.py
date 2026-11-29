@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,7 @@ def test_get_config_respects_explicit_provider(monkeypatch):
 def test_compose_stacks_do_not_embed_ollama():
     for path in sorted(ROOT.glob("docker-compose*.yaml")):
         source = path.read_text()
-        compose = yaml.safe_load(source) or {}
+        compose = load_compose(source) or {}
         services = compose.get("services") or {}
         volumes = compose.get("volumes") or {}
 

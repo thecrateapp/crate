@@ -9,6 +9,7 @@ import uuid
 
 import pytest
 from sqlalchemy import text
+from tests.compose_yaml import load_compose
 
 
 def test_peer_outage_marks_federated_search_as_partial(monkeypatch):
@@ -423,11 +424,9 @@ def test_local_key_rotation_accepts_uuid_loaded_from_postgres(monkeypatch):
 def test_production_router_has_health_checked_fastapi_readplane_fallbacks():
     from pathlib import Path
 
-    import yaml
-
     root = Path(__file__).resolve().parents[2]
     dynamic_path = root / "deploy/traefik/federation-readplane.yml"
-    dynamic = yaml.safe_load(dynamic_path.read_text())
+    dynamic = load_compose(dynamic_path.read_text())
     services = dynamic["http"]["services"]
     for service_name in (
         "crate-readplane-interactive",
@@ -452,7 +451,7 @@ def test_production_router_has_health_checked_fastapi_readplane_fallbacks():
         "/conf/crate-federation-readplane.yml:ro"
     )
     for compose_name in ("docker-compose.yaml", "docker-compose.home.yaml"):
-        compose = yaml.safe_load((root / compose_name).read_text())
+        compose = load_compose((root / compose_name).read_text())
         assert mount in compose["services"]["traefik"]["volumes"]
         labels = compose["services"]["crate-readplane"]["labels"]
         assert (

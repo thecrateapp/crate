@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
     "filename", ["docker-compose.yaml", "docker-compose.local-stack.yaml"]
 )
 def test_tidarr_is_not_recreated_or_routed_by_compose(filename):
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     assert "tidarr" not in services
     for name, service in services.items():
         assert "tidarr" not in str(service.get("labels", {})).lower(), name
