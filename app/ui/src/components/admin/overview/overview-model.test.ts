@@ -56,6 +56,29 @@ describe("getOverviewModel", () => {
     expect(model.moreCount).toBe(0);
   });
 
+  it("says No subsystem reporting when nothing was checked", () => {
+    const model = getOverviewModel(
+      overview({ scope: { checked: 0, no_signal: 9 } }),
+      "current",
+      now,
+    );
+    expect(model.sentence).toBe("No subsystem reporting");
+    expect(model.tone).toBe("muted");
+  });
+
+  it("still counts unsilenced problems when nothing was checked", () => {
+    const model = getOverviewModel(
+      overview({
+        scope: { checked: 0, no_signal: 9 },
+        problems: [problem("a", "critical")],
+      }),
+      "current",
+      now,
+    );
+    expect(model.sentence).toBe("1 problem · 1 critical");
+    expect(model.tone).toBe("critical");
+  });
+
   it("counts one problem in the singular", () => {
     const model = getOverviewModel(
       overview({ problems: [problem("a")] }),

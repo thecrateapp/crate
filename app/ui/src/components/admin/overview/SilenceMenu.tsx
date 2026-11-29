@@ -14,7 +14,7 @@ type SilenceDuration = "24h" | "7d" | "until_change";
 const DURATIONS: { duration: SilenceDuration; label: string }[] = [
   { duration: "24h", label: "For 24 hours" },
   { duration: "7d", label: "For 7 days" },
-  { duration: "until_change", label: "Until it changes" },
+  { duration: "until_change", label: "Until it clears" },
 ];
 
 function silenceUrl(problemKey: string) {

@@ -4,9 +4,13 @@ import { Button } from "@crate/ui/shadcn/button";
 import { InstrumentPanel } from "@crate/ui/primitives/InstrumentPanel";
 import { RelativeTime } from "@/components/admin/RelativeTime";
 import { useAuth } from "@/contexts/AuthContext";
-import type { OpsOverviewProblem } from "./overview-model";
+import { canSilenceProblem, type OpsOverviewProblem } from "./overview-model";
 import { overviewLink } from "./overview-links";
-import { OverviewStateMark } from "./OverviewStateMark";
+import {
+  OverviewStateMark,
+  overviewTone,
+  overviewToneClass,
+} from "./OverviewStateMark";
 import { SilenceMenu } from "./SilenceMenu";
 
 const linkClass =
@@ -55,7 +59,7 @@ function ProblemRow({
                   Ends <RelativeTime value={problem.silenced.until} now={now} />
                 </>
               ) : (
-                "Until it changes"
+                "Until it clears"
               )}
             </span>
           ) : problem.since ? (
@@ -63,7 +67,15 @@ function ProblemRow({
               Since <RelativeTime value={problem.since} now={now} />
             </span>
           ) : null}
-          {canSilence ? (
+          {problem.escalated && !silenced ? (
+            <span
+              data-overview-escalated=""
+              className={`font-mono text-label font-normal ${overviewToneClass(overviewTone(problem.severity, muted))}`}
+            >
+              Escalated after silence
+            </span>
+          ) : null}
+          {canSilence && canSilenceProblem(problem) ? (
             <SilenceMenu
               problemKey={problem.key}
               title={problem.title}

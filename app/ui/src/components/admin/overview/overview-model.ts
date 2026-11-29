@@ -20,6 +20,13 @@ export interface OpsOverviewProblem {
   escalated: boolean;
 }
 
+/** Injected by the snapshot when the evaluation stalls; it is never stored, so it cannot be silenced. */
+export const STALL_PROBLEM_KEY = "workers:overview_stalled";
+
+export function canSilenceProblem(problem: OpsOverviewProblem): boolean {
+  return problem.key !== STALL_PROBLEM_KEY;
+}
+
 export interface OpsOverviewSubsystem {
   id: string;
   label: string;
@@ -113,7 +120,12 @@ export function getOverviewModel(
       sentence: "Health evaluation has not reported yet",
       tone: "muted",
     };
-  if (!allProblems.length) return { ...base, sentence: "Working", tone: "ok" };
+  if (!allProblems.length) {
+    // Nothing checked is not "Working": every subsystem lacks signal.
+    if ((overview.scope?.checked ?? 0) === 0)
+      return { ...base, sentence: "No subsystem reporting", tone: "muted" };
+    return { ...base, sentence: "Working", tone: "ok" };
+  }
   const count = allProblems.length;
   return {
     ...base,

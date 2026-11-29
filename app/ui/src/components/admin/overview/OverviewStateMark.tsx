@@ -19,7 +19,14 @@ const TEXT: Record<OverviewTone, string> = {
   muted: "text-text-muted",
 };
 
-function overviewTone(state: OpsOverviewState, muted = false): OverviewTone {
+export function overviewToneClass(tone: OverviewTone): string {
+  return TEXT[tone];
+}
+
+export function overviewTone(
+  state: OpsOverviewState,
+  muted = false,
+): OverviewTone {
   return muted || state === "no_signal" ? "muted" : state;
 }
 

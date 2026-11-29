@@ -184,7 +184,7 @@ Order, top to bottom:
    The Refresh and Maintenance header actions stay.
 2. **Problems** (only when there are unsilenced or silenced problems): thin rows with severity
    dot and word, title, detail (what happens, what it affects), `since`, a link to the owning
-   page and a "Silence" menu (24 hours, 7 days, until it changes), shown only with
+   page and a "Silence" menu (24 hours, 7 days, until it clears), shown only with
    `ops.runtime.manage`. Up to 5 rows, then "and N more". A collapsed "N silenced" line lists
    silenced problems with "Unsilence". When nothing is wrong, the header carries the verdict
    and this block is absent.

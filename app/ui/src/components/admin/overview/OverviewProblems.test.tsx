@@ -124,7 +124,7 @@ describe("OverviewProblems", () => {
       screen.getByRole("button", { name: "Silence: Offsite backup is late" }),
     );
     const menu = await screen.findByRole("menu");
-    for (const name of ["For 24 hours", "For 7 days", "Until it changes"])
+    for (const name of ["For 24 hours", "For 7 days", "Until it clears"])
       expect(within(menu).getByRole("menuitem", { name })).toBeVisible();
     await user.click(
       within(menu).getByRole("menuitem", { name: "For 7 days" }),
@@ -146,7 +146,7 @@ describe("OverviewProblems", () => {
       screen.getByRole("button", { name: "Silence: Offsite backup is late" }),
     );
     await user.click(
-      await screen.findByRole("menuitem", { name: "Until it changes" }),
+      await screen.findByRole("menuitem", { name: "Until it clears" }),
     );
     expect(api).toHaveBeenCalledWith(
       "/api/admin/ops/problems/backups%3Alate%3Aoffsite/silence",
@@ -171,7 +171,7 @@ describe("OverviewProblems", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Music disk at 78 %")).toBeVisible();
     expect(screen.getByText("Warning · silenced")).toBeVisible();
-    expect(screen.getByText("Until it changes")).toBeVisible();
+    expect(screen.getByText("Until it clears")).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: "Unsilence: Music disk at 78 %" }),
     );
@@ -180,6 +180,50 @@ describe("OverviewProblems", () => {
       "DELETE",
     );
     expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it("marks a problem that escalated after its silence", () => {
+    mount([problem({ escalated: true })]);
+    const marker = screen.getByText("Escalated after silence");
+    expect(marker).toBeVisible();
+    expect(marker).toHaveClass("font-mono");
+    expect(marker).toHaveClass("text-state-danger-text");
+    expect(screen.getByText(/^Since/)).toBeVisible();
+  });
+
+  it("uses the warning tone for an escalated warning and omits the marker otherwise", () => {
+    mount([
+      problem({
+        key: "storage:disk:/music",
+        severity: "warning",
+        title: "Music disk at 78 %",
+        escalated: true,
+      }),
+      problem(),
+    ]);
+    const markers = screen.getAllByText("Escalated after silence");
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toHaveClass("text-state-warning-text");
+  });
+
+  it("offers no Silence menu for the injected stall problem", () => {
+    mount([
+      problem({
+        key: "workers:overview_stalled",
+        subsystem: "workers",
+        title: "Health evaluation has not run for 4 min",
+        href: "/tasks",
+      }),
+      problem(),
+    ]);
+    expect(
+      screen.queryByRole("button", {
+        name: "Silence: Health evaluation has not run for 4 min",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Silence: Offsite backup is late" }),
+    ).toBeVisible();
   });
 
   it("expands 'and N more' inline to the full unsilenced list", async () => {

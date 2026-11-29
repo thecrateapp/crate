@@ -374,7 +374,7 @@
 - Consumes: `getOverviewModel` and the trimmed `getDashboardModel` (Task 10).
 - `OverviewStateMark({ state, silenced? })`: a dot `span` with `aria-hidden`, followed by a visible mono word: `OK`, `Warning`, `Critical` or `No signal`, plus `· silenced` when silenced.
 - `SilenceMenu({ problemKey, title, onDone })`:
-  - A text Button "Silence" opens the shared `@crate/ui/shadcn/dropdown-menu` with the items "For 24 hours", "For 7 days" and "Until it changes".
+  - A text Button "Silence" opens the shared `@crate/ui/shadcn/dropdown-menu` with the items "For 24 hours", "For 7 days" and "Until it clears".
   - Choosing one calls `api(`/api/admin/ops/problems/${encodeURIComponent(problemKey)}/silence`, "POST", { duration })`.
   - On error it calls `toast.error("Could not silence the problem")` and makes no optimistic change.
   - An "Unsilence" button sends `DELETE` to the same URL.
