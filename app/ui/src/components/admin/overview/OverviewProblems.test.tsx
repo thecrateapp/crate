@@ -36,7 +36,7 @@ const silencedProblem = problem({
   title: "Music disk at 78 %",
   detail: "Imports stop when it is full.",
   href: "/system",
-  silenced: { until: null, by: "admin" },
+  silenced: { until: null, by: 1 },
 });
 
 function mount(

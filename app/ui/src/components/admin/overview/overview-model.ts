@@ -5,7 +5,7 @@ export type OpsOverviewState = "ok" | "warning" | "critical" | "no_signal";
 
 export interface OpsOverviewSilence {
   until: string | null;
-  by: string | null;
+  by: number | null;
 }
 
 export interface OpsOverviewProblem {

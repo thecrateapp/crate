@@ -464,7 +464,7 @@
         "since": "2026-10-09T09:00:00Z",
         "silenced": {
           "until": "2026-10-11T21:00:00Z",
-          "by": "admin"
+          "by": 1
         },
         "escalated": false
       }

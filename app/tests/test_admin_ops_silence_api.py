@@ -136,3 +136,45 @@ def test_delete_clears_the_silence_and_is_idempotent(api):
     assert _silence_row(KEY) is None
     assert _stored_problem(KEY)["silenced"] is None
     assert api.delete(f"/api/admin/ops/problems/{KEY}/silence").status_code == 204
+
+
+def _snapshot_with_stored_overview() -> dict:
+    from crate.db.ops_overview_snapshot import build_overview_section
+    from crate.db.ops_runtime import get_ops_runtime_state
+
+    now = datetime.now(timezone.utc)
+    return {
+        "snapshot": {
+            "scope": "ops",
+            "subject_key": "dashboard",
+            "built_at": now.isoformat(),
+            "stale_after": now.isoformat(),
+            "stale": False,
+            "version": 1,
+        },
+        "status": {"scanning": False, "issue_count": 0},
+        "stats": {"artists": 0, "albums": 0, "tracks": 0},
+        "analytics": {},
+        "live": {"worker_slots": {"max": 1, "active": 0}},
+        "recent": {"pending_imports": 0},
+        "analysis": {},
+        "overview": build_overview_section(
+            get_ops_runtime_state("system_overview"), now
+        ),
+    }
+
+
+def test_ops_snapshot_serves_a_silenced_problem(api, monkeypatch):
+    resp = api.post(f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"})
+    assert resp.status_code == 204
+    monkeypatch.setattr(
+        "crate.api.admin_ops.get_cached_ops_snapshot",
+        lambda fresh=False: _snapshot_with_stored_overview(),
+    )
+
+    resp = api.get("/api/admin/ops-snapshot")
+
+    assert resp.status_code == 200, resp.text
+    problem = next(p for p in resp.json()["overview"]["problems"] if p["key"] == KEY)
+    assert isinstance(problem["silenced"]["by"], int)
+    assert problem["silenced"]["by"] == _silence_row(KEY)["created_by"]

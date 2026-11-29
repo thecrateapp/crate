@@ -141,7 +141,7 @@ describe("getOverviewModel", () => {
     const model = getOverviewModel(
       overview({
         problems: [
-          problem("a", "critical", { until: null, by: "diego" }),
+          problem("a", "critical", { until: null, by: 1 }),
           problem("b"),
         ],
       }),

@@ -90,7 +90,7 @@ class AdminEventingRuntimeResponse(BaseModel):
 
 class AdminOpsOverviewSilence(BaseModel):
     until: datetime | str | None = None
-    by: str | None = None
+    by: int | None = None
 
 
 class AdminOpsOverviewProblem(BaseModel):
