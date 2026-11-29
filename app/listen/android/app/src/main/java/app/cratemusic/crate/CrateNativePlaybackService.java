@@ -728,6 +728,7 @@ public class CrateNativePlaybackService extends MediaLibraryService {
                 ) {
                     requestResumeAuthorization(currentResumeAuthorizationIntent());
                 }
+                if (isUserSkipCommand(playerCommand)) markUserSkip();
                 return SessionResult.RESULT_SUCCESS;
             }
         };
@@ -780,6 +781,24 @@ public class CrateNativePlaybackService extends MediaLibraryService {
         }
         syncPositionTicker();
         syncNativeMixTicker();
+    }
+
+    // Next or a queue item from a controller (the car, the notification):
+    // the transition it causes skips the current play (AA5).
+    private boolean isUserSkipCommand(int playerCommand) {
+        if (player == null) return false;
+        if (
+            playerCommand == Player.COMMAND_SEEK_TO_NEXT ||
+            playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+        ) {
+            return player.hasNextMediaItem();
+        }
+        return playerCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM;
+    }
+
+    private void markUserSkip() {
+        NativePlayReporting reporting = playReporting;
+        if (reporting != null) reporting.markUserSkip();
     }
 
     static boolean isCommandBlockedDuringResumeAuthorization(int playerCommand) {
@@ -2846,6 +2865,7 @@ public class CrateNativePlaybackService extends MediaLibraryService {
             )
         ) return;
         if (player == null || index < 0 || index >= player.getMediaItemCount()) return;
+        if (index != player.getCurrentMediaItemIndex()) markUserSkip();
         cancelNativeTransition("jump");
         player.seekToDefaultPosition(index);
         mixController.updateQueue(queueState.snapshot(), currentMediaItemId());
@@ -2858,6 +2878,7 @@ public class CrateNativePlaybackService extends MediaLibraryService {
             blockIfResumeAuthorizationPending(currentResumeAuthorizationIntent().next())
         ) return;
         if (player != null && player.hasNextMediaItem()) {
+            markUserSkip();
             cancelNativeTransition("next");
             player.seekToNextMediaItem();
             mixController.updateQueue(queueState.snapshot(), currentMediaItemId());

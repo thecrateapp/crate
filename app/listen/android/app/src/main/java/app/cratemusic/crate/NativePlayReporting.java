@@ -95,6 +95,10 @@ final class NativePlayReporting {
         reporter.markSeek(positionMs);
     }
 
+    void markUserSkip() {
+        reporter.markUserSkip();
+    }
+
     void onNetworkAvailable() {
         scheduleFlush(0L);
     }

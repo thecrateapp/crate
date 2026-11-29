@@ -51,6 +51,8 @@ final class NativePlayReporter {
     static final double MIN_PLAY_SECONDS = 2.0;
     static final double DELTA_CAP_SECONDS = 5.0;
     static final double CHECKPOINT_TICK_SLACK_SECONDS = 1.5;
+    // How long a Next or a queue jump waits for the transition it causes.
+    static final long USER_SKIP_WINDOW_MS = 5_000L;
     static final String DEVICE_TYPE_CAR = "car";
     // What JS reports on Android (getListenDeviceType / getListenAppPlatform),
     // so a phone play reads the same whoever reported it.
@@ -115,6 +117,7 @@ final class NativePlayReporter {
     private final File openPlayFile;
     @Nullable
     private Session session;
+    private long userSkipAtMs = -1L;
 
     NativePlayReporter(Host host, Sink sink, @Nullable File openPlayFile) {
         this.host = host;
@@ -151,6 +154,16 @@ final class NativePlayReporter {
         deleteOpenPlay();
     }
 
+    /**
+     * The listener asked for another track (Next, a queue item, from the car,
+     * the notification or the app). The transition it causes skips the play
+     * even when it lands on the next index, as JS's own Next does; without it
+     * a move to the next index completes the play (a Smart Mix handoff).
+     */
+    synchronized void markUserSkip() {
+        userSkipAtMs = host.nowWallMs();
+    }
+
     /** A seek: the position moves without counting as listened. */
     synchronized void markSeek(long positionMs) {
         Session current = session;
@@ -168,7 +181,10 @@ final class NativePlayReporter {
             // request): the play stops here.
             end(Reason.INTERRUPTED);
         }
-        if (!isNativeOwned(revision)) return;
+        if (!isNativeOwned(revision)) {
+            if ("trackChanged".equals(eventName)) userSkipAtMs = -1L;
+            return;
+        }
 
         switch (eventName) {
             case "trackChanged":
@@ -199,6 +215,11 @@ final class NativePlayReporter {
         String trackId = payload.optString("trackId", "");
         String reason = payload.optString("reason", "");
         Session current = session;
+        boolean userSkip = userSkipAtMs >= 0L &&
+            host.nowWallMs() - userSkipAtMs <= USER_SKIP_WINDOW_MS &&
+            !"auto".equals(reason) &&
+            !"repeat".equals(reason);
+        userSkipAtMs = -1L;
         if (index < 0) return;
         if (current != null && current.index == index && current.trackId.equals(trackId)) {
             if ("repeat".equals(reason)) {
@@ -210,7 +231,7 @@ final class NativePlayReporter {
             start(revision, payload);
             return;
         }
-        Reason flush = transitionReason(reason, current.index, index);
+        Reason flush = userSkip ? Reason.SKIPPED : transitionReason(reason, current.index, index);
         rotate(flush == null ? followReason(current.index, index) : flush, revision, payload);
     }
 

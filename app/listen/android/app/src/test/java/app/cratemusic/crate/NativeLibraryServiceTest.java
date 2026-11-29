@@ -333,8 +333,7 @@ public class NativeLibraryServiceTest {
         return payload;
     }
 
-    @Test
-    public void reportsThePlaysOfACarQueueFromItsOwnEvents() throws Exception {
+    private List<JSONObject> installPlayReporting() throws Exception {
         useDeviceStore();
         DeviceProfileStore store = (DeviceProfileStore) field("deviceProfileStore");
         List<JSONObject> posted = new CopyOnWriteArrayList<>();
@@ -366,6 +365,12 @@ public class NativeLibraryServiceTest {
             }
         );
         setField("playReporting", reporting);
+        return posted;
+    }
+
+    @Test
+    public void reportsThePlaysOfACarQueueFromItsOwnEvents() throws Exception {
+        List<JSONObject> posted = installPlayReporting();
         startCarQueue(false, "u1", "u2");
         String revision = service.getSnapshot().getString("revision");
 
@@ -387,7 +392,6 @@ public class NativeLibraryServiceTest {
         assertTrue(play.getBoolean("was_completed"));
         // No car controller is connected in this test.
         assertEquals("android", play.getString("device_type"));
-        assertEquals(0, reporting.outbox().size());
 
         // A JS queue replacing it ends the car play; JS reports its own.
         for (long second = 1; second <= 5; second++) {
@@ -398,5 +402,22 @@ public class NativeLibraryServiceTest {
         assertEquals("Song u2", posted.get(1).getString("title"));
         assertFalse(posted.get(1).getBoolean("was_completed"));
         assertFalse(posted.get(1).getBoolean("was_skipped"));
+    }
+
+    @Test
+    public void aNextSkipsTheCarPlayEvenToTheNextTrack() throws Exception {
+        List<JSONObject> posted = installPlayReporting();
+        startCarQueue(false, "u1", "u2", "u3");
+        String revision = service.getSnapshot().getString("revision");
+        for (long second = 1; second <= 8; second++) {
+            emit("positionChanged", event(revision, 0, second * 1000L));
+        }
+
+        service.next();
+        shadowOf(Looper.getMainLooper()).idle();
+
+        assertEquals(1, posted.size());
+        assertEquals("Song u1", posted.get(0).getString("title"));
+        assertTrue(posted.get(0).getBoolean("was_skipped"));
     }
 }

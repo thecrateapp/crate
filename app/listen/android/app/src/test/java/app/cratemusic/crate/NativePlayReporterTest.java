@@ -277,6 +277,30 @@ public class NativePlayReporterTest {
     }
 
     @Test
+    public void aNextTheListenerAskedForSkipsEvenToTheNextIndex() throws Exception {
+        trackChanged(0, "playlist");
+        play(0, 0, 30);
+        reporter.markUserSkip();
+        trackChanged(1, "seek"); // Next from the car: skipped
+        play(1, 0, 30);
+        trackChanged(2, "seek"); // A Smart Mix handoff, no request: completed
+        play(2, 0, 30);
+        reporter.markUserSkip();
+        host.now += NativePlayReporter.USER_SKIP_WINDOW_MS + 1;
+        host.repeat = "all";
+        trackChanged(0, "seek"); // A request that never moved has expired
+        play(0, 0, 10);
+        reporter.markUserSkip();
+        trackChanged(1, "auto"); // The track ended before the request landed
+
+        assertEquals(4, reported.size());
+        assertTrue(reported.get(0).event.getBoolean("was_skipped"));
+        assertTrue(reported.get(1).event.getBoolean("was_completed"));
+        assertTrue(reported.get(2).event.getBoolean("was_completed"));
+        assertTrue(reported.get(3).event.getBoolean("was_completed"));
+    }
+
+    @Test
     public void aReplacedQueueInterruptsThePlayAndJsQueuesAreNotReported() throws Exception {
         trackChanged(0, "playlist");
         play(0, 0, 20);
