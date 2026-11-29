@@ -66,6 +66,9 @@ def _stack() -> dict[str, Any] | None:
         return None
     if (surface.get("inventory") or {}).get("availability") == "unavailable":
         return None
+    # A last good surface served because Docker failed is old data, not current state.
+    if (surface.get("snapshot") or {}).get("stale"):
+        return None
     return surface
 
 

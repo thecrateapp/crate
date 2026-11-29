@@ -302,6 +302,28 @@ def test_unavailable_docker_surface_is_no_signal(monkeypatch, sources):
     assert signals.failed_tasks_1h == 0
 
 
+@pytest.mark.parametrize(("stale", "served"), [(True, False), (False, True)])
+def test_stale_docker_surface_is_no_signal(monkeypatch, sources, stale, served):
+    from crate.ops_overview import collect
+    from crate.ops_overview.checks import services
+
+    surface = {
+        "stack": {"available": True, "total": 1, "running": 1, "containers": []},
+        "inventory": {
+            "availability": "available",
+            "services": [{"service": "crate-api", "runtime_state": "running"}],
+        },
+        "snapshot": {"scope": "ops:stack", "stale": stale},
+    }
+    monkeypatch.setattr(collect, "get_cached_stack_surface", lambda **_kw: surface)
+
+    signals = collect.collect_signals(NOW, include_slow=False, previous=None)
+
+    assert (signals.stack is surface) is served
+    result = services.check(signals, NOW)
+    assert (result.no_signal_reason is not None) is stale
+
+
 def test_events_lag_history_keeps_four_previous_entries_plus_current(sources):
     previous = {"history": {"events_lag": [1, 2, 3, 4, 5]}}
     signals = sources.collect.collect_signals(
