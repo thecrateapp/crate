@@ -132,7 +132,8 @@ def _check(
     result["watermark"] = watermark
 
     cursor = get_cursor(node_uid) or {}
-    if int(cursor.get("last_applied_cursor") or 0) < watermark:
+    applied_through = int(cursor.get("last_applied_cursor") or 0)
+    if applied_through < watermark:
         raise stop("behind")
 
     local = local_bucket_digests(node_uid, prefix_lens)
@@ -141,6 +142,12 @@ def _check(
     result["compared"] = len(compared)
     result["mismatched"] = len(mismatched)
     if len(mismatched) > INTEGRITY_MAX_REPAIR_BUCKETS:
+        if applied_through > watermark:
+            # Ruling P7: the replica is ahead of the set, so owner changes
+            # after W count as mismatches. Wait for a fresher set (at most
+            # DIGEST_SET_MAX_AGE away) instead of bootstrapping a replica
+            # that may be in sync.
+            raise stop("pending", "ahead_of_digest_set")
         create_task_dedup(
             "federation_sync_catalog",
             {"node_uid": node_uid, "force_full": True, "reason": "integrity"},

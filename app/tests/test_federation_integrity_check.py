@@ -511,3 +511,60 @@ def test_check_peer_uid_is_a_string(replica, owner):
         peer=peer, local_node=dict(LOCAL), sync_generation=replica.generation, now=NOW
     )
     assert result["status"] == "completed"
+
+
+def _massive_set_answer(replica) -> FakeResponse:
+    return FakeResponse(
+        200,
+        {
+            "contract": INTEGRITY_CONTRACT,
+            "scope_digest": DIGEST,
+            "watermark": replica.watermark,
+            "built_at": NOW.isoformat(),
+            "total_items": 300,
+            "prefix_lens": {"track": 3},
+            "buckets": {f"track:{i:03x}": f"{i:032x}" for i in range(300)},
+        },
+    )
+
+
+def _sync_tasks() -> list[dict]:
+    with read_scope() as session:
+        return [
+            dict(row)
+            for row in session.execute(
+                text(
+                    "SELECT params_json, dedup_key FROM tasks "
+                    "WHERE type = 'federation_sync_catalog'"
+                )
+            ).mappings()
+        ]
+
+
+def test_massive_divergence_ahead_of_stale_set_waits(replica, owner):
+    """Ruling P7: a replica ahead of the set's watermark is never bootstrapped.
+
+    Owner changes after W count as mismatches; the owner serves a fresh set
+    within DIGEST_SET_MAX_AGE, so the check retries soon instead.
+    """
+    force_applied_cursor(replica.uid, replica.generation, replica.watermark + 1)
+    owner.set.append(_massive_set_answer(replica))
+    result = _run(replica)
+    assert result["status"] == "pending"
+    assert result["mismatched"] >= 300
+    assert _bucket_paths(owner) == []
+    assert _sync_tasks() == []
+    recorded, next_at = _recorded(replica)
+    assert recorded["status"] == "pending"
+    assert next_at == NOW + timedelta(minutes=10)
+
+
+def test_massive_divergence_at_set_watermark_queues_full_sync(replica, owner):
+    """Ruling P7: with the cursor at W the divergence is the replica's own."""
+    assert cursor_row(replica.uid)["last_applied_cursor"] == replica.watermark
+    owner.set.append(_massive_set_answer(replica))
+    result = _run(replica)
+    assert result["status"] == "full_repair_queued"
+    assert _bucket_paths(owner) == []
+    assert len(_sync_tasks()) == 1
+    assert _recorded(replica)[1] == NOW + timedelta(hours=24)
