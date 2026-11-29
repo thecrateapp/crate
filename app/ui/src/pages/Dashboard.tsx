@@ -16,7 +16,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useOpsSnapshot } from "@/contexts/OpsSnapshotContext";
 import { api } from "@/lib/api";
 import { waitForTask } from "@/lib/tasks";
-import { cn } from "@/lib/utils";
 import { InstrumentPanel } from "@crate/ui/primitives/InstrumentPanel";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
@@ -139,49 +138,6 @@ export function Dashboard() {
         );
     }
   }
-  const attentionBlock = (
-    <InstrumentPanel
-      as="section"
-      headingLevel={2}
-      summary="Needs attention"
-      label={{ accent: "03", children: "Needs attention" }}
-    >
-      {model.attention.length ? (
-        <ul className="divide-y divide-border-quiet border-y border-border-quiet">
-          {model.attention.map((item) => (
-            <li
-              key={item.id}
-              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0">
-                <p className="m-0 flex items-baseline gap-2 text-sm font-medium">
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-state-warning"
-                  />
-                  {item.label} reported offline
-                </p>
-                <p className="mt-1 text-sm text-text-muted">{item.detail}</p>
-              </div>
-              {canSystem ? (
-                <Button asChild variant="ghost" className="shrink-0 self-start">
-                  <Link to="/system">Inspect system</Link>
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="m-0 text-sm text-text-muted">
-          {model.freshness !== "current"
-            ? "Current interruptions cannot be assessed from this report."
-            : model.signals.some((signal) => signal.state === "unknown")
-              ? "No offline status in the available signals. Unreported services are not assessed."
-              : "No service interruption reported."}
-        </p>
-      )}
-    </InstrumentPanel>
-  );
   return (
     <div className="grid min-w-0 gap-8 pb-6">
       <PageHeaderLayout
@@ -212,9 +168,7 @@ export function Dashboard() {
         }
       >
         <div>
-          <h1 className="crate-page-title">
-            Dashboard
-          </h1>
+          <h1 className="crate-page-title">Dashboard</h1>
           <p className="mt-3 text-sm text-text-muted">
             Service signals, reported work and interruptions.
           </p>
@@ -233,45 +187,6 @@ export function Dashboard() {
               : "Freshness unknown"
         }
       >
-        <p
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className={cn(
-            "m-0 font-display text-3xl font-bold leading-tight tracking-tight",
-            model.attention.length > 0
-              ? "text-state-warning-text"
-              : "text-text-primary",
-          )}
-        >
-          {model.headline}
-        </p>
-        <dl className="mt-6 flex flex-wrap gap-x-8 gap-y-3">
-          {model.signals.map((signal) => (
-            <div
-              key={signal.id}
-              className="flex flex-wrap items-baseline gap-2"
-            >
-              <dt className="font-mono text-label font-normal uppercase tracking-caps text-text-subtle">
-                {signal.label}
-              </dt>
-              <dd
-                className={cn(
-                  "m-0 font-mono text-label font-normal tabular-nums",
-                  model.freshness !== "current" || signal.state === "unknown"
-                    ? "text-text-muted"
-                    : signal.state === "offline"
-                      ? "text-state-warning-text"
-                      : "text-accent-action-hi",
-                )}
-              >
-                {signal.state === "unknown"
-                  ? "Unreported"
-                  : `${model.freshness !== "current" ? "Last reported " : ""}${signal.state}`}
-              </dd>
-            </div>
-          ))}
-        </dl>
         <div className="mt-6 flex flex-wrap items-end justify-between gap-4">
           <div className="crate-form-field">
             <MonoLabel as="div">Last report</MonoLabel>
@@ -296,7 +211,6 @@ export function Dashboard() {
           Worker availability is not reported here.
         </p>
       </InstrumentPanel>
-      {model.attention.length > 0 ? attentionBlock : null}
       <InstrumentPanel
         as="section"
         headingLevel={2}
@@ -438,7 +352,6 @@ export function Dashboard() {
           </div>
         </div>
       </InstrumentPanel>
-      {model.attention.length === 0 ? attentionBlock : null}
       <AppModal
         open={maintenanceOpen && (canSync || canMaintain)}
         onClose={() => setMaintenanceOpen(false)}

@@ -103,49 +103,6 @@ export function getDashboardModel(
       : built === null || deadline === null || built > now || deadline <= built
         ? "unknown"
         : "current";
-  const signals = [
-    {
-      id: "postgres",
-      label: "PostgreSQL",
-      value: data.live?.systems?.postgres,
-      detail: "Database-dependent work may be affected.",
-    },
-    {
-      id: "watcher",
-      label: "Library watcher",
-      value: data.live?.systems?.watcher,
-      detail: "New filesystem changes may not be detected.",
-    },
-    {
-      id: "redis",
-      label: "Event Redis",
-      value: data.eventing?.domain_events?.redis_connected,
-      detail: "Domain event delivery may be interrupted.",
-    },
-  ].map(({ value, ...signal }) => ({
-    ...signal,
-    state:
-      value === true
-        ? ("online" as const)
-        : value === false
-          ? ("offline" as const)
-          : ("unknown" as const),
-  }));
-  const attention =
-    freshness === "current"
-      ? signals.filter((signal) => signal.state === "offline")
-      : [];
-  const headline = error
-    ? "Could not update the report"
-    : freshness === "stale"
-      ? "Report out of date"
-      : freshness === "unknown"
-        ? "Report freshness unknown"
-        : attention.length
-          ? "Service interruption reported"
-          : signals.some((signal) => signal.state === "unknown")
-            ? "Some service signals unavailable"
-            : "Reported services responding";
   const work = (
     Array.isArray(data.live?.running_tasks) ? data.live.running_tasks : []
   ).map((task) => ({
@@ -198,11 +155,8 @@ export function getDashboardModel(
   }
   return {
     freshness,
-    headline,
     builtAt: built === null ? null : data.snapshot.built_at!,
     deadline,
-    signals,
-    attention,
     running: queueTotal(data.live?.queue_breakdown?.running),
     waiting: queueTotal(data.live?.queue_breakdown?.pending),
     work,

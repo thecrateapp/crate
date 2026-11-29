@@ -167,7 +167,6 @@ interface TasksSnapshotData {
     };
     queue_breakdown: WorkerQueueBreakdown;
     db_heavy_gate: DbHeavyGate;
-    systems: { postgres: boolean; watcher: boolean };
   };
   history: Task[];
 }

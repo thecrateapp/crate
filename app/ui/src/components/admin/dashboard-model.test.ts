@@ -10,19 +10,11 @@ function data() {
   return snapshot as unknown as OpsSnapshotData;
 }
 describe("Dashboard interpretation of existing reports", () => {
-  it("describes measured services without claiming workers or playback health", () => {
-    const model = getDashboardModel(data(), null, now);
-    expect(model.freshness).toBe("current");
-    expect(model.headline).toBe("Reported services responding");
-    expect(model.signals.map((signal) => signal.state)).toEqual([
-      "online",
-      "online",
-      "online",
-    ]);
-    expect(model.attention).toEqual([]);
+  it("reports a current snapshot as current", () => {
+    expect(getDashboardModel(data(), null, now).freshness).toBe("current");
   });
   it.each(["flag", "expiry", "error", "missing", "invalid", "future"])(
-    "does not report current health from %s metadata",
+    "does not report current freshness from %s metadata",
     (kind) => {
       const input = data();
       let error: null | string = null;
@@ -33,48 +25,11 @@ describe("Dashboard interpretation of existing reports", () => {
       if (kind === "missing") input.snapshot.built_at = null;
       if (kind === "invalid") input.snapshot.stale_after = "invalid";
       if (kind === "future") input.snapshot.built_at = "2026-10-18T10:01:00Z";
-      input.live.systems.postgres = false;
-      const model = getDashboardModel(input, error, now);
-      expect(model.freshness).not.toBe("current");
-      expect(model.attention).toEqual([]);
-      expect(model.headline).not.toBe("Service interruption reported");
-    },
-  );
-  it("distinguishes an explicit current interruption from missing signals", () => {
-    const input = data();
-    input.live.systems.postgres = false;
-    expect(
-      getDashboardModel(input, null, now).attention.map((item) => item.id),
-    ).toEqual(["postgres"]);
-    expect(getDashboardModel(input, null, now).headline).toBe(
-      "Service interruption reported",
-    );
-    delete (input.live.systems as Partial<typeof input.live.systems>).postgres;
-    const unknown = getDashboardModel(input, null, now);
-    expect(unknown.signals[0]!.state).toBe("unknown");
-    expect(unknown.attention).toEqual([]);
-    expect(unknown.headline).toBe("Some service signals unavailable");
-  });
-  it.each([true, false])(
-    "reads domain-event Redis independently from cache Redis (%s)",
-    (connected) => {
-      const input = data();
-      input.eventing.redis_connected = !connected;
-      input.eventing.domain_events.redis_connected = connected;
-      const model = getDashboardModel(input, null, now);
-      expect(model.signals[2]!.state).toBe(connected ? "online" : "offline");
-      expect(model.attention.map((signal) => signal.id)).toEqual(
-        connected ? [] : ["redis"],
+      expect(getDashboardModel(input, error, now).freshness).not.toBe(
+        "current",
       );
     },
   );
-  it("does not substitute cache Redis when the domain-event report is missing", () => {
-    const input = data();
-    delete (input.eventing as Partial<typeof input.eventing>).domain_events;
-    const model = getDashboardModel(input, null, now);
-    expect(model.signals[2]!.state).toBe("unknown");
-    expect(model.attention).toEqual([]);
-  });
   it.each(["stale", "unavailable", "absent", "current"])(
     "respects %s analysis metadata inside a fresh outer report",
     (kind) => {
@@ -122,7 +77,6 @@ describe("Dashboard interpretation of existing reports", () => {
     const model = getDashboardModel(input, null, now);
     expect(model.running).toBe(18);
     expect(model.waiting).toBe(18);
-    expect(model.attention).toEqual([]);
     // Snapshots written before the AI lanes existed still add up.
     delete input.live.queue_breakdown.running.ai;
     delete input.live.queue_breakdown.running.ai_bulk;
@@ -130,7 +84,6 @@ describe("Dashboard interpretation of existing reports", () => {
     input.live.queue_breakdown.pending.ai = -1;
     expect(getDashboardModel(input, null, now).waiting).toBeNull();
     input.live.queue_breakdown.pending.ai = 3;
-    expect(model.attention).toEqual([]);
     delete (
       input.live.queue_breakdown.pending as Partial<
         typeof input.live.queue_breakdown.pending
@@ -222,7 +175,6 @@ describe("Dashboard interpretation of existing reports", () => {
     const model = getDashboardModel(input, null, now);
     expect(model.lastCompleted?.id).toBe("new");
     expect(model.lastFailed?.id).toBe("old-failure");
-    expect(model.attention).toEqual([]);
   });
   it("does not crash or synthesize zeros from missing sub-payloads", () => {
     const model = getDashboardModel(
@@ -232,9 +184,6 @@ describe("Dashboard interpretation of existing reports", () => {
     );
     expect(model.running).toBeNull();
     expect(model.waiting).toBeNull();
-    expect(model.signals.every((signal) => signal.state === "unknown")).toBe(
-      true,
-    );
     expect(model.work).toEqual([]);
     expect(model.daemons).toEqual([]);
   });
