@@ -89,7 +89,6 @@ def _fixtures(now):
                 "payload_json": {
                     "running_count": 0,
                     "pending_count": 2,
-                    "systems": {"postgres": True, "watcher": True},
                 },
             }
         ],

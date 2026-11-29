@@ -67,7 +67,6 @@ def get_worker_live_state(*, max_age_seconds: int = 30) -> dict | None:
         "queue_breakdown": _coerce_queue_breakdown(cached.get("queue_breakdown")),
         "db_heavy_gate": cached.get("db_heavy_gate") or DEFAULT_DB_HEAVY_GATE,
         "scan": cached.get("scan") or {"running": False, "progress": {}},
-        "systems": cached.get("systems") or {"postgres": True, "watcher": True},
     }
 
 

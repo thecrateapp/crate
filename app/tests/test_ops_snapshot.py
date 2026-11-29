@@ -40,7 +40,6 @@ def test_build_live_activity_payload_prefers_worker_runtime_state(monkeypatch):
         },
         "db_heavy_gate": {"active": 1, "pending": 1, "blocking": True},
         "scan": {"running": True, "progress": {"phase": "scan"}},
-        "systems": {"postgres": True, "watcher": True},
     }
 
     monkeypatch.setattr(
@@ -70,6 +69,7 @@ def test_build_live_activity_payload_prefers_worker_runtime_state(monkeypatch):
     assert len(live["pending_tasks"]) == 1
     assert live["queue_breakdown"] == runtime_state["queue_breakdown"]
     assert live["db_heavy_gate"] == runtime_state["db_heavy_gate"]
+    assert "systems" not in live
     assert recent["tasks"] == [
         {
             "id": "r1",

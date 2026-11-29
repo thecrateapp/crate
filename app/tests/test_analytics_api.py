@@ -103,6 +103,8 @@ class TestActivityAPI:
         assert resp.json()["pending_imports"] == 3
 
     def test_activity_live_returns_snapshot(self, test_app):
+        # A snapshot stored before the hard-coded probes were removed still carries
+        # "systems"; the response must not serve it.
         snapshot = {
             "engine": "dramatiq",
             "worker_slots": {"max": 8, "active": 3},
@@ -115,7 +117,7 @@ class TestActivityAPI:
             resp = test_app.get("/api/activity/live")
         assert resp.status_code == 200
         assert resp.json()["engine"] == "dramatiq"
-        assert resp.json()["systems"]["postgres"] is True
+        assert "systems" not in resp.json()
 
     def test_activity_recent_requires_auth(self, test_app):
         with patch("crate.api.auth.AuthMiddleware.resolve_user", _unauthenticated):

@@ -57,7 +57,6 @@ def build_tasks_surface_payload(limit: int = 100) -> dict[str, Any]:
             "worker_slots": worker_live["worker_slots"],
             "queue_breakdown": worker_live.get("queue_breakdown"),
             "db_heavy_gate": worker_live.get("db_heavy_gate"),
-            "systems": worker_live["systems"],
         }
     else:
         activity = get_task_activity_snapshot(
@@ -85,7 +84,6 @@ def build_tasks_surface_payload(limit: int = 100) -> dict[str, Any]:
             },
             "queue_breakdown": activity["queue_breakdown"],
             "db_heavy_gate": activity["db_heavy_gate"],
-            "systems": {"postgres": True, "watcher": True},
         }
 
     from crate.db.queries.agent_runtime_policy import read_runtime_policy_state
