@@ -19,22 +19,24 @@ CATALOG_DIGEST_REFRESH_LOCK_KEY = "federation:catalog-digests:refresh"
 
 _COLUMNS = (
     "scope_digest, watermark, built_at, requested_at, total_items, "
-    "prefix_json, buckets_json"
+    "prefix_json, buckets_json, outbox_pending"
 )
 
 _RECORD_SQL = text(
     """
     INSERT INTO federation_catalog_digest_sets
-        (scope_digest, watermark, built_at, total_items, prefix_json, buckets_json)
+        (scope_digest, watermark, built_at, total_items, prefix_json, buckets_json,
+         outbox_pending)
     VALUES
         (:scope_digest, :watermark, COALESCE(CAST(:built_at AS timestamptz), NOW()), :total_items,
-         :prefix_json, :buckets_json)
+         :prefix_json, :buckets_json, :outbox_pending)
     ON CONFLICT (scope_digest) DO UPDATE SET
         watermark = EXCLUDED.watermark,
         built_at = EXCLUDED.built_at,
         total_items = EXCLUDED.total_items,
         prefix_json = EXCLUDED.prefix_json,
-        buckets_json = EXCLUDED.buckets_json
+        buckets_json = EXCLUDED.buckets_json,
+        outbox_pending = EXCLUDED.outbox_pending
     """
 ).bindparams(
     bindparam("prefix_json", type_=JSONB),
@@ -85,6 +87,9 @@ def request_digest_set(scope_digest: str, *, session: Session | None = None) -> 
 def record_digest_set(row: dict, *, session: Session | None = None) -> None:
     """Store a built set; ``requested_at`` is left untouched.
 
+    ``row["outbox_pending"]`` (default False) says whether unpublished change
+    intents existed in the build's snapshot.
+
     ``row["built_at"]`` should be the time the build started, so a request that
     arrives while it runs still counts as newer than the set.
     """
@@ -96,6 +101,7 @@ def record_digest_set(row: dict, *, session: Session | None = None) -> None:
         "total_items": int(row["total_items"]),
         "prefix_json": dict(row["prefix_json"]),
         "buckets_json": dict(row["buckets_json"]),
+        "outbox_pending": bool(row.get("outbox_pending", False)),
     }
     with optional_scope(session) as current:
         current.execute(_RECORD_SQL, values)

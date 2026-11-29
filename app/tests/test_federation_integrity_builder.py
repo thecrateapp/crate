@@ -8,6 +8,7 @@ import uuid
 from crate import actors, scheduler, task_registry
 from crate.db.jobs import federation_catalog_digests as digests
 from crate.db.jobs.federation_catalog_changes import (
+    catalog_changes_unpublished,
     catalog_high_water_mark,
     publish_pending_catalog_changes,
 )
@@ -128,6 +129,61 @@ def test_digest_set_reads_one_snapshot(pg_db, monkeypatch):
     assert row["watermark"] == expected_hwm
     assert row["buckets_json"] == expected
     assert catalog_high_water_mark() > expected_hwm
+
+
+def test_digest_set_records_unpublished_outbox(pg_db):
+    """Ruling P9: a stalled publisher leaves digested changes beyond W."""
+    _seed(pg_db)
+    assert catalog_changes_unpublished() is False
+    published = build_catalog_digest_set({}, True)
+    assert published["outbox_pending"] is False
+    assert digests.get_digest_set(catalog_scope_digest({}))["outbox_pending"] is False
+
+    album_id = pg_db.upsert_album(
+        {
+            "artist": "Artist 0",
+            "name": "Unpublished",
+            "path": "/music/unpublished",
+            "track_count": 0,
+            "entity_uid": str(uuid.uuid4()),
+        }
+    )
+    _track(pg_db, "Artist 0", "Unpublished", album_id, 500)
+    assert catalog_changes_unpublished() is True
+    stalled = build_catalog_digest_set({}, True)
+    assert stalled["outbox_pending"] is True
+    assert stalled["watermark"] == published["watermark"]
+    assert stalled["total_items"] == published["total_items"] + 2
+    assert digests.get_digest_set(catalog_scope_digest({}))["outbox_pending"] is True
+
+    publish_pending_catalog_changes()
+    assert build_catalog_digest_set({}, True)["outbox_pending"] is False
+
+
+def test_digest_set_reads_outbox_in_its_snapshot(pg_db):
+    """An intent staged after the build's snapshot began is not reported."""
+    _seed(pg_db)
+    staged: dict = {}
+
+    def on_page() -> None:
+        if staged:
+            return
+        staged["done"] = True
+        album_id = pg_db.upsert_album(
+            {
+                "artist": "Artist 0",
+                "name": "Late",
+                "path": "/music/late",
+                "track_count": 0,
+                "entity_uid": str(uuid.uuid4()),
+            }
+        )
+        _track(pg_db, "Artist 0", "Late", album_id, 998)
+
+    row = build_catalog_digest_set({}, True, on_page=on_page)
+    assert staged
+    assert catalog_changes_unpublished() is True
+    assert row["outbox_pending"] is False
 
 
 def test_scope_isolation(pg_db):

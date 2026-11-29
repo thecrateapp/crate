@@ -1,7 +1,8 @@
 """FED7: per-scope digest sets and the receiver's integrity check state.
 
 ``federation_catalog_digest_sets`` holds the owner's bucket digests per
-permission scope, built on demand by the maintenance worker.
+permission scope, built on demand by the maintenance worker, and whether the
+catalogue change outbox held unpublished intents in the build's snapshot.
 ``federation_catalog_cursors.integrity_next_at`` and ``integrity_json`` hold
 when the receiver checks a peer next and what the last check found.
 """
@@ -15,7 +16,8 @@ FEDERATION_CATALOG_INTEGRITY_STATEMENTS = (
         requested_at TIMESTAMPTZ,
         total_items INTEGER NOT NULL DEFAULT 0,
         prefix_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-        buckets_json JSONB NOT NULL DEFAULT '{}'::jsonb
+        buckets_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        outbox_pending BOOLEAN NOT NULL DEFAULT FALSE
     )
     """,
     """

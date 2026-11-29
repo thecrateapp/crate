@@ -155,7 +155,9 @@ def test_integrity_serves_fresh_set_and_refuses_stale(pg_db, world):
         "total_items",
         "prefix_lens",
         "buckets",
+        "outbox_pending",
     }
+    assert body["outbox_pending"] is False
     assert body["contract"] == INTEGRITY_CONTRACT
     assert body["scope_digest"] == DIGEST
     assert body["watermark"] == row["watermark"]
@@ -300,6 +302,107 @@ def test_bucket_route_scope_changed(pg_db, world):
     response = _buckets("track:0a", scope_digest="stale" + DIGEST[5:])
     assert response.status_code == 410
     assert _body(response)["code"] == "integrity_scope_changed"
+
+
+def test_integrity_serves_outbox_pending(pg_db, world):
+    """Ruling P9: the set says when unpublished changes are in it."""
+    _seed(pg_db)
+    world.as_peer()
+    pg_db.upsert_artist({"name": "Unpublished Artist"})
+    row = build_catalog_digest_set(OPEN, True)
+    assert row["outbox_pending"] is True
+    body = _body(_integrity())
+    assert body["outbox_pending"] is True
+    assert body["contract"] == INTEGRITY_CONTRACT
+
+
+def test_bucket_route_requires_scope_digest(pg_db, world):
+    world.as_peer()
+    response = _buckets("track:0a", scope_digest="")
+    assert response.status_code == 400
+    assert _body(response)["code"] == "missing_scope_digest"
+
+
+def test_bucket_route_signed_round_trip(pg_db, world, monkeypatch):
+    """A really signed GET with ':' and ',' in the query verifies and is served."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from crate.federation import abuse, client as federation_client
+    from crate.federation.integrity_check import bucket_request_path
+
+    peer_uid = str(uuid.uuid4())
+    private_key = Ed25519PrivateKey.generate()
+    public_b64 = base64.b64encode(
+        private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode()
+    peer = {
+        "node_uid": peer_uid,
+        "trust_state": "approved",
+        "disabled_at": None,
+        "public_keys_json": [
+            {"key_id": "key-peer", "public_key": public_b64, "status": "active"}
+        ],
+    }
+    world.policies[peer_uid] = OPEN
+    # Only peer lookup and nonce storage are stubbed; the signature is real.
+    monkeypatch.setattr(
+        federation.repo, "get_peer", lambda uid: peer if uid == peer_uid else None
+    )
+    monkeypatch.setattr(
+        federation.trust_repo, "get_peer_verification_key", lambda *_a: None
+    )
+    monkeypatch.setattr(
+        federation.trust_repo, "list_peer_verification_keys", lambda _uid: []
+    )
+    monkeypatch.setattr(federation, "_request_redis", lambda _request: None)
+    nonces: list[str] = []
+    monkeypatch.setattr(
+        abuse,
+        "check_and_record_nonce",
+        lambda _redis, nonce, _node: nonce not in nonces and not nonces.append(nonce),
+    )
+    monkeypatch.setattr(federation_client, "load_private_key", lambda _id: private_key)
+
+    _seed(pg_db)
+    row = build_catalog_digest_set(OPEN, True)
+    ids = ["track:3fa", "album:0c"]
+    path = bucket_request_path(DIGEST, ids)
+    assert "ids=track:3fa,album:0c" in path
+
+    app = FastAPI()
+    app.include_router(federation.router)
+    client = TestClient(app)
+
+    def signed(target: str) -> dict[str, str]:
+        return federation_client.build_signed_headers(
+            method="GET",
+            url=f"http://testserver{target}",
+            node_id=peer_uid,
+            key_id="key-peer",
+            private_key_ref="federation/keys/key-peer.pem",
+        )
+
+    response = client.get(path, headers=signed(path))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["contract"] == INTEGRITY_CONTRACT
+    assert body["scope_digest"] == DIGEST
+    assert set(body["buckets"]) == set(ids)
+    assert body["watermark"] == row["watermark"]
+
+    # The same headers on another query fail: the query is really signed.
+    other = bucket_request_path(DIGEST, ["track:3fb", "album:0c"])
+    tampered = client.get(other, headers=signed(path))
+    assert tampered.status_code == 401
+    assert tampered.json()["detail"] == "Invalid signature"
 
 
 def test_capability_maps_both_routes():

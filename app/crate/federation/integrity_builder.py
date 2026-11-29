@@ -6,7 +6,10 @@ import logging
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 
-from crate.db.jobs.federation_catalog_changes import catalog_high_water_mark
+from crate.db.jobs.federation_catalog_changes import (
+    catalog_changes_unpublished,
+    catalog_high_water_mark,
+)
 from crate.db.jobs.federation_catalog_digests import (
     delete_digest_sets_except,
     digest_refresh_lock,
@@ -90,12 +93,17 @@ def build_catalog_digest_set(
     """Digest the scope's catalogue at one repeatable-read snapshot and record it.
 
     The manifest keyset order (entity type, then uid) is the collector's strict
-    order. ``on_page`` is a test hook called after each keyset page.
+    order. ``outbox_pending`` records whether unpublished change intents were
+    visible in the same snapshot. ``on_page`` is a test hook called after each
+    keyset page.
     """
     started = datetime.now(timezone.utc)
     collector = DigestCollector()
     with snapshot_read_session() as session:
         watermark = catalog_high_water_mark(session=session)
+        # Ruling P9: committed intents the publisher has not sequenced yet are
+        # in the digested state but beyond ``watermark`` (a stalled publisher).
+        outbox_pending = catalog_changes_unpublished(session=session)
         for item in iter_scope_manifest_items(
             policy, include_genres, session=session, on_page=on_page
         ):
@@ -108,6 +116,7 @@ def build_catalog_digest_set(
         "total_items": sum(collector.counts().values()),
         "prefix_json": prefix_lens,
         "buckets_json": buckets,
+        "outbox_pending": outbox_pending,
     }
     record_digest_set(row)
     return row

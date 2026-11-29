@@ -91,6 +91,18 @@ def _non_ok_status(response, *, set_route: bool) -> tuple[str, str] | None:
     return "failed", f"http_{code}"
 
 
+def bucket_request_path(scope_digest: str, ids: list[str]) -> str:
+    """The signed path-with-query of one bucket request.
+
+    ``:`` and ``,`` stay literal: the owner verifies the signature over the
+    query exactly as it arrives.
+    """
+    return (
+        f"{INTEGRITY_BUCKETS_PATH}?scope_digest={quote(scope_digest, safe='')}"
+        f"&ids={quote(','.join(ids), safe=',:')}"
+    )
+
+
 def _chunks(values: list[str], size: int) -> list[list[str]]:
     return [values[start : start + size] for start in range(0, len(values), size)]
 
@@ -162,12 +174,7 @@ def _check(
         if index and should_stop():
             result["stopped"] = True
             raise stop("pending")
-        response = _get(
-            peer,
-            local_node,
-            f"{INTEGRITY_BUCKETS_PATH}?scope_digest={quote(scope_digest, safe='')}"
-            f"&ids={quote(','.join(chunk), safe=',:')}",
-        )
+        response = _get(peer, local_node, bucket_request_path(scope_digest, chunk))
         outcome = _non_ok_status(response, set_route=False)
         if outcome is not None:
             raise stop(*outcome)
@@ -256,4 +263,4 @@ def run_integrity_check(
     return result
 
 
-__all__ = ["run_integrity_check"]
+__all__ = ["bucket_request_path", "run_integrity_check"]

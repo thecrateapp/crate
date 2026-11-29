@@ -1750,6 +1750,8 @@ async def catalog_integrity(request: Request):
             "total_items": int(row["total_items"]),
             "prefix_lens": row["prefix_json"],
             "buckets": row["buckets_json"],
+            # Additive (Ruling P9): the set holds changes not yet published.
+            "outbox_pending": bool(row.get("outbox_pending")),
         }
     )
 
@@ -1819,6 +1821,10 @@ async def catalog_integrity_buckets(
     ids: str = Query(""),
 ):
     peer = await _require_signed_node_request(request)
+    if not scope_digest:
+        return _snapshot_coded_error(
+            400, "missing_scope_digest", "The scope_digest parameter is required"
+        )
     wanted = _parse_bucket_ids(ids)
     if wanted is None:
         return _snapshot_coded_error(
