@@ -738,6 +738,7 @@ class ContinuationTrackResponse(SmartMixApiModel):
     title: str
     artist: str
     album: str | None = None
+    artwork: str | None = None
     duration_ms: int | None = Field(default=None, alias="durationMs")
     source: dict
 

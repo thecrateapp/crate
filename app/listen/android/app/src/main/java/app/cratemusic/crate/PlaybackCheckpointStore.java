@@ -65,6 +65,9 @@ final class PlaybackCheckpointStore {
         final long positionMs;
         final String repeat;
         final boolean playWhenReady;
+        // A native-owned radio or mix that refills through the device token
+        // (AA4), so a queue rebuilt after process death keeps refilling.
+        final boolean deviceRefill;
 
         Checkpoint(
             String revision,
@@ -74,6 +77,19 @@ final class PlaybackCheckpointStore {
             String repeat,
             boolean playWhenReady
         ) {
+            this(revision, tracks, index, positionMs, repeat, playWhenReady, false);
+        }
+
+        Checkpoint(
+            String revision,
+            List<SafeTrack> tracks,
+            int index,
+            long positionMs,
+            String repeat,
+            boolean playWhenReady,
+            boolean deviceRefill
+        ) {
+            this.deviceRefill = deviceRefill;
             this.revision = safeValue(revision);
             this.tracks = Collections.unmodifiableList(
                 new ArrayList<>(tracks == null ? Collections.emptyList() : tracks)
@@ -115,6 +131,7 @@ final class PlaybackCheckpointStore {
             "playWhenReady",
             Boolean.toString(checkpoint.playWhenReady)
         );
+        if (checkpoint.deviceRefill) properties.setProperty("deviceRefill", "true");
         properties.setProperty("trackCount", Integer.toString(checkpoint.tracks.size()));
         for (int index = 0; index < checkpoint.tracks.size(); index++) {
             SafeTrack track = checkpoint.tracks.get(index);
@@ -170,7 +187,8 @@ final class PlaybackCheckpointStore {
                 boundedInt(properties.getProperty("index"), 0, Math.max(0, trackCount - 1)),
                 boundedLong(properties.getProperty("positionMs"), 0L),
                 properties.getProperty("repeat", "off"),
-                Boolean.parseBoolean(properties.getProperty("playWhenReady", "false"))
+                Boolean.parseBoolean(properties.getProperty("playWhenReady", "false")),
+                Boolean.parseBoolean(properties.getProperty("deviceRefill", "false"))
             );
         } catch (Exception error) {
             return new Checkpoint("", Collections.emptyList(), 0, 0L, "off", false);

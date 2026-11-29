@@ -74,6 +74,14 @@ public class CrateNativePlaybackPlugin extends Plugin {
         runOnMain(call, () -> call.resolve(service.getSnapshot()));
     }
 
+    // The queue native holds, with track metadata when native started it
+    // itself (a car), so JS can adopt it on app open (AA4).
+    @PluginMethod
+    public void getQueue(PluginCall call) {
+        if (!ensureService(call)) return;
+        runOnMain(call, () -> call.resolve(service.getQueue()));
+    }
+
     @PluginMethod
     public void drainEvents(PluginCall call) {
         mainHandler.post(() -> {

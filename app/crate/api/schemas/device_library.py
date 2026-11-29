@@ -59,8 +59,9 @@ class DeviceQueueRequest(BaseModel):
         max_length=160,
         description=(
             "A playable container: `album:<uid>`, `playlist:<id>`, `liked`, "
-            "`mix:<id>`, `artist:<uid>` (top tracks) or "
-            "`station:<artist|album>:<id>`."
+            "`mix:<id>`, `artist:<uid>` (top tracks), "
+            "`station:<artist|album>:<id>` or `station:artist:<uid>` (the "
+            "artist's radio, for voice requests)."
         ),
     )
     item_ids: list[str] | None = Field(
@@ -106,7 +107,9 @@ class DeviceQueueResponse(BaseModel):
         default=None,
         description=(
             "For radios and mixes: the descriptor to refill the queue through "
-            "the playback continuation. Null for finite containers."
+            "the playback continuation. A native device token also gets it "
+            "recorded on the token, so it can call the continuation itself. "
+            "Null for finite containers."
         ),
     )
 

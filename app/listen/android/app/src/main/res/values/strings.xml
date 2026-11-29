@@ -8,4 +8,6 @@
     <!-- Media browsers (Android Auto): shown without a usable device profile. -->
     <string name="crate_library_sign_in">Open Crate on your phone to sign in</string>
     <string name="crate_library_unavailable">Crate cannot reach your server right now</string>
+    <!-- Voice requests ("play ... on Crate") that match nothing in the library. -->
+    <string name="crate_library_no_results">Crate found nothing to play for that</string>
 </resources>

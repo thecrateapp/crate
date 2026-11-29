@@ -25,6 +25,8 @@ const listeners = new Map<EngineEventName, (event: unknown) => void>();
 
 vi.mock("@/lib/android-native-engine", () => ({
   shouldUseAndroidNativePlayer: () => true,
+  isNativeOwnedQueueRevision: (revision?: string | null) =>
+    typeof revision === "string" && revision.startsWith("native:"),
   androidNativeEngine: {
     ...native,
     on: async <K extends EngineEventName>(

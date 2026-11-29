@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { notify } from "@crate/ui/lib/notify";
 import {
@@ -20,6 +20,7 @@ import { usePlayerEnginePreferenceRuntime } from "@/contexts/use-player-engine-p
 import { usePlayerEngineSync } from "@/contexts/use-player-engine-sync";
 import { usePlayerIntelligenceActions } from "@/contexts/use-player-intelligence-actions";
 import { useNativeContinuationAdoption } from "@/contexts/use-native-continuation-adoption";
+import { useNativeOwnedQueueAdoption } from "@/contexts/use-native-owned-queue-adoption";
 import { useNativePlaybackRuntime } from "@/contexts/use-native-playback-runtime";
 import { usePlayerPlaybackObservability } from "@/contexts/use-player-playback-observability";
 import { usePlayerPreferenceRuntime } from "@/contexts/use-player-preference-runtime";
@@ -65,6 +66,7 @@ export function usePlayerPlaybackRuntime({
     effectiveCrossfadeMsRef,
     queueRef,
     queueReadinessRef,
+    jamQueueLockedRef,
     currentIndexRef,
     currentTrackRef,
     isPlayingRef,
@@ -90,6 +92,8 @@ export function usePlayerPlaybackRuntime({
     setMixState,
     setRecentlyPlayed,
     setPlaybackDeliveryPolicy,
+    setPlaySource,
+    setShuffleState,
     setInfinitePlaybackEnabled,
     setSmartCrossfadeEnabled,
     setSmartPlaylistSuggestionsEnabled,
@@ -252,6 +256,29 @@ export function usePlayerPlaybackRuntime({
     playSourceRef,
   });
 
+  const adoptNativeOwnedQueue = useNativeOwnedQueueAdoption({
+    queueRef,
+    queueReadinessRef,
+    jamQueueLockedRef,
+    unshuffledQueueRef,
+    shuffleRef,
+    setShuffleState,
+    setPlaySource,
+    commitQueue,
+    commitCurrentIndex,
+    commitCurrentTime,
+    commitDuration,
+    commitIsPlaying,
+    rememberActiveTrack,
+  });
+
+  // On app resume and when native reports a queue the app does not show:
+  // adopt a car-started queue, else take the tracks native appended.
+  const synchronizeNativeQueue = useCallback(async () => {
+    if (await adoptNativeOwnedQueue()) return;
+    await adoptNativeAppendedTracks();
+  }, [adoptNativeAppendedTracks, adoptNativeOwnedQueue]);
+
   const {
     continueInfinitePlayback,
     recoverAtEnd,
@@ -303,7 +330,7 @@ export function usePlayerPlaybackRuntime({
     recoverAtEnd,
     resumePlaybackIntelligence,
     resetPlaybackIntelligence,
-    adoptNativeAppendedTracks,
+    adoptNativeAppendedTracks: synchronizeNativeQueue,
     beginSoftInterruption,
     bufferingIntentRef,
     commitCurrentIndex,
@@ -406,6 +433,7 @@ export function usePlayerPlaybackRuntime({
     commitCurrentTime,
     markSeekPosition,
     allowAutoplayRestore: !connectEnabled,
+    adoptNativeOwnedQueue,
   });
   usePlayerEngineCallbacks({
     resumePlaybackIntelligence,

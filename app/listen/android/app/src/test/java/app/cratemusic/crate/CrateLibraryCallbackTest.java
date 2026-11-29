@@ -88,7 +88,7 @@ public class CrateLibraryCallbackTest {
             MoreExecutors.newDirectExecutorService(),
             Runnable::run,
             host,
-            new CrateLibraryCallback.Strings("Crate", "Open Crate on your phone to sign in", "Offline")
+            new CrateLibraryCallback.Strings("Crate", "Open Crate on your phone to sign in", "Offline", "Nothing found")
         );
     }
 
@@ -359,7 +359,7 @@ public class CrateLibraryCallbackTest {
     }
 
     @Test
-    public void foldersTheSignInItemAndVoiceRequestsNeverPlay() throws Exception {
+    public void foldersAndTheSignInItemNeverPlay() throws Exception {
         for (String id : Arrays.asList(CrateLibraryCallback.SIGN_IN_ID, "home", "library", "playlist:4|album:x")) {
             try {
                 callback.onSetMediaItems(null, null, Collections.singletonList(request(id)), 0, 0L).get();
@@ -368,14 +368,117 @@ public class CrateLibraryCallbackTest {
                 assertTrue(expected.getCause() instanceof UnsupportedOperationException);
             }
         }
-        MediaItem voice = new MediaItem.Builder()
+        // An empty item without a search query still never plays.
+        assertTrue(
+            CrateLibraryCallback.playRequest(Collections.singletonList(new MediaItem.Builder().build()), 0)
+                .rejected
+        );
+        assertTrue(transport.requests.isEmpty());
+    }
+
+    private static MediaItem voice(String query, Bundle extras) {
+        return new MediaItem.Builder()
             .setRequestMetadata(
-                new MediaItem.RequestMetadata.Builder().setSearchQuery("play abba").build()
+                new MediaItem.RequestMetadata.Builder().setSearchQuery(query).setExtras(extras).build()
             )
             .build();
-        assertTrue(
-            CrateLibraryCallback.playRequest(Collections.singletonList(voice), 0).rejected
+    }
+
+    @Test
+    public void aVoiceRequestPlaysTheBestSearchMatch() throws Exception {
+        Bundle extras = new Bundle();
+        extras.putString(VoiceSearchResolver.EXTRA_FOCUS, VoiceSearchResolver.FOCUS_ALBUM);
+        CrateLibraryCallback.PlayRequest request =
+            CrateLibraryCallback.playRequest(Collections.singletonList(voice("ok computer", extras)), 0);
+        assertTrue(request.isVoice());
+        assertEquals("ok computer", request.voiceQuery);
+
+        transport.answer(200, page(
+            "search",
+            item("track:t1", "track", true, false).put("title", "Airbag"),
+            item(ALBUM, "album", true, true).put("title", "OK Computer")
+        ));
+        transport.answer(200, queue("u1", "u2"));
+
+        MediaSession.MediaItemsWithStartPosition resolved = callback.onSetMediaItems(
+            null,
+            null,
+            Collections.singletonList(voice("ok computer", extras)),
+            C.INDEX_UNSET,
+            C.TIME_UNSET
+        ).get();
+
+        assertTrue(transport.requests.get(0).url.contains("/api/me/device/search?q=ok%20computer"));
+        assertEquals(ALBUM, new JSONObject(transport.last().body).getString("node"));
+        assertEquals(2, resolved.mediaItems.size());
+        CrateLibraryCallback.Resolution taken = callback.takeResolution(resolved.mediaItems);
+        assertNotNull(taken);
+        assertFalse(taken.refills());
+    }
+
+    @Test
+    public void aVoiceArtistPlaysTheirRadioOrTopTracksOnAnOldServer() throws Exception {
+        String artist = "artist:3f0c1e9a-7b6d-4c2e-8a5f-1d9b7e3c2a41";
+        transport.answer(200, page("search", item(artist, "artist", true, true).put("title", "Abba")));
+        transport.answer(404, "{\"detail\":\"Node not found\"}");
+        transport.answer(200, queue("u1"));
+
+        List<MediaItem> added = callback.onAddMediaItems(
+            null,
+            null,
+            Collections.singletonList(voice("abba", null))
+        ).get();
+
+        assertEquals("station:" + artist, new JSONObject(transport.requests.get(1).body).getString("node"));
+        assertEquals(artist, new JSONObject(transport.last().body).getString("node"));
+        assertEquals(1, added.size());
+    }
+
+    @Test
+    public void aVoiceRadioRefillsThroughTheDeviceToken() throws Exception {
+        transport.answer(200, page("search", item("artist:x", "artist", true, true).put("title", "Abba")));
+        JSONObject radio = new JSONObject(queue("u1", "u2"))
+            .put("continuation", new JSONObject()
+                .put("kind", "seeded_radio")
+                .put("seedType", "artist")
+                .put("seedId", "7"));
+        transport.answer(200, radio.toString());
+
+        CrateLibraryCallback.Resolution resolution = callback.voiceResolution("abba", null);
+
+        assertTrue(resolution.refills());
+        assertEquals(2, resolution.tracks.size());
+    }
+
+    @Test
+    public void aVoiceRequestThatFindsNothingTellsTheCar() throws Exception {
+        transport.answer(200, page("search"));
+        try {
+            callback.onSetMediaItems(null, null, Collections.singletonList(voice("zzz", null)), 0, 0L).get();
+            fail("expected the voice request to fail");
+        } catch (ExecutionException expected) {
+            assertTrue(expected.getCause() instanceof CrateLibraryCallback.PlayRequestException);
+            SessionError error = ((CrateLibraryCallback.PlayRequestException) expected.getCause()).error;
+            assertEquals(SessionError.ERROR_BAD_VALUE, error.code);
+            assertEquals("Nothing found", error.message);
+        }
+        assertEquals(
+            SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED,
+            callback.voiceError(DeviceLibraryRepository.Status.UNSUPPORTED).code
         );
+        assertEquals(SessionError.ERROR_IO, callback.voiceError(DeviceLibraryRepository.Status.UNAVAILABLE).code);
+    }
+
+    @Test
+    public void aVoiceRequestSignedOutMakesNoRequest() throws Exception {
+        store.clear(DeviceProfileStore.ClearReason.CLEARED);
+        try {
+            callback.voiceResolution("abba", null);
+            fail("expected the voice request to fail");
+        } catch (CrateLibraryCallback.PlayRequestException expected) {
+            assertEquals(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, expected.error.code);
+            assertEquals("Open Crate on your phone to sign in", expected.error.message);
+        }
         assertTrue(transport.requests.isEmpty());
     }
 

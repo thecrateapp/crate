@@ -19,6 +19,10 @@ import com.google.common.util.concurrent.MoreExecutors;
 
 import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -150,5 +154,160 @@ public class NativeLibraryServiceTest {
             "https://api.example/api/tracks/by-entity/u2/stream",
             cast.tracks.get(1).url
         );
+    }
+
+    // ── AA4: native-owned continuation and adoption ──────────────────
+
+    static final class FakeContinuationTransport implements NativeContinuationClient.Transport {
+        final List<String> urls = new CopyOnWriteArrayList<>();
+        final List<String> tokens = new CopyOnWriteArrayList<>();
+        final CountDownLatch called = new CountDownLatch(1);
+        volatile String body = "{\"status\":\"exhausted\",\"tracks\":[],\"plans\":[],\"exhausted\":true}";
+
+        @Override
+        public NativeContinuationClient.Response post(String url, String bearerToken, String requestBody) {
+            urls.add(url);
+            tokens.add(bearerToken);
+            called.countDown();
+            return new NativeContinuationClient.Response(200, body);
+        }
+    }
+
+    private void startCarQueue(boolean radio, String... uids) throws Exception {
+        JSONArray tracks = new JSONArray();
+        for (String uid : uids) {
+            tracks.put(new JSONObject()
+                .put("id", uid)
+                .put("entityUid", uid)
+                .put("url", "/api/tracks/by-entity/" + uid + "/stream")
+                .put("title", "Song " + uid)
+                .put("artist", "Artist")
+                .put("artwork", "/api/albums/by-entity/" + uid + "/cover?size=512")
+                .put("durationMs", 1000));
+        }
+        JSONObject body = new JSONObject().put("tracks", tracks).put("start_index", 0);
+        if (radio) {
+            body.put("continuation", new JSONObject()
+                .put("kind", "seeded_radio")
+                .put("seedType", "artist")
+                .put("seedId", "7"));
+        }
+        transport.answer(200, body.toString());
+        CrateLibraryCallback callback = (CrateLibraryCallback) field("libraryCallback");
+        MediaSession.MediaItemsWithStartPosition resolved = callback.onSetMediaItems(
+            null,
+            null,
+            Collections.singletonList(
+                new MediaItem.Builder().setMediaId(radio ? "station:artist:7" : DeviceLibraryRepositoryTest.ALBUM).build()
+            ),
+            C.INDEX_UNSET,
+            C.TIME_UNSET
+        ).get();
+        ((Player) field("player")).setMediaItems(
+            resolved.mediaItems,
+            resolved.startIndex,
+            resolved.startPositionMs
+        );
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private void useDeviceStore() throws Exception {
+        DeviceProfileStore store = new DeviceProfileStore(
+            DeviceProfileStoreTest.preferences(),
+            new DeviceProfileStoreTest.FakeCodec(),
+            false
+        );
+        setField("deviceProfileStore", store);
+    }
+
+    @Test
+    public void aCarRadioRefillsWithTheDeviceTokenEvenInTheForeground() throws Exception {
+        useDeviceStore();
+        FakeContinuationTransport continuation = new FakeContinuationTransport();
+        continuation.body = new JSONObject()
+            .put("status", "ok")
+            .put("exhausted", false)
+            .put("plans", new JSONArray())
+            .put("tracks", new JSONArray().put(new JSONObject()
+                .put("id", "u3")
+                .put("entityUid", "u3")
+                .put("url", "/api/tracks/by-entity/u3/stream?delivery=original")
+                .put("title", "Song u3")
+                .put("artist", "Artist")
+                .put("artwork", "/api/albums/by-entity/a3/cover?size=512")
+                .put("durationMs", 1000)
+                .put("source", new JSONObject().put("track_entity_uid", "u3"))))
+            .toString();
+        setField("continuationClient", new NativeContinuationClient(continuation));
+        service.setAppInForeground(true);
+
+        startCarQueue(true, "u1", "u2");
+
+        assertFalse(service.continuationDeferredToJs());
+        NativeContinuationClient.Config config = service.activeContinuationConfig();
+        assertNotNull(config);
+        assertEquals("crv_device", config.token);
+        assertEquals("https://api.example", config.apiBase);
+        assertTrue(config.refill);
+        assertTrue(continuation.called.await(5, TimeUnit.SECONDS));
+        assertEquals("https://api.example/api/playback/continuation", continuation.urls.get(0));
+        assertEquals("crv_device", continuation.tokens.get(0));
+        for (int attempt = 0; attempt < 50 && service.getSnapshot().getInt("queueSize") < 3; attempt++) {
+            Thread.sleep(20);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertEquals(3, service.getSnapshot().getInt("queueSize"));
+
+        // The restored checkpoint remembers that this queue refills.
+        PlaybackCheckpointStore checkpoints = (PlaybackCheckpointStore) field("checkpointStore");
+        assertTrue(checkpoints.load().deviceRefill);
+
+        // JS adopting the queue lists its tracks, the refill included.
+        JSObject queue = service.getQueue();
+        JSONArray listed = queue.getJSONArray("tracks");
+        assertEquals(3, listed.length());
+        assertEquals("u1", listed.getJSONObject(0).getString("entityUid"));
+        assertEquals(
+            "https://api.example/api/albums/by-entity/a3/cover?size=512",
+            listed.getJSONObject(2).getString("artwork")
+        );
+        assertFalse(listed.getJSONObject(0).has("url"));
+        assertTrue(queue.has("appendedSequence"));
+    }
+
+    @Test
+    public void jsCannotReconfigureANativeOwnedQueue() throws Exception {
+        useDeviceStore();
+        setField("continuationClient", new NativeContinuationClient(new FakeContinuationTransport()));
+        startCarQueue(false, "u1", "u2");
+        NativeContinuationClient.Config js = new NativeContinuationClient.Config(
+            "https://api.example", "crv_js", Long.MAX_VALUE, "radio", 8000L, true, false, "original", true
+        );
+
+        service.setContinuationConfig(js);
+
+        NativeContinuationClient.Config active = service.activeContinuationConfig();
+        assertEquals("crv_device", active.token);
+        assertFalse(active.refill);
+        // JS's Smart Mix modes still shape the native queue's plans.
+        assertTrue(active.allowBeatmatch);
+        assertEquals(8000L, active.preferredDurationMs);
+        assertFalse(((PlaybackCheckpointStore) field("checkpointStore")).load().deviceRefill);
+
+        // Once JS replaces the queue, its own configuration applies again.
+        service.setQueue(
+            "js:1",
+            Collections.singletonList(new NativeTrack(
+                "j1", "j1", "https://api.example/api/tracks/by-entity/j1/stream",
+                "", "Song", "Artist", "", "", "", 1000L, null
+            )),
+            0, 0L, false, "off", 0, 1.0f, null
+        );
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(service.continuationDeferredToJs());
+        assertEquals(null, service.activeContinuationConfig());
+        service.setContinuationConfig(js);
+        assertEquals("crv_js", service.activeContinuationConfig().token);
+        assertEquals(0, service.getQueue().getJSONArray("tracks").length());
     }
 }
