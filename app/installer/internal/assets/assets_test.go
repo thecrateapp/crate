@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestEmbeddedFilesMatchTheRepository(t *testing.T) {
@@ -61,5 +63,24 @@ func TestObservabilityFilesAreTheReleaseBundleAndTheAppOverlays(t *testing.T) {
 		if _, err := Read(ObservabilityDir + "/" + name); err != nil {
 			t.Errorf("%s is not embedded; run go generate ./...", name)
 		}
+	}
+}
+
+func TestEmbeddedComposeParsesWithComposeOverrideTags(t *testing.T) {
+	data, err := Read(Compose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("!override")) {
+		t.Fatal("the embedded compose no longer uses !override; drop this test")
+	}
+	var compose struct {
+		Services map[string]map[string]any `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(data, &compose); err != nil {
+		t.Fatalf("embedded compose does not parse: %v", err)
+	}
+	if len(compose.Services["crate-fast-worker"]) == 0 {
+		t.Fatal("crate-fast-worker missing from the parsed embedded compose")
 	}
 }
