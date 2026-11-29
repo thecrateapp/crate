@@ -29,8 +29,10 @@ from crate.federation.integrity import (
     INTEGRITY_CHECK_INTERVAL,
     INTEGRITY_CONTRACT,
     INTEGRITY_MAX_REPAIR_BUCKETS,
+    INTEGRITY_OVERCAP_ESCALATION,
     INTEGRITY_RETRY_FAILED,
     INTEGRITY_RETRY_SOON,
+    MAX_PREFIX_LEN,
     parse_bucket_id,
 )
 
@@ -56,6 +58,42 @@ _NEXT_DELAY: dict[str, timedelta] = {
 
 class _Stop(Exception):
     """Ends the check early with ``status`` already set on the result."""
+
+
+# Ruling P8 state kept in ``integrity_json``: how many over-cap ``pending``
+# results in a row were seen on different set watermarks, and the last one.
+_OVERCAP_COUNT = "overcap_pending"
+_OVERCAP_WATERMARK = "overcap_watermark"
+
+
+def _overcap_state(previous: Any) -> dict[str, int]:
+    """The P8 counter of the last recorded result, or {} when there is none."""
+    if not isinstance(previous, dict):
+        return {}
+    try:
+        count = int(previous.get(_OVERCAP_COUNT) or 0)
+        watermark = int(previous[_OVERCAP_WATERMARK])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if count <= 0:
+        return {}
+    return {_OVERCAP_COUNT: count, _OVERCAP_WATERMARK: watermark}
+
+
+def _valid_prefix_lens(raw: Any) -> dict[str, int] | None:
+    """The owner's prefix lengths, or None when any is outside 1..MAX_PREFIX_LEN."""
+    if not isinstance(raw, dict):
+        return None
+    lens: dict[str, int] = {}
+    for entity_type, value in raw.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 1 <= value <= MAX_PREFIX_LEN
+        ):
+            return None
+        lens[str(entity_type)] = value
+    return lens
 
 
 def _get(peer: dict, local_node: dict, path: str):
@@ -117,6 +155,7 @@ def _fetchable(bucket: str) -> bool:
 
 def _check(
     result: dict[str, Any],
+    progress: dict[str, Any],
     *,
     peer: dict,
     local_node: dict,
@@ -124,11 +163,21 @@ def _check(
     sync_generation: int,
     should_stop: Callable[[], bool],
 ) -> None:
+    """Run the check, filling ``result``.
+
+    ``progress`` receives the previous P8 counter (``overcap``) once the
+    cursor is read and ``compared`` once digests were compared.
+    """
+
     def stop(status: str, error: str = "") -> _Stop:
         result["status"] = status
         if error:
             result["error"] = error
         return _Stop()
+
+    cursor = get_cursor(node_uid) or {}
+    previous = _overcap_state(cursor.get("integrity_json"))
+    progress["overcap"] = previous
 
     response = _get(peer, local_node, INTEGRITY_PATH)
     outcome = _non_ok_status(response, set_route=True)
@@ -139,11 +188,15 @@ def _check(
         raise stop("unsupported", "unknown_contract")
     watermark = int(data["watermark"])
     scope_digest = str(data["scope_digest"])
-    prefix_lens = {str(k): int(v) for k, v in dict(data["prefix_lens"]).items()}
+    prefix_lens = _valid_prefix_lens(data.get("prefix_lens"))
+    if prefix_lens is None:
+        # A broken owner answer: never repair or bootstrap from it.
+        raise stop("failed", "invalid_prefix_lens")
     owner = {str(k): str(v) for k, v in dict(data["buckets"]).items()}
+    # Additive in the unreleased contract (Ruling P9); older owners omit it.
+    owner_outbox_pending = data.get("outbox_pending") is True
     result["watermark"] = watermark
 
-    cursor = get_cursor(node_uid) or {}
     applied_through = int(cursor.get("last_applied_cursor") or 0)
     if applied_through < watermark:
         raise stop("behind")
@@ -151,15 +204,34 @@ def _check(
     local = local_bucket_digests(node_uid, prefix_lens)
     compared = set(owner) | set(local)
     mismatched = sorted(b for b in compared if owner.get(b) != local.get(b))
+    progress["compared"] = True
     result["compared"] = len(compared)
     result["mismatched"] = len(mismatched)
     if len(mismatched) > INTEGRITY_MAX_REPAIR_BUCKETS:
-        if applied_through > watermark:
-            # Ruling P7: the replica is ahead of the set, so owner changes
-            # after W count as mismatches. Wait for a fresher set (at most
-            # DIGEST_SET_MAX_AGE away) instead of bootstrapping a replica
-            # that may be in sync.
-            raise stop("pending", "ahead_of_digest_set")
+        # Ruling P7: a replica ahead of the set sees owner changes after W as
+        # mismatches. Ruling P9: a stalled owner publisher digested changes
+        # beyond W that no delta carries yet. Either way wait for a fresher
+        # set instead of bootstrapping a replica that may be in sync.
+        wait_reason = (
+            "ahead_of_digest_set"
+            if applied_through > watermark
+            else "owner_outbox_pending"
+            if owner_outbox_pending
+            else ""
+        )
+        if wait_reason:
+            # Ruling P8: count the waits on different set watermarks; the
+            # same set seen again does not advance the counter.
+            count = int(previous.get(_OVERCAP_COUNT) or 0)
+            if previous.get(_OVERCAP_WATERMARK) != watermark:
+                count += 1
+            if count < INTEGRITY_OVERCAP_ESCALATION:
+                result[_OVERCAP_COUNT] = count
+                result[_OVERCAP_WATERMARK] = watermark
+                raise stop("pending", wait_reason)
+            # A replica that stays over the cap across fresh sets is
+            # probably broken: bootstrap it anyway.
+            result["escalated"] = True
         create_task_dedup(
             "federation_sync_catalog",
             {"node_uid": node_uid, "force_full": True, "reason": "integrity"},
@@ -216,10 +288,13 @@ def run_integrity_check(
     """Check one peer replica, repair the differing buckets and record it.
 
     Every outcome is recorded with its next due time, except a fenced session:
-    ``CatalogSyncFenced`` propagates and nothing is recorded.
+    ``CatalogSyncFenced`` propagates and nothing is recorded. The recorded
+    result carries the Ruling P8 over-cap counter: set by an over-cap
+    ``pending``, kept by a check that compared nothing, dropped by any other.
     """
     checked_at = now or datetime.now(UTC)
     node_uid = str(peer["node_uid"])
+    progress: dict[str, Any] = {"overcap": {}, "compared": False}
     result: dict[str, Any] = {
         "status": "failed",
         "watermark": None,
@@ -234,6 +309,7 @@ def run_integrity_check(
     try:
         _check(
             result,
+            progress,
             peer=peer,
             local_node=local_node,
             node_uid=node_uid,
@@ -254,6 +330,11 @@ def run_integrity_check(
             node_uid,
             type(exc).__name__,
         )
+    if not progress["compared"] and progress["overcap"]:
+        # Ruling P8: a check that never compared digests (the next set is
+        # still building, the replica is behind, a transport error) neither
+        # advances nor resets the counter, so it survives set turnover.
+        result.update(progress["overcap"])
     record_integrity_result(
         node_uid,
         result=result,

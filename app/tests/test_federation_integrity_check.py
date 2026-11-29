@@ -587,3 +587,115 @@ def test_check_mid_session_repair_is_recorded_stale(replica, owner):
     recorded, next_at = _recorded(replica)
     assert recorded["status"] == "stale"
     assert next_at == NOW + timedelta(minutes=10)
+
+
+def _overcap_answer(replica, watermark: int, **extra) -> FakeResponse:
+    answer = _massive_set_answer(replica)
+    answer.payload = {**answer.payload, "watermark": watermark, **extra}
+    return answer
+
+
+def test_overcap_pending_escalates_on_third_set_watermark(replica, owner):
+    """Ruling P8: three over-cap waits on different set watermarks bootstrap."""
+    w = replica.watermark
+    force_applied_cursor(replica.uid, replica.generation, w + 10)
+    for step, watermark in enumerate((w, w + 1), start=1):
+        owner.set.append(_overcap_answer(replica, watermark))
+        result = _run(replica)
+        assert result["status"] == "pending"
+        assert result["error"] == "ahead_of_digest_set"
+        recorded, _ = _recorded(replica)
+        assert recorded["overcap_pending"] == step
+        assert recorded["overcap_watermark"] == watermark
+        assert _sync_tasks() == []
+    owner.set.append(_overcap_answer(replica, w + 2))
+    result = _run(replica)
+    assert result["status"] == "full_repair_queued"
+    assert result["escalated"] is True
+    assert len(_sync_tasks()) == 1
+    recorded, next_at = _recorded(replica)
+    assert recorded["status"] == "full_repair_queued"
+    assert "overcap_pending" not in recorded
+    assert next_at == NOW + timedelta(hours=24)
+
+
+def test_overcap_pending_same_watermark_does_not_advance(replica, owner):
+    w = replica.watermark
+    force_applied_cursor(replica.uid, replica.generation, w + 10)
+    for _ in range(4):
+        owner.set.append(_overcap_answer(replica, w))
+        assert _run(replica)["status"] == "pending"
+        assert _recorded(replica)[0]["overcap_pending"] == 1
+    owner.set.append(_overcap_answer(replica, w + 1))
+    assert _run(replica)["status"] == "pending"
+    assert _recorded(replica)[0]["overcap_pending"] == 2
+    assert _sync_tasks() == []
+
+
+def test_overcap_counter_survives_a_set_still_building(replica, owner):
+    """A check that compared nothing keeps the counter across set turnover."""
+    w = replica.watermark
+    force_applied_cursor(replica.uid, replica.generation, w + 10)
+    owner.set.append(_overcap_answer(replica, w))
+    _run(replica)
+    owner.set.append(FakeResponse(404, {"code": "integrity_pending"}))
+    assert _run(replica)["status"] == "pending"
+    recorded, _ = _recorded(replica)
+    assert recorded["overcap_pending"] == 1
+    assert recorded["overcap_watermark"] == w
+    owner.set.append(_overcap_answer(replica, w + 1))
+    _run(replica)
+    assert _recorded(replica)[0]["overcap_pending"] == 2
+
+
+def test_normal_result_resets_overcap_counter(replica, owner):
+    w = replica.watermark
+    force_applied_cursor(replica.uid, replica.generation, w + 10)
+    owner.set.extend([_overcap_answer(replica, w), _overcap_answer(replica, w + 1)])
+    _run(replica)
+    _run(replica)
+    assert _recorded(replica)[0]["overcap_pending"] == 2
+    # The owner's real (in-sync) set: a normal comparison resets the counter.
+    assert _run(replica)["status"] == "completed"
+    assert "overcap_pending" not in _recorded(replica)[0]
+    owner.set.append(_overcap_answer(replica, w + 2))
+    assert _run(replica)["status"] == "pending"
+    assert _recorded(replica)[0]["overcap_pending"] == 1
+    assert _sync_tasks() == []
+
+
+def test_overcap_with_owner_outbox_pending_waits(replica, owner):
+    """Ruling P9: cursor at W but the owner's publisher lags: wait, count."""
+    w = replica.watermark
+    for _ in range(2):
+        owner.set.append(_overcap_answer(replica, w, outbox_pending=True))
+        result = _run(replica)
+        assert result["status"] == "pending"
+        assert result["error"] == "owner_outbox_pending"
+    assert _recorded(replica)[0]["overcap_pending"] == 1
+    assert _recorded(replica)[1] == NOW + timedelta(minutes=10)
+    assert _bucket_paths(owner) == []
+    assert _sync_tasks() == []
+
+
+def test_overcap_without_outbox_flag_still_bootstraps(replica, owner):
+    """An older owner omits outbox_pending: P7 behaviour is unchanged."""
+    owner.set.append(_overcap_answer(replica, replica.watermark, outbox_pending=False))
+    assert _run(replica)["status"] == "full_repair_queued"
+    assert len(_sync_tasks()) == 1
+
+
+@pytest.mark.parametrize(
+    "prefix_lens",
+    [{"track": 0}, {"track": 5}, {"track": -1}, {"track": "3"}, {"track": True}, []],
+)
+def test_invalid_owner_prefix_lens_fail(replica, owner, prefix_lens):
+    owner.set.append(
+        _overcap_answer(replica, replica.watermark, prefix_lens=prefix_lens)
+    )
+    result = _run(replica)
+    assert result["status"] == "failed"
+    assert result["error"] == "invalid_prefix_lens"
+    assert _bucket_paths(owner) == []
+    assert _sync_tasks() == []
+    assert _recorded(replica)[1] == NOW + timedelta(hours=1)

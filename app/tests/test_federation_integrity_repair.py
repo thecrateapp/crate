@@ -608,7 +608,9 @@ def test_looks_like_opaque_cursor():
     assert looks_like_opaque_cursor("c" * 48)
     assert not looks_like_opaque_cursor(None)
     assert not looks_like_opaque_cursor("short")
-    assert not looks_like_opaque_cursor(json.dumps({"status": "partial", "x": "y" * 40}))
+    assert not looks_like_opaque_cursor(
+        json.dumps({"status": "partial", "x": "y" * 40})
+    )
 
 
 def test_repair_is_fenced(replica):

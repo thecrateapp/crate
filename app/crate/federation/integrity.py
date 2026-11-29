@@ -24,6 +24,9 @@ INTEGRITY_RETRY_FAILED = timedelta(hours=1)
 INTEGRITY_MAX_REPAIR_BUCKETS = 256
 INTEGRITY_BUCKETS_PER_REQUEST = 16
 MAX_BUCKET_RESPONSE_ITEMS = 4096
+# Ruling P8: the over-cap ``pending`` result seen on this many different set
+# watermarks in a row queues the full bootstrap anyway.
+INTEGRITY_OVERCAP_ESCALATION = 3
 
 _SEP = "\x1f"
 _BUCKET_RE = re.compile(r"^(artist|album|track):[0-9a-f]{1,4}$")
