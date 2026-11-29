@@ -120,18 +120,63 @@ final class DeviceApiClient {
         long nowWallMs();
     }
 
+    // A binary GET (artwork) that reads at most maxBytes of the body.
+    interface BinaryTransport {
+        BinaryResponse execute(Request request, int maxBytes) throws IOException;
+    }
+
+    static final class BinaryResponse {
+        final int status;
+        final byte[] body;
+        // The body had more than maxBytes; what was read is dropped.
+        final boolean tooLarge;
+
+        BinaryResponse(int status, @Nullable byte[] body, boolean tooLarge) {
+            this.status = status;
+            this.body = body == null || tooLarge ? new byte[0] : body;
+            this.tooLarge = tooLarge;
+        }
+    }
+
+    static final class BinaryResult {
+        final Outcome outcome;
+        final int status;
+        final byte[] body;
+
+        BinaryResult(Outcome outcome, int status, @Nullable byte[] body) {
+            this.outcome = outcome;
+            this.status = status;
+            this.body = body == null ? new byte[0] : body;
+        }
+
+        boolean isOk() {
+            return outcome == Outcome.OK && body.length > 0;
+        }
+    }
+
     private final DeviceProfileStore store;
     private final Transport transport;
+    private final BinaryTransport binaryTransport;
     private final Clock clock;
     private final CopyOnWriteArrayList<SignInListener> listeners = new CopyOnWriteArrayList<>();
 
     DeviceApiClient(DeviceProfileStore store) {
-        this(store, httpTransport(), System::currentTimeMillis);
+        this(store, httpTransport(), httpBinaryTransport(), System::currentTimeMillis);
     }
 
     DeviceApiClient(DeviceProfileStore store, Transport transport, Clock clock) {
+        this(store, transport, httpBinaryTransport(), clock);
+    }
+
+    DeviceApiClient(
+        DeviceProfileStore store,
+        Transport transport,
+        BinaryTransport binaryTransport,
+        Clock clock
+    ) {
         this.store = store;
         this.transport = transport;
+        this.binaryTransport = binaryTransport;
         this.clock = clock;
     }
 
@@ -165,6 +210,38 @@ final class DeviceApiClient {
         return send("POST", path, body.toString(), null);
     }
 
+    // An image (artwork) under the profile's server, at most maxBytes. A
+    // 401 clears the profile like any other device API request; a body over
+    // maxBytes answers HTTP_ERROR 413 without keeping it.
+    BinaryResult getBinary(String path, int maxBytes) {
+        DeviceProfileStore.Profile profile = store.current();
+        if (profile == null || profile.isExpired(clock.nowWallMs())) {
+            return new BinaryResult(Outcome.NO_PROFILE, 0, null);
+        }
+        Request request = buildRequest(profile, "GET", path, null, null, "image/*");
+        if (request == null) {
+            throw new IllegalArgumentException("Device API paths start with /api/");
+        }
+        BinaryResponse response;
+        try {
+            response = binaryTransport.execute(request, maxBytes);
+        } catch (IOException error) {
+            return new BinaryResult(Outcome.NETWORK_ERROR, 0, null);
+        }
+        if (response.status == 401) {
+            if (store.clearIfToken(profile.deviceToken, DeviceProfileStore.ClearReason.UNAUTHORIZED)) {
+                for (SignInListener listener : listeners) listener.onSignInRequired();
+            }
+            return new BinaryResult(Outcome.UNAUTHORIZED, response.status, null);
+        }
+        if (response.status == 403) return new BinaryResult(Outcome.FORBIDDEN, response.status, null);
+        if (response.tooLarge) return new BinaryResult(Outcome.HTTP_ERROR, 413, null);
+        if (response.status < 200 || response.status >= 300) {
+            return new BinaryResult(Outcome.HTTP_ERROR, response.status, null);
+        }
+        return new BinaryResult(Outcome.OK, response.status, response.body);
+    }
+
     // The request for path under the profile's server, or null when the path
     // is not an API path.
     @Nullable
@@ -185,12 +262,24 @@ final class DeviceApiClient {
         @Nullable String body,
         @Nullable String ifNoneMatch
     ) {
+        return buildRequest(profile, method, path, body, ifNoneMatch, "application/json");
+    }
+
+    @Nullable
+    private static Request buildRequest(
+        DeviceProfileStore.Profile profile,
+        String method,
+        String path,
+        @Nullable String body,
+        @Nullable String ifNoneMatch,
+        String accept
+    ) {
         if (path == null || !path.startsWith("/api/") || path.contains("..") || path.contains("://")) {
             return null;
         }
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Authorization", "Bearer " + profile.deviceToken);
-        headers.put("Accept", "application/json");
+        headers.put("Accept", accept);
         if (body != null) headers.put("Content-Type", "application/json");
         if (ifNoneMatch != null && !ifNoneMatch.isEmpty() && isHeaderSafe(ifNoneMatch)) {
             headers.put("If-None-Match", ifNoneMatch);
@@ -283,6 +372,49 @@ final class DeviceApiClient {
                 connection.disconnect();
             }
         };
+    }
+
+    static BinaryTransport httpBinaryTransport() {
+        return httpBinaryTransport(url -> (HttpURLConnection) url.openConnection());
+    }
+
+    static BinaryTransport httpBinaryTransport(ConnectionFactory factory) {
+        return (request, maxBytes) -> {
+            HttpURLConnection connection = factory.open(new URL(request.url));
+            try {
+                connection.setRequestMethod(request.method);
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                // A redirect must not carry the device token to another host.
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                for (Map.Entry<String, String> header : request.headers.entrySet()) {
+                    connection.setRequestProperty(header.getKey(), header.getValue());
+                }
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) return new BinaryResponse(status, null, false);
+                long declared = connection.getContentLengthLong();
+                if (declared > maxBytes) return new BinaryResponse(status, null, true);
+                try (InputStream input = connection.getInputStream()) {
+                    return readBounded(status, input, maxBytes);
+                }
+            } finally {
+                connection.disconnect();
+            }
+        };
+    }
+
+    static BinaryResponse readBounded(int status, @Nullable InputStream input, int maxBytes)
+        throws IOException {
+        if (input == null) return new BinaryResponse(status, null, false);
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int read;
+        while ((read = input.read(chunk)) != -1) {
+            if (buffer.size() + read > maxBytes) return new BinaryResponse(status, null, true);
+            buffer.write(chunk, 0, read);
+        }
+        return new BinaryResponse(status, buffer.toByteArray(), false);
     }
 
     private static String readFully(@Nullable InputStream stream) throws IOException {
