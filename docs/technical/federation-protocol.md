@@ -12,6 +12,10 @@ sources:
     app/crate/federation/identity.py,
     app/crate/federation/pairing.py,
     app/crate/federation/authorization.py,
+    app/crate/federation/integrity.py,
+    app/crate/federation/integrity_builder.py,
+    app/crate/federation/integrity_check.py,
+    app/crate/db/repositories/federation_integrity.py,
   ]
 ---
 
@@ -280,10 +284,10 @@ Changes stay additive, so older peers simply do not have the routes.
 
 **Routes.** Both are signed `GET` requests.
 
-| Route                                                                   | Answers                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/api/federation/v1/catalog/integrity`                                  | `200` the digest set: `contract`, `scope_digest`, `watermark`, `built_at`, `total_items`, `prefix_lens` and `buckets` (bucket id to digest). `404 integrity_pending` when no set built in the last hour exists yet; the request stamps `requested_at` and queues one deduplicated build. `403` without the `catalog.sync` grant.          |
-| `/api/federation/v1/catalog/integrity/buckets?scope_digest=...&ids=a,b` | `200` per bucket, its `digest` and live `items`, all read at one snapshot with its `watermark`. `400 invalid_bucket_ids` for malformed, duplicated or more than 16 ids. `410 integrity_scope_changed` when the sharing scope no longer matches `scope_digest`. `413 bucket_response_too_large` above 4096 items. `403` without the grant. |
+| Route                                                                   | Answers                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/federation/v1/catalog/integrity`                                  | `200` the digest set: `contract`, `scope_digest`, `watermark`, `built_at`, `total_items`, `prefix_lens`, `buckets` (bucket id to digest) and `outbox_pending` (P9 below). `404 integrity_pending` when no set built in the last hour exists yet; the request stamps `requested_at` and queues one deduplicated build. `403` without the `catalog.sync` grant.                                |
+| `/api/federation/v1/catalog/integrity/buckets?scope_digest=...&ids=a,b` | `200` per bucket, its `digest` and live `items`, all read at one snapshot with its `watermark`. `400 missing_scope_digest` without `scope_digest`, `400 invalid_bucket_ids` for malformed, duplicated or more than 16 ids. `410 integrity_scope_changed` when the sharing scope no longer matches `scope_digest`. `413 bucket_response_too_large` above 4096 items. `403` without the grant. |
 
 A request never builds a digest set (H4). Only the maintenance worker builds one,
 on demand, and the route serves sets built in the last hour (`DIGEST_SET_MAX_AGE`).
@@ -308,20 +312,20 @@ the SHA-256 over its line digests in strict `(entity_type, uid)` byte order.
 `prefix_lens` tells the receiver which lengths to digest with.
 
 **Receiver schedule and statuses.** After a delta sync that has caught up (the last
-page had no `has_more`) and whose `integrity_next_at` is empty or due, the receiver
-runs the check and stores the result in `federation_catalog_cursors.integrity_json`
+page had no `has_more`) and whose `integrity_next_at` is due (or empty and inside
+the peer's first-check window, P11 below), the receiver runs the check and stores the result in `federation_catalog_cursors.integrity_json`
 and the next due time in `integrity_next_at`.
 
-| Status               | Meaning                                                                                                         | Next check |
-| -------------------- | --------------------------------------------------------------------------------------------------------------- | ---------- |
-| `completed`          | Compared, differing buckets repaired                                                                            | 24 h       |
-| `unsupported`        | The owner has no integrity routes (404, 405, 401, 403, or an unknown contract)                                  | 24 h       |
-| `full_repair_queued` | More than 256 buckets differ at the set's watermark; one `federation_sync_catalog` with `force_full` was queued | 24 h       |
-| `pending`            | The owner has no fresh set yet, the check was stopped, or the replica is ahead of the set (P7 below)            | 10 min     |
-| `behind`             | The receiver's `last_applied_cursor` is below the set's watermark                                               | 10 min     |
-| `scope_changed`      | The owner answered `410` between the set and a bucket fetch                                                     | 10 min     |
-| `stale`              | A repair chunk was refused because the cursor moved past the bucket response's watermark                        | 10 min     |
-| `failed`             | Network error, malformed answer or any other error                                                              | 1 h        |
+| Status               | Meaning                                                                                                                                                                                                             | Next check |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `completed`          | Compared, differing buckets repaired                                                                                                                                                                                | 24 h       |
+| `unsupported`        | The owner has no integrity routes (404, 405, 401, 403, or an unknown contract)                                                                                                                                      | 24 h       |
+| `full_repair_queued` | More than 256 buckets differ with the cursor at the set's watermark, or the P8 escalation; one `federation_sync_catalog` with `force_full` was queued                                                               | 24 h       |
+| `pending`            | The owner has no fresh set yet, the check was stopped, or more than 256 buckets differ while the replica is ahead of the set (`ahead_of_digest_set`, P7) or the owner's publisher lags (`owner_outbox_pending`, P9) | 10 min     |
+| `behind`             | The receiver's `last_applied_cursor` is below the set's watermark                                                                                                                                                   | 10 min     |
+| `scope_changed`      | The owner answered `410` between the set and a bucket fetch                                                                                                                                                         | 10 min     |
+| `stale`              | A repair chunk was refused because the cursor moved past the bucket response's watermark or a session is mid-bootstrap (P10)                                                                                        | 10 min     |
+| `failed`             | Network error, malformed answer (including a `prefix_lens` value outside 1..4, `invalid_prefix_lens`) or any other error                                                                                            | 1 h        |
 
 Rules that shape the schedule:
 
@@ -343,7 +347,32 @@ Rules that shape the schedule:
   changes after `W` count as mismatches even though the replica is correct. The
   check records `pending` and retries in 10 minutes against a fresher set (at most
   one hour old) instead of queueing `force_full`. `force_full` is queued only when
-  the cap is exceeded with the cursor at `W`.
+  the cap is exceeded with the cursor at `W`, or by the P8 escalation.
+- **P8, persistent over-cap waits escalate.** `integrity_json` keeps
+  `overcap_pending`, the number of consecutive over-cap `pending` results seen on
+  different set watermarks, and `overcap_watermark`, the last one. The same set
+  seen again does not advance the counter; a check that compared nothing (the next
+  set still building, `behind`, a transport error) keeps it; any other result drops
+  it. The third such result queues `force_full` anyway and records
+  `full_repair_queued` with `escalated: true`: a replica that stays over the cap
+  across fresh sets is probably broken. A busy owner's healthy replica can therefore
+  bootstrap after about three set generations of sustained churn above 256 buckets.
+- **P9, a stalled owner publisher is waited out.** Library transactions stage
+  change intents in `federation_catalog_change_outbox`; the publisher gives them a
+  sequence later. The builder records, in the snapshot it digests, whether that
+  outbox held unpublished intents and the set route serves it as the additive
+  boolean `outbox_pending` (the contract string is unchanged; older receivers ignore
+  it). Those changes are in the digests but beyond `W`, so when the cap is exceeded
+  and `outbox_pending` is true the receiver records `pending`
+  (`owner_outbox_pending`) instead of queueing `force_full`. It counts toward P8.
+- **P10, repair refuses mid-session.** Right after the fence, the repair transaction
+  refuses with no writes when the locked `cursor` is not an opaque delta cursor
+  (a manifest or snapshot partial checkpoint). The check records it as `stale`.
+- **P11, first checks are spread.** A peer never checked (`integrity_next_at` empty)
+  is due only inside a 12-hour window that opens each UTC day at a deterministic
+  offset in `[0, 24 h)`, hashed from the peer's node uid salted with the checking
+  node's uid. Receivers therefore do not all check at once after an upgrade; the
+  first check waits at most a day.
 - **The check runs only in the caught-up delta branch.** Integrity repair re-stamps
   rows with its own sync-session uid, so it must never run in the middle of a
   manifest or snapshot session: a later `tombstone_catalog_items_missing_from_session`
