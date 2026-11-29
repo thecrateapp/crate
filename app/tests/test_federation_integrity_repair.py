@@ -129,7 +129,7 @@ def set_applied_cursor(node_uid: str, generation: int, sequence: int) -> None:
     apply_federation_delta_page(
         node_uid=node_uid,
         items=[],
-        next_cursor=f"delta-cursor-{sequence}",
+        next_cursor=f"delta-cursor-{sequence}-" + "x" * 48,
         last_sequence=sequence,
         sync_generation=generation,
     )
@@ -558,6 +558,57 @@ def test_repair_refuses_when_cursor_passed_owner_watermark(replica):
         )
     assert item_rows(replica.uid) == before
     assert dirty_sources(replica.uid) == {}
+
+
+def test_repair_refuses_mid_session_partial_checkpoint(replica):
+    """Ruling P10: a partial checkpoint means a manifest or snapshot session
+    is running; the repair refuses after the fence and writes nothing."""
+    from crate.db.repositories.federation_integrity import (
+        IntegrityRepairStale,
+        apply_integrity_bucket_repair,
+    )
+
+    changed = _diverge(replica)
+    _, body = owner_bucket_response(changed["ids"])
+    partial = json.dumps(
+        {
+            "status": "partial",
+            "page_size": 500,
+            "next_page": 2,
+            "sync_session_uid": str(uuid.uuid4()),
+        }
+    )
+    write_rows(
+        replica.uid,
+        replica.generation,
+        "UPDATE federation_catalog_cursors SET cursor = :c "
+        "WHERE node_uid = CAST(:n AS uuid)",
+        {"c": partial},
+    )
+    before_rows = item_rows(replica.uid)
+    before_cursor = cursor_row(replica.uid)
+    clear_dirty_sources(replica.uid)
+    with pytest.raises(IntegrityRepairStale, match="mid-session"):
+        apply_integrity_bucket_repair(
+            node_uid=replica.uid,
+            buckets=body["buckets"],
+            owner_watermark=body["watermark"],
+            sync_generation=replica.generation,
+        )
+    assert item_rows(replica.uid) == before_rows
+    assert cursor_row(replica.uid) == before_cursor
+    assert dirty_sources(replica.uid) == {}
+
+
+def test_looks_like_opaque_cursor():
+    from crate.db.repositories.federation_catalog_fence import (
+        looks_like_opaque_cursor,
+    )
+
+    assert looks_like_opaque_cursor("c" * 48)
+    assert not looks_like_opaque_cursor(None)
+    assert not looks_like_opaque_cursor("short")
+    assert not looks_like_opaque_cursor(json.dumps({"status": "partial", "x": "y" * 40}))
 
 
 def test_repair_is_fenced(replica):

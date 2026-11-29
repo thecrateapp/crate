@@ -260,7 +260,7 @@ def test_change_after_digest_watermark_repairs_harmlessly(replica, owner):
             }
             for c in changes
         ],
-        next_cursor="delta-after-rename",
+        next_cursor="delta-after-rename-" + "x" * 48,
         last_sequence=change_sequence,
         sync_generation=replica.generation,
     )
@@ -568,3 +568,22 @@ def test_massive_divergence_at_set_watermark_queues_full_sync(replica, owner):
     assert _bucket_paths(owner) == []
     assert len(_sync_tasks()) == 1
     assert _recorded(replica)[1] == NOW + timedelta(hours=24)
+
+
+def test_check_mid_session_repair_is_recorded_stale(replica, owner):
+    """Ruling P10: a repair refused mid-session is recorded like a stale one."""
+    _corrupt_all_titles(replica)
+    write_rows(
+        replica.uid,
+        replica.generation,
+        "UPDATE federation_catalog_cursors SET cursor = :c "
+        "WHERE node_uid = CAST(:n AS uuid)",
+        {"c": json.dumps({"status": "partial", "page_size": 500, "next_page": 1})},
+    )
+    before = item_rows(replica.uid)
+    result = _run(replica)
+    assert result["status"] == "stale"
+    assert item_rows(replica.uid) == before
+    recorded, next_at = _recorded(replica)
+    assert recorded["status"] == "stale"
+    assert next_at == NOW + timedelta(minutes=10)

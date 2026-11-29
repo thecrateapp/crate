@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from crate.db.repositories import federation as repo
+from crate.db.repositories.federation_catalog_fence import (
+    looks_like_opaque_cursor as _looks_like_opaque_cursor,
+)
 from crate.task_progress import TaskProgress, emit_progress
 from crate.worker_handlers import TaskHandler, is_cancelled
 
@@ -330,11 +333,6 @@ def _manifest_page_items(items: object) -> list[dict]:
                     page_items.append({"entity_type": entity_type, **item})
         return page_items
     return []
-
-
-def _looks_like_opaque_cursor(value: object) -> bool:
-    cursor = str(value or "")
-    return len(cursor) >= 40 and not cursor.startswith("{")
 
 
 def _refresh_summary_if_announced(

@@ -19,7 +19,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from crate.db.domain_events import append_domain_event
-from crate.db.repositories.federation_catalog_fence import fence_catalog_sync_write
+from crate.db.repositories.federation_catalog_fence import (
+    fence_catalog_sync_write,
+    looks_like_opaque_cursor,
+)
 from crate.db.repositories.federation_manifest_import import (
     apply_federation_manifest_page,
 )
@@ -59,7 +62,12 @@ _IN_BUCKETS_SQL = """
 
 
 class IntegrityRepairStale(RuntimeError):
-    """The receiver applied changes newer than the owner's bucket response."""
+    """The repair cannot run now: the replica moved on or is mid-session.
+
+    Raised when the receiver applied changes newer than the owner's bucket
+    response, or when the locked cursor is not an opaque delta cursor (a
+    manifest or snapshot session holds a partial checkpoint).
+    """
 
 
 def add_row_to_collector(collector: DigestCollector, row: Mapping[Any, Any]) -> None:
@@ -186,8 +194,9 @@ def apply_integrity_bucket_repair(
 ) -> dict:
     """Make the replica's buckets equal to the owner's bucket response.
 
-    One transaction: fence (FED-D11), refuse a response older than the
-    receiver's applied cursor (``IntegrityRepairStale``), upsert every item as
+    One transaction: fence (FED-D11), refuse while the stored cursor is not
+    an opaque delta cursor or when the response is older than the receiver's
+    applied cursor (``IntegrityRepairStale``, nothing written), upsert every item as
     a manifest page does, tombstone the bucket's live rows the response does
     not hold, then re-digest the buckets and list the ones still differing.
     No cursor column is written.
@@ -197,6 +206,12 @@ def apply_integrity_bucket_repair(
     now = datetime.now(UTC)
     with transaction_scope() as session:
         locked = fence_catalog_sync_write(session, node_uid, sync_generation)
+        # Ruling P10: repair re-stamps rows with its own session uid, so it
+        # must never write in the middle of a manifest or snapshot session.
+        if not looks_like_opaque_cursor(locked.get("cursor")):
+            raise IntegrityRepairStale(
+                f"peer {node_uid} replica is mid-session (no delta cursor)"
+            )
         applied_through = locked.get("last_applied_cursor")
         if applied_through is not None and int(applied_through) > int(owner_watermark):
             raise IntegrityRepairStale(
