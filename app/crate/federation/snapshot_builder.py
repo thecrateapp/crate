@@ -8,8 +8,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
-from sqlalchemy.orm import Session
+from typing import Any
 
 from crate.db.jobs.federation_catalog_changes import (
     catalog_high_water_mark,
@@ -60,7 +59,7 @@ def iter_scope_manifest_items(
     policy: dict,
     include_genres: bool,
     *,
-    session: Session,
+    session: Any,
     page_size: int | None = None,
     on_page: Callable[[], None] | None = None,
 ) -> Iterator[dict]:
