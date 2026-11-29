@@ -162,6 +162,11 @@ final class DeviceLibraryRepository {
             return new QueueRequest(node, Collections.emptyList(), startItemId, false);
         }
 
+        // The whole container in random order (the queue endpoint shuffles).
+        static QueueRequest forNodeShuffled(String node) {
+            return new QueueRequest(node, Collections.emptyList(), null, true);
+        }
+
         static QueueRequest forItems(List<String> itemIds, @Nullable String startItemId) {
             List<String> bounded = itemIds.size() > QUEUE_LIMIT
                 ? itemIds.subList(0, QUEUE_LIMIT)
@@ -298,14 +303,20 @@ final class DeviceLibraryRepository {
     // Children [page * pageSize, (page + 1) * pageSize) of node, bounded by
     // MAX_CHILDREN. A failure after the first API page returns what loaded.
     Page browse(String node, int page, int pageSize) {
-        if (node == null || node.isEmpty() || page < 0 || pageSize < 1) {
+        if (page < 0 || pageSize < 1) return Page.failed(Status.NOT_FOUND);
+        return browseRange(node, (long) page * (long) pageSize, pageSize);
+    }
+
+    // Children [start, start + count) of node, bounded by MAX_CHILDREN, for
+    // callers that list rows of their own before the node's children.
+    Page browseRange(String node, long start, int count) {
+        if (node == null || node.isEmpty() || start < 0 || count < 1) {
             return Page.failed(Status.NOT_FOUND);
         }
-        long start = (long) page * (long) pageSize;
         if (start >= MAX_CHILDREN) {
             return new Page(Status.OK, "", Collections.emptyList(), false);
         }
-        int end = (int) Math.min(start + (long) pageSize, MAX_CHILDREN);
+        int end = (int) Math.min(start + (long) count, MAX_CHILDREN);
         List<Item> loaded = new ArrayList<>();
         String title = "";
         String cursor = null;

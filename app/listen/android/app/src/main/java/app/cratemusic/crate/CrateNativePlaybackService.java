@@ -749,8 +749,11 @@ public class CrateNativePlaybackService extends MediaLibraryService {
                 getString(R.string.app_name),
                 getString(R.string.crate_library_sign_in),
                 getString(R.string.crate_library_unavailable),
-                getString(R.string.crate_library_no_results)
-            )
+                getString(R.string.crate_library_no_results),
+                getString(R.string.crate_library_play_all),
+                getString(R.string.crate_library_shuffle)
+            ),
+            CarArtwork.forContext(this)
         );
         MediaLibrarySession.Builder sessionBuilder = new MediaLibrarySession.Builder(
             this,
