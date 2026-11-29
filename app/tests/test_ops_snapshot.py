@@ -335,3 +335,18 @@ def test_ops_snapshot_endpoint_keeps_overview_field(test_app):
     assert overview["problems"][0]["key"] == "storage:disk_full"
     assert overview["subsystems"][0]["id"] == "workers"
     assert "history" not in overview
+
+
+def test_ops_snapshot_max_age_outlives_the_overview_event_heartbeat(monkeypatch):
+    import crate.db.ops_snapshot as ops_snapshot
+    from crate.ops_overview.service import EVENT_HEARTBEAT_SECONDS
+
+    seen = {}
+    monkeypatch.setattr(
+        ops_snapshot, "get_or_build_ui_snapshot", lambda **kw: seen.update(kw) or {}
+    )
+
+    ops_snapshot.get_cached_ops_snapshot()
+
+    assert seen["max_age_seconds"] == 150
+    assert seen["max_age_seconds"] > EVENT_HEARTBEAT_SECONDS

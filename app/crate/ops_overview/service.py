@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
@@ -24,7 +26,13 @@ from crate.ops_overview.checks import (
 )
 from crate.ops_overview.collect import collect_pulse, collect_signals
 from crate.ops_overview.evaluate import evaluate
-from crate.ops_overview.model import Problem, Silence, SubsystemResult, safe_check
+from crate.ops_overview.model import (
+    Problem,
+    Silence,
+    SubsystemResult,
+    age_seconds,
+    safe_check,
+)
 
 CHECKS = (
     services,
@@ -40,6 +48,45 @@ CHECKS = (
     acquisition,
 )
 SLOW_CHECK_IDS = frozenset({"playback", "library"})
+EVENT_HEARTBEAT_SECONDS = 120
+_CONTENT_FIELDS = ("verdict", "scope", "subsystems", "problems", "pulse")
+
+
+def overview_content_hash(payload: Mapping[str, Any]) -> str:
+    """Hash of what the Dashboard shows; `evaluated_at` and `history` are excluded."""
+    content = {field: payload.get(field) for field in _CONTENT_FIELDS}
+    encoded = json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _mark_event(
+    payload: dict[str, Any],
+    previous_history: Mapping[str, Any] | None,
+    now: datetime,
+    *,
+    force: bool = False,
+) -> bool:
+    """Decide whether this save notifies the projector and record it in `history`.
+
+    An event goes out when the content changed, when the last one is at least
+    EVENT_HEARTBEAT_SECONDS old, or when forced. The bookkeeping lives in the stored
+    payload so it survives worker restarts.
+    """
+    previous_history = previous_history or {}
+    content_hash = overview_content_hash(payload)
+    last_event_at = previous_history.get("last_event_at")
+    since_last = age_seconds(last_event_at, now)
+    emit = (
+        force
+        or content_hash != previous_history.get("content_hash")
+        or since_last is None
+        or since_last >= EVENT_HEARTBEAT_SECONDS
+    )
+    history = dict(payload.get("history") or {})
+    history["content_hash"] = content_hash
+    history["last_event_at"] = now.isoformat() if emit else last_event_at
+    payload["history"] = history
+    return emit
 
 
 def _load_previous() -> dict[str, Any] | None:
@@ -164,7 +211,8 @@ def run_overview_evaluation(now: datetime, *, include_slow: bool) -> dict:
         now=now,
         history={"events_lag": list(signals.events_lag_history)},
     )
-    save_overview(payload, delete_silence_keys=delete_keys)
+    emit = _mark_event(payload, (previous or {}).get("history"), now)
+    save_overview(payload, delete_silence_keys=delete_keys, emit_event=emit)
     return payload
 
 
@@ -184,8 +232,17 @@ def reapply_silences(now: datetime) -> dict | None:
     )
     # The evaluation time stays that of the last collection, so a stalled loop still shows.
     payload["evaluated_at"] = stored.get("evaluated_at", payload["evaluated_at"])
+    # A silence change is an operator action: always notify the projector.
+    _mark_event(payload, stored.get("history"), now, force=True)
     save_overview(payload, delete_silence_keys=delete_keys)
     return payload
 
 
-__all__ = ["CHECKS", "SLOW_CHECK_IDS", "reapply_silences", "run_overview_evaluation"]
+__all__ = [
+    "CHECKS",
+    "EVENT_HEARTBEAT_SECONDS",
+    "SLOW_CHECK_IDS",
+    "overview_content_hash",
+    "reapply_silences",
+    "run_overview_evaluation",
+]

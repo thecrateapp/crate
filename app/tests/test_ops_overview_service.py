@@ -71,6 +71,7 @@ def sources(monkeypatch):
         "count_failed_tasks_since": lambda since: 0,
         "inbox_summary": lambda **_kw: {
             "configured": True,
+            "last_synced_at": NOW.isoformat(),
             "open": 0,
             "critical_open": 0,
             "untriaged": 0,
@@ -137,7 +138,9 @@ def test_run_overview_evaluation_persists_state_event_and_prunes_expired_silence
     stored = get_ops_runtime_state("system_overview")
     assert stored["verdict"] == "warning"
     assert stored["evaluated_at"] == NOW.isoformat()
-    assert stored["history"] == {"events_lag": [5]}
+    assert stored["history"]["events_lag"] == [5]
+    assert stored["history"]["last_event_at"] == NOW.isoformat()
+    assert len(stored["history"]["content_hash"]) == 64
 
     events = _outbox_events("ops.overview.evaluated")
     assert len(events) == 1
@@ -161,7 +164,7 @@ def test_non_slow_run_reuses_previous_playback_result_and_pulse(pg_db, sources):
     assert problem["since"] == NOW.isoformat()
     assert second["pulse"] == first["pulse"]
     assert second["evaluated_at"] == later.isoformat()
-    assert second["history"] == {"events_lag": [5, 5]}
+    assert second["history"]["events_lag"] == [5, 5]
 
 
 def test_non_slow_run_without_previous_payload_runs_slow_checks(monkeypatch, sources):
@@ -178,6 +181,79 @@ def test_non_slow_run_without_previous_payload_runs_slow_checks(monkeypatch, sou
     assert payload["pulse"]["listeners_now"] == 3
 
 
+def test_unchanged_overview_within_heartbeat_emits_no_event(pg_db, sources):
+    from crate.db.ops_runtime import get_ops_runtime_state
+    from crate.ops_overview.service import run_overview_evaluation
+
+    run_overview_evaluation(NOW, include_slow=True)
+    later = NOW + timedelta(seconds=119)
+    run_overview_evaluation(later, include_slow=False)
+
+    assert len(_outbox_events("ops.overview.evaluated")) == 1
+    stored = get_ops_runtime_state("system_overview")
+    # The state is still written every evaluation.
+    assert stored["evaluated_at"] == later.isoformat()
+    assert stored["history"]["last_event_at"] == NOW.isoformat()
+
+
+def test_changed_overview_emits_an_event(pg_db, sources, monkeypatch):
+    from crate.ops_overview.service import run_overview_evaluation
+
+    run_overview_evaluation(NOW, include_slow=True)
+    monkeypatch.setattr(
+        sources.collect,
+        "inbox_summary",
+        lambda **_kw: {
+            "configured": True,
+            "last_synced_at": NOW,
+            "open": 1,
+            "critical_open": 1,
+            "untriaged": 0,
+            "new_24h": 0,
+            "regressed_24h": 0,
+        },
+    )
+    run_overview_evaluation(NOW + timedelta(seconds=60), include_slow=False)
+
+    events = _outbox_events("ops.overview.evaluated")
+    assert [e["payload_json"]["verdict"] for e in events] == ["warning", "critical"]
+
+
+def test_unchanged_overview_emits_a_heartbeat_event_after_120_s(pg_db, sources):
+    from crate.db.ops_runtime import get_ops_runtime_state
+    from crate.ops_overview.service import run_overview_evaluation
+
+    run_overview_evaluation(NOW, include_slow=True)
+    run_overview_evaluation(NOW + timedelta(seconds=60), include_slow=False)
+    assert len(_outbox_events("ops.overview.evaluated")) == 1
+
+    beat = NOW + timedelta(seconds=120)
+    run_overview_evaluation(beat, include_slow=False)
+
+    assert len(_outbox_events("ops.overview.evaluated")) == 2
+    stored = get_ops_runtime_state("system_overview")
+    assert stored["history"]["last_event_at"] == beat.isoformat()
+
+
+def test_overview_content_hash_ignores_evaluation_time_and_history():
+    from crate.ops_overview.service import overview_content_hash
+
+    base = {
+        "evaluated_at": "a",
+        "verdict": "ok",
+        "scope": {"checked": 1, "no_signal": 0},
+        "subsystems": [],
+        "problems": [],
+        "pulse": None,
+        "history": {"events_lag": [1]},
+    }
+    same = {**base, "evaluated_at": "b", "history": {"events_lag": [2]}}
+    changed = {**base, "verdict": "warning"}
+
+    assert overview_content_hash(base) == overview_content_hash(same)
+    assert overview_content_hash(base) != overview_content_hash(changed)
+
+
 def test_failing_source_leaves_its_subsystem_without_signal(monkeypatch, sources):
     from crate.ops_overview import service
 
@@ -192,8 +268,8 @@ def test_failing_source_leaves_its_subsystem_without_signal(monkeypatch, sources
     monkeypatch.setattr(
         service,
         "save_overview",
-        lambda payload, *, delete_silence_keys: saved.append(
-            (payload, delete_silence_keys)
+        lambda payload, *, delete_silence_keys, emit_event: saved.append(
+            (payload, delete_silence_keys, emit_event)
         ),
     )
 
@@ -205,6 +281,7 @@ def test_failing_source_leaves_its_subsystem_without_signal(monkeypatch, sources
     assert _subsystem(payload, "playback")["state"] == "warning"
     assert payload["scope"]["no_signal"] == 1
     assert saved and saved[0][0] is payload
+    assert saved[0][2] is True
 
 
 def test_unavailable_docker_surface_is_no_signal(monkeypatch, sources):
