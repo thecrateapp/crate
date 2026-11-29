@@ -201,34 +201,114 @@ def test_build_overview_section_fresh_state_has_no_stall_and_strips_history():
     assert "history" in state
 
 
-def test_build_overview_section_stale_state_prepends_stall_problem():
+def _stalled_state(evaluated_at):
+    state = _overview_state(evaluated_at, verdict="warning")
+    state["scope"] = {"checked": 2, "no_signal": 1}
+    state["subsystems"] = [
+        *state["subsystems"],
+        {
+            "id": "storage",
+            "label": "Storage",
+            "state": "warning",
+            "silenced": True,
+            "figure": "92% used",
+            "href": "/storage",
+            "reason": None,
+        },
+        {
+            "id": "backups",
+            "label": "Backups",
+            "state": "no_signal",
+            "silenced": False,
+            "figure": None,
+            "href": "/backups",
+            "reason": "No data",
+        },
+    ]
+    state["pulse"] = {"listeners_now": 3, "evaluated_at": evaluated_at.isoformat()}
+    return state
+
+
+def test_build_overview_section_stale_state_keeps_only_the_stall_problem():
     from datetime import datetime, timedelta, timezone
 
     from crate.db.ops_overview_snapshot import build_overview_section
 
     now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
     evaluated_at = now - timedelta(seconds=181)
-    state = _overview_state(evaluated_at)
+    state = _stalled_state(evaluated_at)
 
     section = build_overview_section(state, now)
 
     assert section["verdict"] == "critical"
-    assert section["problems"][0] == {
-        "key": "workers:overview_stalled",
-        "subsystem": "workers",
-        "severity": "critical",
-        "title": "Health evaluation has not run for 3 min",
-        "detail": "The worker service loop is not evaluating the system.",
-        "href": "/tasks",
-        "since": evaluated_at.isoformat(),
-        "silenced": None,
-        "escalated": False,
-    }
-    assert section["problems"][1]["key"] == "storage:disk_full"
-    assert section["subsystems"][0]["state"] == "critical"
+    assert section["problems"] == [
+        {
+            "key": "workers:overview_stalled",
+            "subsystem": "workers",
+            "severity": "critical",
+            "title": "Health evaluation has not run for 3 min",
+            "detail": "The worker service loop is not evaluating the system.",
+            "href": "/tasks",
+            "since": evaluated_at.isoformat(),
+            "silenced": None,
+            "escalated": False,
+        }
+    ]
     assert "history" not in section
-    assert state["verdict"] == "ok"
+    assert state["verdict"] == "warning"
     assert state["subsystems"][0]["state"] == "ok"
+    assert len(state["problems"]) == 1
+
+
+def test_build_overview_section_stale_state_marks_workers_critical():
+    from datetime import datetime, timedelta, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    section = build_overview_section(
+        _stalled_state(now - timedelta(seconds=181)), now
+    )
+
+    workers = section["subsystems"][0]
+    assert workers["id"] == "workers"
+    assert workers["state"] == "critical"
+    assert workers["silenced"] is False
+    assert workers["reason"] is None
+    assert workers["figure"] is None
+
+
+def test_build_overview_section_stale_state_shows_other_subsystems_without_signal():
+    from datetime import datetime, timedelta, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    section = build_overview_section(
+        _stalled_state(now - timedelta(seconds=181)), now
+    )
+
+    others = section["subsystems"][1:]
+    assert [s["id"] for s in others] == ["storage", "backups"]
+    for sub in others:
+        assert sub["state"] == "no_signal"
+        assert sub["reason"] == "stale input"
+        assert sub["silenced"] is False
+        assert sub["figure"] is None
+
+
+def test_build_overview_section_stale_state_recomputes_scope_and_drops_pulse():
+    from datetime import datetime, timedelta, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    section = build_overview_section(
+        _stalled_state(now - timedelta(seconds=181)), now
+    )
+
+    assert section["scope"] == {"checked": 1, "no_signal": 2}
+    assert section["pulse"] is None
 
 
 @pytest.mark.parametrize("evaluated_at", [None, "not-a-date"])

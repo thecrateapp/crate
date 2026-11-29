@@ -10,6 +10,8 @@ from crate.ops_overview.model import format_age
 
 OVERVIEW_STALL_SECONDS = 180
 STALL_PROBLEM_KEY = "workers:overview_stalled"
+STALL_SUBSYSTEM = "workers"
+STALE_INPUT_REASON = "stale input"
 
 
 def _parse_evaluated_at(value: Any) -> datetime | None:
@@ -50,7 +52,7 @@ def build_overview_section(
     )
     stall = {
         "key": STALL_PROBLEM_KEY,
-        "subsystem": "workers",
+        "subsystem": STALL_SUBSYSTEM,
         "severity": "critical",
         "title": title,
         "detail": "The worker service loop is not evaluating the system.",
@@ -59,12 +61,24 @@ def build_overview_section(
         "silenced": None,
         "escalated": False,
     }
-    section["problems"] = [stall, *(section.get("problems") or [])]
-    section["verdict"] = "critical"
-    for subsystem in section.get("subsystems") or []:
-        if subsystem.get("id") == "workers":
+    # Past the stall threshold nothing stored is current: keep only the stall problem,
+    # show every other subsystem without signal and drop the old pulse.
+    subsystems = section.get("subsystems") or []
+    for subsystem in subsystems:
+        subsystem["silenced"] = False
+        subsystem["figure"] = None
+        if subsystem.get("id") == STALL_SUBSYSTEM:
             subsystem["state"] = "critical"
+            subsystem["reason"] = None
+        else:
+            subsystem["state"] = "no_signal"
+            subsystem["reason"] = STALE_INPUT_REASON
+    no_signal = sum(1 for sub in subsystems if sub["state"] == "no_signal")
+    section["scope"] = {"checked": len(subsystems) - no_signal, "no_signal": no_signal}
+    section["problems"] = [stall]
+    section["verdict"] = "critical"
+    section["pulse"] = None
     return section
 
 
-__all__ = ["build_overview_section"]
+__all__ = ["OVERVIEW_STALL_SECONDS", "STALL_PROBLEM_KEY", "build_overview_section"]
