@@ -71,6 +71,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    testOptions {
+        // Robolectric service tests (the media library service) read the
+        // app's strings and manifest.
+        unitTests.includeAndroidResources = true
+    }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "app.cratemusic.crate"
@@ -130,6 +135,7 @@ dependencies {
     implementation "androidx.media:media:$androidxMediaVersion"
     implementation "androidx.media3:media3-common:$androidxMedia3Version"
     implementation "androidx.media3:media3-datasource:$androidxMedia3Version"
+    implementation "androidx.media3:media3-database:$androidxMedia3Version"
     implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
     implementation "androidx.media3:media3-session:$androidxMedia3Version"
     implementation "com.google.android.gms:play-services-cast-framework:$googleCastFrameworkVersion"

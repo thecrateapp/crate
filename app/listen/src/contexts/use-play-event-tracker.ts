@@ -23,6 +23,8 @@ type FlushReason = "completed" | "skipped" | "interrupted";
 const PLAY_EVENT_MIN_SECONDS = 2;
 const PLAY_EVENT_DELTA_CAP_SECONDS = 5;
 
+const neverReportedNatively = () => false;
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -140,8 +142,22 @@ function dispatchPlayEvent(session: PlayEventSession, reason: FlushReason) {
  */
 export function usePlayEventTracker(
   getPlaybackSnapshot: () => { currentTime: number; duration: number },
+  isReportedNatively: () => boolean = neverReportedNatively,
 ) {
   const sessionRef = useRef<PlayEventSession | null>(null);
+  // Whoever owns the queue revision reports its plays (Android Auto D4):
+  // native posts the plays of the queues it owns (`native:*`), adopted ones
+  // included. Decided when a play ends, so a play JS flushes right before it
+  // loads a queue of its own still counts as native's, and the first track
+  // of JS's queue (started before the native load assigns its revision)
+  // counts as JS's.
+  const dispatch = useCallback(
+    (session: PlayEventSession, reason: FlushReason) => {
+      if (isReportedNatively()) return;
+      dispatchPlayEvent(session, reason);
+    },
+    [isReportedNatively],
+  );
 
   const startSession = useCallback(
     (track: Track | undefined, source: PlaySource | null) => {
@@ -175,9 +191,9 @@ export function usePlayEventTracker(
         if (session.trackKey !== expectedKey) return;
       }
       sessionRef.current = null;
-      dispatchPlayEvent(session, reason);
+      dispatch(session, reason);
     },
-    [],
+    [dispatch],
   );
 
   const rotateSession = useCallback(
@@ -207,9 +223,9 @@ export function usePlayEventTracker(
         ? buildSession(nextTrack, nextSource, getPlaybackSnapshot())
         : null;
       sessionRef.current = nextSession;
-      dispatchPlayEvent(session, reason);
+      dispatch(session, reason);
     },
-    [getPlaybackSnapshot],
+    [dispatch, getPlaybackSnapshot],
   );
 
   const recordProgress = useCallback(

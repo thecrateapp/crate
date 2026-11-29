@@ -173,6 +173,12 @@ const approvedControls = new Map([
     "app/ui/src/pages/Dashboard.tsx:@/components/layout/PageHeader",
     { component: "PageHeaderAction", limit: 2 },
   ],
+  // Reviewed composition: renders dots and state words only, no glyph; the Button and
+  // SilenceMenu it forwards to are scanned directly.
+  [
+    "app/ui/src/pages/Dashboard.tsx:@/components/admin/overview/OverviewProblems",
+    { component: "OverviewProblems", limit: 1 },
+  ],
   [
     "app/ui/src/pages/Analysis.tsx:@/components/layout/PageHeader",
     { component: "PageHeaderAction", limit: 5 },

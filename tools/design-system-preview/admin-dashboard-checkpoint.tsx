@@ -14,15 +14,16 @@ export function AdminDashboardCheckpoint() {
           <h2>El estado, sin ruido.</h2>
         </div>
         <p>
-          Estado del informe, trabajo reportado e interrupciones. Tres bloques
-          con las señales que ya existen.
+          Veredicto del sistema, problemas abiertos y silenciados, mapa de
+          subsistemas, trabajo reportado y pulso de uso.
         </p>
       </div>
       <p className="mt-6 text-sm text-text-muted">
         Solo Admin. Página real con informes, sesión y acciones ficticios, sin
-        backend. Prueba actividad, reposo, interrupción, datos antiguos y datos
-        parciales. Actualizar renueva la muestra; mantenimiento conserva sus
-        confirmaciones. No se presupone que los workers estén disponibles.
+        backend. Prueba actividad, reposo, problemas, evaluación detenida, datos
+        antiguos y datos parciales. Actualizar renueva la muestra; mantenimiento
+        conserva sus confirmaciones. No se presupone que los workers estén
+        disponibles.
       </p>
       <iframe
         title="Dashboard real con datos de muestra"

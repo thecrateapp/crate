@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +23,7 @@ PROVIDER_ENV_KEYS = {
 
 
 def _environment_keys(compose_name: str, service_name: str) -> set[str]:
-    compose = yaml.safe_load((ROOT / compose_name).read_text())
+    compose = load_compose((ROOT / compose_name).read_text())
     environment = compose["services"][service_name]["environment"]
     if isinstance(environment, dict):
         return set(environment)
@@ -51,6 +51,6 @@ def test_dev_llm_workers_receive_provider_environment() -> None:
 
 
 def test_analysis_worker_receives_its_recycling_limit() -> None:
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     environment = compose["services"]["crate-analysis-worker"]["environment"]
     assert "CRATE_WORKER_MAX_RSS_MB=${ANALYSIS_WORKER_MAX_RSS_MB:-1500}" in environment

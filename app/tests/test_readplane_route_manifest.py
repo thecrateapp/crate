@@ -1,7 +1,8 @@
 import json
 from pathlib import Path
 
-import yaml
+import pytest
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,7 +76,7 @@ def test_listen_proxy_uses_bounded_route_specific_readplane_locations():
 
 
 def test_api_domain_routes_readplane_classes_with_explicit_priority():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     labels = compose["services"]["crate-readplane"]["labels"]
 
     for router in ("interactive", "sse", "stream"):
@@ -104,7 +105,7 @@ def test_api_domain_routes_readplane_classes_with_explicit_priority():
 
 def test_traefik_v3_method_matchers_keep_get_and_head_routers_enabled():
     for compose_name in ("docker-compose.yaml", "docker-compose.home.yaml"):
-        compose = yaml.safe_load((ROOT / compose_name).read_text())
+        compose = load_compose((ROOT / compose_name).read_text())
         labels = compose["services"]["crate-readplane"]["labels"]
 
         for router_name in ("interactive", "stream"):
@@ -123,21 +124,35 @@ _DECKS_PATHS = (
 )
 
 
-def test_decks_library_routes_stay_on_fastapi():
+# AA3: the device browse, search and queue API validates native device tokens
+# in FastAPI; the read plane has no handler for /api/me/device, so a session JWT
+# there must reach FastAPI too.
+_DEVICE_PATHS = (
+    "/api/me/device/browse/root",
+    "/api/me/device/browse/playlist:1",
+    "/api/me/device/search",
+    "/api/me/device/queue",
+)
+
+
+@pytest.mark.parametrize(
+    "fastapi_paths", [_DECKS_PATHS, _DEVICE_PATHS], ids=["decks", "device"]
+)
+def test_fastapi_only_routes_stay_off_the_readplane(fastapi_paths):
     # S3 checks audio files and session auth in FastAPI; the read plane has no
     # handler for /api/decks, so no edge may route it there.
     import fnmatch
     import re
 
     def matched(pattern_matches) -> list[str]:
-        return [path for path in _DECKS_PATHS if pattern_matches(path)]
+        return [path for path in fastapi_paths if pattern_matches(path)]
 
     for route in _manifest()["routes"]:
         exact, prefix = route.get("path"), route.get("path_prefix")
         assert not matched(lambda p: p == exact or (prefix and p.startswith(prefix)))
 
     for compose_name in ("docker-compose.yaml", "docker-compose.home.yaml"):
-        compose = yaml.safe_load((ROOT / compose_name).read_text())
+        compose = load_compose((ROOT / compose_name).read_text())
         labels = compose["services"]["crate-readplane"]["labels"]
         for key, rule in labels.items():
             if not key.endswith(".rule"):
@@ -167,3 +182,4 @@ def test_decks_library_routes_stay_on_fastapi():
 
     server = (ROOT / "app/readplane/internal/routes/server.go").read_text()
     assert '"/api/decks' not in server
+    assert '"/api/me/device' not in server

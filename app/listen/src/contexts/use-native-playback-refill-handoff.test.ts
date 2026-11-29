@@ -13,6 +13,9 @@ const native = vi.hoisted(() => ({
   hasBackgroundContinuation: vi.fn(() => true),
   getState: vi.fn<() => Promise<EngineState | null>>(),
   drainEvents: vi.fn().mockResolvedValue([]),
+  getDurableEvents: vi.fn().mockResolvedValue([]),
+  acknowledgeEvents: vi.fn().mockResolvedValue(undefined),
+  currentQueueRevision: () => "",
   takeAppendedTracks: vi.fn<() => Promise<EngineAppendedTrack[]>>(),
   getContinuationCursor: vi.fn(),
   isCurrentQueueRevision: () => true,
@@ -22,6 +25,8 @@ const listeners = new Map<EngineEventName, (event: unknown) => void>();
 
 vi.mock("@/lib/android-native-engine", () => ({
   shouldUseAndroidNativePlayer: () => true,
+  isNativeOwnedQueueRevision: (revision?: string | null) =>
+    typeof revision === "string" && revision.startsWith("native:"),
   androidNativeEngine: {
     ...native,
     on: async <K extends EngineEventName>(

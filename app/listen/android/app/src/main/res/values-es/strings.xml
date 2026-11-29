@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="crate_playback_channel_name">Reproducción de Crate</string>
+    <string name="crate_library_sign_in">Abre Crate en tu teléfono para iniciar sesión</string>
+    <string name="crate_library_unavailable">Crate no puede conectar con tu servidor ahora mismo</string>
+    <string name="crate_library_no_results">Crate no ha encontrado nada que reproducir</string>
+    <string name="crate_library_play_all">Reproducir todo</string>
+    <string name="crate_library_shuffle">Aleatorio</string>
+</resources>

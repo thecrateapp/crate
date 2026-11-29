@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from crate import role_readiness
+from tests.compose_yaml import load_compose
 
 APP_ROOT = Path(__file__).resolve().parents[1]
 
@@ -250,10 +251,9 @@ assert heavy == [], heavy
 
 
 def test_compose_gives_the_probe_headroom_and_a_configurable_fast_worker_cap():
-    import yaml
 
     repository = APP_ROOT.parent
-    overlay = yaml.safe_load(
+    overlay = load_compose(
         (repository / "deploy/operator/compose.operator.yaml").read_text()
     )["services"]
     probed = [
@@ -271,6 +271,6 @@ def test_compose_gives_the_probe_headroom_and_a_configurable_fast_worker_cap():
         == (repository / "deploy/operator/compose.operator.yaml").read_text()
     )
 
-    base = yaml.safe_load((repository / "docker-compose.yaml").read_text())
+    base = load_compose((repository / "docker-compose.yaml").read_text())
     assert base["services"]["crate-fast-worker"]["cpus"] == "${FAST_WORKER_CPUS:-0.5}"
     assert "FAST_WORKER_CPUS=0.5" in (repository / ".env.example").read_text()

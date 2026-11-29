@@ -24,6 +24,9 @@ final class PlaybackCheckpointStore {
         final String album;
         final String artwork;
         final long durationMs;
+        // The library entity uid (not a secret): lets the service re-resolve a
+        // native-owned queue through the device API after process death.
+        final String entityUid;
 
         SafeTrack(
             String id,
@@ -33,6 +36,19 @@ final class PlaybackCheckpointStore {
             String artwork,
             long durationMs
         ) {
+            this(id, title, artist, album, artwork, durationMs, "");
+        }
+
+        SafeTrack(
+            String id,
+            String title,
+            String artist,
+            String album,
+            String artwork,
+            long durationMs,
+            String entityUid
+        ) {
+            this.entityUid = safeValue(entityUid);
             this.id = safeValue(id);
             this.title = safeValue(title);
             this.artist = safeValue(artist);
@@ -49,6 +65,9 @@ final class PlaybackCheckpointStore {
         final long positionMs;
         final String repeat;
         final boolean playWhenReady;
+        // A native-owned radio or mix that refills through the device token
+        // (AA4), so a queue rebuilt after process death keeps refilling.
+        final boolean deviceRefill;
 
         Checkpoint(
             String revision,
@@ -58,6 +77,19 @@ final class PlaybackCheckpointStore {
             String repeat,
             boolean playWhenReady
         ) {
+            this(revision, tracks, index, positionMs, repeat, playWhenReady, false);
+        }
+
+        Checkpoint(
+            String revision,
+            List<SafeTrack> tracks,
+            int index,
+            long positionMs,
+            String repeat,
+            boolean playWhenReady,
+            boolean deviceRefill
+        ) {
+            this.deviceRefill = deviceRefill;
             this.revision = safeValue(revision);
             this.tracks = Collections.unmodifiableList(
                 new ArrayList<>(tracks == null ? Collections.emptyList() : tracks)
@@ -99,6 +131,7 @@ final class PlaybackCheckpointStore {
             "playWhenReady",
             Boolean.toString(checkpoint.playWhenReady)
         );
+        if (checkpoint.deviceRefill) properties.setProperty("deviceRefill", "true");
         properties.setProperty("trackCount", Integer.toString(checkpoint.tracks.size()));
         for (int index = 0; index < checkpoint.tracks.size(); index++) {
             SafeTrack track = checkpoint.tracks.get(index);
@@ -112,6 +145,9 @@ final class PlaybackCheckpointStore {
                 prefix + "durationMs",
                 Long.toString(track.durationMs)
             );
+            if (!track.entityUid.isEmpty()) {
+                properties.setProperty(prefix + "entityUid", track.entityUid);
+            }
         }
         try {
             StringWriter writer = new StringWriter();
@@ -140,7 +176,8 @@ final class PlaybackCheckpointStore {
                         boundedLong(
                             properties.getProperty(prefix + "durationMs"),
                             0L
-                        )
+                        ),
+                        properties.getProperty(prefix + "entityUid", "")
                     )
                 );
             }
@@ -150,7 +187,8 @@ final class PlaybackCheckpointStore {
                 boundedInt(properties.getProperty("index"), 0, Math.max(0, trackCount - 1)),
                 boundedLong(properties.getProperty("positionMs"), 0L),
                 properties.getProperty("repeat", "off"),
-                Boolean.parseBoolean(properties.getProperty("playWhenReady", "false"))
+                Boolean.parseBoolean(properties.getProperty("playWhenReady", "false")),
+                Boolean.parseBoolean(properties.getProperty("deviceRefill", "false"))
             );
         } catch (Exception error) {
             return new Checkpoint("", Collections.emptyList(), 0, 0L, "off", false);

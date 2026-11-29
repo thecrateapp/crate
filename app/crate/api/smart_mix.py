@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from crate.api.auth import (
     _require_auth,
-    _require_continuation_token,
+    _require_continuation_access,
     _require_transition_plan_access,
     _require_vdj_scope,
 )
@@ -256,7 +256,7 @@ def playback_continuation(
     request: Request,
     payload: PlaybackContinuationRequest = Body(...),
 ) -> PlaybackContinuationResponse:
-    user = _require_continuation_token(request)
+    user = _require_continuation_access(request)
     descriptor = get_continuation_descriptor(int(user["access_token_id"]))
     if not descriptor:
         return PlaybackContinuationResponse(
@@ -346,7 +346,16 @@ def playback_continuation(
     )
 
 
-def _continuation_track(row: dict, delivery: str) -> ContinuationTrackResponse | None:
+def native_track_fields(
+    row: dict, delivery: str, *, delivery_in_url_when_original: bool = True
+) -> dict | None:
+    """The native-ready fields of a track row, or None when it cannot be streamed.
+
+    Shared by the playback continuation and the device queue (AA3): `id`,
+    `entityUid`, the entity stream `url`, `title`, `artist`, `album` and
+    `durationMs`. The device queue leaves `delivery` out of the URL for
+    `original`, where the stream already serves the source file.
+    """
     if row.get("playable") is False:
         return None
     entity_uid = row.get("track_entity_uid") or row.get("entity_uid")
@@ -361,18 +370,38 @@ def _continuation_track(row: dict, delivery: str) -> ContinuationTrackResponse |
         or (str(track_id) if track_id is not None else None)
     )
     duration = row.get("duration")
+    url = f"/api/tracks/by-entity/{quote(str(entity_uid), safe='')}/stream"
+    if delivery_in_url_when_original or delivery != "original":
+        url = f"{url}?delivery={quote(delivery, safe='')}"
+    return {
+        "id": str(playable_id),
+        "entityUid": entity_uid,
+        "url": url,
+        "title": row.get("title") or "Unknown",
+        "artist": row.get("artist") or "",
+        "album": row.get("album") or None,
+        "durationMs": round(float(duration) * 1000) if duration else None,
+    }
+
+
+def _continuation_artwork(row: dict) -> str | None:
+    """The album cover path of a continuation row, for native now-playing."""
+    raw = str(row.get("album_entity_uid") or "")
+    try:
+        uid = str(UUID(raw))
+    except ValueError:
+        return None
+    if row.get("has_cover") is False:
+        return None
+    return f"/api/albums/by-entity/{uid}/cover?size=512"
+
+
+def _continuation_track(row: dict, delivery: str) -> ContinuationTrackResponse | None:
+    fields = native_track_fields(row, delivery)
+    if fields is None:
+        return None
     return ContinuationTrackResponse(
-        id=str(playable_id),
-        entityUid=entity_uid,
-        url=(
-            f"/api/tracks/by-entity/{quote(str(entity_uid), safe='')}/stream"
-            f"?delivery={quote(delivery, safe='')}"
-        ),
-        title=row.get("title") or "Unknown",
-        artist=row.get("artist") or "",
-        album=row.get("album") or None,
-        durationMs=round(float(duration) * 1000) if duration else None,
-        source=row,
+        **fields, artwork=_continuation_artwork(row), source=row
     )
 
 
@@ -991,4 +1020,4 @@ def _plan_cache_key(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-__all__ = ["full_mix_profile_response", "router"]
+__all__ = ["full_mix_profile_response", "native_track_fields", "router"]

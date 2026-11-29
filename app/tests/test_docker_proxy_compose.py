@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from crate.api.stack import ALLOWED_PREFIXES
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "deploy/docker-proxy/haproxy.cfg"
@@ -21,7 +22,7 @@ CONTAINER = "a" * 64
 
 
 def _compose(name):
-    return yaml.safe_load((ROOT / name).read_text())
+    return load_compose(ROOT / name)
 
 
 def _environment(service):
@@ -41,12 +42,15 @@ def _volume_sources(service):
     return sources
 
 
-def _rules():
-    lines = [
-        line.strip()
-        for line in CONFIG.read_text().splitlines()
-        if line.strip().startswith("http-request")
-    ]
+def _rules(frontend="docker_api"):
+    lines = []
+    current = None
+    for raw in CONFIG.read_text().splitlines():
+        line = raw.strip()
+        if raw[:1] not in (" ", "\t") and line:
+            current = line.split()[1] if line.startswith("frontend ") else None
+        elif current == frontend and line.startswith("http-request"):
+            lines.append(line)
     assert lines[-1] == "http-request deny"
     rules = []
     for line in lines[:-1]:
@@ -59,10 +63,10 @@ def _rules():
     return rules
 
 
-def _allowed(method, path):
+def _allowed(method, path, frontend="docker_api"):
     return any(
         method == rule_method and re.fullmatch(pattern, path) is not None
-        for rule_method, pattern in _rules()
+        for rule_method, pattern in _rules(frontend)
     )
 
 
@@ -109,7 +113,7 @@ def test_proxy_is_pinned_unprivileged_and_unpublished(name):
     assert proxy["security_opt"] == ["no-new-privileges:true"]
     assert not proxy.get("ports")
     assert not proxy.get("privileged")
-    assert proxy["networks"] == ["docker-api"]
+    assert proxy["networks"] == ["docker-api", "docker-ro"]
     assert proxy["volumes"] == [
         "./deploy/docker-proxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro",
         "/var/run/docker.sock:/var/run/docker.sock:ro",
@@ -123,7 +127,36 @@ def test_home_and_production_run_the_same_proxy():
 
 
 def test_filter_has_one_read_rule_and_one_action_rule():
-    assert [method for method, _ in _rules()] == ["GET", "POST"]
+    assert [method for method, _ in _rules("docker_api")] == ["GET", "POST"]
+
+
+@pytest.mark.parametrize("name", COMPOSE_FILES)
+def test_worker_reaches_docker_only_through_the_read_only_listener(name):
+    compose = _compose(name)
+    worker = compose["services"]["crate-worker"]
+    assert _environment(worker)["DOCKER_HOST"] == f"tcp://{PROXY}:2376"
+    assert "docker-ro" in worker["networks"]
+    assert "docker-api" not in worker["networks"]
+    assert PROXY in worker["depends_on"]
+    assert not any(source.endswith("docker.sock") for source in _volume_sources(worker))
+    assert compose["networks"]["docker-ro"] == {"internal": True}
+    assert "docker-ro" in compose["services"][PROXY]["networks"]
+
+
+@pytest.mark.parametrize(
+    "method,path,expected",
+    [
+        ("GET", "/containers/json?all=true", True),
+        ("GET", "/v1.47/info", True),
+        ("GET", "/_ping", True),
+        ("GET", "/containers/abc/logs", False),
+        ("GET", "/containers/abc/json", False),
+        ("POST", "/containers/crate-worker/restart", False),
+    ],
+)
+def test_read_only_listener_allows_only_inventory_reads(method, path, expected):
+    bare = path.split("?", 1)[0]  # HAProxy's `path` matcher excludes the query string
+    assert _allowed(method, bare, "docker_ro") is expected
 
 
 @pytest.mark.parametrize(
@@ -234,4 +267,20 @@ def test_resolved_compose_keeps_the_socket_with_traefik_and_the_proxy(tmp_path, 
     }
     assert holders == SOCKET_HOLDERS
     assert set(services["crate-api"]["networks"]) >= {"docker-api"}
-    assert set(services[PROXY]["networks"]) == {"docker-api"}
+    assert set(services[PROXY]["networks"]) == {"docker-api", "docker-ro"}
+    # `extends` leaks crate-worker's listener into crate-fast-worker unless overridden.
+    assert {
+        name
+        for name, service in services.items()
+        if "docker-ro" in service.get("networks", {})
+    } == {PROXY, "crate-worker"}
+    assert {
+        name
+        for name, service in services.items()
+        if service.get("environment", {}).get("DOCKER_HOST", "").endswith(":2376")
+    } == {"crate-worker"}
+    # The fast worker keeps crate-worker's dependency gating (conditions included),
+    # minus the proxy it must not wait for.
+    worker_depends = dict(services["crate-worker"]["depends_on"])
+    worker_depends.pop(PROXY)
+    assert services["crate-fast-worker"]["depends_on"] == worker_depends

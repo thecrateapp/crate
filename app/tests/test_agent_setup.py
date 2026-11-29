@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 TOKEN = "crate_mcp_" + "a" * 43
@@ -609,7 +609,7 @@ def test_operator_check_reports_missing_identity_and_flags(tmp_path):
 
 
 def test_env_example_documents_every_agent_variable():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     sources = (
         str(compose["services"]["crate-agent"]),
         (ROOT / "deploy/operator/compose.operator.yaml").read_text(),

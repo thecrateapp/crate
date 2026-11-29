@@ -50,8 +50,20 @@ vi.mock("@/lib/cast-sender", async () => {
   };
 });
 
+import { useLocation } from "react-router";
+
 import { PlaybackTargetMenu } from "@/components/player/PlaybackTargetMenu";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
+
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <output aria-label="Current route">
+      {location.pathname}
+      {location.search}
+    </output>
+  );
+}
 
 describe("PlaybackTargetMenu", () => {
   beforeEach(() => {
@@ -118,6 +130,28 @@ describe("PlaybackTargetMenu", () => {
     expect(screen.getByText("System-selected output")).toBeVisible();
     expect(screen.getByText("Desktop")).toBeVisible();
     expect(screen.getByText("Unavailable")).toBeVisible();
+  });
+
+  it("closes and opens Settings > Devices from Manage devices", async () => {
+    renderWithListenProviders(
+      <>
+        <PlaybackTargetMenu />
+        <LocationProbe />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Output" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Manage devices" }),
+    );
+
+    expect(
+      screen.getByRole("status", { name: "Current route" }),
+    ).toHaveTextContent("/settings?tab=connections");
+    expect(
+      screen.queryByRole("menuitem", { name: "Manage devices" }),
+    ).toBeNull();
+    expect(selectTargetMock).not.toHaveBeenCalled();
   });
 
   it("surfaces the active remote Connect device", async () => {

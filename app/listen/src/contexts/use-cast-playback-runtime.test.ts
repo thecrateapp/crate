@@ -3,7 +3,10 @@ import { createElement, Suspense, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CastPlaybackState } from "@/lib/cast-sender";
-import { useCastPlaybackRuntime } from "./use-cast-playback-runtime";
+import {
+  castQueueIndex,
+  useCastPlaybackRuntime,
+} from "./use-cast-playback-runtime";
 
 const { subscribeMock } = vi.hoisted(() => ({
   subscribeMock: vi.fn(),
@@ -14,9 +17,76 @@ vi.mock("@/lib/cast-sender", async (importOriginal) => ({
   subscribeCastPlaybackState: subscribeMock,
 }));
 
+describe("castQueueIndex", () => {
+  const queue = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "b" }];
+
+  it("keeps the receiver index when no queue track is reported", () => {
+    expect(castQueueIndex(queue, { currentIndex: 2 })).toBe(2);
+    expect(castQueueIndex(queue, {})).toBeUndefined();
+  });
+
+  it("maps a default receiver window item to its place in the queue", () => {
+    expect(castQueueIndex(queue, { currentIndex: 0, queueTrackId: "c" })).toBe(
+      2,
+    );
+    expect(castQueueIndex(queue, { queueTrackId: "a" })).toBe(0);
+  });
+
+  it("picks the occurrence nearest the native hint for repeated tracks", () => {
+    expect(castQueueIndex(queue, { currentIndex: 3, queueTrackId: "b" })).toBe(
+      3,
+    );
+    expect(castQueueIndex(queue, { currentIndex: 0, queueTrackId: "b" })).toBe(
+      1,
+    );
+  });
+
+  it("leaves the index alone when the track left the queue", () => {
+    expect(
+      castQueueIndex(queue, { currentIndex: 1, queueTrackId: "gone" }),
+    ).toBeUndefined();
+  });
+});
+
 describe("useCastPlaybackRuntime", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("commits the queue index of the window track the receiver plays", () => {
+    let listener: ((state: CastPlaybackState) => void) | undefined;
+    subscribeMock.mockImplementation((nextListener) => {
+      listener = nextListener;
+      return vi.fn();
+    });
+    const commitCurrentIndex = vi.fn();
+    const queueRef = { current: [{ id: "a" }, { id: "b" }, { id: "c" }] };
+
+    renderHook(() =>
+      useCastPlaybackRuntime({
+        queueRef,
+        commitCurrentTime: vi.fn(),
+        commitCurrentIndex,
+        commitDuration: vi.fn(),
+        commitIsBuffering: vi.fn(),
+        commitIsPlaying: vi.fn(),
+        setVolumeState: vi.fn(),
+      }),
+    );
+
+    act(() => {
+      listener?.({
+        active: true,
+        currentIndex: 0,
+        queueTrackId: "c",
+        currentTime: 1,
+        duration: 200,
+        isBuffering: false,
+        isPlaying: true,
+      });
+    });
+
+    expect(commitCurrentIndex).toHaveBeenCalledWith(2);
   });
 
   it("commits authoritative Cast progress and playback state", () => {

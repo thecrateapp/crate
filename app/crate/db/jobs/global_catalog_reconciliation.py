@@ -45,7 +45,22 @@ from crate.slugs import build_artist_slug, build_public_album_slug
 _GLOBAL_UID_NAMESPACE = uuid.UUID("e43655c7-8af2-4c5a-92f6-a5126dff7f84")
 _RECONCILIATION_ENTITY_TYPES = ("artist", "album", "track")
 _DEPENDENCY_RETRY_SECONDS = 3600
+_DEPENDENCY_RETRY_MAX_SECONDS = 24 * 3600
 log = logging.getLogger(__name__)
+
+
+class CanonicalDependencyPending(RuntimeError):
+    """A source waits for its canonical artist; retry later, it is not a failure."""
+
+
+def dependency_retry_seconds(attempts: int) -> int:
+    """Hourly at first, doubling per attempt, at most once a day.
+
+    A source whose artist never becomes canonical would otherwise be retried
+    every hour forever.
+    """
+    exponent = min(max(0, int(attempts) - 1), 16)
+    return min(_DEPENDENCY_RETRY_SECONDS * 2**exponent, _DEPENDENCY_RETRY_MAX_SECONDS)
 
 
 def apply_federation_delta_page(
@@ -259,18 +274,23 @@ def reconcile_dirty_catalog_sources(*, limit: int = 500) -> dict[str, int]:
                 )
             completed += 1
         except Exception as exc:
-            log.exception("Catalog source %s reconciliation failed", source_id)
+            if isinstance(exc, CanonicalDependencyPending):
+                # An expected wait, not an error: every error-level log reaches
+                # Sentry, and reporting it on each retry exhausted the quota.
+                retry_after = dependency_retry_seconds(dirty.get("attempts") or 1)
+                log.info(
+                    "Catalog source %s deferred %ss: %s", source_id, retry_after, exc
+                )
+            else:
+                retry_after = None
+                log.exception("Catalog source %s reconciliation failed", source_id)
             with transaction_scope() as session:
                 fail_dirty_source(
                     source_id,
                     str(exc),
                     requested_at=dirty["requested_at"],
                     claimed_at=dirty["claimed_at"],
-                    retry_after_seconds=(
-                        _DEPENDENCY_RETRY_SECONDS
-                        if "waiting for its canonical artist" in str(exc)
-                        else None
-                    ),
+                    retry_after_seconds=retry_after,
                     session=session,
                 )
             failed += 1
@@ -366,7 +386,9 @@ def _reconcile_local_source(session, source: dict[str, Any]) -> None:
     elif entity_type == "album":
         artist_uid = _find_artist_uid(session, source["source_payload"]["artist_name"])
         if artist_uid is None:
-            raise RuntimeError("Album source is waiting for its canonical artist")
+            raise CanonicalDependencyPending(
+                "Album source is waiting for its canonical artist"
+            )
         global_uid, score = _resolve_album_target(session, source, artist_uid)
         source = _with_match(source, score)
         _upsert_album(session, source, global_uid, artist_uid)
@@ -384,7 +406,9 @@ def _reconcile_local_source(session, source: dict[str, Any]) -> None:
             track_artist_name=payload["artist_name"],
         )
         if artist_uid is None:
-            raise RuntimeError("Track source is waiting for its canonical artist")
+            raise CanonicalDependencyPending(
+                "Track source is waiting for its canonical artist"
+            )
         global_uid, score = _resolve_track_target(session, source, artist_uid)
         source = _with_match(source, score)
         _upsert_track(session, source, global_uid, artist_uid, album_uid)
@@ -411,7 +435,7 @@ def _reconcile_federated_source(session, source: dict[str, Any]) -> None:
     elif entity_type == "album":
         artist_uid = _find_artist_uid(session, source["source_payload"]["artist_name"])
         if artist_uid is None:
-            raise RuntimeError(
+            raise CanonicalDependencyPending(
                 "Federated album source is waiting for its canonical artist"
             )
         target_uid, score = _resolve_album_target(session, source, artist_uid)
@@ -424,7 +448,7 @@ def _reconcile_federated_source(session, source: dict[str, Any]) -> None:
         payload = source["source_payload"]
         artist_uid = _find_artist_uid(session, payload["artist_name"])
         if artist_uid is None:
-            raise RuntimeError(
+            raise CanonicalDependencyPending(
                 "Federated track source is waiting for its canonical artist"
             )
         album_uid = _find_album_uid(
@@ -2734,6 +2758,38 @@ def _upsert_remote_track(
     )
 
 
+def _release_reused_local_id(session, source: dict[str, Any]) -> None:
+    """Free a library id still held by a source for a deleted row.
+
+    A re-created library row gets a new id that an orphaned source may still
+    hold; clearing it keeps the (entity_type, local_id) index from refusing
+    the upsert that moves the current source onto that id.
+    """
+    if (
+        source["source_kind"] != "local"
+        or source.get("local_id") is None
+        or not source.get("local_entity_uid")
+    ):
+        return
+    session.execute(
+        text(
+            """
+            UPDATE global_catalog_sources
+            SET local_id = NULL, updated_at = NOW()
+            WHERE source_kind = 'local'
+              AND entity_type = :entity_type
+              AND local_id = :local_id
+              AND local_entity_uid IS DISTINCT FROM CAST(:local_entity_uid AS uuid)
+            """
+        ),
+        {
+            "entity_type": source["entity_type"],
+            "local_id": source["local_id"],
+            "local_entity_uid": source["local_entity_uid"],
+        },
+    )
+
+
 def _upsert_source(
     session,
     source: dict[str, Any],
@@ -2743,6 +2799,7 @@ def _upsert_source(
 ) -> int:
     conflict_target = _source_conflict_target(source)
     previous_global_uid = _existing_source_target(session, source)
+    _release_reused_local_id(session, source)
 
     source_id = session.execute(
         text(
@@ -2791,6 +2848,9 @@ def _upsert_source(
                 )
             ON CONFLICT {conflict_target} DO UPDATE SET
                 global_entity_uid = EXCLUDED.global_entity_uid,
+                -- The library re-creates rows with a new id and the same
+                -- entity UID; the source must follow the current row.
+                local_id = EXCLUDED.local_id,
                 source_revision = EXCLUDED.source_revision,
                 source_deleted_at = EXCLUDED.source_deleted_at,
                 source_stale = EXCLUDED.source_stale,
@@ -3072,18 +3132,28 @@ def _find_album_uid(
     album_name: str | None,
     local_album_id: int | None = None,
 ) -> str | None:
+    album_artist_name: str | None = None
     if local_album_id is not None:
+        # By library id, or by the album's entity UID when the source still
+        # holds the id of a row the library re-created.
         local_source = (
             session.execute(
                 text(
                     """
-                    SELECT global_entity_uid::text AS global_album_uid
-                    FROM global_catalog_sources
-                    WHERE source_kind = 'local'
-                      AND entity_type = 'album'
-                      AND local_id = :local_album_id
-                      AND source_deleted_at IS NULL
-                      AND NOT source_stale
+                    SELECT source.global_entity_uid::text AS global_album_uid,
+                           album.artist AS album_artist_name
+                    FROM library_albums album
+                    JOIN global_catalog_sources source
+                      ON source.source_kind = 'local'
+                     AND source.entity_type = 'album'
+                     AND (
+                         source.local_id = album.id
+                         OR source.local_entity_uid = album.entity_uid
+                     )
+                     AND source.source_deleted_at IS NULL
+                     AND NOT source.source_stale
+                    WHERE album.id = :local_album_id
+                    ORDER BY (source.local_id = album.id) DESC NULLS LAST
                     LIMIT 1
                     """
                 ),
@@ -3094,10 +3164,19 @@ def _find_album_uid(
         )
         if local_source:
             return local_source["global_album_uid"]
+        album_artist_name = session.execute(
+            text("SELECT artist FROM library_albums WHERE id = :local_album_id"),
+            {"local_album_id": local_album_id},
+        ).scalar_one_or_none()
 
     if not album_name:
         return None
     normalized_name = normalize_name(album_name, strip_edition=True)
+    # A compilation or guest track carries its own artist; its album is
+    # listed under the album artist.
+    artist_names = [artist_name]
+    if album_artist_name and album_artist_name != artist_name:
+        artist_names.append(album_artist_name)
     row = (
         session.execute(
             text(
@@ -3105,12 +3184,17 @@ def _find_album_uid(
                 SELECT global_album_uid::text AS global_album_uid
                 FROM global_catalog_albums
                 WHERE normalized_name = :normalized_name
-                  AND artist_name = :artist_name
-                ORDER BY has_local DESC, source_count DESC, canonical_name ASC
+                  AND artist_name = ANY(:artist_names)
+                ORDER BY (artist_name = :artist_name) DESC,
+                         has_local DESC, source_count DESC, canonical_name ASC
                 LIMIT 1
                 """
             ),
-            {"normalized_name": normalized_name, "artist_name": artist_name},
+            {
+                "normalized_name": normalized_name,
+                "artist_name": artist_name,
+                "artist_names": artist_names,
+            },
         )
         .mappings()
         .first()

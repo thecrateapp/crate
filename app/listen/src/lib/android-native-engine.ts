@@ -70,13 +70,35 @@ type NativePlaybackPermissionStatus = {
   notifications?: PermissionState;
 };
 
+/** A track of a queue native started itself, as getQueue lists it. */
+export type NativeQueueTrack = {
+  id: string;
+  entityUid?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artwork?: string;
+  durationMs?: number;
+};
+
+/** A native-owned queue (a car started it) with what JS needs to adopt it. */
+export type NativeOwnedQueueSnapshot = EngineState & {
+  tracks: NativeQueueTrack[];
+  appendedSequence: number;
+};
+
 type CrateNativePlaybackPlugin = {
   checkPermissions(): Promise<NativePlaybackPermissionStatus>;
+  getQueue(): Promise<
+    EngineState & { tracks?: NativeQueueTrack[]; appendedSequence?: number }
+  >;
   requestPermissions(options?: {
     permissions?: string[];
   }): Promise<NativePlaybackPermissionStatus>;
   getState(): Promise<EngineState>;
   drainEvents(): Promise<{ events?: NativeEventEnvelope[] }>;
+  getDurableEvents(): Promise<{ events?: NativeEventEnvelope[] }>;
+  ackEvents(options: { sequence: number }): Promise<void>;
   setQueue(options: EngineQueueSnapshot): Promise<EngineState>;
   setTransitionPlans(options: {
     revision: string;
@@ -154,6 +176,42 @@ type CrateNativePlaybackPlugin = {
     listener: EngineEventListener<K>,
   ): Promise<PluginListenerHandle>;
 };
+
+/**
+ * Dispatched on window after a queue load installs a new native revision,
+ * so the persisted queue snapshot can record which native queue it is.
+ */
+export const NATIVE_QUEUE_REVISION_EVENT = "crate:native-queue-revision";
+
+/**
+ * Revisions of queues native started itself (Android Auto and other media
+ * browsers resolve them through the device API). JS never loaded them, so it
+ * must not replace one with its persisted queue; it adopts them instead
+ * (getNativeOwnedQueueSnapshot + adoptNativeOwnedQueue), and the revision
+ * stays native-owned until JS loads a queue of its own.
+ */
+export const NATIVE_OWNED_REVISION_PREFIX = "native:";
+
+export function isNativeOwnedQueueRevision(
+  revision: string | null | undefined,
+): boolean {
+  return (
+    typeof revision === "string" &&
+    revision.startsWith(NATIVE_OWNED_REVISION_PREFIX)
+  );
+}
+
+/**
+ * True while the Android native player holds a queue native owns, adopted
+ * or not: native reports its plays (`NativePlayReporter`, Android Auto D4),
+ * so JS's play tracker must not.
+ */
+export function isPlayReportedNatively(): boolean {
+  return (
+    shouldUseAndroidNativePlayer() &&
+    isNativeOwnedQueueRevision(androidNativeEngine.currentQueueRevision())
+  );
+}
 
 const nativePlayback = registerPlugin<CrateNativePlaybackPlugin>(
   "CrateNativePlayback",
@@ -478,6 +536,9 @@ export class AndroidNativeEngine implements PlaybackEngine {
     });
     if (generation !== this.queueGeneration)
       throw new Error("Native queue load superseded");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(NATIVE_QUEUE_REVISION_EVENT));
+    }
     if (pendingTransitionPlans) {
       void this.installTransitionPlans(
         queue.revision,
@@ -597,6 +658,12 @@ export class AndroidNativeEngine implements PlaybackEngine {
   ): Promise<void> {
     const context = this.continuationContext;
     const generation = ++this.continuationGeneration;
+    if (isNativeOwnedQueueRevision(this.queueRevision)) {
+      // Native continues the queues it started with the device token and
+      // ignores JS configurations for them: mint no continuation token.
+      this.backgroundContinuationConfigured = false;
+      return;
+    }
     try {
       if (
         !context ||
@@ -815,6 +882,118 @@ export class AndroidNativeEngine implements PlaybackEngine {
       };
     } catch {
       return null;
+    }
+  }
+
+  currentQueueRevision(): string {
+    return this.queueRevision;
+  }
+
+  /**
+   * On a cold start the WebView knows which native queue its persisted
+   * snapshot came from before anything is loaded. Adopting that revision
+   * makes state reads and events from any other native queue stale, so the
+   * native checkpoint can only win when it describes the same queue.
+   */
+  adoptPersistedQueueRevision(revision: string): void {
+    if (!revision || this.queueRevision) return;
+    this.queueRevision = revision;
+  }
+
+  /**
+   * The queue native is holding when native started it itself (a car), read
+   * past the adopted revision filter of getState(). Null when native holds
+   * nothing, a JS-loaded queue, or the shell is too old to say.
+   */
+  async getNativeOwnedQueue(): Promise<{
+    revision: string;
+    queueSize: number;
+  } | null> {
+    try {
+      await this.ensureReady();
+      const state = await nativePlayback.getState();
+      if (!isNativeOwnedQueueRevision(state.revision) || !(state.queueSize > 0))
+        return null;
+      return { revision: state.revision, queueSize: state.queueSize };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A native-owned queue with its tracks, for JS to adopt. Null when native
+   * holds nothing or a JS-loaded queue, or the shell predates getQueue.
+   */
+  async getNativeOwnedQueueSnapshot(): Promise<NativeOwnedQueueSnapshot | null> {
+    try {
+      await this.ensureReady();
+      const queue = await nativePlayback.getQueue();
+      const tracks = Array.isArray(queue.tracks) ? queue.tracks : [];
+      if (!isNativeOwnedQueueRevision(queue.revision) || tracks.length === 0)
+        return null;
+      return {
+        ...queue,
+        mixState: actualNativeMixState(queue.mixState, queue.revision),
+        tracks,
+        appendedSequence:
+          typeof queue.appendedSequence === "number"
+            ? queue.appendedSequence
+            : 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * JS takes over a queue native started itself: its events become current
+   * and later edits (next, reorder, append) address it. Nothing JS planned
+   * or configured for its previous queue carries over. Native keeps that
+   * queue's continuation (device token) until JS loads a queue of its own,
+   * which gets a JS revision again.
+   */
+  adoptNativeOwnedQueue(revision: string, appendedSequence = 0): void {
+    if (!isNativeOwnedQueueRevision(revision)) return;
+    this.queueRevision = revision;
+    this.queueGeneration += 1;
+    this.planInstallGeneration += 1;
+    this.continuationGeneration += 1;
+    this.replanTransitionPlans = undefined;
+    this.installedPlans = [];
+    this.continuationContext = undefined;
+    this.continuationCursor = null;
+    this.backgroundContinuationConfigured = false;
+    this.continuationExpiresAtMs = 0;
+    this.adoptedSequence = Math.max(0, appendedSequence);
+  }
+
+  /**
+   * Play-relevant events native kept on disk because the WebView may never
+   * have processed them (frozen in the background, then the process died).
+   * They survive until acknowledged, so a cold start can replay them.
+   */
+  async getDurableEvents(): Promise<
+    Array<{ event: EngineEventName; payload: EngineEventMap[EngineEventName] }>
+  > {
+    try {
+      await this.ensureReady();
+      const response = await nativePlayback.getDurableEvents();
+      return (response.events ?? []).flatMap((event) => {
+        if (!event.event || !event.payload) return [];
+        return [{ event: event.event, payload: event.payload }];
+      });
+    } catch {
+      // Older native shells have no durable log.
+      return [];
+    }
+  }
+
+  async acknowledgeEvents(sequence: number): Promise<void> {
+    if (!Number.isFinite(sequence) || sequence <= 0) return;
+    try {
+      await nativePlayback.ackEvents({ sequence });
+    } catch {
+      // Older native shells have no durable log to prune.
     }
   }
 

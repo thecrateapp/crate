@@ -1,8 +1,18 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Crate</string>
-    <string name="title_activity_main">Crate</string>
+    <!-- Car-visible copy is translated in values-{es,fr,de,it,ca,eu}, the
+         locales Listen ships; product names and ids stay untranslated. -->
+    <string name="app_name" translatable="false">Crate</string>
+    <string name="title_activity_main" translatable="false">Crate</string>
     <string name="crate_playback_channel_name">Crate playback</string>
-    <string name="package_name">app.cratemusic.crate</string>
-    <string name="custom_url_scheme">cratemusic</string>
+    <string name="package_name" translatable="false">app.cratemusic.crate</string>
+    <string name="custom_url_scheme" translatable="false">cratemusic</string>
+    <!-- Media browsers (Android Auto): shown without a usable device profile. -->
+    <string name="crate_library_sign_in">Open Crate on your phone to sign in</string>
+    <string name="crate_library_unavailable">Crate cannot reach your server right now</string>
+    <!-- Voice requests ("play ... on Crate") that match nothing in the library. -->
+    <string name="crate_library_no_results">Crate found nothing to play for that</string>
+    <!-- The first two rows inside an album, playlist, artist or Liked songs in the car. -->
+    <string name="crate_library_play_all">Play all</string>
+    <string name="crate_library_shuffle">Shuffle</string>
 </resources>

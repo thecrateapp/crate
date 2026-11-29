@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from crate import docker_ctl
+from tests.compose_yaml import load_compose
 
 
 class _Responder(socketserver.StreamRequestHandler):
@@ -375,10 +376,9 @@ def test_host_identity_prefers_configuration_then_the_docker_host(monkeypatch):
     ],
 )
 def test_the_api_receives_the_stack_map_settings(compose):
-    import yaml
 
     root = Path(__file__).resolve().parents[2]
-    environment = yaml.safe_load((root / compose).read_text())["services"]["crate-api"][
+    environment = load_compose((root / compose).read_text())["services"]["crate-api"][
         "environment"
     ]
     names = (

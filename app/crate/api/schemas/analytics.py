@@ -154,11 +154,6 @@ class DbHeavyGateResponse(BaseModel):
     blocking: bool = False
 
 
-class ActivitySystemsResponse(BaseModel):
-    postgres: bool
-    watcher: bool
-
-
 class ActivityLiveResponse(BaseModel):
     admission_policy: dict[str, Any] | None = None
     engine: str | None = None
@@ -170,7 +165,6 @@ class ActivityLiveResponse(BaseModel):
         default_factory=WorkerQueueBreakdownResponse
     )
     db_heavy_gate: DbHeavyGateResponse = Field(default_factory=DbHeavyGateResponse)
-    systems: ActivitySystemsResponse
 
 
 class TimelineAlbumResponse(IdentityFieldsMixin):

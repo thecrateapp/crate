@@ -132,7 +132,6 @@ pipelines without an analyser show none. Preserve remote authority, Jam locks, a
 artwork recovery and lazy player chunks. Both review hosts reuse these actual player views;
 app-local player components belong to Listen/Player, with no invented Admin consumer.
 
-
 ## Album/access reconciliation — local 1BA
 
 AuthFrame/CredentialsForm, ServerSetupView and AuthCallbackView compose canonical shared forms
@@ -286,12 +285,13 @@ actual managed renderer from their adapter; review fixtures use local determinis
 
 Settings Section forwards InstrumentPanel's existing optional `ruled` prop (default true).
 Settings composes its first visible section with `ruled={false}` under each tab; internal
-section dividers remain. When Connect is release-gated off, OpenSubsonic becomes the unruled
-first section. Do not hide these rules with CSS selectors or change InstrumentPanel's default.
+section dividers remain. Connections opens with Devices (D6), which renders in both Connect
+feature states (gated off it lists Android Auto and Cast devices only, without the Connect
+toggle), so it is always the unruled first section and OpenSubsonic keeps its rule.
+Do not hide these rules with CSS selectors or change InstrumentPanel's default.
 The Storybook/standalone Settings scene uses the same props and preserves separators inside
 Account and Connections. Browser checks measure the border in all five tabs and both Connect
 feature states at375/1200px.
-
 
 ## Stats and Crate Digging presentation —1BE
 

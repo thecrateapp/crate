@@ -20,8 +20,8 @@ vi.mock("@/lib/platform", async (importOriginal) => ({
 vi.mock("sonner", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }));
-vi.mock("@/components/settings/ConnectDevicesSection", () => ({
-  ConnectDevicesSection: () => null,
+vi.mock("@/components/settings/DevicesSection", () => ({
+  DevicesSection: () => null,
 }));
 
 import { AccountSection } from "@/components/settings/AccountSection";

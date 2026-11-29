@@ -12,6 +12,7 @@ export interface CastTicketRequest {
   track_path?: string;
   purpose: "google_cast";
   target_device_id?: string;
+  expires_in_seconds?: number;
   delivery: "auto";
   receiver_capabilities: Record<string, unknown>;
 }
@@ -99,6 +100,8 @@ export interface CastPlaybackState {
   mediaFinished?: boolean;
   active: boolean;
   currentIndex?: number;
+  // Default receiver window (CQ): the id of the queue track playing.
+  queueTrackId?: string;
   currentTime: number;
   duration: number;
   isBuffering: boolean;
@@ -205,6 +208,10 @@ export interface NativeCastMediaPayload {
   artworkUrl?: string;
   duration?: number;
   currentTime?: number;
+  // Default receiver window (CQ): the queue track this media plays, so the
+  // native refill can append the tracks after it.
+  queueTrackId?: string;
+  queueIndex?: number;
 }
 
 export interface CastWindow extends Window {

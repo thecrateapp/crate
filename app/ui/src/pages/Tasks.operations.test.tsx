@@ -109,7 +109,6 @@ function snapshot({
         pending: countsFor(pendingTasks),
       },
       db_heavy_gate: { active: 0, pending: 0, blocking: false },
-      systems: { postgres: true, watcher: true },
     },
     history,
   };

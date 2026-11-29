@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.ViewGroup;
 
+import androidx.annotation.Nullable;
 import androidx.mediarouter.app.MediaRouteButton;
 
 import com.getcapacitor.JSObject;
@@ -29,7 +30,6 @@ import com.google.android.gms.cast.CastDevice;
 import com.google.android.gms.cast.framework.CastButtonFactory;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
-import com.google.android.gms.cast.framework.CastState;
 import com.google.android.gms.cast.framework.SessionManager;
 import com.google.android.gms.cast.framework.SessionManagerListener;
 import com.google.android.gms.cast.framework.media.RemoteMediaClient;
@@ -158,6 +158,9 @@ public class CrateCastPlugin extends Plugin {
         } catch (RuntimeException error) {
             Log.w(TAG, "Could not register Cast session listener.", error);
         }
+        // The default receiver's queue refill lives outside the bridge so it
+        // keeps going with the WebView frozen.
+        CastQueueRefillHost.get(getContext());
     }
 
     @Override
@@ -187,15 +190,16 @@ public class CrateCastPlugin extends Plugin {
                 CastContext context = castContext();
                 CastSession session = currentSession(context);
                 boolean active = session != null && session.isConnected();
-                boolean permissionRequired = !hasCastDiscoveryPermission();
-                int state = context.getCastState();
+                NativeCastAvailability availability = NativeCastAvailability.describe(
+                    active,
+                    !hasCastDiscoveryPermission(),
+                    context.getCastState()
+                );
                 JSObject payload = new JSObject();
                 payload.put("platform", "native");
                 payload.put("visible", true);
-                payload.put(
-                    "available",
-                    permissionRequired || active || state != CastState.NO_DEVICES_AVAILABLE
-                );
+                payload.put("available", availability.available);
+                payload.put("devicesKnown", availability.devicesKnown);
                 payload.put("activeSession", active);
                 payload.put("targetName", active ? session.getCastDevice().getFriendlyName() : null);
                 payload.put(
@@ -206,10 +210,8 @@ public class CrateCastPlugin extends Plugin {
                     bindSession(session);
                     putCrateSessionMetadata(payload, session);
                 }
-                if (permissionRequired) {
-                    payload.put("reason", "Nearby-device permission is required for Cast discovery.");
-                } else if (!active && state == CastState.NO_DEVICES_AVAILABLE) {
-                    payload.put("reason", "No Cast receivers found on this network.");
+                if (availability.reason != null) {
+                    payload.put("reason", availability.reason);
                 }
                 call.resolve(payload);
             } catch (RuntimeException error) {
@@ -524,12 +526,19 @@ public class CrateCastPlugin extends Plugin {
                     startTimeMs,
                     buildSessionCustomData(pendingMediaPayload)
                 );
+            } else if (hasQueueWindow(pendingMediaPayload)) {
+                pendingResult = loadQueueWindow(remoteClient, pendingMediaPayload);
             } else {
                 pendingResult = remoteClient.load(buildLoadRequest(pendingMediaPayload));
             }
+            boolean windowed = queueItems == null && hasQueueWindow(pendingMediaPayload);
             pendingResult.setResultCallback(mediaResult -> mainHandler.post(() -> {
                 if (pendingRequestCall != call) return;
                 if (mediaResult.getStatus().isSuccess()) {
+                    if (windowed) {
+                        CastQueueRefillHost host = CastQueueRefillHost.get(getContext());
+                        if (host != null) host.onWindowLoaded(session);
+                    }
                     JSObject response = result(true, "Casting started.");
                     CastDevice device = session.getCastDevice();
                     if (device != null) {
@@ -547,6 +556,49 @@ public class CrateCastPlugin extends Plugin {
             Log.w(TAG, "Could not load Cast media.", error);
             rejectPending("Could not load Cast media.");
         }
+    }
+
+    private static boolean hasQueueWindow(JSONObject payload) {
+        return !payload.optString("queueTrackId", "").isEmpty();
+    }
+
+    // Default receiver (CQ): load the current track as the first item of a
+    // window that CastQueueRefill extends from the native queue, so the next
+    // tracks play without JS.
+    private PendingResult<RemoteMediaClient.MediaChannelResult> loadQueueWindow(
+        RemoteMediaClient remoteClient,
+        JSObject payload
+    ) throws JSONException {
+        String trackId = payload.optString("queueTrackId", "");
+        NativeCastQueueSource.Snapshot snapshot = NativeCastQueueSource.current();
+        int queueIndex = -1;
+        String revision = "";
+        boolean repeatSingle = false;
+        if (snapshot != null) {
+            queueIndex = CastQueueWindowPlanner.resolveQueueIndex(
+                snapshot.trackIds(),
+                trackId,
+                payload.optInt("queueIndex", -1)
+            );
+            revision = snapshot.revision;
+            repeatSingle = "one".equals(snapshot.repeat);
+        }
+        JSONObject customData = CastQueueRefill.windowCustomData(trackId, queueIndex, revision);
+        payload.put("customData", customData);
+        MediaQueueItem item = new MediaQueueItem.Builder(buildMediaInfo(payload))
+            .setAutoplay(true)
+            .setCustomData(customData)
+            .build();
+        long startTimeMs = Math.max(0, Math.round(payload.optDouble("currentTime", 0.0) * 1000));
+        return remoteClient.queueLoad(
+            new MediaQueueItem[] { item },
+            0,
+            repeatSingle
+                ? MediaStatus.REPEAT_MODE_REPEAT_SINGLE
+                : MediaStatus.REPEAT_MODE_REPEAT_OFF,
+            startTimeMs,
+            null
+        );
     }
 
     private MediaLoadRequestData buildLoadRequest(JSObject payload) throws JSONException {
@@ -728,11 +780,44 @@ public class CrateCastPlugin extends Plugin {
         payload.put("isBuffering", remoteClient != null && remoteClient.isBuffering());
         payload.put("isPlaying", remoteClient != null && remoteClient.isPlaying());
         if (status != null) {
-            Integer index = status.getIndexById(status.getCurrentItemId());
-            if (index != null && index >= 0) payload.put("currentIndex", index);
+            CastQueueWindowPlanner.ReceiverItem windowItem = remoteClient == null
+                ? null
+                : currentWindowItem(remoteClient, status);
+            if (windowItem != null && windowItem.trackId != null) {
+                // A window item: the receiver's index means nothing to JS, so
+                // report the track and its place in Crate's queue instead.
+                payload.put("queueTrackId", windowItem.trackId);
+                NativeCastQueueSource.Snapshot snapshot = NativeCastQueueSource.current();
+                int queueIndex = snapshot == null
+                    ? -1
+                    : CastQueueWindowPlanner.resolveQueueIndex(
+                        snapshot.trackIds(),
+                        windowItem.trackId,
+                        windowItem.queueIndex
+                    );
+                if (queueIndex >= 0) payload.put("currentIndex", queueIndex);
+            } else {
+                Integer index = status.getIndexById(status.getCurrentItemId());
+                if (index != null && index >= 0) payload.put("currentIndex", index);
+            }
             payload.put("volume", Math.max(0.0, Math.min(1.0, status.getStreamVolume())));
         }
         notifyListeners("playbackState", payload, true);
+    }
+
+    @Nullable
+    private static CastQueueWindowPlanner.ReceiverItem currentWindowItem(
+        RemoteMediaClient remoteClient,
+        MediaStatus status
+    ) {
+        int itemId = status.getCurrentItemId();
+        MediaQueueItem item = RemoteCastReceiverQueue.queueItem(remoteClient, itemId);
+        JSONObject customData = RemoteCastReceiverQueue.windowCustomData(item);
+        if (customData == null) {
+            MediaInfo mediaInfo = remoteClient.getMediaInfo();
+            customData = mediaInfo == null ? null : mediaInfo.getCustomData();
+        }
+        return CastQueueRefill.windowItem(itemId, customData);
     }
 
     private void putCrateSessionMetadata(JSObject payload, CastSession session) {

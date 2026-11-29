@@ -58,7 +58,6 @@ def test_task_surface_keeps_configured_admission_separate_from_process_slots(
         "worker_slots": {"max": 32, "active": 1},
         "queue_breakdown": {"running": {"maintenance": 1}, "pending": {}},
         "db_heavy_gate": {"active": 0, "pending": 0, "blocking": False},
-        "systems": {"postgres": True, "watcher": True},
     }
     live = Mock(return_value=worker_state if has_worker_snapshot else None)
     activity = Mock(return_value={**worker_state, "running_count": 1})
@@ -88,6 +87,7 @@ def test_task_surface_keeps_configured_admission_separate_from_process_slots(
         "max": 32 if has_worker_snapshot else admin_tasks_surface.DEFAULT_MAX_WORKERS,
         "active": 1,
     }
+    assert "systems" not in surface["live"]
     assert surface["history"][0]["status"] == "running"
     assert surface["history"][0]["cancellation_requested_at"] == REQUESTED_AT
     assert surface["history"][0]["cancellation_acknowledged_at"] is None
@@ -114,13 +114,13 @@ def test_activity_response_retains_configured_and_effective_admission_revisions(
     response = ActivityLiveResponse.model_validate(
         {
             "worker_slots": {"max": 32, "active": 1},
-            "systems": {"postgres": True, "watcher": True},
             "admission_policy": admission,
         }
     ).model_dump(mode="json")
 
     assert response["admission_policy"] == admission
     assert response["worker_slots"] == {"max": 32, "active": 1}
+    assert "systems" not in response
 
 
 def test_audio_directory_hash_preserves_legacy_md5_and_ignores_unrelated_files(

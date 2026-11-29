@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +24,7 @@ def _environment(service: dict) -> dict[str, str]:
     "compose_name", ["docker-compose.yaml", "docker-compose.home.yaml"]
 )
 def test_production_services_use_bounded_local_docker_logs(compose_name):
-    services = yaml.safe_load((ROOT / compose_name).read_text())["services"]
+    services = load_compose((ROOT / compose_name).read_text())["services"]
 
     for name, service in services.items():
         logging = service.get("logging") or {}
@@ -36,7 +36,7 @@ def test_production_services_use_bounded_local_docker_logs(compose_name):
     "compose_name", ["docker-compose.yaml", "docker-compose.home.yaml"]
 )
 def test_runtime_services_mount_separate_regenerable_cache(compose_name):
-    services = yaml.safe_load((ROOT / compose_name).read_text())["services"]
+    services = load_compose((ROOT / compose_name).read_text())["services"]
     for name in (
         "crate-api",
         "crate-readplane",
@@ -60,7 +60,7 @@ def test_runtime_services_mount_separate_regenerable_cache(compose_name):
     "compose_name", ["docker-compose.yaml", "docker-compose.home.yaml"]
 )
 def test_readplane_cannot_mount_private_application_data(compose_name):
-    readplane = yaml.safe_load((ROOT / compose_name).read_text())["services"][
+    readplane = load_compose((ROOT / compose_name).read_text())["services"][
         "crate-readplane"
     ]
     environment = _environment(readplane)
@@ -75,7 +75,7 @@ def test_readplane_cannot_mount_private_application_data(compose_name):
     "compose_name", ["docker-compose.yaml", "docker-compose.home.yaml"]
 )
 def test_maintenance_worker_receives_stream_cache_retention_policy(compose_name):
-    service = yaml.safe_load((ROOT / compose_name).read_text())["services"][
+    service = load_compose((ROOT / compose_name).read_text())["services"][
         "crate-maintenance-worker"
     ]
     environment = _environment(service)
@@ -107,7 +107,7 @@ def test_deploy_cleanup_retains_rollback_and_prunes_unused_images_and_build_cach
     "compose_name", ["docker-compose.yaml", "docker-compose.home.yaml"]
 )
 def test_traefik_logs_exclude_sensitive_request_urls(compose_name):
-    traefik = yaml.safe_load((ROOT / compose_name).read_text())["services"]["traefik"]
+    traefik = load_compose((ROOT / compose_name).read_text())["services"]["traefik"]
     command = set(traefik.get("command") or [])
 
     assert "--log.level=INFO" in command
@@ -126,7 +126,7 @@ def test_storage_retention_runbook_documents_cache_and_image_safety_controls():
 
 
 def test_storage_retention_runbook_is_published_in_docs_site():
-    manifest = yaml.safe_load((ROOT / "docs/manifest.json").read_text())
+    manifest = load_compose((ROOT / "docs/manifest.json").read_text())
     content = (ROOT / "app/docs/src/content.ts").read_text()
 
     entry = next(

@@ -105,6 +105,11 @@ Linux amd64 CI runtime. After publication approval, dispatch **Frontend Tests** 
 branch with **update_visual = true**, review its artifact and manifest, then import the PNGs and
 run comparison CI. Keep each checkpoint's new changes separate from the reviewed references.
 
+On a Linux x86_64 host with Docker, `make visual-baselines SUITE=admin|listen|all` is the local
+equivalent of that job: it runs the same pinned image with `CI=true`, `npm ci` and
+`--update-snapshots --workers=2`, then writes `tests/visual/capture-manifest.json` with
+`"source": "local"`. Review the changed PNGs as you would the CI artifact before committing.
+
 ## Admin card contrast / Checkpoint 1F
 
 Open <http://127.0.0.1:5186/#contraste-admin> for the two real Admin surfaces changed by Task 1.0:

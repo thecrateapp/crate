@@ -88,10 +88,6 @@ def build_live_activity_payload(
         },
         "queue_breakdown": activity.get("queue_breakdown") or DEFAULT_QUEUE_BREAKDOWN,
         "db_heavy_gate": activity.get("db_heavy_gate") or DEFAULT_DB_HEAVY_GATE,
-        "systems": {
-            "postgres": True,
-            "watcher": True,
-        },
     }
 
 

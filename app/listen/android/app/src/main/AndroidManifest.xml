@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -39,6 +40,13 @@
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="app.cratemusic.crate.CrateCastOptionsProvider" />
+        <!-- Android Auto: Crate is a media app served by CrateNativePlaybackService. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="com.google.android.gms.car.notification.SmallIcon"
+            android:resource="@drawable/ic_stat_crate" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -63,6 +71,15 @@
                     android:pathPrefix="/callback" />
             </intent-filter>
 
+            <!-- Voice support for Android Auto and Assistant (AA4). Car voice
+                 requests reach the media session (playFromSearch); this intent,
+                 from Assistant on the phone, is forwarded to the service by
+                 MainActivity. Both resolve through VoiceSearchResolver. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
         </activity>
 
         <provider
@@ -75,6 +92,16 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
+        <!-- Browse and search artwork for Android Auto (AA6). Exported because
+             car hosts open MediaDescription icon URIs without a URI grant;
+             CrateArtworkProvider answers only the media browsers that may
+             read the library, read-only, for device API artwork paths. -->
+        <provider
+            android:name=".CrateArtworkProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
         <service
             android:name=".CratePlaybackService"
             android:exported="false"
@@ -85,7 +112,9 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
     </application>

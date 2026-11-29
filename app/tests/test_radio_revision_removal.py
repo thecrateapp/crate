@@ -81,7 +81,7 @@ def test_radio_ignores_obsolete_revision_and_native_rejects_it_without_returning
     _no_planner_io(monkeypatch)
     monkeypatch.setattr(
         smart_mix,
-        "_require_continuation_token",
+        "_require_continuation_access",
         lambda _request: {"id": 1, "access_token_id": 21},
     )
     monkeypatch.setattr(

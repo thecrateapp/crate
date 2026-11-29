@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { Track } from "@/contexts/player-types";
 import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
-import { shouldUseAndroidNativePlayer } from "@/lib/android-native-engine";
+import {
+  isPlayReportedNatively,
+  shouldUseAndroidNativePlayer,
+} from "@/lib/android-native-engine";
 import {
   getEffectivePlaybackDeliveryPolicy,
   getPlaybackDeliveryPolicyPreference,
@@ -58,7 +61,7 @@ export function usePlayerPlaybackObservability({
     rotateSession: rotateTrackerSession,
     markSeekPosition,
     recordProgress,
-  } = usePlayEventTracker(getPlaybackSnapshot);
+  } = usePlayEventTracker(getPlaybackSnapshot, isPlayReportedNatively);
 
   const recordCurrentPlaybackQoe = useCallback(
     (

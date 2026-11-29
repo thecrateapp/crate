@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 OPERATOR_OVERLAYS = (
@@ -213,8 +213,8 @@ def test_every_operator_overlay_service_is_protected_or_an_application_override(
     overlay,
 ):
     protected = _module().PROTECTED
-    services = yaml.safe_load((ROOT / overlay).read_text())["services"]
-    base = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
+    services = load_compose((ROOT / overlay).read_text())["services"]
+    base = load_compose((ROOT / "docker-compose.yaml").read_text())["services"]
     assert services
     for name, definition in services.items():
         if "image" in definition or "container_name" in definition:

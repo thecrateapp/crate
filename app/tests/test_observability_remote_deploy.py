@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIX = "deploy/observability/"
@@ -285,7 +285,7 @@ class Lab:
         _git(self.repo, "config", "commit.gpgsign", "false")
         self.prometheus = (self.repo / PREFIX / "prometheus.yml").read_text()
         self.compose = (self.repo / PREFIX / "compose.observability.yaml").read_text()
-        grafana = yaml.safe_load(self.compose)["services"]["crate-grafana"]["image"]
+        grafana = load_compose(self.compose)["services"]["crate-grafana"]["image"]
         self.grafana_image = grafana
         self.upgraded_grafana = grafana.split("@sha256:")[0] + "@sha256:" + "e" * 64
         self.commit("base")
@@ -382,7 +382,7 @@ class Lab:
     def seed_legacy(self, *, prometheus_data=None):
         images = {
             name: service["image"]
-            for name, service in yaml.safe_load(self.compose)["services"].items()
+            for name, service in load_compose(self.compose)["services"].items()
         }
         objects = {}
         for name, image in images.items():
@@ -416,7 +416,7 @@ class Lab:
         (self.tmp / "docker-state.json").write_text(json.dumps(state))
 
     def services(self):
-        return list(yaml.safe_load(self.compose)["services"])
+        return list(load_compose(self.compose)["services"])
 
     def docker_state(self):
         return json.loads((self.tmp / "docker-state.json").read_text())

@@ -49,9 +49,8 @@ describe("android native engine flags", () => {
 
   it("uses the native player by default on Android native runtime", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
-    const { shouldUseAndroidNativePlayer } = await import(
-      "@/lib/android-native-engine"
-    );
+    const { shouldUseAndroidNativePlayer } =
+      await import("@/lib/android-native-engine");
 
     expect(shouldUseAndroidNativePlayer()).toBe(true);
   });
@@ -70,11 +69,32 @@ describe("android native engine flags", () => {
     expect(shouldUseAndroidNativePlayer()).toBe(true);
   });
 
+  it("says native reports plays only while it holds a queue it owns", async () => {
+    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+    const { androidNativeEngine, isPlayReportedNatively } =
+      await import("@/lib/android-native-engine");
+
+    expect(isPlayReportedNatively()).toBe(false);
+    androidNativeEngine.adoptPersistedQueueRevision("js-rev");
+    expect(isPlayReportedNatively()).toBe(false);
+    androidNativeEngine.adoptNativeOwnedQueue("native:car");
+    expect(isPlayReportedNatively()).toBe(true);
+  });
+
+  it("never defers plays to native outside the Android native player", async () => {
+    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
+    const { androidNativeEngine, isPlayReportedNatively } =
+      await import("@/lib/android-native-engine");
+
+    androidNativeEngine.adoptNativeOwnedQueue("native:car");
+
+    expect(isPlayReportedNatively()).toBe(false);
+  });
+
   it("ignores the flag outside Android native runtime", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
-    const { shouldUseAndroidNativePlayer } = await import(
-      "@/lib/android-native-engine"
-    );
+    const { shouldUseAndroidNativePlayer } =
+      await import("@/lib/android-native-engine");
 
     expect(shouldUseAndroidNativePlayer()).toBe(false);
   });
@@ -83,9 +103,8 @@ describe("android native engine flags", () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
     localStorage.setItem("listen-player-crossfade-seconds", "4");
     localStorage.setItem("crate-native-player-crossfade-enabled", "true");
-    const { shouldUseAndroidNativePlayer } = await import(
-      "@/lib/android-native-engine"
-    );
+    const { shouldUseAndroidNativePlayer } =
+      await import("@/lib/android-native-engine");
 
     expect(shouldUseAndroidNativePlayer()).toBe(true);
     expect(
@@ -777,6 +796,260 @@ describe("android native engine flags", () => {
     vi.useRealTimers();
   });
 
+  describe("cold-start resume", () => {
+    const nativeState = {
+      revision: "persisted-rev",
+      playbackState: "paused",
+      isPlaying: false,
+      index: 4,
+      positionMs: 61_000,
+      durationMs: 200_000,
+      queueSize: 6,
+      crossfadeMs: 0,
+      eqEnabled: false,
+    };
+    const pluginMock = nativePlaybackMock as unknown as Record<
+      string,
+      ReturnType<typeof vi.fn>
+    >;
+
+    it("adopts the persisted revision so only that queue's native state is read", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue(nativeState);
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+
+      engine.adoptPersistedQueueRevision("other-rev");
+
+      expect(engine.currentQueueRevision()).toBe("other-rev");
+      await expect(engine.getState()).resolves.toBeNull();
+      expect(engine.isCurrentQueueRevision("persisted-rev")).toBe(false);
+    });
+
+    it("reports a queue native started itself past the adopted revision", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue({
+        ...nativeState,
+        revision: "native:car-queue",
+      });
+      const { AndroidNativeEngine, isNativeOwnedQueueRevision } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+
+      engine.adoptPersistedQueueRevision("persisted-rev");
+
+      await expect(engine.getState()).resolves.toBeNull();
+      await expect(engine.getNativeOwnedQueue()).resolves.toEqual({
+        revision: "native:car-queue",
+        queueSize: 6,
+      });
+      expect(isNativeOwnedQueueRevision("native:car-queue")).toBe(true);
+      expect(isNativeOwnedQueueRevision("persisted-rev")).toBe(false);
+      expect(isNativeOwnedQueueRevision(undefined)).toBe(false);
+    });
+
+    it("reports no native-owned queue for JS queues or an empty native queue", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValueOnce(nativeState);
+      nativePlaybackMock.getState.mockResolvedValue({
+        ...nativeState,
+        revision: "native:emptied",
+        queueSize: 0,
+      });
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+
+      await expect(engine.getNativeOwnedQueue()).resolves.toBeNull();
+      await expect(engine.getNativeOwnedQueue()).resolves.toBeNull();
+    });
+
+    it("lists a native-owned queue's tracks so JS can adopt it", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue(nativeState);
+      pluginMock.getQueue = vi
+        .fn()
+        .mockResolvedValueOnce({ ...nativeState, tracks: [] })
+        .mockResolvedValueOnce({
+          ...nativeState,
+          revision: "native:car",
+          tracks: [{ id: "t1", entityUid: "u1", title: "Song" }],
+          appendedSequence: 4,
+        })
+        .mockResolvedValueOnce({
+          ...nativeState,
+          revision: "native:car",
+          tracks: [],
+        })
+        .mockRejectedValueOnce(new Error("old shell"));
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+
+      await expect(engine.getNativeOwnedQueueSnapshot()).resolves.toBeNull();
+      await expect(engine.getNativeOwnedQueueSnapshot()).resolves.toMatchObject(
+        {
+          revision: "native:car",
+          tracks: [{ id: "t1", entityUid: "u1", title: "Song" }],
+          appendedSequence: 4,
+        },
+      );
+      await expect(engine.getNativeOwnedQueueSnapshot()).resolves.toBeNull();
+      await expect(engine.getNativeOwnedQueueSnapshot()).resolves.toBeNull();
+      delete pluginMock.getQueue;
+    });
+
+    it("adopting a native-owned queue makes its events current and keeps its continuation native", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue({
+        ...nativeState,
+        revision: "native:car",
+      });
+      nativePlaybackMock.getAppendedTracks.mockResolvedValue({
+        revision: "native:car",
+        tracks: [],
+      });
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+      engine.adoptPersistedQueueRevision("persisted-rev");
+
+      engine.adoptNativeOwnedQueue("js-rev");
+      expect(engine.currentQueueRevision()).toBe("persisted-rev");
+
+      engine.adoptNativeOwnedQueue("native:car", 7);
+
+      expect(engine.currentQueueRevision()).toBe("native:car");
+      expect(engine.isCurrentQueueRevision("native:car")).toBe(true);
+      expect(engine.isCurrentQueueRevision("persisted-rev")).toBe(false);
+      await expect(engine.getState()).resolves.toMatchObject({
+        revision: "native:car",
+      });
+      await engine.takeAppendedTracks();
+      expect(nativePlaybackMock.getAppendedTracks).toHaveBeenCalledWith({
+        revision: "native:car",
+        afterSequence: 7,
+      });
+      // JS configurations would be ignored natively: none is minted or sent.
+      await engine.setContinuationContext({
+        source: "radio",
+        preferredDurationMs: 0,
+        allowBeatmatch: false,
+        allowBassHandoff: false,
+        allowLongBeatmatch: false,
+        plannerVersion: "smart-mix-v2",
+        delivery: "original",
+        descriptor: { kind: "seeded_radio", seedType: "artist", seedId: "7" },
+      });
+      expect(continuationTokenMock).not.toHaveBeenCalled();
+      expect(nativePlaybackMock.setContinuation).not.toHaveBeenCalled();
+      expect(engine.hasBackgroundContinuation()).toBe(false);
+    });
+
+    it("never replaces a revision the engine already owns", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue(nativeState);
+      nativePlaybackMock.setQueue.mockResolvedValue({
+        ...nativeState,
+        revision: "live-rev",
+      });
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+      await engine.loadQueue({
+        revision: "live-rev",
+        tracks: [],
+        currentIndex: 0,
+        positionMs: 0,
+        autoplay: false,
+        repeat: "off",
+        crossfadeMs: 0,
+        volume: 1,
+      });
+
+      engine.adoptPersistedQueueRevision("persisted-rev");
+
+      expect(engine.currentQueueRevision()).toBe("live-rev");
+    });
+
+    it("announces each loaded native revision so it can be persisted", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue(nativeState);
+      nativePlaybackMock.setQueue.mockResolvedValue({
+        ...nativeState,
+        revision: "live-rev",
+      });
+      const { AndroidNativeEngine, NATIVE_QUEUE_REVISION_EVENT } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+      const listener = vi.fn();
+      window.addEventListener(NATIVE_QUEUE_REVISION_EVENT, listener);
+
+      await engine.loadQueue({
+        revision: "live-rev",
+        tracks: [],
+        currentIndex: 0,
+        positionMs: 0,
+        autoplay: false,
+        repeat: "off",
+        crossfadeMs: 0,
+        volume: 1,
+      });
+      window.removeEventListener(NATIVE_QUEUE_REVISION_EVENT, listener);
+
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads the durable native events and acknowledges them by sequence", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue(nativeState);
+      const trackChanged = {
+        revision: "persisted-rev",
+        nativeSequence: 12,
+        index: 1,
+        positionMs: 0,
+        durationMs: 1,
+        isPlaying: true,
+      };
+      pluginMock.getDurableEvents = vi.fn().mockResolvedValue({
+        events: [
+          { event: "trackChanged", payload: trackChanged },
+          { event: "trackChanged" },
+        ],
+      });
+      const ackEvents = vi.fn().mockResolvedValue(undefined);
+      pluginMock.ackEvents = ackEvents;
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+
+      await expect(engine.getDurableEvents()).resolves.toEqual([
+        { event: "trackChanged", payload: trackChanged },
+      ]);
+      await engine.acknowledgeEvents(12);
+
+      expect(ackEvents).toHaveBeenCalledWith({ sequence: 12 });
+    });
+
+    it("treats a native shell without durable events as having none", async () => {
+      vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+      nativePlaybackMock.getState.mockResolvedValue(nativeState);
+      pluginMock.getDurableEvents = vi
+        .fn()
+        .mockRejectedValue(new Error("not implemented"));
+      pluginMock.ackEvents = vi
+        .fn()
+        .mockRejectedValue(new Error("not implemented"));
+      const { AndroidNativeEngine } =
+        await import("@/lib/android-native-engine");
+      const engine = new AndroidNativeEngine();
+
+      await expect(engine.getDurableEvents()).resolves.toEqual([]);
+      await expect(engine.acknowledgeEvents(3)).resolves.toBeUndefined();
+    });
+  });
+
   describe("native continuation", () => {
     const state = {
       revision: "queue-rev-1",
@@ -851,9 +1124,8 @@ describe("android native engine flags", () => {
 
     it("follows Smart Mix mode changes in the continuation context", async () => {
       vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
-      const { continuationWithModes } = await import(
-        "@/lib/android-native-engine"
-      );
+      const { continuationWithModes } =
+        await import("@/lib/android-native-engine");
       const capabilities = {
         available: true,
         androidNativeCrossfade: true,
@@ -881,9 +1153,8 @@ describe("android native engine flags", () => {
 
     it("continuationWithModes follows a planner change", async () => {
       vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
-      const { continuationWithModes } = await import(
-        "@/lib/android-native-engine"
-      );
+      const { continuationWithModes } =
+        await import("@/lib/android-native-engine");
       const v3Context = { ...context, plannerVersion: "smart-mix-v3" as const };
       // Same beatmatch, bass and long modes as the context: only the planner differs.
       const capabilitiesResolvingV2 = {

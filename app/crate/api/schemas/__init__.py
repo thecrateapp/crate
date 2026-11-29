@@ -99,7 +99,6 @@ from crate.api.schemas.acquisition import (
 from crate.api.schemas.analytics import (
     ActivityLiveResponse,
     ActivityRecentResponse,
-    ActivitySystemsResponse,
     ActivityTaskResponse,
     AnalyticsOverviewResponse,
     AnalyticsTopArtistResponse,
@@ -552,7 +551,6 @@ __all__ = [
     "AcquisitionUploadResponse",
     "ActivityLiveResponse",
     "ActivityRecentResponse",
-    "ActivitySystemsResponse",
     "ActivityTaskResponse",
     "AboutInfoResponse",
     "AdminAuthConfigResponse",

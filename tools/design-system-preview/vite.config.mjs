@@ -259,8 +259,16 @@ export default defineConfig({
             new URL("admin-system-health-fixtures.ts", import.meta.url),
           );
         if (
-          importer.endsWith("/app/ui/src/pages/Dashboard.tsx") &&
-          ["@/lib/api", "@/contexts/OpsSnapshotContext"].includes(source)
+          (importer.endsWith("/app/ui/src/pages/Dashboard.tsx") &&
+            [
+              "@/lib/api",
+              "@/contexts/OpsSnapshotContext",
+              "@/lib/tasks",
+            ].includes(source)) ||
+          (importer.endsWith(
+            "/app/ui/src/components/admin/overview/SilenceMenu.tsx",
+          ) &&
+            source === "@/lib/api")
         )
           return fileURLToPath(
             new URL("admin-dashboard-fixtures.ts", import.meta.url),

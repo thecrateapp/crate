@@ -626,6 +626,10 @@ final class NativeMixController {
         );
     }
 
+    float outputVolume() {
+        return outputVolume;
+    }
+
     void setOutputVolume(float requestedVolume) {
         if (Float.isNaN(requestedVolume) || Float.isInfinite(requestedVolume)) {
             outputVolume = 1.0f;

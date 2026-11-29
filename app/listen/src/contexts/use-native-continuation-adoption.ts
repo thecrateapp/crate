@@ -3,6 +3,7 @@ import { useCallback, type MutableRefObject } from "react";
 import type { PlaySource, Track } from "@/contexts/player-types";
 import {
   androidNativeEngine,
+  isNativeOwnedQueueRevision,
   shouldUseAndroidNativePlayer,
 } from "@/lib/android-native-engine";
 import { ensureContinuationSession } from "@/lib/radio-continuation";
@@ -45,9 +46,13 @@ export function useNativeContinuationAdoption({
     if (!shouldUseAndroidNativePlayer() || !isReady()) return;
     const generation = queueReadinessRef?.current.generation;
     const source = playSourceRef?.current;
-    const expectedSession = source?.radio
-      ? ensureContinuationSession(source)
-      : null;
+    // An adopted car queue refills natively from the device token's radio,
+    // not from a JS radio session: its appended tracks are always its own.
+    const nativeOwned = isNativeOwnedQueueRevision(
+      androidNativeEngine.currentQueueRevision(),
+    );
+    const expectedSession =
+      !nativeOwned && source?.radio ? ensureContinuationSession(source) : null;
     const appended = await androidNativeEngine.takeAppendedTracks();
     if (
       playSourceRef?.current !== source ||
@@ -57,6 +62,7 @@ export function useNativeContinuationAdoption({
       return;
     const cursor = androidNativeEngine.getContinuationCursor();
     if (
+      !nativeOwned &&
       playSourceRef &&
       (!expectedSession || !cursor || cursor.sessionId !== expectedSession)
     )

@@ -3,13 +3,13 @@
 import json
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_agent_service_is_isolated_inside_the_crate_project():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     service = compose["services"]["crate-agent"]
     assert service["container_name"] == "crate-agent"
     assert service["profiles"] == ["agent"]
@@ -40,8 +40,8 @@ def test_agent_service_is_isolated_inside_the_crate_project():
 
 
 def test_home_installs_run_the_same_agent_service():
-    base = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
-    home = yaml.safe_load((ROOT / "docker-compose.home.yaml").read_text())
+    base = load_compose((ROOT / "docker-compose.yaml").read_text())
+    home = load_compose((ROOT / "docker-compose.home.yaml").read_text())
     assert home["services"]["crate-agent"] == base["services"]["crate-agent"]
     assert "TELEGRAM_BOT_TOKEN" not in (ROOT / "docker-compose.home.yaml").read_text()
 
@@ -58,7 +58,7 @@ def test_agent_image_bakes_runtime_and_release_context():
         "!scripts/release_manifest.py",
         "!build/hermes-context/",
     ]
-    workflow = yaml.safe_load((ROOT / ".github/workflows/build-images.yml").read_text())
+    workflow = load_compose((ROOT / ".github/workflows/build-images.yml").read_text())
     job = workflow["jobs"]["build-agent"]
     script = "\n".join(step.get("run", "") for step in job["steps"])
     assert "scripts/hermes_context.py" in script
@@ -111,9 +111,7 @@ def test_context_is_built_from_release_and_activated_after_successful_verify():
 def test_provenance_publisher_runs_in_the_operator_profile_without_host_root():
     import re
 
-    overlay = yaml.safe_load(
-        (ROOT / "deploy/operator/compose.operator.yaml").read_text()
-    )
+    overlay = load_compose((ROOT / "deploy/operator/compose.operator.yaml").read_text())
     services = overlay["services"]
     assert not (ROOT / "deploy/operator/crate-provenance.service").exists()
     assert overlay["networks"]["crate-provenance"] == {"internal": True}
@@ -146,7 +144,7 @@ def test_provenance_publisher_runs_in_the_operator_profile_without_host_root():
     assert not publisher.get("ports") and not publisher.get("depends_on")
 
     # Among Crate services, only the filters see the Docker socket.
-    base = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
+    base = load_compose((ROOT / "docker-compose.yaml").read_text())["services"]
     filters = {"crate-provenance-docker", "crate-docker-proxy"}
     for name, service in {**base, **services}.items():
         if name.startswith("crate-") and name not in filters:
@@ -169,9 +167,7 @@ def test_provenance_publisher_runs_in_the_operator_profile_without_host_root():
 def test_provenance_docker_filter_allows_only_container_listing_and_image_inspect():
     import re
 
-    overlay = yaml.safe_load(
-        (ROOT / "deploy/operator/compose.operator.yaml").read_text()
-    )
+    overlay = load_compose((ROOT / "deploy/operator/compose.operator.yaml").read_text())
     source = overlay["configs"]["crate-provenance-docker"]["file"]
     assert source == "./deploy/operator/provenance-docker.haproxy.cfg"
     config = (ROOT / source).read_text()
@@ -213,9 +209,7 @@ def test_provenance_docker_filter_allows_only_container_listing_and_image_inspec
 
 
 def test_read_only_services_take_configs_from_files():
-    overlay = yaml.safe_load(
-        (ROOT / "deploy/operator/compose.operator.yaml").read_text()
-    )
+    overlay = load_compose((ROOT / "deploy/operator/compose.operator.yaml").read_text())
     configs = overlay.get("configs", {})
     for name, service in overlay["services"].items():
         if not service.get("read_only"):
@@ -240,7 +234,7 @@ def test_agent_image_services_carry_no_per_release_environment():
     """
     found = []
     for name in AGENT_COMPOSE_FILES:
-        services = yaml.safe_load((ROOT / name).read_text())["services"]
+        services = load_compose((ROOT / name).read_text())["services"]
         for service_name, service in services.items():
             if "CRATE_AGENT_IMAGE" not in str(service.get("image", "")):
                 continue

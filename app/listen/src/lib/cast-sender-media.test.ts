@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildCastTicketRequest,
+  buildNativePayload,
   buildWebQueueLoad,
+  CAST_TICKET_LIFETIME_SECONDS,
   resolveCastMedia,
 } from "./cast-sender-media";
 
@@ -25,6 +27,52 @@ describe("cast sender media", () => {
       track_entity_uid: "track-entity",
       delivery: "auto",
     });
+  });
+
+  it("asks for hour-long tickets so queued Cast items outlive the wait", () => {
+    expect(CAST_TICKET_LIFETIME_SECONDS).toBe(3600);
+    expect(
+      buildCastTicketRequest({
+        id: "track",
+        libraryTrackId: 7,
+        title: "Track",
+        artist: "Artist",
+      }),
+    ).toMatchObject({ track_id: 7, expires_in_seconds: 3600 });
+  });
+
+  it("tells the native window which queue track the Cast media plays", () => {
+    const ticket = {
+      stream_url: "https://stream.example/ticket",
+      metadata_url: "https://stream.example/metadata",
+      expires_at: "2030-01-01T00:00:00Z",
+      delivery_policy: "auto",
+    };
+    const media = {
+      stream_url: "https://stream.example/resolved",
+      content_type: "audio/mp4",
+      duration_ms: 185_000,
+    } as Parameters<typeof buildNativePayload>[1];
+    const track = { id: "queue-track", title: "Track", artist: "Artist" };
+
+    expect(
+      buildNativePayload(
+        ticket,
+        media,
+        { track, currentIndex: 4, currentTime: 12 },
+        undefined,
+      ),
+    ).toMatchObject({
+      streamUrl: "https://stream.example/resolved",
+      contentType: "audio/mp4",
+      duration: 185,
+      currentTime: 12,
+      queueTrackId: "queue-track",
+      queueIndex: 4,
+    });
+    expect(
+      buildNativePayload(ticket, media, { track }, undefined),
+    ).not.toHaveProperty("queueIndex");
   });
 
   it("describes an unreachable Cast endpoint instead of leaking a fetch error", async () => {

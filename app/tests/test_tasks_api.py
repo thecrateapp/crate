@@ -184,7 +184,6 @@ class TestAdminTasksSnapshot:
                     "pending": {"fast": 0, "default": 0, "heavy": 0},
                 },
                 "db_heavy_gate": {"active": 0, "pending": 0, "blocking": False},
-                "systems": {"postgres": True, "watcher": True},
             },
             "history": [
                 {
@@ -234,7 +233,6 @@ class TestAdminTasksSnapshot:
                     },
                 },
                 "db_heavy_gate": {"active": 0, "pending": 0, "blocking": False},
-                "systems": {"postgres": True, "watcher": True},
             },
             "history": [],
         }
@@ -270,7 +268,6 @@ class TestAdminTasksSnapshot:
             },
             "live": {
                 "worker_slots": {"max": 3, "active": 0},
-                "systems": {"postgres": True, "watcher": True},
             },
             "history": [
                 {"id": "a", "type": "scan", "status": "completed"},
@@ -292,7 +289,6 @@ class TestAdminTasksSnapshot:
             },
             "live": {
                 "worker_slots": {"max": 3, "active": 0},
-                "systems": {"postgres": True, "watcher": True},
             },
             "history": [],
         }

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 VDJ_FLAGS = ("CRATE_VDJ_ENABLED", "CRATE_VDJ_AUTOMATION_ENABLED")
@@ -21,7 +21,7 @@ def _environment(service):
 )
 @pytest.mark.parametrize("flag", VDJ_FLAGS)
 def test_api_reads_vdj_flags_from_the_env_file_and_defaults_off(filename, flag):
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
 
     environment = _environment(services["crate-api"])
 

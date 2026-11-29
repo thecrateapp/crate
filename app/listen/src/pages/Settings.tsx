@@ -1,8 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { SettingsPageView, SETTINGS_TABS } from "./SettingsPageView";
-import { CRATE_CONNECT_FEATURE_ENABLED } from "@/lib/crate-connect";
 import { useTabParam } from "@/hooks/use-tab-param";
-import { ConnectDevicesSection } from "@/components/settings/ConnectDevicesSection";
+import { DevicesSection } from "@/components/settings/DevicesSection";
 
 import { AccessTokensSection } from "@/components/settings/AccessTokensSection";
 import { AccountSection } from "@/components/settings/AccountSection";
@@ -43,10 +42,10 @@ export function Settings() {
         account: <AccountSection ruled={false} />,
         connections: (
           <>
-            <ConnectDevicesSection ruled={false} />
-            <OpenSubsonicCredentialsSection
-              ruled={CRATE_CONNECT_FEATURE_ENABLED}
-            />
+            {/* Devices renders with or without Crate Connect (D6), so it
+                is always the unruled first section of Connections. */}
+            <DevicesSection ruled={false} />
+            <OpenSubsonicCredentialsSection />
             <AccessTokensSection />
             <ScrobbleSection />
             <BandcampSection />

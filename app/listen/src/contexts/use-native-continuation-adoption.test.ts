@@ -4,10 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 const engineMock = vi.hoisted(() => ({
   takeAppendedTracks: vi.fn(),
   getContinuationCursor: vi.fn(),
+  currentQueueRevision: vi.fn(() => "js:1"),
 }));
 vi.mock("@/lib/android-native-engine", () => ({
   androidNativeEngine: engineMock,
   shouldUseAndroidNativePlayer: () => true,
+  isNativeOwnedQueueRevision: (revision?: string | null) =>
+    typeof revision === "string" && revision.startsWith("native:"),
 }));
 
 import {
@@ -109,6 +112,28 @@ describe("useNativeContinuationAdoption", () => {
     expect(
       adoptTracks.mock.calls[0]![0].map((track: { id: string }) => track.id),
     ).toEqual(["uid-seeded"]);
+  });
+
+  it("adopts what native refilled into an adopted car queue without a JS radio", async () => {
+    engineMock.currentQueueRevision.mockReturnValue("native:car");
+    engineMock.takeAppendedTracks.mockResolvedValue([seededEntry]);
+    engineMock.getContinuationCursor.mockReturnValue(null);
+    const adoptTracks = vi.fn();
+    const { result } = renderHook(() =>
+      useNativeContinuationAdoption({
+        adoptTracks,
+        queueRef: { current: [] },
+        playSourceRef: { current: null },
+      }),
+    );
+
+    await act(async () => {
+      await result.current();
+    });
+
+    expect(adoptTracks).toHaveBeenCalledTimes(1);
+    expect(adoptTracks.mock.calls[0]![0][0].id).toBe("uid-seeded");
+    engineMock.currentQueueRevision.mockReturnValue("js:1");
   });
 });
 

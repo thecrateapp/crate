@@ -5,6 +5,9 @@ networks:
   backup-offsite: {}
   docker-api:
     internal: true
+  # GET-only Docker inventory listener (:2376); only crate-worker and the proxy join.
+  docker-ro:
+    internal: true
 
 x-logging: &default-logging
   driver: local
@@ -321,6 +324,7 @@ services:
       - /tmp:size=1m,mode=1777
     networks:
       - docker-api
+      - docker-ro
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2375/_ping"]
       interval: 30s
@@ -631,6 +635,7 @@ services:
       - CRATE_CREDENTIAL_PREVIOUS_KEYS=${CRATE_CREDENTIAL_PREVIOUS_KEYS:-}
       - TZ=${TZ}
       - CRATE_RUNTIME=worker
+      - DOCKER_HOST=tcp://crate-docker-proxy:2376
       - CRATE_MCP_ENABLED=${CRATE_MCP_ENABLED:-false}
       - CRATE_MCP_ACTIONS_ENABLED=${CRATE_MCP_ACTIONS_ENABLED:-false}
       - CRATE_MCP_OAUTH_ENABLED=${CRATE_MCP_OAUTH_ENABLED:-false}
@@ -744,10 +749,12 @@ services:
       - ${POSTGRES_BACKUP_DIR:-${DATA_DIR}/backups/postgres}:/backups
     networks:
       - crate
+      - docker-ro
     depends_on:
       - crate-postgres
       - crate-redis
       - crate-redis-durable
+      - crate-docker-proxy
     # Measured: the ai/ai_bulk pools add ~0.7 GB at peak (docs: smart-mix-operations).
     mem_limit: 2304m
     mem_reservation: 512m
@@ -768,8 +775,16 @@ services:
     extends:
       service: crate-worker
     container_name: crate-fast-worker
+    # extends cannot drop the read-only Docker listener crate-worker holds: override both (empty DOCKER_HOST means the local default, no listener).
+    networks: !override
+      - crate
+    depends_on: !override
+      - crate-postgres
+      - crate-redis
+      - crate-redis-durable
     environment:
       - SENTRY_SERVICE=worker-fast
+      - DOCKER_HOST=
     mem_limit: 768m
     mem_reservation: 256m
     cpus: "${FAST_WORKER_CPUS:-0.5}"

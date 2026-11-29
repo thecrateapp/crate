@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +33,7 @@ def test_runtime_modules_select_the_correct_redis_role():
 
 
 def test_production_compose_separates_disposable_and_durable_redis():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     services = compose["services"]
 
     assert "volatile-lru" in services["crate-redis"]["command"]
@@ -68,7 +68,7 @@ def test_production_compose_separates_disposable_and_durable_redis():
 
 
 def test_dev_compose_has_role_parity():
-    compose = yaml.safe_load((ROOT / "docker-compose.dev.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.dev.yaml").read_text())
     services = compose["services"]
     assert "redis-durable" in services
     assert "appendonly yes" in services["redis-durable"]["command"]
@@ -80,7 +80,7 @@ def test_dev_compose_has_role_parity():
 
 
 def test_home_compose_has_role_parity():
-    compose = yaml.safe_load((ROOT / "docker-compose.home.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.home.yaml").read_text())
     services = compose["services"]
     durable = services["crate-redis-durable"]
     assert "appendonly yes" in durable["command"]
@@ -103,7 +103,7 @@ def test_home_compose_has_role_parity():
 
 
 def test_federation_harness_separates_redis_roles_per_node():
-    compose = yaml.safe_load((ROOT / "docker-compose.federation-dev.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.federation-dev.yaml").read_text())
     services = compose["services"]
 
     for node in ("a", "b"):

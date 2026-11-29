@@ -8,7 +8,7 @@ operator writes there.
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,7 +39,7 @@ def _environment(service: dict) -> dict[str, str]:
 def test_api_receives_smart_mix_switch(
     filename: str, switch: str, default: str
 ) -> None:
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     environment = _environment(services["crate-api"])
 
     assert environment.get(switch) == f"${{{switch}:-{default}}}"

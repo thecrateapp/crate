@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
 import { LanguageSettingsView } from "./LanguageSettingsView";
-import { ConnectDevicesView } from "./ConnectDevicesView";
+import { DevicesView } from "./DevicesView";
 describe("settings read-only value case", () => {
   it.each([
     "Current language: English",
@@ -17,23 +17,22 @@ describe("settings read-only value case", () => {
           options={[]}
           onChange={vi.fn()}
         />
-        <ConnectDevicesView
+        <DevicesView
           devices={[
             {
               id: "desktop",
-              label: "My desktop",
+              name: "My desktop",
               meta: "Desktop app · Linux",
               lastSeen: "Oct 20, 2026, 14:29",
               current: false,
-              active: true,
+              connect: { active: true },
+              native: false,
             },
           ]}
           loading={false}
           error={false}
-          enabled
-          updating={false}
-          forgettingId={null}
-          onToggle={vi.fn()}
+          connect={{ enabled: true, updating: false, onToggle: vi.fn() }}
+          revokingId={null}
           onRetry={vi.fn()}
           onRevoke={vi.fn()}
         />

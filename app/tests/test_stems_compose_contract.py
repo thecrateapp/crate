@@ -8,14 +8,14 @@ music on another volume, so the host directory is configurable like ``CACHE_DIR`
 
 from pathlib import Path
 
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 STEMS_SOURCE = "${STEMS_DIR:-${MEDIA_DIR}/smart-mix-stems}"
 
 
 def _stems_mounts(filename: str) -> dict[str, list[str]]:
-    services = yaml.safe_load((ROOT / filename).read_text())["services"]
+    services = load_compose((ROOT / filename).read_text())["services"]
     return {
         name: [
             volume

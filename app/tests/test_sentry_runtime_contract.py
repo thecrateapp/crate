@@ -2,7 +2,7 @@ from pathlib import Path
 import tomllib
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,7 +37,7 @@ def _environment_map(service: dict) -> dict[str, str]:
 
 
 def test_production_workers_have_distinct_sentry_service_names():
-    services = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())["services"]
+    services = load_compose((ROOT / "docker-compose.yaml").read_text())["services"]
     expected = {
         "crate-worker": "worker-default",
         "crate-fast-worker": "worker-fast",
@@ -54,9 +54,7 @@ def test_production_workers_have_distinct_sentry_service_names():
 
 
 def test_development_workers_have_distinct_sentry_service_names():
-    services = yaml.safe_load((ROOT / "docker-compose.dev.yaml").read_text())[
-        "services"
-    ]
+    services = load_compose((ROOT / "docker-compose.dev.yaml").read_text())["services"]
     expected = {
         "worker": "worker-default",
         "maintenance-worker": "worker-maintenance",

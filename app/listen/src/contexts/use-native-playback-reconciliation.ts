@@ -8,7 +8,10 @@ import type {
   EngineState,
   NativeEventMetadata,
 } from "@/lib/playback-engine";
-import { androidNativeEngine } from "@/lib/android-native-engine";
+import {
+  androidNativeEngine,
+  isNativeOwnedQueueRevision,
+} from "@/lib/android-native-engine";
 import { actualNativeMixState } from "@/lib/native-mix-state";
 
 type ValueRef<T> = { readonly current: T };
@@ -486,11 +489,51 @@ export function useNativePlaybackReconciliation({
     ],
   );
 
+  // Durable events replayed on a cold start describe the past. Without
+  // nativeTimeMs nothing projects them forward to now (which would jump the
+  // position to the end of each track). The play session that was counting
+  // the track playing when the WebView froze died with that WebView, so the
+  // first checkpoint for the current track opens a new one.
+  //
+  // Events of a queue native owns (`native:*`) are skipped: native reported
+  // those plays itself (D4), and the state read after the replay places the
+  // queue, so replaying them could only count a play twice.
+  const applyReplayedNativeEvent = useCallback(
+    (eventName: string, payload: EnginePositionEvent & { reason?: string }) => {
+      if (isNativeOwnedQueueRevision(payload.revision)) return;
+      const event = { ...payload, nativeTimeMs: undefined };
+      if (eventName === "trackChanged") {
+        applyNativeTrackChange(event);
+        return;
+      }
+      if (eventName !== "playEventCheckpoint") return;
+      const track = queueRef.current[event.index];
+      if (
+        track &&
+        event.isPlaying &&
+        event.index === currentIndexRef.current &&
+        androidNativeEngine.isCurrentQueueRevision?.(event.revision) !== false
+      ) {
+        ensureTrackerSession(track, playSourceRef.current);
+      }
+      applyNativePosition(event);
+    },
+    [
+      applyNativePosition,
+      applyNativeTrackChange,
+      currentIndexRef,
+      ensureTrackerSession,
+      playSourceRef,
+      queueRef,
+    ],
+  );
+
   return {
     applyNativePosition,
     applyNativeState,
     applyNativeTrackChange,
     applyNativeMixState,
+    applyReplayedNativeEvent,
     isNativeEventStale,
   };
 }

@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILES = ["docker-compose.yaml", "docker-compose.home.yaml"]
@@ -25,7 +25,7 @@ HARDENED = {"security_opt": ["no-new-privileges:true"], "cap_drop": ["ALL"]}
 
 
 def _services(name):
-    return yaml.safe_load((ROOT / name).read_text())["services"]
+    return load_compose((ROOT / name).read_text())["services"]
 
 
 @pytest.mark.parametrize("name", COMPOSE_FILES)

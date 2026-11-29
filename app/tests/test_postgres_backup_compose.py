@@ -8,14 +8,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
+from tests.compose_yaml import load_compose
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = "crate-postgres-backup"
 
 
 def _service():
-    compose = yaml.safe_load((ROOT / "docker-compose.yaml").read_text())
+    compose = load_compose((ROOT / "docker-compose.yaml").read_text())
     return compose, compose["services"][SERVICE]
 
 
