@@ -11,17 +11,44 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Wires {@link NativePlayReporter} to its durable {@link NativePlayOutbox} and
- * the device API (Android Auto AA5). The service feeds it its events on the
- * main thread; posting runs on {@code ioExecutor}. Pending plays are sent on
- * start, right after each play, when the network comes back, when JS writes
- * a device profile, and on each entry's backoff. Signing out on the phone
- * (JS clears the profile) drops them, as JS drops its own queue.
+ * Wires a play reporter to its durable {@link NativePlayOutbox} and the device
+ * API: {@link NativePlayReporter} in the playback service (Android Auto AA5),
+ * {@link CastPlayReporter} for the default Cast receiver, each with its own
+ * files. The service feeds it its events on the main thread; posting runs on
+ * {@code ioExecutor}. Pending plays are sent on start, right after each play,
+ * when the network comes back, when JS writes a device profile, and on each
+ * entry's backoff. Signing out on the phone (JS clears the profile) drops
+ * them, as JS drops its own queue.
  */
 final class NativePlayReporting {
     private static final String TAG = "CrateNativePlays";
     static final String OUTBOX_FILE = "native_play_outbox.json";
     static final String OPEN_PLAY_FILE = "native_open_play.json";
+
+    /** The listener plays are reported for, and the wall clock. */
+    interface Account {
+        // The server of the usable device profile, or null without one.
+        @Nullable
+        String serverId();
+
+        long nowWallMs();
+    }
+
+    /** What the wiring asks of a reporter. */
+    interface Reporter {
+        // Start: report the play a dead process left open.
+        void recoverOpenPlay();
+
+        // The owner goes away: the open play ends here.
+        void finish();
+
+        // Signed out: the open play is dropped.
+        void discard();
+    }
+
+    interface ReporterFactory {
+        Reporter create(NativePlayReporter.Sink sink);
+    }
     static final int MAX_OUTBOX_ENTRIES = 500;
     static final long MIN_RESCHEDULE_MS = 1_000L;
 
@@ -34,11 +61,14 @@ final class NativePlayReporting {
 
     private final DeviceProfileStore store;
     private final DeviceApiClient client;
-    private final NativePlayReporter.Host host;
+    private final Account host;
     private final Executor ioExecutor;
     private final Scheduler scheduler;
     private final NativePlayOutbox outbox;
-    private final NativePlayReporter reporter;
+    private final Reporter reporter;
+    // The service's reporter, null when this wires another one.
+    @Nullable
+    private final NativePlayReporter playerReporter;
     private final Runnable flushTrigger = this::requestFlush;
     private final DeviceProfileStore.Listener profileListener = this::onProfileChanged;
     private final NativePlayOutbox.Poster poster = new NativePlayOutbox.Poster() {
@@ -63,21 +93,42 @@ final class NativePlayReporting {
         Executor ioExecutor,
         Scheduler scheduler
     ) {
+        this(
+            directory,
+            OUTBOX_FILE,
+            store,
+            client,
+            host,
+            ioExecutor,
+            scheduler,
+            sink -> new NativePlayReporter(host, sink, new File(directory, OPEN_PLAY_FILE))
+        );
+    }
+
+    NativePlayReporting(
+        File directory,
+        String outboxFileName,
+        DeviceProfileStore store,
+        DeviceApiClient client,
+        Account host,
+        Executor ioExecutor,
+        Scheduler scheduler,
+        ReporterFactory reporterFactory
+    ) {
         this.store = store;
         this.client = client;
         this.host = host;
         this.ioExecutor = ioExecutor;
         this.scheduler = scheduler;
         this.outbox = new NativePlayOutbox(
-            new File(directory, OUTBOX_FILE),
+            new File(directory, outboxFileName),
             MAX_OUTBOX_ENTRIES,
             host::nowWallMs
         );
-        this.reporter = new NativePlayReporter(
-            host,
-            this::queue,
-            new File(directory, OPEN_PLAY_FILE)
-        );
+        this.reporter = reporterFactory.create(this::queue);
+        this.playerReporter = reporter instanceof NativePlayReporter
+            ? (NativePlayReporter) reporter
+            : null;
     }
 
     /** Service start: report a play the last process left open, then send. */
@@ -88,15 +139,24 @@ final class NativePlayReporting {
     }
 
     void onEvent(String eventName, @Nullable JSONObject payload) {
-        reporter.onEvent(eventName, payload);
+        if (playerReporter != null) playerReporter.onEvent(eventName, payload);
     }
 
     void markSeek(long positionMs) {
-        reporter.markSeek(positionMs);
+        if (playerReporter != null) playerReporter.markSeek(positionMs);
     }
 
     void markUserSkip() {
-        reporter.markUserSkip();
+        if (playerReporter != null) playerReporter.markUserSkip();
+    }
+
+    // A Cast session connected or ended (see NativePlayReporter.setRemotePlayback).
+    void onRemotePlaybackChanged(boolean active) {
+        if (playerReporter != null) playerReporter.setRemotePlayback(active);
+    }
+
+    Reporter reporter() {
+        return reporter;
     }
 
     void onNetworkAvailable() {

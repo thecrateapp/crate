@@ -22,7 +22,7 @@ play event goes through JS.
 | D1  | Distribute through the existing GitHub APK. Android Auto shows it once the user enables "Unknown sources" in Android Auto's developer settings ([testing docs](https://developer.android.com/training/auto/testing/index.html)). Play Store is a later, separate decision. | Matches today's distribution; media apps are covered by that setting.                                                                                                                                                            |
 | D2  | A new **device credential**: a `crv_`-format access token, `token_type="native_device"`, minted by JS from an interactive session, bound to that session's lifetime and revoked with it.                                                                                   | No existing credential can browse and stream without JS (see "Current state"). Tying it to the session needs no native refresh flow: when the session hard-expires (30 days) the listener signs in again and JS mints a new one. |
 | D3  | A dedicated, compact **device browse API** instead of reusing the page endpoints.                                                                                                                                                                                          | Page endpoints are session-only, unpaged (`/api/me/likes`, `/api/me/history` take unbounded limits), shaped for React pages and partly computed in the request. Android Auto needs small paged lists with a stable item shape.   |
-| D4  | Whoever owns the queue revision reports its plays. JS keeps reporting the queues it loads; native reports queues it starts itself (car, voice, Cast refill).                                                                                                               | Avoids duplicate play events without coordination at play time.                                                                                                                                                                  |
+| D4  | Whoever owns the queue revision reports its plays. JS keeps reporting the queues it loads; native reports queues it starts itself (car, voice, Cast refill). Exception (CR): while a Cast session is connected, native reports every default-receiver play, any revision.  | Avoids duplicate play events without coordination at play time. Casting leaves JS without progress and the local player paused, so only the receiver's status can report them.                                                   |
 | D5  | `CrateNativePlaybackService` becomes a Media3 `MediaLibraryService`.                                                                                                                                                                                                       | Android Auto and other browsers (Wear, Assistant) bind to the library service; the existing session, notification, Smart Mix decks and checkpoint stay as they are.                                                              |
 
 ## Current state (verified in code, 2026-11-28)
@@ -211,6 +211,9 @@ Decisions taken in AA5 (2026-11-29; details in `docs/technical/android-auto.md`)
   ticket with the device token. Works with the WebView frozen.
 - The custom receiver path is unchanged and becomes the default once a registered receiver ID
   exists (issue tracker 591015514).
+- Plays (phase CR): `CastPlayReporter` reports what the receiver plays from its status, with
+  `device_type` `cast`, while the session is connected; JS and the local reporter hand over at
+  the session's start and take back at its end (`docs/technical/android-auto.md`).
 
 ### 7. Downloads in the car
 
@@ -245,6 +248,7 @@ The device profile carries the listener's delivery preference. `auto` resolves n
 | AA4   | Native-owned queues, voice search, JS adoption on app open                                                                                                                     | AA1        |
 | AA5   | `NativePlayReporter` with durable outbox; JS skips native revisions                                                                                                            | AA4        |
 | AA6   | Downloads node, car UX polish, Desktop Head Unit tests, docs                                                                                                                   | AA1-AA5    |
+| CR    | Native reporting of default Cast receiver plays (any revision); JS and the local reporter hand over while a Cast session is connected                                          | CQ, AA5    |
 
 Each phase is one PR with tests: pytest for scopes and endpoints (including the token being
 refused outside its allowlist and after session revocation), Robolectric for the service and

@@ -158,9 +158,10 @@ public class CrateCastPlugin extends Plugin {
         } catch (RuntimeException error) {
             Log.w(TAG, "Could not register Cast session listener.", error);
         }
-        // The default receiver's queue refill lives outside the bridge so it
-        // keeps going with the WebView frozen.
+        // The default receiver's queue refill and play reporting live outside
+        // the bridge so they keep going with the WebView frozen.
         CastQueueRefillHost.get(getContext());
+        CastPlayReportingHost.get(getContext());
     }
 
     @Override
@@ -239,6 +240,9 @@ public class CrateCastPlugin extends Plugin {
                 schedulePendingTimeout(call);
                 CastSession session = currentSession(castContext());
                 if (session != null && session.isConnected()) {
+                    // A reload on a connected receiver (Next, a jump, a new
+                    // queue): the play under way there was skipped.
+                    CastPlayReportingHost.markUserSkip();
                     loadPendingMedia(session);
                     return;
                 }
@@ -367,12 +371,18 @@ public class CrateCastPlugin extends Plugin {
 
     @PluginMethod
     public void queueNext(PluginCall call) {
-        runWithRemoteClient(call, remoteClient -> remoteClient.queueNext(null));
+        runWithRemoteClient(call, remoteClient -> {
+            CastPlayReportingHost.markUserSkip();
+            return remoteClient.queueNext(null);
+        });
     }
 
     @PluginMethod
     public void queuePrevious(PluginCall call) {
-        runWithRemoteClient(call, remoteClient -> remoteClient.queuePrev(null));
+        runWithRemoteClient(call, remoteClient -> {
+            CastPlayReportingHost.markUserSkip();
+            return remoteClient.queuePrev(null);
+        });
     }
 
     @PluginMethod
@@ -386,6 +396,7 @@ public class CrateCastPlugin extends Plugin {
                 call.resolve(result(false, "Cast queue item is unavailable."));
                 return;
             }
+            CastPlayReportingHost.markUserSkip();
             resolvePendingResult(
                 call,
                 remoteClient.queueJumpToItem(item.getItemId(), null)
@@ -573,6 +584,7 @@ public class CrateCastPlugin extends Plugin {
         NativeCastQueueSource.Snapshot snapshot = NativeCastQueueSource.current();
         int queueIndex = -1;
         String revision = "";
+        String entityUid = "";
         boolean repeatSingle = false;
         if (snapshot != null) {
             queueIndex = CastQueueWindowPlanner.resolveQueueIndex(
@@ -582,8 +594,9 @@ public class CrateCastPlugin extends Plugin {
             );
             revision = snapshot.revision;
             repeatSingle = "one".equals(snapshot.repeat);
+            if (queueIndex >= 0) entityUid = snapshot.tracks.get(queueIndex).entityUid;
         }
-        JSONObject customData = CastQueueRefill.windowCustomData(trackId, queueIndex, revision);
+        JSONObject customData = CastQueueRefill.windowCustomData(trackId, queueIndex, revision, entityUid);
         payload.put("customData", customData);
         MediaQueueItem item = new MediaQueueItem.Builder(buildMediaInfo(payload))
             .setAutoplay(true)

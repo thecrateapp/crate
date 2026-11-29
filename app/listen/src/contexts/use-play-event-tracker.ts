@@ -16,6 +16,8 @@ interface PlayEventSession {
   lastKnownTime: number;
   listenedSeconds: number;
   maxProgressSeconds: number;
+  // Opened while a Cast receiver played: never posted by JS.
+  cast: boolean;
 }
 
 type FlushReason = "completed" | "skipped" | "interrupted";
@@ -24,6 +26,7 @@ const PLAY_EVENT_MIN_SECONDS = 2;
 const PLAY_EVENT_DELTA_CAP_SECONDS = 5;
 
 const neverReportedNatively = () => false;
+const neverCasting = () => false;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -45,6 +48,7 @@ function buildSession(
   track: Track,
   source: PlaySource | null,
   snapshot: { currentTime: number; duration: number },
+  cast: boolean,
 ): PlayEventSession {
   return {
     trackKey: getTrackCacheKey(track),
@@ -58,6 +62,7 @@ function buildSession(
     lastKnownTime: snapshot.currentTime || 0,
     listenedSeconds: 0,
     maxProgressSeconds: snapshot.currentTime || 0,
+    cast,
   };
 }
 
@@ -143,6 +148,7 @@ function dispatchPlayEvent(session: PlayEventSession, reason: FlushReason) {
 export function usePlayEventTracker(
   getPlaybackSnapshot: () => { currentTime: number; duration: number },
   isReportedNatively: () => boolean = neverReportedNatively,
+  isCastPlayback: () => boolean = neverCasting,
 ) {
   const sessionRef = useRef<PlayEventSession | null>(null);
   // Whoever owns the queue revision reports its plays (Android Auto D4):
@@ -153,14 +159,40 @@ export function usePlayEventTracker(
   // counts as JS's.
   const dispatch = useCallback(
     (session: PlayEventSession, reason: FlushReason) => {
+      // Plays on a Cast receiver are never JS's: on Android native reports
+      // them from the receiver's status (CastPlayReporter); elsewhere no
+      // progress reaches JS while it casts.
+      if (session.cast) return;
       if (isReportedNatively()) return;
       dispatchPlayEvent(session, reason);
     },
     [isReportedNatively],
   );
 
+  const newSession = useCallback(
+    (track: Track, source: PlaySource | null) =>
+      buildSession(track, source, getPlaybackSnapshot(), isCastPlayback()),
+    [getPlaybackSnapshot, isCastPlayback],
+  );
+
+  /**
+   * Hands the open play over when a Cast session starts or ends. Starting
+   * one ends the local play here, as interrupted (posted as usual, unless
+   * native owns it): what the receiver plays from then on is not JS's. Ending
+   * one drops the receiver's session; the next local play opens a fresh one.
+   * Called when the Cast session changes and before every tracker step, so a
+   * change JS heard late is still handed over before anything is counted.
+   */
+  const syncCastPlayback = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session || session.cast === isCastPlayback()) return;
+    sessionRef.current = null;
+    dispatch(session, "interrupted");
+  }, [dispatch, isCastPlayback]);
+
   const startSession = useCallback(
     (track: Track | undefined, source: PlaySource | null) => {
+      syncCastPlayback();
       if (!track) {
         sessionRef.current = null;
         return;
@@ -172,14 +204,14 @@ export function usePlayEventTracker(
         existing.playSource = source;
         return;
       }
-      const snapshot = getPlaybackSnapshot();
-      sessionRef.current = buildSession(track, source, snapshot);
+      sessionRef.current = newSession(track, source);
     },
-    [getPlaybackSnapshot],
+    [newSession, syncCastPlayback],
   );
 
   const flushCurrentPlayEvent = useCallback(
     (reason: FlushReason, expectedTrack?: Track) => {
+      syncCastPlayback();
       const session = sessionRef.current;
       if (!session) return;
       if (expectedTrack) {
@@ -193,7 +225,7 @@ export function usePlayEventTracker(
       sessionRef.current = null;
       dispatch(session, reason);
     },
-    [dispatch],
+    [dispatch, syncCastPlayback],
   );
 
   const rotateSession = useCallback(
@@ -203,15 +235,10 @@ export function usePlayEventTracker(
       nextTrack: Track | undefined,
       nextSource: PlaySource | null,
     ) => {
+      syncCastPlayback();
       const session = sessionRef.current;
       if (!session) {
-        if (nextTrack) {
-          sessionRef.current = buildSession(
-            nextTrack,
-            nextSource,
-            getPlaybackSnapshot(),
-          );
-        }
+        if (nextTrack) sessionRef.current = newSession(nextTrack, nextSource);
         return;
       }
       if (expectedTrack) {
@@ -219,17 +246,16 @@ export function usePlayEventTracker(
         if (session.trackKey !== expectedKey) return;
       }
 
-      const nextSession = nextTrack
-        ? buildSession(nextTrack, nextSource, getPlaybackSnapshot())
-        : null;
+      const nextSession = nextTrack ? newSession(nextTrack, nextSource) : null;
       sessionRef.current = nextSession;
       dispatch(session, reason);
     },
-    [dispatch, getPlaybackSnapshot],
+    [dispatch, newSession, syncCastPlayback],
   );
 
   const recordProgress = useCallback(
     (nextTime: number, maxDeltaSeconds = PLAY_EVENT_DELTA_CAP_SECONDS) => {
+      syncCastPlayback();
       const session = sessionRef.current;
       if (!session) return;
       const snapshot = getPlaybackSnapshot();
@@ -251,7 +277,7 @@ export function usePlayEventTracker(
         nextTime,
       );
     },
-    [getPlaybackSnapshot],
+    [getPlaybackSnapshot, syncCastPlayback],
   );
 
   const markSeekPosition = useCallback(
@@ -283,10 +309,11 @@ export function usePlayEventTracker(
    */
   const ensureSession = useCallback(
     (track: Track | undefined, source: PlaySource | null) => {
+      syncCastPlayback();
       if (sessionRef.current) return;
       startSession(track, source);
     },
-    [startSession],
+    [startSession, syncCastPlayback],
   );
 
   return {
@@ -296,5 +323,6 @@ export function usePlayEventTracker(
     rotateSession,
     markSeekPosition,
     recordProgress,
+    syncCastPlayback,
   };
 }

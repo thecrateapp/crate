@@ -176,7 +176,8 @@ final class RemoteCastReceiverQueue implements CastQueueRefill.ReceiverQueue {
         JSONObject customData = CastQueueRefill.windowCustomData(
             entry.target.trackId,
             entry.target.queueIndex,
-            entry.revision
+            entry.revision,
+            entry.entityUid
         );
         MediaInfo.Builder info = new MediaInfo.Builder(media.streamUrl)
             .setContentType(media.contentType)

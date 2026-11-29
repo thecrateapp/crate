@@ -276,4 +276,61 @@ public class NativePlayReportingTest {
 
         assertEquals(1, reporting.outbox().size());
     }
+
+    @Test
+    public void wiresTheCastReporterToItsOwnOutbox() throws Exception {
+        NativePlayReporting.Account account = new Host();
+        NativePlayReporting reporting = new NativePlayReporting(
+            folder.getRoot(),
+            CastPlayReportingHost.OUTBOX_FILE,
+            store,
+            new DeviceApiClient(store, transport, () -> now),
+            account,
+            Runnable::run,
+            scheduler,
+            sink -> new CastPlayReporter(
+                account,
+                sink,
+                new java.io.File(folder.getRoot(), CastPlayReportingHost.OPEN_PLAY_FILE)
+            )
+        );
+        reporting.start();
+        CastPlayReporter cast = (CastPlayReporter) reporting.reporter();
+        NativeTrack track = new NativeTrack("g1", "u1", "", "", "First", "Band", "Record", "", "", 200_000L, null);
+        for (int second = 0; second <= 20; second++) {
+            now = 1_000_000L + second * 1000L;
+            cast.onSample(new CastPlayReporter.Sample(
+                "session", 1, track, CastPlayReporter.State.PLAYING, CastPlayReporter.Idle.NONE,
+                second * 1000L, 200_000L
+            ));
+        }
+        // The service's hooks do nothing to a Cast reporter.
+        reporting.onEvent("queueEnded", event(0, 0L, null));
+        reporting.markUserSkip();
+        reporting.onRemotePlaybackChanged(true);
+        cast.onSessionEnded();
+        scheduler.runAll();
+
+        assertEquals(1, transport.bodies.size());
+        assertEquals("cast", transport.bodies.get(0).getString("device_type"));
+        assertEquals(20.0, transport.bodies.get(0).getDouble("played_seconds"), 0.001);
+        assertFalse(new java.io.File(folder.getRoot(), NativePlayReporting.OUTBOX_FILE).exists());
+    }
+
+    @Test
+    public void aCastSessionEndsTheServicePlay() throws Exception {
+        NativePlayReporting reporting = reporting();
+        reporting.start();
+        reporting.onEvent("trackChanged", event(0, 0L, "playlist"));
+        for (int second = 1; second <= 15; second++) {
+            now += 1000L;
+            reporting.onEvent("positionChanged", event(0, second * 1000L, null));
+        }
+        reporting.onRemotePlaybackChanged(true);
+        scheduler.runAll();
+
+        assertEquals(1, transport.bodies.size());
+        assertFalse(transport.bodies.get(0).getBoolean("was_completed"));
+        assertEquals(15.0, transport.bodies.get(0).getDouble("played_seconds"), 0.001);
+    }
 }

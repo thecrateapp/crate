@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "@/contexts/player-types";
 import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
 import { isPlayReportedNatively } from "@/lib/android-native-engine";
+import { isCastSessionActive } from "@/lib/cast-sender";
 import { usePlayerPlaybackObservability } from "./use-player-playback-observability";
 
 const {
@@ -13,10 +14,14 @@ const {
   rotateSession,
   ensureSession,
   startSession,
+  syncCastPlayback,
+  castSessionListeners,
   recordPlaybackQoe,
   subscribeToPlaybackDeliveryNetworkChanges,
   installPlaybackQoeFlush,
 } = vi.hoisted(() => ({
+  syncCastPlayback: vi.fn(),
+  castSessionListeners: new Set<() => void>(),
   flushCurrentPlayEvent: vi.fn(),
   markSeekPosition: vi.fn(),
   recordProgress: vi.fn(),
@@ -36,7 +41,16 @@ vi.mock("@/contexts/use-play-event-tracker", () => ({
     rotateSession,
     ensureSession,
     startSession,
+    syncCastPlayback,
   })),
+}));
+
+vi.mock("@/lib/cast-sender", () => ({
+  isCastSessionActive: vi.fn(() => false),
+  onCastSessionChanged: vi.fn((listener: () => void) => {
+    castSessionListeners.add(listener);
+    return () => castSessionListeners.delete(listener);
+  }),
 }));
 
 vi.mock("@/lib/playback-qoe", () => ({
@@ -96,6 +110,10 @@ describe("usePlayerPlaybackObservability", () => {
     // Native reports the plays of the queues it owns (Android Auto D4).
     expect(vi.mocked(usePlayEventTracker).mock.calls[0]![1]).toBe(
       isPlayReportedNatively,
+    );
+    // Plays on a Cast receiver are not JS's.
+    expect(vi.mocked(usePlayEventTracker).mock.calls[0]![2]).toBe(
+      isCastSessionActive,
     );
     expect(subscribeToPlaybackDeliveryNetworkChanges).toHaveBeenCalledOnce();
     expect(installPlaybackQoeFlush).toHaveBeenCalledOnce();
@@ -179,5 +197,20 @@ describe("usePlayerPlaybackObservability", () => {
 
     expect(networkCleanup).toHaveBeenCalledOnce();
     expect(qoeCleanup).toHaveBeenCalledOnce();
+  });
+
+  it("hands the open play over as soon as the Cast session changes", () => {
+    const { unmount } = renderHook(() =>
+      usePlayerPlaybackObservability(createOptions()),
+    );
+
+    expect(castSessionListeners.size).toBe(1);
+    act(() => {
+      for (const listener of castSessionListeners) listener();
+    });
+    expect(syncCastPlayback).toHaveBeenCalledOnce();
+
+    unmount();
+    expect(castSessionListeners.size).toBe(0);
   });
 });
