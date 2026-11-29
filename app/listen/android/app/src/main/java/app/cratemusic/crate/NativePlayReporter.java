@@ -58,6 +58,9 @@ final class NativePlayReporter {
     // so a phone play reads the same whoever reported it.
     static final String DEVICE_TYPE_PHONE = "android";
     static final String APP_PLATFORM = "listen-android";
+    // CrateNativePlaybackService.NATIVE_REVISION_PREFIX (the service is opt-in
+    // Media3 API, so it is not referenced from here).
+    static final String NATIVE_REVISION_PREFIX = "native:";
 
     enum Reason {
         COMPLETED,
@@ -126,7 +129,7 @@ final class NativePlayReporter {
     }
 
     static boolean isNativeOwned(@Nullable String revision) {
-        return revision != null && revision.startsWith(CrateNativePlaybackService.NATIVE_REVISION_PREFIX);
+        return revision != null && revision.startsWith(NATIVE_REVISION_PREFIX);
     }
 
     /**
