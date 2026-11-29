@@ -446,17 +446,19 @@ def renew_catalog_lease(
 
     Fenced like every session write. It writes only when the lease is missing,
     past half-life or revoked, so a no-change poll adds no lease write.
-    Returns ``"restored"`` when the write cleared a revocation (and its
-    backoff), ``"renewed"`` for any other write, and ``None`` when nothing
-    was due. ``now`` only sets the expiry; ``updated_at`` is the database's.
+    Returns ``"restored"`` when the peer was hidden before this write: it
+    cleared a revocation (and its backoff) or replaced an expired lease (G5).
+    ``"renewed"`` is any other write (a half-life renewal), ``None`` means
+    nothing was due. ``now`` only sets the expiry; ``updated_at`` is the
+    database's.
     """
     now = now or datetime.now(UTC)
     with optional_scope(session) as s:
         locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        previous_expiry = locked.get("lease_expires_at")
         restoring = locked.get("lease_revoked_at") is not None
-        if not (
-            restoring or lease_needs_renewal(locked.get("lease_expires_at"), now=now)
-        ):
+        expired = previous_expiry is not None and previous_expiry <= now
+        if not (restoring or lease_needs_renewal(previous_expiry, now=now)):
             return None
         s.execute(
             text(
@@ -471,7 +473,7 @@ def renew_catalog_lease(
                 "uid": node_uid,
             },
         )
-        return "restored" if restoring else "renewed"
+        return "restored" if restoring or expired else "renewed"
 
 
 def revoke_catalog_lease(
@@ -511,6 +513,54 @@ def revoke_catalog_lease(
             },
         )
         return locked.get("lease_revoked_at") is None
+
+
+def claim_expired_lease_announcements(
+    *, session: Session | None = None
+) -> list[tuple[str, datetime]]:
+    """Claim each lease expiry that has not been announced yet (FED4b).
+
+    One conditional ``UPDATE ... RETURNING`` marks every peer whose lease is
+    not revoked, is past ``lease_expires_at`` and whose marker differs from
+    that expiry. Only the rows it returns are the caller's to announce, so two
+    concurrent sync runs never announce the same crossing twice. A renewal
+    writes a later ``lease_expires_at``, which makes the marker differ again.
+    Returns ``(node_uid, claimed lease_expires_at)`` pairs; the expiry lets a
+    failed announcement be released by compare-and-clear.
+    """
+    with optional_scope(session) as s:
+        rows = s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expiry_announced_at = lease_expires_at "
+                "WHERE lease_revoked_at IS NULL "
+                "AND lease_expires_at IS NOT NULL AND lease_expires_at <= NOW() "
+                "AND lease_expiry_announced_at IS DISTINCT FROM lease_expires_at "
+                "RETURNING node_uid, lease_expires_at"
+            )
+        ).all()
+        return [(str(row[0]), row[1]) for row in rows]
+
+
+def release_lease_expiry_announcement(
+    node_uid: str, claimed_expires_at: datetime, *, session: Session | None = None
+) -> bool:
+    """Forget the marker of a claim whose announcement failed, so the next run retries.
+
+    Compare-and-clear: only a marker still equal to the claimed expiry is
+    cleared, so a newer crossing claimed meanwhile is never clobbered.
+    """
+    with optional_scope(session) as s:
+        result = s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expiry_announced_at = NULL "
+                "WHERE node_uid = CAST(:uid AS uuid) "
+                "AND lease_expiry_announced_at = :claimed"
+            ),
+            {"uid": node_uid, "claimed": claimed_expires_at},
+        )
+        return bool(result.rowcount)
 
 
 def save_catalog_sync_checkpoint(

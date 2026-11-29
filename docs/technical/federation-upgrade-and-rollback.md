@@ -145,6 +145,22 @@ every revocation. Upgrading again grants a fresh 24 h lease to synced peers, so 
 revoked peer is visible again until the next poll refuses it and revokes it once
 more.
 
+### Lease expiry marker (migration `172`, FED4b)
+
+Migration `172` adds `lease_expiry_announced_at` to
+`federation_catalog_cursors`. It records the `lease_expires_at` value whose
+expiry was already announced, so each expiry crossing is audited
+(`peer.catalog_access_expired`) and its caches refreshed once.
+
+The `172 -> 171` downgrade drops the column. After the next upgrade every
+expired lease is announced once again: one extra audit row and cache refresh per
+expired peer, nothing else.
+
+**An image-only rollback across `172` is safe.** Older images ignore the column
+and do not filter listings by lease, so revoked or expired peers appear in the
+canonical listings again until the upgrade is redone. Playback still fails
+closed.
+
 ## Canary evidence
 
 A canary needs both functional and operational proof: descriptor/grant behavior,

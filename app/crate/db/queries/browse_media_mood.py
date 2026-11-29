@@ -5,6 +5,11 @@ from typing import Any
 
 from sqlalchemy import text
 
+from crate.db.queries.federation_visibility import (
+    hidden_peer_uids,
+    hidden_source_skip_sql,
+    visibility_params,
+)
 from crate.db.tx import read_scope
 
 _MOOD_COLUMNS = {
@@ -83,7 +88,7 @@ def get_mood_tracks(conditions: list[str], params: list, limit: int) -> list[dic
     return _get_global_mood_tracks(named_conditions, named_params)
 
 
-_GLOBAL_MOOD_TRACKS_CTE = """
+_GLOBAL_MOOD_TRACKS_TEMPLATE = """
 WITH remote_track_sources AS (
     SELECT DISTINCT ON (global_entity_uid)
         global_entity_uid,
@@ -95,6 +100,7 @@ WITH remote_track_sources AS (
       AND source_kind = 'federated'
       AND source_deleted_at IS NULL
       AND source_stale = false
+      @@SOURCE_SKIP@@
     ORDER BY
         global_entity_uid,
         preferred_for_playback DESC,
@@ -149,21 +155,45 @@ global_mood_tracks AS (
       ON lal.id = gal.local_album_id
     LEFT JOIN remote_track_sources remote
       ON remote.global_entity_uid = gt.global_track_uid
-    WHERE gt.has_local OR gt.has_remote
+    WHERE (gt.has_local OR gt.has_remote)
+      @@REMOTE_VISIBILITY@@
 )
 """
+
+# Rendered once: the statement every mood query runs while no peer is hidden.
+_GLOBAL_MOOD_TRACKS_CTE = _GLOBAL_MOOD_TRACKS_TEMPLATE.replace(
+    "@@SOURCE_SKIP@@", ""
+).replace("@@REMOTE_VISIBILITY@@", "")
+
+
+def _global_mood_tracks_cte(hidden: frozenset[str]) -> str:
+    """The mood CTE; while a peer is hidden its sources and remote-only tracks drop.
+
+    ``remote_track_sources`` already holds only visible federated sources, so a
+    remote-only track stays iff it joined one (the FED4b keep-predicate).
+    """
+    if not hidden:
+        return _GLOBAL_MOOD_TRACKS_CTE
+    return _GLOBAL_MOOD_TRACKS_TEMPLATE.replace(
+        "@@SOURCE_SKIP@@",
+        hidden_source_skip_sql(source_alias="global_catalog_sources", hidden=hidden),
+    ).replace(
+        "@@REMOTE_VISIBILITY@@",
+        "AND (gt.has_local OR remote.global_entity_uid IS NOT NULL)",
+    )
 
 
 def _count_global_mood_tracks(conditions: list[str], params: dict[str, Any]) -> int:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         row = (
             session.execute(
                 text(
-                    _GLOBAL_MOOD_TRACKS_CTE
+                    _global_mood_tracks_cte(hidden)
                     + "SELECT COUNT(*) AS cnt FROM global_mood_tracks WHERE "
                     + " AND ".join(conditions)
                 ),
-                params,
+                {**params, **visibility_params(hidden)},
             )
             .mappings()
             .first()
@@ -177,15 +207,16 @@ def _count_global_mood_presets(
     aliases: dict[str, str],
 ) -> dict[str, int]:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         row = (
             session.execute(
                 text(
-                    _GLOBAL_MOOD_TRACKS_CTE
+                    _global_mood_tracks_cte(hidden)
                     + "SELECT "
                     + ", ".join(select_parts)
                     + " FROM global_mood_tracks WHERE bpm IS NOT NULL"
                 ),
-                params,
+                {**params, **visibility_params(hidden)},
             )
             .mappings()
             .first()
@@ -199,10 +230,11 @@ def _get_global_mood_tracks(
     conditions: list[str], params: dict[str, Any]
 ) -> list[dict]:
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         rows = (
             session.execute(
                 text(
-                    _GLOBAL_MOOD_TRACKS_CTE
+                    _global_mood_tracks_cte(hidden)
                     + """
                     SELECT
                         id,
@@ -238,7 +270,7 @@ def _get_global_mood_tracks(
                     LIMIT :limit
                     """
                 ),
-                params,
+                {**params, **visibility_params(hidden)},
             )
             .mappings()
             .all()

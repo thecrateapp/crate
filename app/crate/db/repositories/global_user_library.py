@@ -8,6 +8,12 @@ from typing import Any
 
 from sqlalchemy import text
 
+from crate.db.queries.federation_visibility import (
+    entity_visibility_sql,
+    hidden_peer_uids,
+    hidden_source_skip_sql,
+    visibility_params,
+)
 from crate.db.repositories.user_library_shared import (
     emit_user_domain_event,
     utc_now_iso,
@@ -18,13 +24,33 @@ from crate.db.tx import read_scope, transaction_scope
 USER_LIBRARY_REFS_BACKFILL_VERSION = 3
 
 
+def _artist_count_joins(hidden: frozenset[str]) -> str:
+    """Per-artist album/track counts without hidden-only entities (FED4b)."""
+    return f"""
+                    LEFT JOIN (
+                        SELECT counted_album.global_artist_uid, COUNT(*) AS album_count
+                        FROM global_catalog_albums counted_album
+                        WHERE {entity_visibility_sql("counted_album", "album", hidden)}
+                        GROUP BY counted_album.global_artist_uid
+                    ) album_counts ON album_counts.global_artist_uid = a.global_artist_uid
+                    LEFT JOIN (
+                        SELECT counted_track.global_artist_uid, COUNT(*) AS track_count
+                        FROM global_catalog_tracks counted_track
+                        WHERE {entity_visibility_sql("counted_track", "track", hidden)}
+                        GROUP BY counted_track.global_artist_uid
+                    ) track_counts ON track_counts.global_artist_uid = a.global_artist_uid
+    """
+
+
 def list_global_collection_artists(limit: int = 500) -> list[dict[str, Any]]:
+    """Catalogue-wide artist feed (radio stations); discovery, so FED4b-filtered."""
     capped = max(1, min(int(limit or 500), 2000))
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         rows = (
             session.execute(
                 text(
-                    """
+                    f"""
                     SELECT
                         a.global_artist_uid::text AS global_artist_uid,
                         a.canonical_name AS artist_name,
@@ -43,21 +69,13 @@ def list_global_collection_artists(limit: int = 500) -> list[dict[str, Any]]:
                         a.availability_json
                     FROM global_catalog_artists a
                     LEFT JOIN library_artists la ON la.id = a.local_artist_id
-                    LEFT JOIN (
-                        SELECT global_artist_uid, COUNT(*) AS album_count
-                        FROM global_catalog_albums
-                        GROUP BY global_artist_uid
-                    ) album_counts ON album_counts.global_artist_uid = a.global_artist_uid
-                    LEFT JOIN (
-                        SELECT global_artist_uid, COUNT(*) AS track_count
-                        FROM global_catalog_tracks
-                        GROUP BY global_artist_uid
-                    ) track_counts ON track_counts.global_artist_uid = a.global_artist_uid
+                    {_artist_count_joins(hidden)}
+                    WHERE {entity_visibility_sql("a", "artist", hidden)}
                     ORDER BY a.has_local DESC, a.has_remote DESC, a.canonical_name ASC
                     LIMIT :limit
                     """
                 ),
-                {"limit": capped},
+                {"limit": capped, **visibility_params(hidden)},
             )
             .mappings()
             .all()
@@ -66,12 +84,17 @@ def list_global_collection_artists(limit: int = 500) -> list[dict[str, Any]]:
 
 
 def list_recent_global_collection_artists(limit: int = 500) -> list[dict[str, Any]]:
+    """Artists by newest source arrival (Home, Explore); FED4b-filtered discovery.
+
+    A hidden peer's arrivals neither list an artist nor lift a kept one.
+    """
     capped = max(1, min(int(limit or 500), 2000))
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
         rows = (
             session.execute(
                 text(
-                    """
+                    f"""
                     SELECT
                         a.global_artist_uid::text AS global_artist_uid,
                         a.canonical_name AS artist_name,
@@ -91,30 +114,23 @@ def list_recent_global_collection_artists(limit: int = 500) -> list[dict[str, An
                     FROM global_catalog_artists a
                     LEFT JOIN library_artists la ON la.id = a.local_artist_id
                     LEFT JOIN (
-                        SELECT global_entity_uid, MAX(created_at) AS landed_at
-                        FROM global_catalog_sources
-                        WHERE entity_type = 'artist'
-                          AND source_deleted_at IS NULL
-                          AND source_stale = FALSE
-                        GROUP BY global_entity_uid
+                        SELECT src.global_entity_uid, MAX(src.created_at) AS landed_at
+                        FROM global_catalog_sources src
+                        WHERE src.entity_type = 'artist'
+                          AND src.source_deleted_at IS NULL
+                          AND src.source_stale = FALSE
+                          {hidden_source_skip_sql(source_alias="src", hidden=hidden)}
+                        GROUP BY src.global_entity_uid
                     ) arrivals ON arrivals.global_entity_uid = a.global_artist_uid
-                    LEFT JOIN (
-                        SELECT global_artist_uid, COUNT(*) AS album_count
-                        FROM global_catalog_albums
-                        GROUP BY global_artist_uid
-                    ) album_counts ON album_counts.global_artist_uid = a.global_artist_uid
-                    LEFT JOIN (
-                        SELECT global_artist_uid, COUNT(*) AS track_count
-                        FROM global_catalog_tracks
-                        GROUP BY global_artist_uid
-                    ) track_counts ON track_counts.global_artist_uid = a.global_artist_uid
+                    {_artist_count_joins(hidden)}
+                    WHERE {entity_visibility_sql("a", "artist", hidden)}
                     ORDER BY
                         COALESCE(arrivals.landed_at, a.created_at) DESC,
                         a.canonical_name ASC
                     LIMIT :limit
                     """
                 ),
-                {"limit": capped},
+                {"limit": capped, **visibility_params(hidden)},
             )
             .mappings()
             .all()
@@ -123,12 +139,31 @@ def list_recent_global_collection_artists(limit: int = 500) -> list[dict[str, An
 
 
 def list_global_collection_albums(limit: int = 500) -> list[dict[str, Any]]:
+    """Catalogue-wide album feed (Home suggestions); FED4b-filtered discovery.
+
+    While a peer is hidden, the stored ``track_count`` loses the album's
+    hidden-only tracks, as the genre album listing does.
+    """
     capped = max(1, min(int(limit or 500), 2000))
     with read_scope() as session:
+        hidden = hidden_peer_uids(session=session)
+        stored_track_count = "a.track_count"
+        if hidden:
+            hidden_only = (
+                "SELECT COUNT(*) FROM global_catalog_tracks hidden_track "
+                "WHERE hidden_track.global_album_uid = a.global_album_uid "
+                f"AND NOT {entity_visibility_sql('hidden_track', 'track', hidden)}"
+            )
+            # NULL stays NULL, so the outer COALESCE still falls back to the
+            # (filtered) computed count; GREATEST alone would turn it into 0.
+            stored_track_count = (
+                "CASE WHEN a.track_count IS NOT NULL THEN "
+                f"GREATEST(a.track_count - ({hidden_only}), 0) END"
+            )
         rows = (
             session.execute(
                 text(
-                    """
+                    f"""
                     SELECT
                         a.updated_at AS saved_at,
                         a.local_album_id AS id,
@@ -144,7 +179,7 @@ def list_global_collection_albums(limit: int = 500) -> list[dict[str, Any]]:
                         a.year,
                         a.release_date,
                         a.has_cover,
-                        COALESCE(a.track_count, track_counts.track_count, 0) AS track_count,
+                        COALESCE({stored_track_count}, track_counts.track_count, 0) AS track_count,
                         COALESCE(a.total_duration_seconds, track_counts.total_duration, 0) AS total_duration,
                         CASE WHEN a.has_cover THEN
                             '/api/catalog/albums/' || a.global_album_uid::text || '/cover'
@@ -159,12 +194,14 @@ def list_global_collection_albums(limit: int = 500) -> list[dict[str, Any]]:
                     LEFT JOIN library_artists lar ON lar.id = art.local_artist_id
                     LEFT JOIN (
                         SELECT
-                            global_album_uid,
+                            counted_track.global_album_uid,
                             COUNT(*) AS track_count,
-                            COALESCE(SUM(duration_seconds), 0) AS total_duration
-                        FROM global_catalog_tracks
-                        GROUP BY global_album_uid
+                            COALESCE(SUM(counted_track.duration_seconds), 0) AS total_duration
+                        FROM global_catalog_tracks counted_track
+                        WHERE {entity_visibility_sql("counted_track", "track", hidden)}
+                        GROUP BY counted_track.global_album_uid
                     ) track_counts ON track_counts.global_album_uid = a.global_album_uid
+                    WHERE {entity_visibility_sql("a", "album", hidden)}
                     ORDER BY NULLIF(a.release_date, '') DESC NULLS LAST,
                              NULLIF(a.year, '') DESC NULLS LAST,
                              a.has_local DESC,
@@ -172,7 +209,7 @@ def list_global_collection_albums(limit: int = 500) -> list[dict[str, Any]]:
                     LIMIT :limit
                     """
                 ),
-                {"limit": capped},
+                {"limit": capped, **visibility_params(hidden)},
             )
             .mappings()
             .all()

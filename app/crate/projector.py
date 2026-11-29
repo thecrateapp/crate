@@ -12,9 +12,11 @@ from crate.db.domain_events import (
     mark_domain_events_processed,
 )
 from crate.db.home import get_cached_home_discovery
+from crate.db.jobs.global_catalog_genres import refresh_global_catalog_genre_snapshots
 from crate.db.home_discovery_surface import refresh_home_recently_played_snapshot
 from crate.db.home_warming import list_recent_home_user_ids
 from crate.db.ops_snapshot import get_cached_ops_snapshot
+from crate.db.queries.federation_visibility import clear_hidden_peer_cache
 from crate.db.queries.tasks import has_inflight_acquisition_for_artist
 from crate.db.user_stats_dashboard_surface import (
     refresh_user_stats_dashboard_snapshots,
@@ -171,6 +173,11 @@ def process_domain_events(*, limit: int = 100) -> dict[str, int]:
                 exc_info=True,
             )
 
+    if any(_changes_peer_visibility(event) for event in event_by_id.values()):
+        # FED4b: this process memoises the hidden peers (home warming reads
+        # them), and the snapshots rebuilt below outlive that memo.
+        clear_hidden_peer_cache()
+
     ops_refreshes = 0
     home_refreshes = 0
     events_by_action: dict[tuple[str, int | None], set[str]] = {}
@@ -220,6 +227,24 @@ def process_domain_events(*, limit: int = 100) -> dict[str, int]:
     }
 
 
+_LEASE_TRANSITION_REASONS = frozenset(
+    {"lease_revoked", "lease_restored", "lease_expired"}
+)
+
+
+def _changes_peer_visibility(event: Mapping[str, Any]) -> bool:
+    """A lease transition, or an invalidation of every global listing."""
+    scope = str(event.get("scope") or "")
+    payload = event.get("payload_json")
+    payload = payload if isinstance(payload, Mapping) else {}
+    if scope == "global_catalog":
+        return str(payload.get("reason") or "") in _LEASE_TRANSITION_REASONS
+    if scope == "ui.invalidate":
+        invalidated = str(payload.get("scope") or event.get("subject_key") or "")
+        return invalidated in {"global_catalog", "*"}
+    return False
+
+
 def _projection_actions(
     event: Mapping[str, Any],
 ) -> tuple[set[tuple[str, int | None]], bool]:
@@ -252,6 +277,9 @@ def _projection_actions(
         actions.add(("ops", None))
         if scope == "global_catalog":
             actions.add(("recent-global", None))
+            if str(payload.get("reason") or "") in _LEASE_TRANSITION_REASONS:
+                # FED4b: a lease transition changes which peers' genres show.
+                actions.add(("global-catalog-genres", None))
 
     if event_type == "library.acquisition.completed":
         if not _queue_post_acquisition_processing(payload):
@@ -294,6 +322,9 @@ def _execute_projection_action(action: tuple[str, int | None]) -> tuple[int, int
         return 1, 0
     if name == "recent-global":
         return 0, _warm_recent_home_discovery_snapshots()
+    if name == "global-catalog-genres":
+        refresh_global_catalog_genre_snapshots()
+        return 0, 0
     if name == "collection-insights":
         schedule_collection_insights_refresh()
         return 0, 0
