@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import { cn } from "@crate/ui/lib/cn";
 import { notify } from "@crate/ui/lib/notify";
 
@@ -20,6 +21,7 @@ import {
   stopCastSession,
 } from "@/lib/cast-sender";
 import { onNativeOutputRouteChanged } from "@/lib/native-output-router";
+import { SETTINGS_DEVICES_PATH } from "@/lib/settings-paths";
 
 import { PlaybackTargetPicker } from "./PlaybackTargetPicker";
 
@@ -35,6 +37,7 @@ export function PlaybackTargetMenu({
   targetContext,
 }: PlaybackTargetMenuProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [castAction, setCastAction] = useState<"disconnect" | "stop" | null>(
@@ -204,6 +207,7 @@ export function PlaybackTargetMenu({
         onTarget={handleTarget}
         onDisconnectCast={() => handleCastAction("disconnect")}
         onStopCast={() => handleCastAction("stop")}
+        onManageDevices={() => void navigate(SETTINGS_DEVICES_PATH)}
       />
     </div>
   );

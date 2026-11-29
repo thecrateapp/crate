@@ -135,7 +135,12 @@ WebView is not running (Android Auto, Cast refill, background plays). It is a
     `/api/catalog/artists/{uid}/{photo|background}`;
   - `POST /api/me/play-events` (plays are written for the token's owner),
     `POST /api/playback/transition-plans`, `POST /api/playback/continuation`,
-    `POST /api/me/cast/tickets`.
+    `POST /api/me/cast/tickets`;
+  - `POST /api/auth/media-access`, for `artwork` and `stream` tickets only
+    (`sse` and `ws` answer 403) and only for paths on this list (others answer
+    403). A ticket records the device token's id: every use re-resolves that
+    token, so a revoked token, an ended session or a disabled user stops its
+    tickets at once, whatever their 12-hour TTL says.
 
   Nothing on the list writes settings, the library or other users, and a device
   token cannot mint tokens. `POST /api/playback/continuation` still reads its
@@ -236,12 +241,22 @@ loaded and extends it natively, which keeps working with the WebView frozen.
   doubling to 60 s); a receiver-safe variant that is still preparing (425)
   retries after 5 s; 403/404 or a track with no library reference (catalog or
   offline-only) is skipped. Ticket URLs and the token are never logged.
+- **Artwork.** Before asking for stream tickets the refill has
+  `CastArtworkClient` mint `artwork` tickets with the device token through
+  `POST /api/auth/media-access`, in one request for the covers of the inserts
+  and of the 32 tracks after them (each cover once, at most 128 targets). Only
+  covers on the profile's server whose route is on the device token allowlist
+  are asked for. Each item's `MediaMetadata` gets a `WebImage` with the cover
+  path and query on the stream URL's origin plus `media_ticket`, the URL shape
+  the web sender gives the first item. Tickets are reused for 6 hours (the
+  server keeps them 12). Artwork never blocks the queue: when the request
+  fails, the covers it asked for are queued without an image and not asked for
+  again for 5 minutes.
 - **Playback state.** For a window item the plugin reports `queueTrackId` and
   the track's position in Crate's queue instead of the receiver's index, and JS
   maps it to its own queue (`castQueueIndex`).
-- **Limits.** Refilled items carry no artwork: the receiver cannot authorize
-  cover routes and media-access tickets stay session-only. Tracks the native
-  queue gains only through JS continuation are not appended while JS is frozen.
+- **Limits.** Covers from another origin (or local files) are not ticketed, so
+  those items show no artwork. Tracks the native queue gains only through JS continuation are not appended while JS is frozen.
   The custom receiver path (`CAST_CUSTOM_RECEIVER_ENABLED`) is unchanged and
   loads the whole receiver-owned queue.
 

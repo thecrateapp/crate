@@ -7,6 +7,7 @@ import { createNativeEventAcknowledger } from "@/contexts/native-event-acknowled
 import { subscribeNativePlayerEvents } from "@/contexts/subscribe-native-player-events";
 import {
   androidNativeEngine,
+  isNativeOwnedQueueRevision,
   shouldUseAndroidNativePlayer,
 } from "@/lib/android-native-engine";
 import type {
@@ -41,6 +42,21 @@ export function shouldHandleNativeSideEffectEvent(
   isNativeEventStale: (event: NativeEventMetadata) => boolean,
 ): boolean {
   return !isNativeEventStale(payload);
+}
+
+/**
+ * A queue native started itself (a car) that the app does not show yet:
+ * a native-owned revision JS has not adopted, or more of its tracks than
+ * the app holds (native refilled it). The caller adopts, then reconciles.
+ */
+export function nativeQueueNeedsAdoption(
+  event: { revision?: string; queueSize?: number },
+  queueLength: number,
+): boolean {
+  if (!isNativeOwnedQueueRevision(event.revision)) return false;
+  if (!androidNativeEngine.isCurrentQueueRevision(event.revision ?? ""))
+    return true;
+  return typeof event.queueSize === "number" && event.queueSize > queueLength;
 }
 
 // The most common trigger for resumeAuthorizationRequired is Android
@@ -546,6 +562,10 @@ export function useNativePlaybackEventBridge({
         },
         stateChanged: (event) => {
           if (disposed) return;
+          if (nativeQueueNeedsAdoption(event, queueRef.current.length)) {
+            adoptThenReconcile();
+            return;
+          }
           onNativeState(event);
         },
         mixStateChanged: (event) => {
@@ -554,6 +574,11 @@ export function useNativePlaybackEventBridge({
         },
         trackChanged: (event) => {
           if (disposed) return;
+          if (nativeQueueNeedsAdoption(event, queueRef.current.length)) {
+            adoptThenReconcile();
+            observeDurable("trackChanged", event);
+            return;
+          }
           onNativeTrackChange(event);
           androidNativeEngine.planAhead(event.index);
           observeDurable("trackChanged", event);

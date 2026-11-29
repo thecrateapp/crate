@@ -118,6 +118,67 @@ describe("useNativePlaybackEventBridge subscription", () => {
     unmount();
   });
 
+  it("adopts a queue the car started instead of applying its state", async () => {
+    const { useNativePlaybackEventBridge } =
+      await import("@/contexts/use-native-playback-event-bridge");
+    const adoptNativeAppendedTracks = vi.fn(async () => {});
+    const applyNativeState = vi.fn();
+    const applyNativeTrackChange = vi.fn();
+    const { unmount } = renderHook(() =>
+      useNativePlaybackEventBridge(
+        params({
+          adoptNativeAppendedTracks,
+          applyNativeState,
+          applyNativeTrackChange,
+          queueRef: { current: [{ id: "a", title: "A", artist: "" }] },
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(subscriptions).toHaveLength(1));
+    const handlers = subscriptions[0]!.handlers;
+
+    handlers.stateChanged?.({ revision: "native:car", queueSize: 5, index: 0 });
+    handlers.trackChanged?.({ revision: "native:car", index: 1 });
+    // JS's own queue is applied as before.
+    handlers.stateChanged?.({ revision: "queue-a", queueSize: 1, index: 0 });
+
+    await vi.waitFor(() =>
+      expect(adoptNativeAppendedTracks).toHaveBeenCalledTimes(2),
+    );
+    expect(applyNativeTrackChange).not.toHaveBeenCalled();
+    expect(applyNativeState).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("knows when a native-owned queue is not what the app shows", async () => {
+    const { nativeQueueNeedsAdoption } =
+      await import("@/contexts/use-native-playback-event-bridge");
+    const { androidNativeEngine } = await import("@/lib/android-native-engine");
+    const engine = androidNativeEngine as unknown as {
+      isCurrentQueueRevision: (revision: string) => boolean;
+    };
+    const original = engine.isCurrentQueueRevision;
+    engine.isCurrentQueueRevision = (revision) => revision === "native:adopted";
+
+    expect(
+      nativeQueueNeedsAdoption({ revision: "queue-a", queueSize: 9 }, 1),
+    ).toBe(false);
+    expect(
+      nativeQueueNeedsAdoption({ revision: "native:car", queueSize: 2 }, 2),
+    ).toBe(true);
+    // Adopted already: only a refill beyond the app's queue needs a sync.
+    expect(
+      nativeQueueNeedsAdoption({ revision: "native:adopted", queueSize: 2 }, 2),
+    ).toBe(false);
+    expect(
+      nativeQueueNeedsAdoption({ revision: "native:adopted", queueSize: 5 }, 2),
+    ).toBe(true);
+    expect(nativeQueueNeedsAdoption({ revision: "native:adopted" }, 2)).toBe(
+      false,
+    );
+    engine.isCurrentQueueRevision = original;
+  });
+
   it("applies events buffered by native before the first reconcile learns the queue revision", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");

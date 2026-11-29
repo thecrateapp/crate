@@ -354,8 +354,14 @@ for (const host of ["storybook", "standalone"] as const)
         .uncheck();
       await page.getByRole("tab", { name: "Connections", exact: true }).click();
       await expect(
-        page.getByRole("button", { name: "Revoke Crate Web", exact: true }),
+        page.getByRole("button", {
+          name: "Reset access keys for Crate Web",
+          exact: true,
+        }),
       ).toBeDisabled();
+      await expect(
+        page.getByText(en["settings.devices.badges.native"], { exact: true }),
+      ).toHaveCount(2);
       await expect(
         page.getByText("Desktop app · Linux", { exact: true }),
       ).toHaveCSS("text-transform", "none");
@@ -377,7 +383,7 @@ for (const host of ["storybook", "standalone"] as const)
           await expect(page.getByTestId("empty-state")).toBeVisible();
         if (state.includes("error")) {
           await expect(page.getByRole("alert")).toHaveText(
-            new RegExp(en["settings.connectDevices.toasts.loadFailed"]),
+            new RegExp(en["settings.devices.toasts.loadFailed"]),
           );
           await expect(page.getByTestId("empty-state")).toHaveCount(0);
           if (state === "cached error")
@@ -397,7 +403,7 @@ for (const host of ["storybook", "standalone"] as const)
         .click();
       await page
         .getByRole("button", {
-          name: en["settings.connectDevices.revoke"],
+          name: en["settings.devices.revoke"],
           exact: true,
         })
         .click();
@@ -407,12 +413,17 @@ for (const host of ["storybook", "standalone"] as const)
       await page
         .getByRole("checkbox", { name: "Connect feature", exact: true })
         .uncheck();
-      await expect(
-        page.getByRole("region", {
-          name: en["settings.connectDevices.title"],
-          exact: true,
-        }),
-      ).toHaveCount(0);
+      // Gated Connect keeps the section with Android Auto and Cast devices only.
+      const devices = page.getByRole("region", {
+        name: en["settings.devices.title"],
+        exact: true,
+      });
+      await expect(devices).toBeVisible();
+      await expect(devices.getByRole("switch")).toHaveCount(0);
+      await expect(devices.getByText("Crate Web", { exact: true })).toHaveCount(
+        0,
+      );
+      await expect(devices.getByText("Pixel 8", { exact: true })).toBeVisible();
       expect(
         await page.evaluate(() =>
           JSON.stringify(Object.entries(localStorage).sort()),

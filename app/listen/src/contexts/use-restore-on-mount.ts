@@ -44,6 +44,11 @@ interface UseRestoreOnMountOptions {
   commitCurrentTime: (time: number) => void;
   markSeekPosition: (time: number) => void;
   allowAutoplayRestore?: boolean;
+  /**
+   * Adopts a queue native started itself (a car) as the app's queue
+   * (useNativeOwnedQueueAdoption). Called when native holds one on mount.
+   */
+  adoptNativeOwnedQueue?: () => Promise<boolean>;
 }
 
 export interface RestoreController {
@@ -102,6 +107,7 @@ export function useRestoreOnMount({
   commitCurrentTime,
   markSeekPosition,
   allowAutoplayRestore = true,
+  adoptNativeOwnedQueue,
 }: UseRestoreOnMountOptions): RestoreController {
   const [stored] = useState(getStoredQueue);
   const pendingRestoreTimeRef = useRef(
@@ -156,7 +162,11 @@ export function useRestoreOnMount({
     if (playerReadyRef.current) return;
     playerReadyRef.current = true;
 
-    if (!stored.queue.length) return;
+    if (!stored.queue.length) {
+      // Nothing persisted, but a car may have started a queue meanwhile.
+      if (shouldUseAndroidNativePlayer()) void adoptNativeOwnedQueue?.();
+      return;
+    }
 
     const restoredQueue = stored.queue;
     const restoredIndex = Math.max(
@@ -195,10 +205,20 @@ export function useRestoreOnMount({
       // here would rewind the listener to the track the screen went off on.
       androidNativeEngine.adoptPersistedQueueRevision(nativeRevision);
       const queueAtMount = queueRef.current;
-      void androidNativeEngine.getState().then((state) => {
+      void androidNativeEngine.getState().then(async (state) => {
         // The listener started something else while native answered.
         if (queueRef.current !== queueAtMount) return;
         if (state && state.revision === nativeRevision && state.queueSize > 0) {
+          return;
+        }
+        // A queue started from the car (or another media browser) while
+        // the WebView was gone belongs to native: keep it playing rather
+        // than replacing it with the persisted one, and adopt it as the
+        // app's queue so the queue view shows what the car plays.
+        const nativeOwned = await androidNativeEngine.getNativeOwnedQueue();
+        if (queueRef.current !== queueAtMount) return;
+        if (nativeOwned) {
+          await adoptNativeOwnedQueue?.();
           return;
         }
         pushStoredQueue();
@@ -242,6 +262,7 @@ export function useRestoreOnMount({
     repeatRef,
     stored,
     allowAutoplayRestore,
+    adoptNativeOwnedQueue,
   ]);
 
   // Timer cleanup on unmount.

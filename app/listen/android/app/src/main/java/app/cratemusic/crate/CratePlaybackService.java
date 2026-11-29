@@ -16,6 +16,7 @@ import static app.cratemusic.crate.LegacyPlaybackContract.EXTRA_POSITION;
 import static app.cratemusic.crate.LegacyPlaybackContract.EXTRA_SUPPRESS_CONTROL;
 import static app.cratemusic.crate.LegacyPlaybackContract.EXTRA_TITLE;
 
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -66,6 +67,9 @@ public class CratePlaybackService extends Service {
     private long positionMs = 0L;
     private long durationMs = 0L;
 
+    // The legacy session is never browsed: Android Auto and voice requests go
+    // to CrateNativePlaybackService's library session (AA1).
+    @SuppressLint("MissingOnPlayFromSearch")
     @Override
     public void onCreate() {
         super.onCreate();

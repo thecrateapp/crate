@@ -534,6 +534,63 @@ public class NativeContinuationClientTest {
         );
     }
 
+    @Test
+    public void aDeviceConfigurationUsesTheDeviceTokenAndJsModes() throws Exception {
+        NativeContinuationClient.Config modes = NativeContinuationClient.Config.fromJson(
+            new JSONObject()
+                .put("token", "crv_js")
+                .put("apiBase", "https://api.example")
+                .put("expiresAtMs", 5L)
+                .put("preferredDurationMs", 9_000L)
+                .put("allowBeatmatch", true)
+                .put("allowBassHandoff", true)
+                .put("plannerVersion", "smart-mix-v3")
+        );
+
+        NativeContinuationClient.Config radio = NativeContinuationClient.Config.forDevice(
+            "https://api.example/", "crv_device", 2_000_000L, true, "balanced", modes
+        );
+        assertEquals("https://api.example", radio.apiBase);
+        assertEquals("crv_device", radio.token);
+        assertEquals("radio", radio.source);
+        assertTrue(radio.refill);
+        assertEquals("balanced", radio.delivery);
+        assertTrue(radio.allowBeatmatch && radio.allowBassHandoff);
+        assertEquals(9_000L, radio.preferredDurationMs);
+        assertEquals("smart-mix-v3", radio.plannerVersion);
+        assertEquals("", radio.sessionId);
+
+        NativeContinuationClient.Config album = NativeContinuationClient.Config.forDevice(
+            "https://api.example", "crv_device", 2_000_000L, false, "original", null
+        );
+        assertFalse(album.refill);
+        assertFalse(album.allowBeatmatch);
+        assertEquals(NativeContinuationClient.DEFAULT_PLANNER_VERSION, album.plannerVersion);
+    }
+
+    @Test
+    public void continuationTracksKeepTheirArtworkOnTheSameServer() throws Exception {
+        String body = new JSONObject()
+            .put("status", "ok")
+            .put("plans", new JSONArray())
+            .put("tracks", new JSONArray()
+                .put(new JSONObject()
+                    .put("id", "n1").put("entityUid", "uid-n1")
+                    .put("url", "/api/tracks/by-entity/uid-n1/stream")
+                    .put("artwork", "/api/albums/by-entity/a1/cover?size=512"))
+                .put(new JSONObject()
+                    .put("id", "n2").put("entityUid", "uid-n2")
+                    .put("url", "/api/tracks/by-entity/uid-n2/stream")
+                    .put("artwork", "https://elsewhere.example/cover.jpg")))
+            .toString();
+
+        NativeContinuationClient.Continuation result =
+            NativeContinuationClient.parseContinuation(body, CONFIG, tracks);
+
+        assertEquals("https://api.example/api/albums/by-entity/a1/cover?size=512", result.tracks.get(0).artwork);
+        assertEquals("", result.tracks.get(1).artwork);
+    }
+
     private static NativeTrack track(String id, String entityUid) {
         return new NativeTrack(
             id,

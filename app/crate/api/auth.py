@@ -276,6 +276,9 @@ _NATIVE_DEVICE_ACCESS_TOKEN_ROUTES: tuple[
         ({"POST"}, r"/api/playback/transition-plans"),
         ({"POST"}, r"/api/playback/continuation"),
         ({"POST"}, r"/api/me/cast/tickets"),
+        # Artwork and stream tickets for the Cast queue refill; the handler
+        # refuses sse/ws audiences and paths outside this allowlist.
+        ({"POST"}, r"/api/auth/media-access"),
     )
 )
 
@@ -2102,11 +2105,31 @@ def _require_continuation_token(request: Request) -> dict:
     return user
 
 
+def _require_continuation_access(request: Request) -> dict:
+    """A playback continuation token, or a native device token (AA4).
+
+    Both read their queue descriptor from their own token row: JS mints a
+    continuation token with it, and the device queue endpoint records it on
+    the device token for the radios and mixes native code starts.
+    """
+    user = _continuation_token_user(request) or _native_device_token_user(request)
+    if user is None:
+        raise HTTPException(
+            status_code=403,
+            detail="A playback continuation token is required",
+        )
+    return user
+
+
 def _native_device_token_user(request: Request) -> dict | None:
     """The caller when it holds a native device token, else None."""
+    return _as_native_device_token_user(_require_auth(request))
+
+
+def _as_native_device_token_user(user: dict) -> dict | None:
+    """`user` when it is a native device token holding its scope, else None."""
     from crate.db.repositories.access_tokens import NATIVE_DEVICE_SCOPE
 
-    user = _require_auth(request)
     if not _is_native_device_token_user(user):
         return None
     if NATIVE_DEVICE_SCOPE not in set(user.get("scopes") or []):

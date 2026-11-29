@@ -84,7 +84,9 @@ play event goes through JS.
   `POST /api/playback/continuation`, `POST /api/me/cast/tickets`, `GET /api/capabilities`,
   `GET /api/auth/me`. Nothing that writes the library, settings or other users.
 - Listed and revocable in a new Listen Settings section, **Devices** (D6), separate from the
-  existing access-token list.
+  existing access-token list. Devices replaces the Crate Connect devices list: the phone mints
+  its token under its Connect id (`listen:<uuid>` written as `listen-<uuid>`), so Settings shows
+  one row per device with its Connect and Android Auto and Cast access.
 - Read plane: routes it serves must accept `native_device` tokens or fall through to FastAPI for
   them. Verify which before AA3; the read plane does not validate `crv_` today
   (`readplane/internal/routes/catalog.go:578-581`).
@@ -157,6 +159,23 @@ are canonical API paths authorized with the device token by the service's artwor
   stops treating its stored queue as authoritative. The existing revision adoption from the
   resume fix (`adoptPersistedQueueRevision`) is the starting point.
 
+Decisions taken in AA4 (2026-11-29; details in `docs/technical/android-auto.md`):
+
+- **Refill authorization.** The device queue endpoint records a radio's or mix's descriptor on
+  the calling device token's own row (the `continuation_descriptor` column of continuation
+  tokens), and `POST /api/playback/continuation` accepts the device token and reads it there.
+  Minting a continuation token from the queue endpoint was rejected: issuing one replaces the
+  session's other continuation tokens, so it would cut off JS on the same phone. No migration.
+- **Ownership.** Native drives plans and refill of `native:*` queues in the foreground too and
+  ignores JS `setContinuation` for them. An adopted queue keeps its `native:*` revision until JS
+  loads a queue of its own.
+- **Voice.** Empty query: Home, then Recently played, then Liked. Otherwise the device search:
+  focus first, exact titles before partial ones, then track, album, artist radio
+  (`station:artist:<uid>`, top tracks on older servers). `MEDIA_PLAY_FROM_SEARCH` is declared
+  on the activity, which forwards it to the service.
+- **Plays (for AA5).** Until AA5, JS reports the plays of a car queue it adopted; AA5 makes JS
+  skip `native:*` revisions when native reports them.
+
 ### 5. Plays from native-owned queues (phase AA5)
 
 - `NativePlayReporter` turns native checkpoints and transitions of `native:*` revisions into
@@ -224,9 +243,9 @@ callbacks, JUnit for pure classes, Vitest for the JS wiring.
 
 ## Resolved questions (Diego, 2026-11-28)
 
-| #   | Question                                                            | Decision                                                                                                                                                 |
-| --- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D6  | Settings UI for devices                                             | A new **Devices** section in Listen Settings.                                                                                                            |
-| D7  | Should the device token also authorize streams of JS-loaded queues? | **Yes.** Streams never depend on the 1 h session JWT; `NativeStreamAuthorization` loses its continuation fallback.                                       |
-| D8  | Home sections in the car                                            | Mixes, recent and radio; no essentials or suggestions.                                                                                                   |
-| D9  | Distribution                                                        | APK first (D1); Crate **will move to the Play Store** later. Build to Android for Cars quality guidelines from AA1 so the move does not need a redesign. |
+| #   | Question                                                            | Decision                                                                                                                                                                                                                                                 |
+| --- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D6  | Settings UI for devices                                             | One **Devices** section in Listen Settings that replaces the Crate Connect devices list: one row per device, joining its Connect registration and its device tokens on the Connect id (amended 2026-11-29). Details in `docs/technical/android-auto.md`. |
+| D7  | Should the device token also authorize streams of JS-loaded queues? | **Yes.** Streams never depend on the 1 h session JWT; `NativeStreamAuthorization` loses its continuation fallback.                                                                                                                                       |
+| D8  | Home sections in the car                                            | Mixes, recent and radio; no essentials or suggestions.                                                                                                                                                                                                   |
+| D9  | Distribution                                                        | APK first (D1); Crate **will move to the Play Store** later. Build to Android for Cars quality guidelines from AA1 so the move does not need a redesign.                                                                                                 |

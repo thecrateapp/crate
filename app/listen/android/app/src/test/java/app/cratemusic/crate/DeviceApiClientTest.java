@@ -45,6 +45,7 @@ public class DeviceApiClientTest {
         final ByteArrayOutputStream written = new ByteArrayOutputStream();
         final int status;
         final String body;
+        String etag;
         boolean disconnected = false;
 
         FakeConnection(URL url, int status, String body) {
@@ -80,6 +81,11 @@ public class DeviceApiClientTest {
         public InputStream getInputStream() throws IOException {
             if (status >= 400) throw new IOException("error status");
             return new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public String getHeaderField(String name) {
+            return "ETag".equalsIgnoreCase(name) ? etag : null;
         }
 
         @Override
@@ -232,5 +238,46 @@ public class DeviceApiClientTest {
 
         assertEquals(401, response.status);
         assertEquals("{\"detail\":\"no\"}", response.body);
+    }
+
+    @Test
+    public void conditionalGetsSendTheEtagAndReport304() {
+        transport.response = new DeviceApiClient.Response(200, "{\"items\":[]}", "\"v1\"");
+        DeviceApiClient.Result fresh = client.get("/api/me/device/browse/home", null);
+        assertEquals(DeviceApiClient.Outcome.OK, fresh.outcome);
+        assertEquals("\"v1\"", fresh.etag);
+        assertNull(transport.requests.get(0).headers.get("If-None-Match"));
+
+        transport.response = new DeviceApiClient.Response(304, "", "\"v1\"");
+        DeviceApiClient.Result unchanged = client.get("/api/me/device/browse/home", "\"v1\"");
+
+        assertEquals(DeviceApiClient.Outcome.NOT_MODIFIED, unchanged.outcome);
+        assertFalse(unchanged.isOk());
+        assertEquals("\"v1\"", transport.requests.get(1).headers.get("If-None-Match"));
+        assertTrue(signIns.isEmpty());
+    }
+
+    @Test
+    public void unsafeEtagsAreNotEchoed() {
+        DeviceApiClient.Request request = DeviceApiClient.buildRequest(
+            store.current(), "GET", "/api/me/device/search?q=x", null, "\"v1\"\r\nX-Evil: 1"
+        );
+        assertNull(request.headers.get("If-None-Match"));
+    }
+
+    @Test
+    public void httpTransportReadsTheEtagAndAnEmpty304() throws Exception {
+        DeviceApiClient.Transport http = DeviceApiClient.httpTransport(url -> {
+            FakeConnection connection = new FakeConnection(url, 304, "ignored");
+            connection.etag = "\"v2\"";
+            return connection;
+        });
+        DeviceApiClient.Response response = http.execute(
+            DeviceApiClient.buildRequest(store.current(), "GET", "/api/me/device/browse/home", null, "\"v2\"")
+        );
+
+        assertEquals(304, response.status);
+        assertEquals("", response.body);
+        assertEquals("\"v2\"", response.etag);
     }
 }

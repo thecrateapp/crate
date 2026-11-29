@@ -6,6 +6,7 @@ const nativePlayerMock = vi.hoisted(() => ({
   shouldUseAndroidNativePlayer: vi.fn(() => false),
   adoptPersistedQueueRevision: vi.fn(),
   getState: vi.fn(),
+  getNativeOwnedQueue: vi.fn(),
 }));
 
 vi.mock("@/lib/gapless-player", () => ({
@@ -25,6 +26,7 @@ vi.mock("@/lib/android-native-engine", () => ({
   androidNativeEngine: {
     adoptPersistedQueueRevision: nativePlayerMock.adoptPersistedQueueRevision,
     getState: nativePlayerMock.getState,
+    getNativeOwnedQueue: nativePlayerMock.getNativeOwnedQueue,
   },
 }));
 
@@ -113,6 +115,8 @@ beforeEach(() => {
   nativePlayerMock.shouldUseAndroidNativePlayer.mockReturnValue(false);
   nativePlayerMock.adoptPersistedQueueRevision.mockClear();
   nativePlayerMock.getState.mockReset();
+  nativePlayerMock.getNativeOwnedQueue.mockReset();
+  nativePlayerMock.getNativeOwnedQueue.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -219,6 +223,79 @@ describe("useRestoreOnMount", () => {
         1,
         { autoplay: true, positionMs: 12_000 },
       );
+    });
+
+    it("keeps a queue native started from the car instead of pushing the persisted one", async () => {
+      setStored([TRACK_A, TRACK_B, TRACK_C], 1, 12, true, {
+        nativeRevision: "rev-1",
+      });
+      // getState() answers null: native holds another revision.
+      nativePlayerMock.getState.mockResolvedValue(null);
+      nativePlayerMock.getNativeOwnedQueue.mockResolvedValue({
+        revision: "native:car",
+        queueSize: 12,
+      });
+      const opts = createOptions({ queue: [TRACK_A, TRACK_B, TRACK_C] });
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(nativePlayerMock.adoptPersistedQueueRevision).toHaveBeenCalledWith(
+        "rev-1",
+      );
+      expect(nativePlayerMock.getNativeOwnedQueue).toHaveBeenCalledTimes(1);
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
+    });
+
+    it("adopts the car's queue as the app's queue on a cold start", async () => {
+      setStored([TRACK_A, TRACK_B, TRACK_C], 1, 12, true, {
+        nativeRevision: "rev-1",
+      });
+      nativePlayerMock.getState.mockResolvedValue(null);
+      nativePlayerMock.getNativeOwnedQueue.mockResolvedValue({
+        revision: "native:car",
+        queueSize: 12,
+      });
+      const adoptNativeOwnedQueue = vi.fn().mockResolvedValue(true);
+      const opts = {
+        ...createOptions({ queue: [TRACK_A, TRACK_B, TRACK_C] }),
+        adoptNativeOwnedQueue,
+      };
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(adoptNativeOwnedQueue).toHaveBeenCalledTimes(1);
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
+    });
+
+    it("adopts a car queue when nothing was persisted", async () => {
+      const adoptNativeOwnedQueue = vi.fn().mockResolvedValue(true);
+      const opts = { ...createOptions(), adoptNativeOwnedQueue };
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(adoptNativeOwnedQueue).toHaveBeenCalledTimes(1);
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
+    });
+
+    it("does not adopt when native still holds the persisted queue", async () => {
+      setStored([TRACK_A, TRACK_B], 1, 0, true, { nativeRevision: "rev-1" });
+      nativePlayerMock.getState.mockResolvedValue(
+        nativeState({ queueSize: 2, index: 1 }),
+      );
+      const adoptNativeOwnedQueue = vi.fn().mockResolvedValue(true);
+      const opts = {
+        ...createOptions({ queue: [TRACK_A, TRACK_B] }),
+        adoptNativeOwnedQueue,
+      };
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(adoptNativeOwnedQueue).not.toHaveBeenCalled();
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
     });
 
     it("pushes the persisted queue when native kept no checkpoint", async () => {

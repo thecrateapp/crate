@@ -1021,6 +1021,154 @@ def test_queue_mix_missing_is_404(client, listener, monkeypatch):
     assert _queue(client, headers, node="mix:missing-mix").status_code == 404
 
 
+_CONTINUATION_CONTEXT = {
+    "source": "radio",
+    "automatic": True,
+    "offline": False,
+    "preferredDurationMs": 0,
+    "userCueProfile": "default",
+    "allowBeatmatch": False,
+    "allowTempoAdjustment": False,
+}
+
+
+def _token_descriptor(headers: dict):
+    from crate.db.repositories.access_tokens import _digest
+
+    secret = headers["Authorization"].removeprefix("Bearer ")
+    rows = _exec(
+        "SELECT continuation_descriptor FROM user_access_tokens "
+        "WHERE token_digest = :digest",
+        {"digest": _digest(secret)},
+    )
+    return rows[0]["continuation_descriptor"] if rows else None
+
+
+def test_device_token_radio_is_continued_with_the_same_token(
+    client, listener, monkeypatch
+):
+    """AA4: the descriptor the queue issued is refilled with the device token."""
+    _, session, device = listener
+    artist = _artist("Car Radio Band")
+    album = _album(artist, "Car Radio Record")
+    tracks = _tracks(album, 4)
+    first, rest = tracks[:2], tracks[2:]
+    seen = []
+
+    def _radio(descriptor, *, user, limit, exclude_entity_uids):
+        seen.append((dict(descriptor), set(exclude_entity_uids)))
+        batch = first if len(seen) <= 2 else rest
+        rows = [
+            {
+                "track_entity_uid": t["entity_uid"],
+                "album_entity_uid": album["entity_uid"],
+                "title": t["title"],
+                "artist": "Car Radio Band",
+                "duration": 200,
+            }
+            for t in batch
+        ]
+        return rows, False
+
+    monkeypatch.setattr("crate.api.radio.continuation_radio_tracks", _radio)
+    monkeypatch.setattr("crate.api.smart_mix.continuation_radio_tracks", _radio)
+    monkeypatch.setattr(
+        "crate.api.smart_mix._plan_transition_edges", lambda edges, **_kwargs: []
+    )
+
+    # A session gets the descriptor in the response only.
+    session_queue = _queue(client, session, node=f"station:artist:{artist['id']}")
+    assert session_queue.status_code == 200, session_queue.text
+    assert _token_descriptor(device) is None
+
+    queued = _queue(client, device, node=f"station:artist:{artist['id']}")
+    assert queued.status_code == 200, queued.text
+    descriptor = {
+        "kind": "seeded_radio",
+        "seedType": "artist",
+        "seedId": str(artist["id"]),
+    }
+    assert _token_descriptor(device) == descriptor
+
+    # Explicit tracks (a resume rebuild) leave the device's radio in place.
+    explicit = _queue(
+        client, device, item_ids=[f"track:{t['entity_uid']}" for t in first]
+    )
+    assert explicit.status_code == 200
+    assert _token_descriptor(device) == descriptor
+
+    continued = client.post(
+        "/api/playback/continuation",
+        json={
+            "plannerVersion": "smart-mix-v2",
+            "context": _CONTINUATION_CONTEXT,
+            "recentEntityUids": [t["entity_uid"] for t in first],
+            "afterTrackEntityUid": first[-1]["entity_uid"],
+            "limit": 10,
+            "delivery": "original",
+        },
+        headers=device,
+    )
+    assert continued.status_code == 200, continued.text
+    body = continued.json()
+    assert body["status"] == "ok"
+    assert [t["entityUid"] for t in body["tracks"]] == [t["entity_uid"] for t in rest]
+    assert body["tracks"][0]["artwork"] == (
+        f"/api/albums/by-entity/{album['entity_uid']}/cover?size=512"
+    )
+    assert seen[-1][0] == descriptor
+    assert {t["entity_uid"] for t in first} <= seen[-1][1]
+
+    # A session still cannot call the continuation itself.
+    refused = client.post(
+        "/api/playback/continuation",
+        json={"plannerVersion": "smart-mix-v2", "context": _CONTINUATION_CONTEXT},
+        headers=session,
+    )
+    assert refused.status_code == 403
+
+
+def test_device_token_without_a_radio_continues_nothing(client, listener):
+    _, _, device = listener
+    response = client.post(
+        "/api/playback/continuation",
+        json={"plannerVersion": "smart-mix-v2", "context": _CONTINUATION_CONTEXT},
+        headers=device,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "exhausted"
+
+
+def test_queue_artist_station_by_uid_seeds_on_the_library_id(
+    client, listener, monkeypatch
+):
+    artist = _artist("Voice Band")
+    album = _album(artist, "Voice Record")
+    tracks = _tracks(album, 2)
+    descriptors = []
+
+    def _radio(descriptor, *, user, limit, exclude_entity_uids):
+        descriptors.append(dict(descriptor))
+        return [{"track_entity_uid": t["entity_uid"]} for t in tracks], False
+
+    monkeypatch.setattr("crate.api.radio.continuation_radio_tracks", _radio)
+    for _, headers in _both(listener):
+        response = _queue(
+            client, headers, node=f"station:artist:{artist['entity_uid'].upper()}"
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["continuation"]["seedId"] == str(artist["id"])
+        missing = _queue(client, headers, node=f"station:artist:{uuid.uuid4()}")
+        assert missing.status_code == 404
+    assert descriptors[0]["seedType"] == "artist"
+    assert descriptors[0]["seedId"] == str(artist["id"])
+    # Album radios stay on library ids.
+    album_by_uid = _queue(
+        client, listener[1], node=f"station:album:{album['entity_uid']}"
+    )
+    assert album_by_uid.status_code == 404
+
+
 @pytest.mark.parametrize(
     ("delivery", "in_url_when_original", "suffix"),
     [
