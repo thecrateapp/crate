@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from crate.api.auth import (
     _require_auth,
-    _require_continuation_token,
+    _require_continuation_access,
     _require_transition_plan_access,
     _require_vdj_scope,
 )
@@ -256,7 +256,7 @@ def playback_continuation(
     request: Request,
     payload: PlaybackContinuationRequest = Body(...),
 ) -> PlaybackContinuationResponse:
-    user = _require_continuation_token(request)
+    user = _require_continuation_access(request)
     descriptor = get_continuation_descriptor(int(user["access_token_id"]))
     if not descriptor:
         return PlaybackContinuationResponse(
@@ -384,11 +384,25 @@ def native_track_fields(
     }
 
 
+def _continuation_artwork(row: dict) -> str | None:
+    """The album cover path of a continuation row, for native now-playing."""
+    raw = str(row.get("album_entity_uid") or "")
+    try:
+        uid = str(UUID(raw))
+    except ValueError:
+        return None
+    if row.get("has_cover") is False:
+        return None
+    return f"/api/albums/by-entity/{uid}/cover?size=512"
+
+
 def _continuation_track(row: dict, delivery: str) -> ContinuationTrackResponse | None:
     fields = native_track_fields(row, delivery)
     if fields is None:
         return None
-    return ContinuationTrackResponse(**fields, source=row)
+    return ContinuationTrackResponse(
+        **fields, artwork=_continuation_artwork(row), source=row
+    )
 
 
 @router.post(

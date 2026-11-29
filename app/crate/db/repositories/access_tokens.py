@@ -340,23 +340,63 @@ def revoke_native_device_token(user_id: int, token_id: int, *, session=None) -> 
         return bool(getattr(result, "rowcount", 0))
 
 
+def set_native_device_continuation_descriptor(
+    user_id: int,
+    token_id: int,
+    descriptor: dict[str, Any],
+    *,
+    session=None,
+) -> bool:
+    """Store the queue descriptor a device token may continue (AA4).
+
+    The device queue endpoint records the radio or mix it resolved for a
+    native device token on that token's own row, the column continuation
+    tokens use, so `POST /api/playback/continuation` can refill it with the
+    same token. One descriptor per device: the latest queue wins.
+    """
+    with optional_scope(session) as current:
+        result = current.execute(
+            text(
+                """
+                UPDATE user_access_tokens
+                SET continuation_descriptor = CAST(:descriptor AS jsonb)
+                WHERE id = :token_id
+                  AND user_id = :user_id
+                  AND token_type = :token_type
+                  AND revoked_at IS NULL
+                """
+            ),
+            {
+                "descriptor": json.dumps(descriptor),
+                "token_id": token_id,
+                "user_id": user_id,
+                "token_type": NATIVE_DEVICE_TOKEN_TYPE,
+            },
+        )
+        return bool(getattr(result, "rowcount", 0))
+
+
 def get_continuation_descriptor(
     token_id: int,
     *,
     session=None,
 ) -> dict[str, Any] | None:
+    """The descriptor a continuation token or a native device token continues."""
+
     def _impl(current) -> dict[str, Any] | None:
         value = current.execute(
             text(
                 """
                 SELECT continuation_descriptor
                 FROM user_access_tokens
-                WHERE id = :token_id AND token_type = :token_type
+                WHERE id = :token_id
+                  AND token_type IN (:continuation_type, :device_type)
                 """
             ),
             {
                 "token_id": token_id,
-                "token_type": PLAYBACK_CONTINUATION_TOKEN_TYPE,
+                "continuation_type": PLAYBACK_CONTINUATION_TOKEN_TYPE,
+                "device_type": NATIVE_DEVICE_TOKEN_TYPE,
             },
         ).scalar_one_or_none()
         if isinstance(value, str):
@@ -670,4 +710,5 @@ __all__ = [
     "revoke_native_device_token",
     "revoke_user_access_tokens",
     "rotate_access_token",
+    "set_native_device_continuation_descriptor",
 ]

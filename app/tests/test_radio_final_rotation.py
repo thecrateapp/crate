@@ -190,7 +190,7 @@ def test_legacy_native_delivery_records_only_rows_returned_after_known_and_limit
     _no_planner_io(monkeypatch)
     monkeypatch.setattr(
         smart_mix,
-        "_require_continuation_token",
+        "_require_continuation_access",
         lambda _request: {"id": 42, "access_token_id": 21},
     )
     monkeypatch.setattr(

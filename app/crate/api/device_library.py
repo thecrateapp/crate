@@ -50,6 +50,9 @@ from crate.db.queries.decks_library import (
     coerce_after,
     get_decks_container_tracks,
 )
+from crate.db.repositories.access_tokens import (
+    set_native_device_continuation_descriptor,
+)
 from crate.db.queries.device_library import (
     ALBUM_TRACK_KEYS,
     FOLLOWED_ARTIST_KEYS,
@@ -146,6 +149,9 @@ _FIXED_NODES = {
 _MIX_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
 _PLAYLIST_ID = re.compile(r"^[0-9]{1,9}$")
 _STATION_ID = re.compile(r"^(artist|album):([0-9]{1,18})$")
+# An artist radio by the artist's entity uid: what a voice request that
+# matched an artist in search (whose items carry uids) starts (AA4).
+_ARTIST_UID_STATION = re.compile(r"^artist:([0-9a-fA-F-]{36})$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +191,10 @@ def _parse_ref(raw: str) -> _Ref | None:
         match = _STATION_ID.fullmatch(value)
         if match:
             return _Ref(kind, f"{match.group(1)}:{int(match.group(2))}")
+        by_uid = _ARTIST_UID_STATION.fullmatch(value)
+        uid = _canonical_uuid(by_uid.group(1).lower()) if by_uid else None
+        if uid:
+            return _Ref(kind, f"artist:{uid}")
     return None
 
 
@@ -849,6 +859,12 @@ def _container_tracks(
         seed_type: Literal["artist", "album"] = (
             "artist" if seed_kind == "artist" else "album"
         )
+        if not seed_id.isdigit():
+            # station:artist:<uid>; the radio seeds on the library id.
+            artist = get_device_artist(seed_id)
+            if artist is None:
+                raise HTTPException(status_code=404, detail="Artist not found")
+            seed_id = str(int(artist["artist"]["id"]))
         descriptor = ContinuationDescriptor(
             kind="seeded_radio", seedType=seed_type, seedId=seed_id
         )
@@ -892,6 +908,9 @@ def device_queue(request: Request, body: DeviceQueueRequest) -> DeviceQueueRespo
     """At most 500 tracks in order, with stream URLs for the device.
 
     Radios and mixes also return a `seeded_radio` continuation descriptor.
+    For a native device token it is also recorded on that token, so the
+    device refills the queue through `POST /api/playback/continuation` with
+    the same token.
     """
     user = _require_device_user(request)
     if body.item_ids is not None:
@@ -924,8 +943,24 @@ def device_queue(request: Request, body: DeviceQueueRequest) -> DeviceQueueRespo
         if first is not None:
             tracks.insert(0, first)
         start_index = 0
+    if continuation is not None and tracks:
+        _remember_device_continuation(user, continuation)
     return DeviceQueueResponse(
         tracks=tracks, start_index=start_index, continuation=continuation
+    )
+
+
+def _remember_device_continuation(
+    user: dict, continuation: ContinuationDescriptor
+) -> None:
+    # One small UPDATE of the caller's own token row; sessions keep the
+    # descriptor in the response only (JS mints its own continuation token).
+    if user.get("token_type") != "native_device" or not user.get("access_token_id"):
+        return
+    set_native_device_continuation_descriptor(
+        int(user["id"]),
+        int(user["access_token_id"]),
+        continuation.model_dump(by_alias=True, exclude_none=True),
     )
 
 

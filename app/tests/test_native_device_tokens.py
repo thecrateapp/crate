@@ -263,13 +263,56 @@ def test_vdj_scope_checks_are_unchanged_for_virtualdj_tokens(monkeypatch):
     assert "vdj.media.read" in exc.value.detail
 
 
-def test_continuation_endpoint_still_requires_a_continuation_token():
+def test_continuation_access_accepts_continuation_and_device_tokens_only():
     from crate.api import auth
 
+    # The strict guard still means a JS-minted continuation token ...
     with pytest.raises(HTTPException) as exc:
         auth._require_continuation_token(_device_user_request())
-
     assert exc.value.status_code == 403
+
+    # ... while the continuation endpoint also takes the device token (AA4).
+    device = _device_user_request("/api/playback/continuation")
+    assert auth._require_continuation_access(device)["token_type"] == "native_device"
+
+    continuation = _request("POST", "/api/playback/continuation")
+    continuation.state.user = {
+        "id": 42,
+        "auth_type": "access_token",
+        "token_type": "playback_continuation",
+        "scopes": ["playback.continuation"],
+    }
+    assert (
+        auth._require_continuation_access(continuation)["token_type"]
+        == "playback_continuation"
+    )
+
+    for other in (
+        {"id": 42, "auth_type": "session", "session_id": "s-1"},
+        {
+            "id": 42,
+            "auth_type": "access_token",
+            "token_type": "virtualdj",
+            "scopes": ["vdj.smart_mix.read"],
+        },
+    ):
+        request = _request("POST", "/api/playback/continuation")
+        request.state.user = other
+        with pytest.raises(HTTPException) as refused:
+            auth._require_continuation_access(request)
+        assert refused.value.status_code == 403
+
+    # A device token without its scope is refused too.
+    unscoped = _request("POST", "/api/playback/continuation")
+    unscoped.state.user = {
+        "id": 42,
+        "auth_type": "access_token",
+        "token_type": "native_device",
+        "scopes": [],
+    }
+    with pytest.raises(HTTPException) as missing:
+        auth._require_continuation_access(unscoped)
+    assert missing.value.status_code == 403
 
 
 # ── Migration 170 ─────────────────────────────────────────────────────────
