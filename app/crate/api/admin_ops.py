@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.responses import StreamingResponse
 
 from crate.api._deps import json_dumps
 from crate.api.openapi_responses import AUTH_ERROR_RESPONSES
 from crate.api.permissions import require_any_permission
 from crate.api.redis_sse import close_pubsub, open_pubsub
-from crate.api.schemas.operations import AdminOpsSnapshotResponse
+from crate.api.schemas.operations import AdminOpsSnapshotResponse, ProblemSilenceRequest
+from crate.db.ops_runtime import get_ops_runtime_state
 from crate.db.ops_snapshot import get_cached_ops_snapshot
+from crate.db.repositories.ops_overview_state import SYSTEM_OVERVIEW_KEY
+from crate.db.repositories.ops_problem_silences import (
+    delete_problem_silences,
+    upsert_problem_silence,
+)
 from crate.db.snapshot_events import snapshot_channel
+from crate.ops_overview.service import reapply_silences
 
 router = APIRouter(tags=["admin"])
 
@@ -81,3 +89,51 @@ async def api_admin_ops_stream(request: Request):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+_SILENCE_DURATIONS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "until_change": None,
+}
+
+
+@router.post(
+    "/api/admin/ops/problems/{key:path}/silence",
+    status_code=204,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Silence a known overview problem",
+)
+def api_admin_ops_silence_problem(
+    key: str, body: ProblemSilenceRequest, request: Request
+):
+    user = require_any_permission(request, ("ops.runtime.manage",))
+    stored = get_ops_runtime_state(SYSTEM_OVERVIEW_KEY) or {}
+    problem = next(
+        (p for p in stored.get("problems") or [] if p.get("key") == key), None
+    )
+    if problem is None:
+        raise HTTPException(status_code=404, detail="Unknown problem")
+    now = datetime.now(timezone.utc)
+    delta = _SILENCE_DURATIONS[body.duration]
+    upsert_problem_silence(
+        key,
+        silenced_severity=problem["severity"],
+        until=now + delta if delta is not None else None,
+        created_by=user["id"],
+    )
+    reapply_silences(now)
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/api/admin/ops/problems/{key:path}/silence",
+    status_code=204,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Remove the silence of an overview problem",
+)
+def api_admin_ops_unsilence_problem(key: str, request: Request):
+    require_any_permission(request, ("ops.runtime.manage",))
+    delete_problem_silences([key])
+    reapply_silences(datetime.now(timezone.utc))
+    return Response(status_code=204)

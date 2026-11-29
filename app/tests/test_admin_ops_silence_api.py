@@ -1,0 +1,144 @@
+"""Silence endpoints for known overview problems."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+
+RUNTIME = "ops.runtime.manage"
+KEY = "storage:disk_full"
+ID_KEY = "backups:copy_late:3f2a9c"
+
+
+def _state(now: datetime) -> dict:
+    def problem(key, subsystem):
+        return {
+            "key": key,
+            "subsystem": subsystem,
+            "severity": "warning",
+            "title": "Problem",
+            "detail": "detail",
+            "href": "/x",
+            "since": now.isoformat(),
+            "silenced": None,
+            "escalated": False,
+        }
+
+    def sub(sid):
+        return {
+            "id": sid,
+            "label": sid,
+            "state": "warning",
+            "silenced": False,
+            "figure": None,
+            "href": "/x",
+            "reason": None,
+        }
+
+    return {
+        "evaluated_at": now.isoformat(),
+        "verdict": "warning",
+        "scope": {"checked": 2, "no_signal": 0},
+        "subsystems": [sub("storage"), sub("backups")],
+        "problems": [problem(KEY, "storage"), problem(ID_KEY, "backups")],
+        "pulse": None,
+        "history": {},
+    }
+
+
+@pytest.fixture
+def api(pg_db, test_app, monkeypatch):
+    session = {"caps": {RUNTIME}}
+
+    async def resolve_user(self, request):
+        from crate.db.tx import read_scope
+
+        with read_scope() as s:
+            uid = s.execute(text("SELECT min(id) FROM users")).scalar_one()
+        return {"id": uid, "role": "user", "username": "ops"}
+
+    monkeypatch.setattr("crate.api.auth.AuthMiddleware.resolve_user", resolve_user)
+    monkeypatch.setattr(
+        "crate.api.permissions.has_capability",
+        lambda user, cap: bool(user) and cap in session["caps"],
+    )
+    from crate.db.repositories.ops_overview_state import save_overview
+
+    save_overview(_state(datetime.now(timezone.utc)), delete_silence_keys=[])
+    test_app.session = session
+    return test_app
+
+
+def _stored_problem(key: str) -> dict:
+    from crate.db.ops_runtime import get_ops_runtime_state
+
+    state = get_ops_runtime_state("system_overview")
+    return next(p for p in state["problems"] if p["key"] == key)
+
+
+def _silence_row(key: str):
+    from crate.db.repositories.ops_problem_silences import list_problem_silences
+
+    return next((r for r in list_problem_silences() if r["problem_key"] == key), None)
+
+
+def test_silence_requires_runtime_manage(api):
+    api.session["caps"] = set()
+    resp = api.post(
+        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"}
+    )
+    assert resp.status_code == 403
+    assert api.delete(f"/api/admin/ops/problems/{KEY}/silence").status_code == 403
+
+
+def test_silence_unknown_problem_is_404(api):
+    resp = api.post(
+        "/api/admin/ops/problems/nope:missing/silence", json={"duration": "24h"}
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Unknown problem"
+
+
+def test_silence_rejects_unknown_duration(api):
+    resp = api.post(
+        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "1y"}
+    )
+    assert resp.status_code == 422
+
+
+def test_silence_accepts_keys_with_colons_and_ids(api):
+    resp = api.post(
+        f"/api/admin/ops/problems/{ID_KEY}/silence", json={"duration": "7d"}
+    )
+    assert resp.status_code == 204
+    assert _silence_row(ID_KEY)["silenced_severity"] == "warning"
+    assert _stored_problem(ID_KEY)["silenced"] is not None
+
+
+def test_silence_24h_sets_until_about_a_day_ahead(api):
+    resp = api.post(
+        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"}
+    )
+    assert resp.status_code == 204
+    until = datetime.fromisoformat(_stored_problem(KEY)["silenced"]["until"])
+    delta = until - datetime.now(timezone.utc)
+    assert timedelta(hours=23, minutes=55) < delta < timedelta(hours=24, minutes=1)
+
+
+def test_silence_until_change_stores_null_until(api):
+    resp = api.post(
+        f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "until_change"}
+    )
+    assert resp.status_code == 204
+    assert _silence_row(KEY)["until"] is None
+    assert _stored_problem(KEY)["silenced"]["until"] is None
+
+
+def test_delete_clears_the_silence_and_is_idempotent(api):
+    api.post(f"/api/admin/ops/problems/{KEY}/silence", json={"duration": "24h"})
+    assert api.delete(f"/api/admin/ops/problems/{KEY}/silence").status_code == 204
+    assert _silence_row(KEY) is None
+    assert _stored_problem(KEY)["silenced"] is None
+    assert api.delete(f"/api/admin/ops/problems/{KEY}/silence").status_code == 204

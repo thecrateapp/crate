@@ -1,7 +1,7 @@
 """Schema models for setup, scanner, matcher, duplicates, and batch endpoints."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -296,3 +296,7 @@ class BatchTaskEnqueueResponse(BaseModel):
     status: str
     task_id: str
     count: int
+
+
+class ProblemSilenceRequest(BaseModel):
+    duration: Literal["24h", "7d", "until_change"]
