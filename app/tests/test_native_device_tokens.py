@@ -839,6 +839,61 @@ def test_device_token_reaches_its_allowlisted_routes(client):
     assert cast.status_code == 404
 
 
+def test_device_token_play_retries_are_recorded_once(client):
+    """NativePlayReporter (AA5) resends an outbox entry whose answer was lost."""
+    user, _, headers = _signed_in("device-http-plays@test.com")
+    device = _bearer(_mint(client, headers).json()["token"])
+    started = datetime.now(timezone.utc) - timedelta(minutes=4)
+    # The native payload: JS's fields, nulls the server resolves, and
+    # Date.toISOString() timestamps.
+    play = {
+        "client_event_id": str(uuid.uuid4()),
+        "track_id": None,
+        "global_track_uid": None,
+        "track_entity_uid": None,
+        "track_path": "Band/Record/01 Song.flac",
+        "title": "Song",
+        "artist": "Band",
+        "album": "Record",
+        "started_at": started.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "ended_at": (started + timedelta(seconds=31)).strftime(
+            "%Y-%m-%dT%H:%M:%S.000Z"
+        ),
+        "played_seconds": 30.0,
+        "track_duration_seconds": 200.0,
+        "completion_ratio": 0.15,
+        "was_skipped": False,
+        "was_completed": True,
+        "play_source_type": None,
+        "play_source_id": None,
+        "play_source_name": None,
+        "context_artist": "Band",
+        "context_album": "Record",
+        "context_playlist_id": None,
+        "device_type": "car",
+        "app_platform": "listen-android",
+        "playback_session": None,
+    }
+
+    first = client.post("/api/me/play-events", json=play, headers=device)
+    retry = client.post("/api/me/play-events", json=play, headers=device)
+
+    assert first.status_code == 200, first.text
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == first.json()["id"]
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        rows = session.execute(
+            text(
+                "SELECT device_type, app_platform FROM user_play_events "
+                "WHERE user_id = :user_id AND client_event_id = :client_event_id"
+            ),
+            {"user_id": user["id"], "client_event_id": play["client_event_id"]},
+        ).all()
+    assert [tuple(row) for row in rows] == [("car", "listen-android")]
+
+
 def test_device_token_is_refused_outside_its_allowlist(client):
     _, _, headers = _signed_in("device-http-denied@test.com")
     device = _bearer(_mint(client, headers).json()["token"])

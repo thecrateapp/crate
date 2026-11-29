@@ -256,6 +256,10 @@ export function usePlayerPlaybackRuntime({
     playSourceRef,
   });
 
+  const endPlaySessionForAdoption = useCallback(
+    () => flushCurrentPlayEvent("interrupted"),
+    [flushCurrentPlayEvent],
+  );
   const adoptNativeOwnedQueue = useNativeOwnedQueueAdoption({
     queueRef,
     queueReadinessRef,
@@ -270,6 +274,7 @@ export function usePlayerPlaybackRuntime({
     commitDuration,
     commitIsPlaying,
     rememberActiveTrack,
+    endPlaySession: endPlaySessionForAdoption,
   });
 
   // On app resume and when native reports a queue the app does not show:

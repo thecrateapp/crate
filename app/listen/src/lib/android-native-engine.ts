@@ -201,6 +201,18 @@ export function isNativeOwnedQueueRevision(
   );
 }
 
+/**
+ * True while the Android native player holds a queue native owns, adopted
+ * or not: native reports its plays (`NativePlayReporter`, Android Auto D4),
+ * so JS's play tracker must not.
+ */
+export function isPlayReportedNatively(): boolean {
+  return (
+    shouldUseAndroidNativePlayer() &&
+    isNativeOwnedQueueRevision(androidNativeEngine.currentQueueRevision())
+  );
+}
+
 const nativePlayback = registerPlugin<CrateNativePlaybackPlugin>(
   "CrateNativePlayback",
 );

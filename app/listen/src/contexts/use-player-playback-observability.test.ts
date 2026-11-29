@@ -2,6 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Track } from "@/contexts/player-types";
+import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
+import { isPlayReportedNatively } from "@/lib/android-native-engine";
 import { usePlayerPlaybackObservability } from "./use-player-playback-observability";
 
 const {
@@ -55,6 +57,7 @@ vi.mock("@/lib/playback-provenance", () => ({
 
 vi.mock("@/lib/android-native-engine", () => ({
   shouldUseAndroidNativePlayer: vi.fn(() => false),
+  isPlayReportedNatively: vi.fn(() => false),
 }));
 
 const track: Track = {
@@ -90,6 +93,10 @@ describe("usePlayerPlaybackObservability", () => {
     expect(result.current.flushCurrentPlayEvent).toBe(flushCurrentPlayEvent);
     expect(result.current.markSeekPosition).toBe(markSeekPosition);
     expect(result.current.recordProgress).toBe(recordProgress);
+    // Native reports the plays of the queues it owns (Android Auto D4).
+    expect(vi.mocked(usePlayEventTracker).mock.calls[0]![1]).toBe(
+      isPlayReportedNatively,
+    );
     expect(subscribeToPlaybackDeliveryNetworkChanges).toHaveBeenCalledOnce();
     expect(installPlaybackQoeFlush).toHaveBeenCalledOnce();
 

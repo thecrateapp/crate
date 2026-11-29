@@ -8,7 +8,10 @@ import type {
   EngineState,
   NativeEventMetadata,
 } from "@/lib/playback-engine";
-import { androidNativeEngine } from "@/lib/android-native-engine";
+import {
+  androidNativeEngine,
+  isNativeOwnedQueueRevision,
+} from "@/lib/android-native-engine";
 import { actualNativeMixState } from "@/lib/native-mix-state";
 
 type ValueRef<T> = { readonly current: T };
@@ -491,8 +494,13 @@ export function useNativePlaybackReconciliation({
   // position to the end of each track). The play session that was counting
   // the track playing when the WebView froze died with that WebView, so the
   // first checkpoint for the current track opens a new one.
+  //
+  // Events of a queue native owns (`native:*`) are skipped: native reported
+  // those plays itself (D4), and the state read after the replay places the
+  // queue, so replaying them could only count a play twice.
   const applyReplayedNativeEvent = useCallback(
     (eventName: string, payload: EnginePositionEvent & { reason?: string }) => {
+      if (isNativeOwnedQueueRevision(payload.revision)) return;
       const event = { ...payload, nativeTimeMs: undefined };
       if (eventName === "trackChanged") {
         applyNativeTrackChange(event);

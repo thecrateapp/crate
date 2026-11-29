@@ -69,6 +69,7 @@ export function useNativeOwnedQueueAdoption({
   commitDuration,
   commitIsPlaying,
   rememberActiveTrack,
+  endPlaySession,
 }: {
   queueRef: ValueRef<Track[]>;
   queueReadinessRef?: MutableRefObject<PlaybackQueueReadiness>;
@@ -83,6 +84,12 @@ export function useNativeOwnedQueueAdoption({
   commitDuration: (duration: number) => void;
   commitIsPlaying: (isPlaying: boolean) => void;
   rememberActiveTrack: (track: Track | undefined) => void;
+  /**
+   * Ends the play JS was counting for its own queue. Called while JS's
+   * revision is still current, so JS reports that play; native reports the
+   * car queue's plays from here on (D4).
+   */
+  endPlaySession?: () => void;
 }) {
   const inFlightRef = useRef<Promise<boolean> | null>(null);
 
@@ -113,6 +120,7 @@ export function useNativeOwnedQueueAdoption({
       const tracks = snapshot.tracks.map(nativeQueueTrackToTrack);
       const index = Math.max(0, Math.min(snapshot.index, tracks.length - 1));
       const current = tracks[index];
+      endPlaySession?.();
       androidNativeEngine.adoptNativeOwnedQueue(
         snapshot.revision,
         snapshot.appendedSequence,
@@ -150,6 +158,7 @@ export function useNativeOwnedQueueAdoption({
     commitDuration,
     commitIsPlaying,
     commitQueue,
+    endPlaySession,
     jamQueueLockedRef,
     queueReadinessRef,
     queueRef,

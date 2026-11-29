@@ -69,6 +69,28 @@ describe("android native engine flags", () => {
     expect(shouldUseAndroidNativePlayer()).toBe(true);
   });
 
+  it("says native reports plays only while it holds a queue it owns", async () => {
+    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
+    const { androidNativeEngine, isPlayReportedNatively } =
+      await import("@/lib/android-native-engine");
+
+    expect(isPlayReportedNatively()).toBe(false);
+    androidNativeEngine.adoptPersistedQueueRevision("js-rev");
+    expect(isPlayReportedNatively()).toBe(false);
+    androidNativeEngine.adoptNativeOwnedQueue("native:car");
+    expect(isPlayReportedNatively()).toBe(true);
+  });
+
+  it("never defers plays to native outside the Android native player", async () => {
+    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
+    const { androidNativeEngine, isPlayReportedNatively } =
+      await import("@/lib/android-native-engine");
+
+    androidNativeEngine.adoptNativeOwnedQueue("native:car");
+
+    expect(isPlayReportedNatively()).toBe(false);
+  });
+
   it("ignores the flag outside Android native runtime", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
     const { shouldUseAndroidNativePlayer } =

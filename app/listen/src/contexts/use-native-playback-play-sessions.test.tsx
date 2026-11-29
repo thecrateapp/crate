@@ -5,6 +5,8 @@ import type { EnginePositionEvent, EngineState } from "@/lib/playback-engine";
 
 vi.mock("@/lib/android-native-engine", () => ({
   androidNativeEngine: { isCurrentQueueRevision: () => true },
+  isNativeOwnedQueueRevision: (revision?: string | null) =>
+    typeof revision === "string" && revision.startsWith("native:"),
 }));
 
 const A = { id: "a", title: "A", artist: "Band" };
@@ -94,6 +96,33 @@ describe("native play sessions", () => {
     );
     expect(options.commitCurrentIndex).toHaveBeenCalledWith(1);
     expect(options.commitCurrentTime).toHaveBeenLastCalledWith(0);
+  });
+
+  it("ignores replayed events of a native-owned queue (native reports them)", () => {
+    const { options, result } = render();
+    sequence += 1;
+
+    act(() =>
+      result.current.applyReplayedNativeEvent("playEventCheckpoint", {
+        revision: "native:car",
+        nativeSequence: sequence,
+        index: 0,
+        positionMs: 65_000,
+        durationMs: 200_000,
+        isPlaying: true,
+      }),
+    );
+    act(() =>
+      result.current.applyReplayedNativeEvent("trackChanged", {
+        ...trackChange(1, "auto"),
+        revision: "native:car",
+      }),
+    );
+
+    expect(options.ensureTrackerSession).not.toHaveBeenCalled();
+    expect(options.recordProgress).not.toHaveBeenCalled();
+    expect(options.rotateTrackerSession).not.toHaveBeenCalled();
+    expect(options.commitCurrentIndex).not.toHaveBeenCalled();
   });
 
   it("does not open a replay session for a track JS is not on", () => {

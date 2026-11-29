@@ -442,3 +442,56 @@ describe("ensureSession", () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 });
+
+describe("usePlayEventTracker — native-owned queues (Android Auto D4)", () => {
+  function setupNative() {
+    const nativeOwned = { current: true };
+    const snapshotRef = { current: { currentTime: 0, duration: 180 } };
+    const isReportedNatively = () => nativeOwned.current;
+    const { result } = renderHook(() =>
+      usePlayEventTracker(() => snapshotRef.current, isReportedNatively),
+    );
+    return { result, nativeOwned };
+  }
+
+  function listen(
+    result: ReturnType<typeof setupNative>["result"],
+    seconds: number,
+  ) {
+    for (let t = 1; t <= seconds; t++) {
+      act(() => result.current.recordProgress(t));
+    }
+  }
+
+  it("does not report plays of a queue native owns, adopted or not", () => {
+    const { result } = setupNative();
+    act(() => result.current.startSession(TRACK_A, null));
+    listen(result, 30);
+    act(() =>
+      result.current.rotateSession("completed", TRACK_A, TRACK_B, null),
+    );
+    listen(result, 10);
+    act(() => result.current.flushCurrentPlayEvent("skipped", TRACK_B));
+
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("reports again once JS's own queue is current when the play ends", () => {
+    const { result, nativeOwned } = setupNative();
+    // The car track ends while its revision is native: native reports it.
+    act(() => result.current.startSession(TRACK_A, null));
+    listen(result, 30);
+    act(() => result.current.flushCurrentPlayEvent("interrupted"));
+    // JS starts its queue before the native load assigns the JS revision.
+    act(() => result.current.startSession(TRACK_B, SRC));
+    nativeOwned.current = false;
+    listen(result, 10);
+    act(() => result.current.flushCurrentPlayEvent("skipped", TRACK_B));
+
+    expect(mockPost).toHaveBeenCalledOnce();
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({
+      title: "B",
+      was_skipped: true,
+    });
+  });
+});

@@ -173,8 +173,8 @@ Decisions taken in AA4 (2026-11-29; details in `docs/technical/android-auto.md`)
   focus first, exact titles before partial ones, then track, album, artist radio
   (`station:artist:<uid>`, top tracks on older servers). `MEDIA_PLAY_FROM_SEARCH` is declared
   on the activity, which forwards it to the service.
-- **Plays (for AA5).** Until AA5, JS reports the plays of a car queue it adopted; AA5 makes JS
-  skip `native:*` revisions when native reports them.
+- **Plays (for AA5).** Until AA5, JS reported the plays of a car queue it adopted; AA5 makes JS
+  skip `native:*` revisions, which native reports.
 
 ### 5. Plays from native-owned queues (phase AA5)
 
@@ -185,6 +185,23 @@ Decisions taken in AA4 (2026-11-29; details in `docs/technical/android-auto.md`)
   answers, so plays survive process death and offline driving. `client_event_id` makes
   retries safe.
 - JS ignores durable events of `native:*` revisions, so plays are reported once (D4).
+
+Decisions taken in AA5 (2026-11-29; details in `docs/technical/android-auto.md`):
+
+- **Same rules as JS.** The reporter follows the events JS's tracker follows, with its delta cap,
+  2 s minimum, transitions and completion ratio, and posts JS's payload, so native and JS plays
+  read the same server-side. A Next the listener asked for skips the play even onto the next
+  index (JS flushes its own Next as a skip); an unrequested move there completes it.
+- **Device values.** `device_type` is `car` when a car controller was connected during the play
+  and otherwise `android` (not `mobile`), and `app_platform` is `listen-android` (not `android`):
+  those are the values JS already reports on Android, so only car plays stand apart.
+- **When JS skips.** JS decides at the end of each play whether the current revision is
+  `native:*`; adopting a car queue first ends JS's own play under JS's revision.
+- **Outbox.** Bounded to 500 plays per phone, bound to the profile's server; retries back off to
+  30 minutes and never expire on retries alone; JS clearing the profile drops them, as JS drops
+  its own queue on logout. The open play is saved per checkpoint and reported as interrupted
+  after a process death. No backend change: the device token already reaches
+  `POST /api/me/play-events`, which dedups on `client_event_id`.
 
 ### 6. Default Cast receiver queue (phase CQ)
 

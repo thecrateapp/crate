@@ -76,6 +76,9 @@ function setup(
     setPlaySource: vi.fn((source: PlaySource | null) => {
       playSourceRef.current = source;
     }),
+    endPlaySession: vi.fn(() => {
+      revisionsAtSessionEnd.push(engine.revision);
+    }),
   };
   const { result } = renderHook(() =>
     useNativeOwnedQueueAdoption({
@@ -98,8 +101,11 @@ function setup(
   };
 }
 
+let revisionsAtSessionEnd: string[] = [];
+
 beforeEach(() => {
   vi.clearAllMocks();
+  revisionsAtSessionEnd = [];
   engine.revision = "js:persisted";
   engine.currentQueueRevision.mockImplementation(() => engine.revision);
   engine.adoptNativeOwnedQueue.mockImplementation((revision: string) => {
@@ -163,6 +169,31 @@ describe("useNativeOwnedQueueAdoption", () => {
     expect(
       engine.adoptNativeOwnedQueue.mock.invocationCallOrder[0],
     ).toBeLessThan(calls.commitQueue.mock.invocationCallOrder[0]!);
+  });
+
+  it("ends JS's play while JS's revision is current, so JS reports it", async () => {
+    const { adopt, calls } = setup();
+
+    await act(async () => {
+      await adopt();
+    });
+
+    expect(calls.endPlaySession).toHaveBeenCalledOnce();
+    expect(revisionsAtSessionEnd).toEqual(["js:persisted"]);
+    expect(calls.endPlaySession.mock.invocationCallOrder[0]).toBeLessThan(
+      engine.adoptNativeOwnedQueue.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("keeps JS's play running when it does not adopt", async () => {
+    engine.getNativeOwnedQueueSnapshot.mockResolvedValue(null);
+    const { adopt, calls } = setup();
+
+    await act(async () => {
+      await adopt();
+    });
+
+    expect(calls.endPlaySession).not.toHaveBeenCalled();
   });
 
   it("leaves an already adopted queue to the appended-track sync", async () => {
