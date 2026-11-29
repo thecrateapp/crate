@@ -179,10 +179,6 @@
       "active": 0,
       "pending": 0,
       "blocking": false
-    },
-    "systems": {
-      "postgres": true,
-      "watcher": true
     }
   },
   "recent": {
@@ -326,5 +322,160 @@
         "description": "Replayable invalidation stream keyed by Last-Event-ID."
       }
     ]
+  },
+  "overview": {
+    "evaluated_at": "2026-10-10T21:00:30Z",
+    "verdict": "critical",
+    "scope": {
+      "checked": 11,
+      "no_signal": 1
+    },
+    "subsystems": [
+      {
+        "id": "library",
+        "label": "Library",
+        "state": "ok",
+        "silenced": false,
+        "figure": "863 tracks",
+        "href": "/system",
+        "reason": null
+      },
+      {
+        "id": "database",
+        "label": "Database",
+        "state": "ok",
+        "silenced": false,
+        "figure": "12 ms",
+        "href": null,
+        "reason": null
+      },
+      {
+        "id": "workers",
+        "label": "Workers",
+        "state": "ok",
+        "silenced": false,
+        "figure": "3 of 3",
+        "href": "/tasks",
+        "reason": null
+      },
+      {
+        "id": "queues",
+        "label": "Queues",
+        "state": "warning",
+        "silenced": false,
+        "figure": "41 waiting",
+        "href": "/tasks",
+        "reason": null
+      },
+      {
+        "id": "analysis",
+        "label": "Analysis",
+        "state": "ok",
+        "silenced": false,
+        "figure": "758 analysed",
+        "href": "/analysis",
+        "reason": null
+      },
+      {
+        "id": "enrichment",
+        "label": "Enrichment",
+        "state": "critical",
+        "silenced": false,
+        "figure": "2 failing",
+        "href": "/tasks",
+        "reason": null
+      },
+      {
+        "id": "playback",
+        "label": "Playback",
+        "state": "ok",
+        "silenced": false,
+        "figure": "0 errors",
+        "href": "/playback",
+        "reason": null
+      },
+      {
+        "id": "storage",
+        "label": "Storage",
+        "state": "ok",
+        "silenced": false,
+        "figure": "28 GB",
+        "href": null,
+        "reason": null
+      },
+      {
+        "id": "backups",
+        "label": "Backups",
+        "state": "no_signal",
+        "silenced": false,
+        "figure": null,
+        "href": "/backups",
+        "reason": "No backup report yet"
+      },
+      {
+        "id": "federation",
+        "label": "Federation",
+        "state": "ok",
+        "silenced": false,
+        "figure": "0 peers",
+        "href": "/federation",
+        "reason": null
+      },
+      {
+        "id": "eventing",
+        "label": "Eventing",
+        "state": "ok",
+        "silenced": false,
+        "figure": "connected",
+        "href": "/system",
+        "reason": null
+      }
+    ],
+    "problems": [
+      {
+        "key": "enrichment.failing",
+        "subsystem": "enrichment",
+        "severity": "critical",
+        "title": "Artist enrichment is failing",
+        "detail": "2 enrichment tasks failed in the last hour.",
+        "href": "/tasks",
+        "since": "2026-10-10T20:30:00Z",
+        "silenced": null,
+        "escalated": false
+      },
+      {
+        "key": "queues.backlog",
+        "subsystem": "queues",
+        "severity": "warning",
+        "title": "Task queue backlog",
+        "detail": "41 tasks are waiting on the default queue.",
+        "href": "/tasks",
+        "since": "2026-10-10T20:45:00Z",
+        "silenced": null,
+        "escalated": false
+      },
+      {
+        "key": "analysis.lag",
+        "subsystem": "analysis",
+        "severity": "warning",
+        "title": "Analysis is behind",
+        "detail": "105 tracks are waiting for analysis.",
+        "href": "/analysis",
+        "since": "2026-10-09T09:00:00Z",
+        "silenced": {
+          "until": "2026-10-11T21:00:00Z",
+          "by": "admin"
+        },
+        "escalated": false
+      }
+    ],
+    "pulse": {
+      "listeners_now": 2,
+      "streams_now": 1,
+      "plays_24h": 37,
+      "plays_typical": 30,
+      "imports_24h": 4,
+      "evaluated_at": "2026-10-10T21:00:30Z"
+    }
   }
 }

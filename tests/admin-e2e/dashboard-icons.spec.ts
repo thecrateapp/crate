@@ -31,7 +31,7 @@ test("keeps long task names and progress inside the mobile report", async ({
 for (const width of [1440, 768, 390])
   test.describe(`Dashboard operational summary ${width}`, () => {
     test.use({ viewport: { width, height: 1100 } });
-    test("keeps three built regions and intercepted maintenance confirmations", async ({
+    test("keeps four built regions and intercepted maintenance confirmations", async ({
       page,
       openAdminPage,
       adminApi,
@@ -52,10 +52,13 @@ for (const width of [1440, 768, 390])
       adminApi.respondTo("/api/admin/ops-snapshot", snapshot);
       await openAdminPage("/");
       const main = page.getByRole("main");
-      await expect(main.getByRole("region")).toHaveCount(3);
+      await expect(main.getByRole("region")).toHaveCount(4);
       await expect(
-        main.getByText("Reported services responding", { exact: true }),
+        main.getByText("2 problems · 1 critical", { exact: true }),
       ).toBeVisible();
+      await expect(
+        main.getByRole("region", { name: "Subsystems" }).getByRole("listitem"),
+      ).toHaveCount(11);
       await expect(
         main.getByRole("heading", { name: "Dashboard", exact: true }),
       ).toHaveCSS("font-family", /Bricolage Grotesque/);
@@ -72,6 +75,20 @@ for (const width of [1440, 768, 390])
       await expect(
         main.locator('svg[data-admin-ux="dashboard-running-task"]'),
       ).toHaveCount(1);
+      if (width === 390) {
+        const columns = await main
+          .getByRole("region", { name: "Subsystems" })
+          .locator("ul")
+          .evaluate(
+            (n) => getComputedStyle(n).gridTemplateColumns.split(" ").length,
+          );
+        expect(columns).toBe(1);
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= 390,
+          ),
+        ).toBe(true);
+      }
       const gaps = await main
         .locator(".crate-form-field")
         .evaluateAll((nodes) =>
@@ -81,7 +98,7 @@ for (const width of [1440, 768, 390])
               n.children[0]!.getBoundingClientRect().bottom,
           ),
         );
-      expect(gaps).toEqual([8, 8]);
+      expect(gaps).toEqual([8]);
       const maintenance = main.getByRole("button", {
         name: "Maintenance",
         exact: true,
@@ -149,3 +166,20 @@ for (const width of [1440, 768, 390])
       ).toBe(true);
     });
   });
+
+test("shows three regions when there are no problems", async ({
+  page,
+  openAdminPage,
+  adminApi,
+}) => {
+  const snapshot = structuredClone(fixture),
+    now = Date.now();
+  snapshot.snapshot.built_at = new Date(now - 15000).toISOString();
+  snapshot.snapshot.stale_after = new Date(now + 60000).toISOString();
+  snapshot.overview.problems = [];
+  adminApi.respondTo("/api/admin/ops-snapshot", snapshot);
+  await openAdminPage("/");
+  const main = page.getByRole("main");
+  await expect(main.getByText("Working", { exact: true })).toBeVisible();
+  await expect(main.getByRole("region")).toHaveCount(3);
+});

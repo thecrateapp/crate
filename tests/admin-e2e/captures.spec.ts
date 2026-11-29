@@ -7,7 +7,7 @@ const pages = [
     name: "dashboard",
     path: "/",
     heading: "Dashboard",
-    ready: ["No service interruption reported."],
+    ready: ["Health evaluation has not reported yet"],
   },
   {
     name: "tasks",
