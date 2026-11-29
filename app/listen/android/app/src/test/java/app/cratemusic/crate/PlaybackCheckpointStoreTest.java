@@ -68,5 +68,34 @@ public class PlaybackCheckpointStoreTest {
         assertEquals("", restored.tracks.get(1).entityUid);
         assertEquals("uid-1", NativeTrack.fromCheckpoint(restored.tracks.get(0)).entityUid);
         assertEquals("", NativeTrack.fromCheckpoint(restored.tracks.get(0)).url);
+        assertFalse(restored.deviceRefill);
+    }
+
+    @Test
+    public void remembersThatANativeRadioRefillsThroughTheDeviceToken() {
+        PlaybackCheckpointStore.Checkpoint radio = new PlaybackCheckpointStore.Checkpoint(
+            "native:radio",
+            Arrays.asList(new PlaybackCheckpointStore.SafeTrack("t1", "Song", "", "", "", 0L, "uid-1")),
+            0,
+            5_000L,
+            "off",
+            true,
+            true
+        );
+
+        String serialized = PlaybackCheckpointStore.serialize(radio);
+        PlaybackCheckpointStore.Checkpoint restored = PlaybackCheckpointStore.deserialize(serialized);
+
+        assertTrue(restored.deviceRefill);
+        // The flag is all that is kept: never the token or the descriptor.
+        assertFalse(serialized.contains("crv_"));
+        assertFalse(serialized.contains("seed"));
+        assertFalse(
+            PlaybackCheckpointStore.deserialize(
+                PlaybackCheckpointStore.serialize(
+                    new PlaybackCheckpointStore.Checkpoint("native:album", radio.tracks, 0, 0L, "off", true)
+                )
+            ).deviceRefill
+        );
     }
 }

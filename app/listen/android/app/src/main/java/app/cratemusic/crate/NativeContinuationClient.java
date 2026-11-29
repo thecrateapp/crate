@@ -122,6 +122,37 @@ final class NativeContinuationClient {
             this.refill = refill;
         }
 
+        // The continuation of a queue native started itself (a car, AA4):
+        // authorized with the device token, on whose row the device queue
+        // endpoint recorded the radio or mix descriptor. The Smart Mix modes
+        // come from the last configuration JS sent (the listener's
+        // capabilities), or stay off without one.
+        static Config forDevice(
+            String apiBase,
+            String deviceToken,
+            long expiresAtMs,
+            boolean refill,
+            String delivery,
+            @Nullable Config modes
+        ) {
+            return new Config(
+                apiBase,
+                deviceToken,
+                expiresAtMs,
+                refill ? "radio" : "manual",
+                modes == null ? 0L : modes.preferredDurationMs,
+                modes != null && modes.allowBeatmatch,
+                modes != null && modes.allowBassHandoff,
+                modes != null && modes.allowLongBeatmatch,
+                delivery,
+                refill,
+                "",
+                0,
+                false,
+                modes == null ? DEFAULT_PLANNER_VERSION : modes.plannerVersion
+            );
+        }
+
         @Nullable
         static Config fromJson(JSONObject payload) {
             String token = payload.optString("token", "");
@@ -364,7 +395,7 @@ final class NativeContinuationClient {
                         raw.optString("title", "Unknown"),
                         raw.optString("artist", ""),
                         raw.optString("album", ""),
-                        "",
+                        absoluteArtwork(config.apiBase, raw.optString("artwork", "")),
                         "",
                         raw.optLong("durationMs", 0L),
                         null
@@ -399,6 +430,13 @@ final class NativeContinuationClient {
             response.optInt("batchIndex", -1),
             status
         );
+    }
+
+    // Continuation tracks carry the album cover as an API path (servers from
+    // AA4 on); it is made absolute on the server the stream comes from.
+    static String absoluteArtwork(String apiBase, @Nullable String artwork) {
+        if (artwork == null || !artwork.startsWith("/") || artwork.startsWith("//")) return "";
+        return apiBase + artwork;
     }
 
     private static JSONObject edgeContext(Config config) throws JSONException {

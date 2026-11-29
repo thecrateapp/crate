@@ -112,17 +112,39 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
             this.tracks = Collections.unmodifiableList(new ArrayList<>(tracks));
             this.continuation = continuation;
         }
+
+        // A radio or mix: the service refills it through the device token.
+        boolean refills() {
+            return continuation != null;
+        }
+    }
+
+    // A play request the library could not resolve, with the error the
+    // controller (the car) is shown.
+    static final class PlayRequestException extends IllegalStateException {
+        final SessionError error;
+
+        PlayRequestException(String message, SessionError error) {
+            super(message);
+            this.error = error;
+        }
     }
 
     static final class Strings {
         final String appName;
         final String signIn;
         final String unavailable;
+        final String noResults;
 
         Strings(String appName, String signIn, String unavailable) {
+            this(appName, signIn, unavailable, unavailable);
+        }
+
+        Strings(String appName, String signIn, String unavailable, String noResults) {
             this.appName = appName;
             this.signIn = signIn;
             this.unavailable = unavailable;
+            this.noResults = noResults;
         }
     }
 
@@ -396,6 +418,13 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
             );
         }
         if (request.rejected) return rejected();
+        if (request.isVoice()) {
+            return Futures.transform(
+                resolveVoice(mediaSession, controller, request),
+                resolved -> withStart(resolved, 0L),
+                MoreExecutors.directExecutor()
+            );
+        }
         if (request.resume) {
             DeviceLibraryRepository.QueueRequest rebuild = host.resumeRequest();
             if (rebuild == null) {
@@ -439,10 +468,76 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
             );
         }
         return Futures.transform(
-            resolve(request.queue),
+            request.isVoice() ? resolveVoice(mediaSession, controller, request) : resolve(request.queue),
             resolved -> resolved.items,
             MoreExecutors.directExecutor()
         );
+    }
+
+    // ── Voice ────────────────────────────────────────────────────────
+
+    // A voice request resolved and queued on the executor. On failure the
+    // controller gets a non-fatal error it can show (sign in, nothing found,
+    // server unreachable) and the request fails.
+    private ListenableFuture<Resolved> resolveVoice(
+        @Nullable MediaSession mediaSession,
+        @Nullable MediaSession.ControllerInfo controller,
+        PlayRequest request
+    ) {
+        return executor.submit(() -> {
+            try {
+                return resolved(voiceQueue(request.voiceQuery, request.voiceExtras));
+            } catch (PlayRequestException failure) {
+                if (mediaSession != null && controller != null) {
+                    mainExecutor.execute(() -> mediaSession.sendError(controller, failure.error));
+                }
+                throw failure;
+            }
+        });
+    }
+
+    // The queue a voice request plays (blocking; see VoiceSearchResolver for
+    // the order). Throws PlayRequestException when nothing can play.
+    DeviceLibraryRepository.Queue voiceQueue(@Nullable String query, @Nullable Bundle extras) {
+        if (!repository.hasProfile()) {
+            throw failure(DeviceLibraryRepository.Status.SIGNED_OUT);
+        }
+        VoiceSearchResolver.Match match = VoiceSearchResolver.resolve(repository, query, extras);
+        if (match.request == null) throw failure(match.status);
+        DeviceLibraryRepository.Queue queue = repository.queue(match.request);
+        if (!queue.isPlayable() && match.fallback != null &&
+            queue.status == DeviceLibraryRepository.Status.NOT_FOUND) {
+            queue = repository.queue(match.fallback);
+        }
+        if (!queue.isPlayable()) throw failure(queue.status);
+        Log.i(TAG, "Voice request resolved tracks=" + queue.tracks.size());
+        return queue;
+    }
+
+    // The resolution a voice request plays, for MEDIA_PLAY_FROM_SEARCH
+    // intents that reach the service without a controller (blocking).
+    Resolution voiceResolution(@Nullable String query, @Nullable Bundle extras) {
+        DeviceLibraryRepository.Queue queue = voiceQueue(query, extras);
+        return new Resolution(false, queue.tracks, queue.continuation);
+    }
+
+    PlayRequestException failure(DeviceLibraryRepository.Status status) {
+        Log.w(TAG, "Voice request not resolved: " + status);
+        return new PlayRequestException("Voice request " + status, voiceError(status));
+    }
+
+    SessionError voiceError(DeviceLibraryRepository.Status status) {
+        switch (status) {
+            case SIGNED_OUT:
+            case UNSUPPORTED:
+                return new SessionError(SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED, strings.signIn);
+            case UNAVAILABLE:
+                return new SessionError(SessionError.ERROR_IO, strings.unavailable);
+            case NOT_FOUND:
+            case OK:
+            default:
+                return new SessionError(SessionError.ERROR_BAD_VALUE, strings.noResults);
+        }
     }
 
     // The resolution the session's media items came from, removed so it
@@ -460,23 +555,40 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
         final boolean rejected;
         @Nullable
         final DeviceLibraryRepository.QueueRequest queue;
+        // A voice request (RequestMetadata.searchQuery); "" plays from Home.
+        @Nullable
+        final String voiceQuery;
+        @Nullable
+        final Bundle voiceExtras;
 
         private PlayRequest(
             boolean resume,
             boolean rejected,
-            @Nullable DeviceLibraryRepository.QueueRequest queue
+            @Nullable DeviceLibraryRepository.QueueRequest queue,
+            @Nullable String voiceQuery,
+            @Nullable Bundle voiceExtras
         ) {
             this.resume = resume;
             this.rejected = rejected;
             this.queue = queue;
+            this.voiceQuery = voiceQuery;
+            this.voiceExtras = voiceExtras;
         }
 
         static PlayRequest of(DeviceLibraryRepository.QueueRequest queue) {
-            return new PlayRequest(false, false, queue);
+            return new PlayRequest(false, false, queue, null, null);
         }
 
-        static final PlayRequest RESUME = new PlayRequest(true, false, null);
-        static final PlayRequest REJECTED = new PlayRequest(false, true, null);
+        static PlayRequest voice(String query, @Nullable Bundle extras) {
+            return new PlayRequest(false, false, null, query, extras);
+        }
+
+        boolean isVoice() {
+            return voiceQuery != null;
+        }
+
+        static final PlayRequest RESUME = new PlayRequest(true, false, null, null, null);
+        static final PlayRequest REJECTED = new PlayRequest(false, true, null, null, null);
     }
 
     // What a play request asks for, or null when the items are not library
@@ -488,8 +600,13 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
             MediaItem item = mediaItems.get(0);
             String mediaId = item.mediaId;
             if (mediaId.isEmpty()) {
-                // A voice request (requestMetadata.searchQuery) is phase AA4;
-                // refuse it rather than hand an empty item to the player.
+                // A voice request: "play <query>" (playFromSearch), or "play
+                // music" with an empty query. An empty item without one is
+                // refused rather than handed to the player.
+                String query = item.requestMetadata.searchQuery;
+                if (query != null && item.localConfiguration == null) {
+                    return PlayRequest.voice(query, item.requestMetadata.extras);
+                }
                 return item.localConfiguration == null ? PlayRequest.REJECTED : null;
             }
             if (RECENT_ITEM_ID.equals(mediaId)) return PlayRequest.RESUME;
@@ -569,11 +686,17 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
                 Log.w(TAG, "Library queue not resolved: " + queue.status);
                 throw new IllegalStateException("Library queue " + queue.status);
             }
-            String token = register(new Resolution(false, queue.tracks, queue.continuation));
-            List<MediaItem> items = new ArrayList<>();
-            for (NativeTrack track : queue.tracks) items.add(tagged(trackItem(track), token));
-            return new Resolved(items, queue.startIndex);
+            return resolved(queue);
         });
+    }
+
+    // The media items of a resolved queue, tagged with the token its
+    // resolution is registered under.
+    private Resolved resolved(DeviceLibraryRepository.Queue queue) {
+        String token = register(new Resolution(false, queue.tracks, queue.continuation));
+        List<MediaItem> items = new ArrayList<>();
+        for (NativeTrack track : queue.tracks) items.add(tagged(trackItem(track), token));
+        return new Resolved(items, queue.startIndex);
     }
 
     private static MediaSession.MediaItemsWithStartPosition withStart(Resolved resolved, long positionMs) {

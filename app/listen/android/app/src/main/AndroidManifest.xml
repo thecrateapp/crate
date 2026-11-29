@@ -70,6 +70,15 @@
                     android:pathPrefix="/callback" />
             </intent-filter>
 
+            <!-- Voice support for Android Auto and Assistant (AA4). Car voice
+                 requests reach the media session (playFromSearch); this intent,
+                 from Assistant on the phone, is forwarded to the service by
+                 MainActivity. Both resolve through VoiceSearchResolver. -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
         </activity>
 
         <provider
@@ -95,12 +104,6 @@
                 <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
-            </intent-filter>
-            <!-- Voice requests reach the session (playFromSearch); resolving
-                 them is phase AA4 of the Android Auto design. -->
-            <intent-filter>
-                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
     </application>
