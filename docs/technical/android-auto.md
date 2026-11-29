@@ -7,7 +7,8 @@ without the WebView. This is phase AA1 of
 `docs/plans/2026-11-28-android-auto-design.md`; the device token and device
 profile it relies on are AA2, the server API is AA3. Voice requests, the
 native refill of radios and mixes and JS adopting car queues are AA4. Native
-reporting the plays of those queues is AA5.
+reporting the plays of those queues is AA5. Browse artwork, containers that
+open, the voice artist rule and the Desktop Head Unit notes are AA6.
 
 ## Pieces
 
@@ -21,6 +22,9 @@ reporting the plays of those queues is AA5.
 | `NativePlayReporter`         | Turns the service's events of `native:*` revisions into play events, with JS's rules (AA5, see "Plays of native-owned queues").                                                          |
 | `NativePlayOutbox`           | The play events waiting on disk until the server takes them.                                                                                                                             |
 | `NativePlayReporting`        | Wires the reporter to the outbox and the device API: flush triggers, backoff, sign-out.                                                                                                  |
+| `CarArtwork`                 | The artwork URI of a browse or search item: a `CrateArtworkProvider` content URI for server artwork, else a bundled icon of its kind (AA6, see "Artwork in the car").                    |
+| `CrateArtworkProvider`       | Exported, read-only `ContentProvider` that fetches item artwork with the device token and serves it to media browsers.                                                                   |
+| `CarArtworkCache`            | The provider's bounded disk cache (400 files, 64 MiB, 2 MiB per image) and its memory of recent failures.                                                                                |
 
 The manifest exports the service with the `androidx.media3.session.MediaLibraryService`,
 `androidx.media3.session.MediaSessionService` and `android.media.browse.MediaBrowserService`
@@ -39,14 +43,28 @@ are not signature-checked yet; that is due before a Play Store release (D9).
 
 Media ids are the device API's item ids, plus a few local ones:
 
-| Media id                   | What it is                                                                                    |
-| -------------------------- | --------------------------------------------------------------------------------------------- |
-| `crate:root`               | The browse root. Its children are the API `root` node (Home, Library, Radio): the car's tabs. |
-| `crate:recent`             | The root Android Auto asks for with `EXTRA_RECENT`; one child, the current or last track.     |
-| `crate:recent:current`     | That child. Playing it resumes the current queue (see below).                                 |
-| `crate:sign-in`            | The only root child without a usable device profile.                                          |
-| `album:<uid>`, `liked`, …  | API nodes and items, passed through unchanged.                                                |
-| `<container>\|track:<uid>` | A track listed inside `album:`, `playlist:`, `artist:` or `liked`.                            |
+| Media id                     | What it is                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------- |
+| `crate:root`                 | The browse root. Its children are the API `root` node (Home, Library, Radio): the car's tabs. |
+| `crate:recent`               | The root Android Auto asks for with `EXTRA_RECENT`; one child, the current or last track.     |
+| `crate:recent:current`       | That child. Playing it resumes the current queue (see below).                                 |
+| `crate:sign-in`              | The only root child without a usable device profile.                                          |
+| `album:<uid>`, `liked`, …    | API nodes and items, passed through unchanged.                                                |
+| `<container>\|track:<uid>`   | A track listed inside `album:`, `playlist:`, `artist:` or `liked`.                            |
+| `crate:play-all:<container>` | The first child of a container: plays it from the start (AA6).                                |
+| `crate:shuffle:<container>`  | The second child: plays it shuffled (`shuffle: true` on the queue request).                   |
+
+**Containers open; they do not play on tap (AA6).** The API marks albums,
+playlists and artists both browsable and playable. With both flags Android Auto
+plays the item on tap, so the listener could never reach its tracks. In the car
+these items are browsable only (`isPlayable = playable && !browsable`), and their
+children start with **Play all** and **Shuffle** (`R.string.crate_library_play_all`
+and `crate_library_shuffle`, localized like every car-visible string in
+`res/values-{es,fr,de,it,ca,eu}`, the locales Listen ships). Liked songs gets the
+same two rows. An empty container lists neither. The two rows shift the API's
+children: page `p` of size `n` asks the repository for the range starting at
+`p * n - 2`. Mixes and stations have no children and stay playable only. Voice
+requests still play containers directly.
 
 The composite track id lets a tap on a track play its whole container from that
 track (`POST /api/me/device/queue {node: <container>, start_item_id: track:<uid>}`).
@@ -59,6 +77,49 @@ playlists) and lists of playable ones (tracks). `library` lists its folders as a
 `home`, `radio` and `recent` show their playable mixes and stations as a grid. Search
 results and mixed nodes carry the API `group` as the group title hint. The root's
 children honour `EXTRAS_KEY_ROOT_CHILDREN_LIMIT` (4 by default).
+
+## Artwork in the car (AA6)
+
+Car hosts load item artwork from the `MediaDescription` icon URI, which must be
+a local `content://` or `android.resource://` URI
+([media artwork guidance](https://developer.android.com/training/cars/media/create-media-browser/media-artwork)).
+The API's artwork paths (`/api/albums/by-entity/<uid>/cover?size=512`,
+`/api/artists/by-entity/<uid>/photo?size=512`, `/api/albums/<id>/cover`) need the
+device token, which the host cannot send. An item the host cannot load is drawn
+as a warning triangle in the grid.
+
+`CarArtwork.forItem` gives every browse and search item an artwork URI:
+
+- **Server artwork** becomes
+  `content://<applicationId>.artwork/api/albums/by-entity/<uid>/cover?size=512`.
+  Only the album cover and artist photo routes the device API emits are mapped,
+  by a strict pattern that also has to pass the device token's artwork allowlist
+  (`NativeStreamAuthorization.deviceTokenCoversArtwork`); sizes are capped at 1024. Absolute URLs and other routes are never fetched.
+- **No artwork** (an album without a cover, a mix without artwork tracks, a
+  folder) and the Play all / Shuffle rows get a bundled monochrome vector icon of
+  their kind (`res/drawable/ic_car_*.xml`) as an `android.resource://` URI built
+  from the resource id, so the release resource shrinker keeps them.
+
+`CrateArtworkProvider.openFile` (read mode only) maps the URI back to the API
+path, asks `CarArtworkCache` for it and returns a read-only file descriptor:
+
+- The cache fetches through `DeviceApiClient.getBinary` with the device token
+  (`Accept: image/*`, no redirects, at most 2 MiB; a 401 clears the profile like
+  any device request), keeps only JPEG, PNG, WebP or GIF bytes, and stores one
+  file per server and path under `cacheDir/car-artwork`, named by a SHA-256 of
+  both (never the token). It keeps at most 400 files and 64 MiB, dropping the
+  least recently used. A missing image (404, 403, not an image, too large) is not
+  asked for again for 10 minutes and a network failure for 30 seconds.
+- When the cache has no image, the provider answers a neutral raster of the
+  album or artist icon (`cacheDir/car-artwork-fallback`), so a missing or
+  unreachable cover never shows the warning triangle.
+- The provider is exported because media hosts open icon URIs without a URI
+  grant (Media3 passes `artworkUri` straight through as the legacy icon URI). It
+  answers only `CrateLibraryCallback.LIBRARY_BROWSERS` and Crate itself
+  (`getCallingPackage`), is read-only, and the debug build has its own authority
+  (`app.cratemusic.crate.debug.artwork`).
+
+The now-playing screen keeps the session's authorized bitmap loader.
 
 ## Paging and caching
 
@@ -145,6 +206,20 @@ No backend change was needed: both lists and both revocations already existed.
 4. `addMediaItems` starts a queue when there is none and appends to a
    native-owned queue; it leaves a queue JS loaded alone.
 
+Starting an artist station (`station:artist:<uid>`) resolves the first 50
+tracks with the seeded artist radio (`generate_artist_radio`). In production it
+took 5.3 s, 5.1 s of it in one query: `get_multi_seed_bliss_candidates` ranked
+every analysed track for each of the five seed tracks with `ROW_NUMBER()` over
+the whole join. Since AA6 each seed is one `LATERAL ... ORDER BY
+bliss_embedding <=> seed LIMIT n` scan on the cosine HNSW index, with
+`hnsw.iterative_scan = strict_order` so the playable filters cannot leave a
+seed short. On a synthetic library of production size (138K tracks, 20-dim
+embeddings) the query went from 1215 ms to 20 ms, with 0.98 recall against the
+exact ranking. The native refill of the station (`POST /api/playback/continuation`)
+uses the same generator and gets the same speed-up. JS starts an artist radio
+through `POST /api/radio/start` (the shaped radio engine, 0.6 to 1.4 s in
+production), which this change does not touch.
+
 A car-started queue is published to the Cast queue refill like any other
 (`NativeCastQueueSource`, from `persistCheckpoint`): its tracks carry entity
 uids and absolute stream URLs, so casting it to the default receiver works. Its
@@ -202,6 +277,10 @@ the legacy `playFromSearch`) with one item whose media id is empty and whose
 2. **Otherwise** `/api/me/device/search` runs on the query, or on the structured
    title, album or artist when the request has a focus. The best match plays:
    - a focus (song, album, artist) asks for that kind first;
+   - without a song or album focus, an artist whose name is exactly the query
+     (case, accents and punctuation ignored) beats a track or album with that
+     title, unless the request names another artist: "pon Pendulum" is the
+     artist's radio, not the track "Pendulum" (AA6);
    - an item whose title is the query (case, accents and punctuation ignored)
      beats partial matches, by the artist the request names when it names one;
    - else the first track, else the first album, else the first artist.
@@ -403,6 +482,15 @@ the event wiring in `NativeLibraryServiceTest`, and in Listen the skip in
 `use-native-playback-play-sessions.test.tsx` and the adoption flush in
 `use-native-owned-queue-adoption.test.ts`; on the server,
 `test_native_device_tokens.py` checks that a retried device play is recorded once.
+AA6 adds `CrateArtworkProviderTest` (URI mapping and refused paths, allowed
+callers, the neutral fallback, the cache's single fetch, per-server copies,
+failure memory, image sniffing and LRU bound, bounded binary reads and the
+token on artwork requests), container and artwork cases in
+`CrateLibraryCallbackTest` (browsable-only containers, Play all and Shuffle rows
+and their paging, their queue requests, provider and icon URIs), the provider
+in `AndroidAutoManifestTest`, the artist rule in `VoiceSearchResolverTest`, the
+derived debug OAuth scheme in Listen's `capacitor.test.ts`, and on the server
+`test_bliss_multi_seed_ann.py` (the per-seed HNSW query and its settings).
 
 On a device, with the Desktop Head Unit (DHU):
 
@@ -414,9 +502,29 @@ On a device, with the Desktop Head Unit (DHU):
    enable developer mode, enable **Unknown sources** (the APK is not from the
    Play Store, D1) and choose **Start head unit server** from the overflow menu.
 3. Connect the phone over USB, then run `adb forward tcp:5277 tcp:5277` and
-   `$ANDROID_HOME/extras/google/auto/desktop-head-unit`.
-4. Install a debug build (`Crate DBG`) and sign in on the phone, so JS writes the
-   device profile.
+   start the DHU with its stdin kept open:
+   `tail -f /dev/null | $ANDROID_HOME/extras/google/auto/desktop-head-unit`.
+   The DHU reads commands from stdin and exits right after connecting when stdin
+   is closed (a background job, an IDE run configuration, a script).
+4. Build and install a debug build (`Crate DBG`, application id
+   `app.cratemusic.crate.debug`): from `app/listen`, `npm run build:cap:debug`
+   (it sets `VITE_CRATE_OAUTH_SCHEME=cratemusic-dbg` and syncs), then
+   `./gradlew installDebug` from `app/listen/android`; `make cap-android` and
+   `make cap-android-artifacts` set the same scheme. Sign in on the phone, so JS
+   writes the device profile. The debug app registers only `cratemusic-dbg://`
+   for the OAuth callback; since AA6 the Listen bundle also derives that scheme
+   from the installed app id (`App.getInfo()`), so a debug APK synced from a
+   release-mode bundle no longer sends the Google sign-in to the release app.
+   If sign-in still opens the release app, the APK predates AA6: rebuild it.
+
+Xiaomi / HyperOS phones:
+
+- `adb install` needs the **Install via USB** confirmation on the phone (and
+  that developer option enabled, which asks for a Mi account and a SIM); an
+  unanswered prompt fails the install after a few seconds.
+- Airplane mode keeps Wi-Fi on. For offline tests turn the radios off from adb
+  and back on afterwards: `adb shell svc wifi disable` and
+  `adb shell svc data disable` (`enable` to restore).
 
 AA1 gate on the DHU:
 
@@ -472,6 +580,31 @@ AA5 gate on the DHU (watch `adb logcat -s CrateNativePlays`):
   again from the car: the interrupted play appears once, with the seconds up to
   the last checkpoint.
 
+AA6 gate on the DHU (watch `adb logcat -s CrateLibrary CrateArtwork`):
+
+- **Artwork**: Home, Library > Albums, Artists, Playlists and search results show
+  covers and artist photos; mixes and items without artwork show a neutral icon,
+  never the warning triangle. Turn the network off (Xiaomi: `svc wifi disable`,
+  `svc data disable`) and open an album not seen before: its cover is the
+  neutral album icon, and the cover appears after the network is back and the
+  host reloads. No `CrateArtwork` "refused" line appears for
+  `com.google.android.projection.gearhead`.
+- **Containers open**: tap an album in Home or Library: the track list opens
+  with **Play all** and **Shuffle** first (in Spanish with the phone in
+  Spanish). Play all starts at the first track; Shuffle starts a shuffled queue;
+  tapping the fourth row plays the album from that track. The same for a
+  playlist, an artist (top tracks) and Liked songs. A mix or a station still
+  plays on tap.
+- **Voice**: say "play Pendulum on Crate" (or "pon Pendulum en Crate") with an
+  artist named Pendulum and a track titled Pendulum in the library: the artist's
+  radio plays. "Play the song Pendulum" plays the track, "play the album
+  Pendulum" the album.
+- **Station start**: start an artist station from Radio or by voice: the first
+  track starts within about a second, and the server log has no slow-request
+  line for `POST /api/me/device/queue`.
+- **Debug sign-in**: install a debug APK synced from `npm run build:cap` (no
+  debug scheme) and sign in with Google: the debug app receives the callback.
+
 `adb shell dumpsys media_session` lists the session and its controllers.
 
 ## Not yet (later phases)
@@ -483,8 +616,8 @@ AA5 gate on the DHU (watch `adb logcat -s CrateNativePlays`):
   revision and does not change it.
 - Car queues report no play source (album, playlist, radio) yet.
 - A track found by voice plays alone; there is no track radio in the device API.
-- Artwork in browse lists: the API returns canonical artwork paths that need the
-  device token, which car hosts cannot send. Browse items carry no artwork yet;
-  the now-playing screen has it through the session's authorized bitmap loader.
-  A token-authorized `ContentProvider` for browse artwork is AA6.
-- The Downloads node built from the offline index: AA6.
+- Folder and group titles from the API ("Home", "Mixes", "Top tracks") are
+  English; only the strings the app owns are localized.
+- `CrateArtworkProvider` checks the caller's package name, not its signature,
+  like the library browsers themselves (D9, before a Play Store release).
+- The Downloads node built from the offline index.
