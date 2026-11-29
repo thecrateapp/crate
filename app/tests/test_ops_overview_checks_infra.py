@@ -353,3 +353,46 @@ def test_worker_queue_depth_ignored_when_health_not_usable():
 def test_storage_none_is_no_signal():
     r = storage.check(Signals(health=health(), storage=None), NOW)
     assert r.no_signal_reason == "No storage data" and r.problems == ()
+
+
+def _copy(result):
+    return [text for p in result.problems for text in (p.title, p.detail)]
+
+
+def test_missing_breach_numbers_never_render_none():
+    h = health(
+        {"name": "API error rate", "value": None, "threshold": None},
+        {"name": "API max latency", "value": None, "threshold": None},
+        {"name": "Worker queue depth", "value": None, "threshold": None},
+        {"name": "Music disk critical", "value": None, "threshold": None},
+    )
+    api_result = api.check(Signals(health=h), NOW)
+    worker_result = workers.check(Signals(worker_live=live(), health=h), NOW)
+    storage_result = storage.check(
+        Signals(health=h, storage={"music": {"percent": None, "free_gb": None}}), NOW
+    )
+
+    assert keys(api_result) == ["api:error_rate", "api:latency"]
+    assert keys(worker_result) == ["workers:queue_depth"]
+    assert keys(storage_result) == ["storage:disk:music"]
+    copy = _copy(api_result) + _copy(worker_result) + _copy(storage_result)
+    assert all("None" not in text for text in copy), copy
+    assert _copy(api_result) == [
+        "API error rate above its threshold",
+        "Requests are failing.",
+        "API max latency above its threshold",
+        "Requests are slow.",
+    ]
+    assert _copy(worker_result) == [
+        "Task queue above its threshold",
+        "Tasks are waiting longer than usual.",
+    ]
+    assert _copy(storage_result) == ["Music disk space is low", "Free space is low."]
+
+
+def test_storage_breach_percent_falls_back_to_the_breach_value():
+    h = health({"name": "Music disk warning", "value": 88.0, "threshold": 85})
+    r = storage.check(
+        Signals(health=h, storage={"music": {"percent": None, "free_gb": 30.0}}), NOW
+    )
+    assert r.problems[0].title == "Music disk at 88 %"

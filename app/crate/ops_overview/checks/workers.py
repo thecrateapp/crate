@@ -47,11 +47,17 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         else None
     )
     if breach:
+        # A missing number drops its phrase; "None" never reaches the copy.
+        depth, threshold = breach.get("value"), breach.get("threshold")
         add(
             "queue_depth",
             "warning",
-            f"{format_number(breach.get('value'))} tasks waiting",
-            f"Above the threshold of {format_number(breach.get('threshold'))}.",
+            f"{format_number(depth)} tasks waiting"
+            if depth is not None
+            else "Task queue above its threshold",
+            f"Above the threshold of {format_number(threshold)}."
+            if threshold is not None
+            else "Tasks are waiting longer than usual.",
         )
 
     oldest = ((live or {}).get("queue_breakdown") or {}).get("oldest_pending") or {}

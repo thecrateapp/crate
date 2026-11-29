@@ -36,14 +36,18 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         label = match.group(1).lower()
         breached.add(label)
         info = storage.get(label) or {}
-        percent = info.get("percent", breach.get("value"))
+        percent = info.get("percent")
+        if percent is None:
+            percent = breach.get("value")
         free = info.get("free_gb")
         problems.append(
             Problem(
                 f"storage:disk:{label}",
                 ID,
                 "warning" if match.group(2) == "warning" else "critical",
-                f"{label.title()} disk at {format_number(percent)} %",
+                f"{label.title()} disk at {format_number(percent)} %"
+                if percent is not None
+                else f"{label.title()} disk space is low",
                 f"Free space: {format_number(free)} GB."
                 if free is not None
                 else "Free space is low.",
