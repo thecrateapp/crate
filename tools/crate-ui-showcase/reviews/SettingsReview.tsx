@@ -35,9 +35,9 @@ import {
 import { AccountSettingsView } from "../../../app/listen/src/components/settings/AccountSettingsView";
 import { AccountDataView } from "../../../app/listen/src/components/settings/AccountDataView";
 import {
-  ConnectDevicesView,
-  type ConnectDeviceViewItem,
-} from "../../../app/listen/src/components/settings/ConnectDevicesView";
+  DevicesView,
+  type DeviceViewItem,
+} from "../../../app/listen/src/components/settings/DevicesView";
 import {
   Section,
   SelectRow,
@@ -63,22 +63,42 @@ void i18n
     keySeparator: false,
     interpolation: { escapeValue: false },
   });
-const sampleDevices: ConnectDeviceViewItem[] = [
+const sampleDevices: DeviceViewItem[] = [
   {
     id: "current",
-    label: "Crate Web",
+    name: "Crate Web",
     meta: "Web app · Browser",
     lastSeen: "Oct 20, 2026, 14:30",
     current: true,
-    active: true,
+    connect: { active: true },
+    native: false,
   },
   {
     id: "desktop",
-    label: "Living room desktop",
+    name: "Living room desktop",
     meta: "Desktop app · Linux",
     lastSeen: "Oct 20, 2026, 14:29",
     current: false,
-    active: false,
+    connect: { active: false },
+    native: false,
+  },
+  {
+    id: "phone",
+    name: "Pixel 8",
+    meta: "Android app · Android",
+    lastSeen: "Oct 20, 2026, 13:05",
+    current: false,
+    connect: { active: false },
+    native: true,
+  },
+  {
+    id: "car-phone",
+    name: "Galaxy S24",
+    meta: "Android",
+    lastSeen: null,
+    current: false,
+    connect: null,
+    native: true,
   },
 ];
 function Scene() {
@@ -356,41 +376,46 @@ function Scene() {
           ),
           connections: (
             <>
-              {feature ? (
-                <ConnectDevicesView
-                  ruled={false}
-                  devices={
-                    ["ready", "cached error"].includes(read)
-                      ? devices.map((device) => ({
+              {/* Devices stays with Connect gated off; it then lists only
+                  devices with Android Auto and Cast access (D6). */}
+              <DevicesView
+                ruled={false}
+                devices={
+                  ["ready", "cached error"].includes(read)
+                    ? devices
+                        .filter((device) => feature || device.native)
+                        .map((device) => ({
                           ...device,
-                          label: long
-                            ? `${device.label} — a long device label that must wrap without moving the actions outside the viewport`
-                            : device.label,
+                          connect: feature ? device.connect : null,
+                          name: long
+                            ? `${device.name} — a long device label that must wrap without moving the actions outside the viewport`
+                            : device.name,
                         }))
-                      : []
-                  }
-                  enabled={enabled}
-                  updating={pending}
-                  forgettingId={pending ? "desktop" : null}
-                  loading={read === "loading"}
-                  error={["error", "cached error"].includes(read)}
-                  onToggle={() => {
-                    setEnabled((value) => !value);
-                    setEvent("Connect toggled locally");
-                  }}
-                  onRetry={() => {
-                    setRead("ready");
-                    setEvent("Device retry requested locally");
-                  }}
-                  onRevoke={setConfirm}
-                />
-              ) : (
-                <MonoLabel>
-                  Feature disabled: Connect section is omitted
-                </MonoLabel>
-              )}
+                    : []
+                }
+                connect={
+                  feature
+                    ? {
+                        enabled,
+                        updating: pending,
+                        onToggle: () => {
+                          setEnabled((value) => !value);
+                          setEvent("Connect toggled locally");
+                        },
+                      }
+                    : null
+                }
+                revokingId={pending ? "desktop" : null}
+                loading={read === "loading"}
+                error={["error", "cached error"].includes(read)}
+                onRetry={() => {
+                  setRead("ready");
+                  setEvent("Device retry requested locally");
+                }}
+                onRevoke={setConfirm}
+              />
               <SettingsConnectionsFixture
-                ruled={feature}
+                ruled
                 busy={pending}
                 long={long}
                 onEvent={setEvent}
@@ -439,14 +464,14 @@ function Scene() {
           setEvent("Device revoked locally");
         }}
         tone="danger"
-        title={t("settings.connectDevices.revokeConfirmTitle")}
-        description={t("settings.connectDevices.revokeConfirmDescription", {
-          name: devices.find((device) => device.id === confirm)?.label ?? "",
+        title={t("settings.devices.revokeConfirmTitle")}
+        description={t("settings.devices.revokeConfirmDescription", {
+          name: devices.find((device) => device.id === confirm)?.name ?? "",
         })}
-        confirmLabel={t("settings.connectDevices.revoke")}
+        confirmLabel={t("settings.devices.revoke")}
         cancelLabel={t("common.cancel")}
         closeLabel={t("common.close")}
-        ariaLabel={t("settings.connectDevices.revokeConfirmTitle")}
+        ariaLabel={t("settings.devices.revokeConfirmTitle")}
         backdropLabel={t("common.close")}
       />
     </main>

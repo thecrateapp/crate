@@ -24,9 +24,17 @@ vi.mock("@/components/settings/ServersSection", () => ({
   ServersSection: () => <section>Servers</section>,
 }));
 
-vi.mock("@/components/settings/ConnectDevicesSection", () => ({
-  ConnectDevicesSection: () => <section>Connect devices</section>,
-}));
+vi.mock("@/components/settings/DevicesSection", async () => {
+  const { Section } = await import("@/components/settings/SettingsPrimitives");
+  return {
+    // A real section, so the leading-rule check sees Devices first (D6).
+    DevicesSection: ({ ruled }: { ruled?: boolean }) => (
+      <Section ruled={ruled} title="Devices">
+        <p>Devices</p>
+      </Section>
+    ),
+  };
+});
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();

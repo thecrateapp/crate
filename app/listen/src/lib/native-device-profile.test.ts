@@ -25,6 +25,10 @@ const { apiMock, plugin, runtime, servers, prefs, fetchMock } = vi.hoisted(
     fetchMock: vi.fn(),
   }),
 );
+const { listenDevice } = vi.hoisted(() => ({
+  listenDevice: { fingerprint: "listen:0123456789abcdef" },
+}));
+const DEVICE_ID = "listen-0123456789abcdef";
 
 vi.mock("@capacitor/core", () => ({
   registerPlugin: () => plugin,
@@ -52,6 +56,9 @@ vi.mock("@/lib/offline-storage", () => ({
 vi.mock("@/lib/player-playback-prefs", () => ({
   getPlaybackDeliveryPolicyPreference: () => prefs.delivery,
 }));
+vi.mock("@/lib/listen-device", () => ({
+  getListenDeviceFingerprint: () => listenDevice.fingerprint,
+}));
 
 import {
   getActiveNativeDeviceProfile,
@@ -61,8 +68,11 @@ import {
   getOrCreateNativeDeviceId,
   handleNativeDeviceProfileChange,
   NATIVE_DEVICE_ID_KEY,
+  NATIVE_DEVICE_PENDING_REVOCATIONS_KEY,
   NATIVE_DEVICE_REMINT_WINDOW_MS,
+  nativeDeviceIdForListenDevice,
   nativeDeviceLabel,
+  reprovisionNativeDeviceProfile,
   resetNativeDeviceProfileForTests,
   retireNativeDeviceProfile,
   subscribeNativeDeviceProfileChanges,
@@ -83,7 +93,7 @@ function storedStatus(overrides: Record<string, unknown> = {}) {
     expiresAtMs: EXPIRES_MS,
     deliveryPolicy: "auto",
     offlineProfileKey: "profile-a",
-    deviceId: "device-0123456789",
+    deviceId: DEVICE_ID,
     ...overrides,
   };
 }
@@ -92,7 +102,7 @@ function created(id = 8) {
   return {
     id,
     token: `crv_minted_${id}`,
-    device_id: "device-0123456789",
+    device_id: DEVICE_ID,
     label: "Android: Pixel 8",
     created_at: "2026-11-28T12:00:00Z",
     expires_at: EXPIRES,
@@ -105,6 +115,7 @@ describe("native device profile", () => {
     vi.setSystemTime(NOW);
     resetNativeDeviceProfileForTests();
     localStorage.clear();
+    listenDevice.fingerprint = "listen:0123456789abcdef";
     runtime.capacitor = true;
     runtime.android = true;
     servers.currentId = "server-1";
@@ -127,6 +138,7 @@ describe("native device profile", () => {
         serverUrl: input.serverUrl,
         tokenId: input.tokenId,
         expiresAtMs: input.expiresAtMs,
+        deviceId: input.deviceId,
         deliveryPolicy: input.deliveryPolicy,
         offlineProfileKey: input.offlineProfileKey ?? undefined,
       }),
@@ -150,8 +162,9 @@ describe("native device profile", () => {
 
     await expect(syncNativeDeviceProfile()).resolves.toBe("minted");
 
-    const deviceId = localStorage.getItem(NATIVE_DEVICE_ID_KEY);
-    expect(deviceId).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+    // Minted under the Crate Connect id, so Settings joins both (D6).
+    const deviceId = DEVICE_ID;
+    expect(localStorage.getItem(NATIVE_DEVICE_ID_KEY)).toBeNull();
     expect(apiMock).toHaveBeenCalledWith("/api/auth/device-tokens", "POST", {
       device_id: deviceId,
       label: expect.stringMatching(/^Android/),
@@ -172,6 +185,134 @@ describe("native device profile", () => {
       tokenId: 8,
       expiresAtMs: EXPIRES_MS,
     });
+  });
+
+  it("writes the Connect id in the token alphabet, or falls back to a random id", async () => {
+    expect(nativeDeviceIdForListenDevice("listen:0123456789abcdef")).toBe(
+      DEVICE_ID,
+    );
+    expect(nativeDeviceIdForListenDevice("listen-android:Pixel 8")).toBeNull();
+    expect(nativeDeviceIdForListenDevice("a:b")).toBeNull();
+    expect(nativeDeviceIdForListenDevice(null)).toBeNull();
+
+    // localStorage failed for the fingerprint: it is not a stable id.
+    listenDevice.fingerprint = "listen-android:Pixel 8";
+    apiMock.mockResolvedValue(created());
+    await expect(syncNativeDeviceProfile()).resolves.toBe("minted");
+    const randomId = localStorage.getItem(NATIVE_DEVICE_ID_KEY);
+    expect(randomId).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/auth/device-tokens",
+      "POST",
+      expect.objectContaining({ device_id: randomId }),
+    );
+  });
+
+  it("moves a profile minted under the random id to the Connect id", async () => {
+    plugin.getStatus.mockResolvedValue(
+      storedStatus({ deviceId: "c0ffee00-1111-2222", tokenId: 7 }),
+    );
+    apiMock.mockResolvedValue(created(8));
+    const order: string[] = [];
+    plugin.setProfile.mockImplementation(async (input) => {
+      order.push("setProfile");
+      return storedStatus({ tokenId: input.tokenId, deviceId: input.deviceId });
+    });
+    fetchMock.mockImplementation(async (url: string) => {
+      order.push(`DELETE ${url}`);
+      return new Response(null, { status: 204 });
+    });
+
+    await expect(syncNativeDeviceProfile()).resolves.toBe("minted");
+
+    expect(apiMock).toHaveBeenCalledWith("/api/auth/device-tokens", "POST", {
+      device_id: DEVICE_ID,
+      label: expect.any(String),
+    });
+    // Mint, swap, then revoke: the phone is never left without a token.
+    await vi.waitFor(() =>
+      expect(order).toEqual([
+        "setProfile",
+        "DELETE https://one.example/api/auth/device-tokens/7",
+      ]),
+    );
+    expect(getActiveNativeDeviceProfile()?.tokenId).toBe(8);
+    expect(localStorage.getItem(NATIVE_DEVICE_PENDING_REVOCATIONS_KEY)).toBe(
+      null,
+    );
+  });
+
+  it("keeps the old profile when the migration mint fails", async () => {
+    plugin.getStatus.mockResolvedValue(
+      storedStatus({ deviceId: "c0ffee00-1111-2222", tokenId: 7 }),
+    );
+    apiMock.mockRejectedValue(new ApiError(500, "boom"));
+
+    await expect(syncNativeDeviceProfile()).resolves.toBe("failed");
+
+    expect(plugin.setProfile).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getActiveNativeDeviceProfile()?.tokenId).toBe(7);
+  });
+
+  it("retries a failed revocation of the replaced token on the next sync", async () => {
+    plugin.getStatus.mockResolvedValue(
+      storedStatus({ deviceId: "c0ffee00-1111-2222", tokenId: 7 }),
+    );
+    apiMock.mockResolvedValue(created(8));
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+
+    await expect(syncNativeDeviceProfile()).resolves.toBe("minted");
+    await vi.waitFor(() =>
+      expect(
+        JSON.parse(
+          localStorage.getItem(NATIVE_DEVICE_PENDING_REVOCATIONS_KEY) ?? "[]",
+        ),
+      ).toEqual([{ serverId: "server-1", tokenId: 7 }]),
+    );
+
+    plugin.getStatus.mockResolvedValue(storedStatus({ tokenId: 8 }));
+    fetchMock.mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(syncNativeDeviceProfile()).resolves.toBe("active");
+
+    await vi.waitFor(() =>
+      expect(
+        localStorage.getItem(NATIVE_DEVICE_PENDING_REVOCATIONS_KEY),
+      ).toBeNull(),
+    );
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://one.example/api/auth/device-tokens/7",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("re-provisions when Settings revoked the token this phone holds", async () => {
+    plugin.getStatus.mockResolvedValue(storedStatus({ tokenId: 7 }));
+    apiMock.mockResolvedValue(created(9));
+    plugin.clearProfile.mockImplementation(async () => {
+      plugin.getStatus.mockResolvedValue({ hasProfile: false });
+      return { hasProfile: false };
+    });
+
+    await expect(reprovisionNativeDeviceProfile(7)).resolves.toBe("minted");
+
+    expect(plugin.clearProfile).toHaveBeenCalled();
+    expect(plugin.clearProfile.mock.invocationCallOrder[0]).toBeLessThan(
+      plugin.setProfile.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(getActiveNativeDeviceProfile()?.tokenId).toBe(9);
+    // Settings already revoked token 7; nothing else is revoked.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves the profile alone when Settings revoked an older token of this phone", async () => {
+    plugin.getStatus.mockResolvedValue(storedStatus({ tokenId: 7 }));
+
+    await expect(reprovisionNativeDeviceProfile(3)).resolves.toBe("active");
+
+    expect(plugin.clearProfile).not.toHaveBeenCalled();
+    expect(apiMock).not.toHaveBeenCalled();
+    expect(getActiveNativeDeviceProfile()?.tokenId).toBe(7);
   });
 
   it("reuses the per-install device id across sign-ins", async () => {
