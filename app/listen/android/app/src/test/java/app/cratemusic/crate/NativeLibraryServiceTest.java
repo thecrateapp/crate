@@ -18,6 +18,7 @@ import com.getcapacitor.JSObject;
 import com.google.common.util.concurrent.MoreExecutors;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -309,5 +310,93 @@ public class NativeLibraryServiceTest {
         service.setContinuationConfig(js);
         assertEquals("crv_js", service.activeContinuationConfig().token);
         assertEquals(0, service.getQueue().getJSONArray("tracks").length());
+    }
+
+    // ── AA5: native reports the plays of its own queues ──────────────
+
+    private void emit(String eventName, JSObject payload) throws Exception {
+        Method emit = CrateNativePlaybackService.class.getDeclaredMethod(
+            "emit", String.class, JSObject.class
+        );
+        emit.setAccessible(true);
+        emit.invoke(service, eventName, payload);
+    }
+
+    private JSObject event(String revision, int index, long positionMs) {
+        JSObject payload = new JSObject();
+        payload.put("revision", revision);
+        payload.put("nativeSequence", System.nanoTime());
+        payload.put("index", index);
+        payload.put("positionMs", positionMs);
+        payload.put("durationMs", 200_000L);
+        payload.put("isPlaying", true);
+        return payload;
+    }
+
+    @Test
+    public void reportsThePlaysOfACarQueueFromItsOwnEvents() throws Exception {
+        useDeviceStore();
+        DeviceProfileStore store = (DeviceProfileStore) field("deviceProfileStore");
+        List<JSONObject> posted = new CopyOnWriteArrayList<>();
+        Method hostFactory = CrateNativePlaybackService.class.getDeclaredMethod("playReporterHost");
+        hostFactory.setAccessible(true);
+        NativePlayReporting reporting = new NativePlayReporting(
+            service.getFilesDir(),
+            store,
+            new DeviceApiClient(store, request -> {
+                assertEquals("https://api.example/api/me/play-events", request.url);
+                assertEquals("Bearer crv_device", request.headers.get("Authorization"));
+                try {
+                    posted.add(new JSONObject(request.body));
+                } catch (org.json.JSONException error) {
+                    throw new AssertionError(error);
+                }
+                return new DeviceApiClient.Response(200, "{\"ok\":true,\"id\":1}");
+            }, () -> 0L),
+            (NativePlayReporter.Host) hostFactory.invoke(service),
+            Runnable::run,
+            new NativePlayReporting.Scheduler() {
+                @Override
+                public void schedule(Runnable task, long delayMs) {
+                    if (delayMs == 0L) task.run();
+                }
+
+                @Override
+                public void cancel(Runnable task) {}
+            }
+        );
+        setField("playReporting", reporting);
+        startCarQueue(false, "u1", "u2");
+        String revision = service.getSnapshot().getString("revision");
+
+        JSObject start = event(revision, 0, 0L);
+        start.put("reason", "playlist");
+        emit("trackChanged", start);
+        for (long second = 1; second <= 12; second++) {
+            emit("positionChanged", event(revision, 0, second * 1000L));
+        }
+        JSObject next = event(revision, 1, 0L);
+        next.put("reason", "auto");
+        emit("trackChanged", next);
+
+        assertEquals(1, posted.size());
+        JSONObject play = posted.get(0);
+        assertEquals("u1", play.getString("track_entity_uid"));
+        assertEquals("Song u1", play.getString("title"));
+        assertEquals(12.0, play.getDouble("played_seconds"), 0.001);
+        assertTrue(play.getBoolean("was_completed"));
+        // No car controller is connected in this test.
+        assertEquals("android", play.getString("device_type"));
+        assertEquals(0, reporting.outbox().size());
+
+        // A JS queue replacing it ends the car play; JS reports its own.
+        for (long second = 1; second <= 5; second++) {
+            emit("positionChanged", event(revision, 1, second * 1000L));
+        }
+        emit("stateChanged", event("js:1", 0, 0L));
+        assertEquals(2, posted.size());
+        assertEquals("Song u2", posted.get(1).getString("title"));
+        assertFalse(posted.get(1).getBoolean("was_completed"));
+        assertFalse(posted.get(1).getBoolean("was_skipped"));
     }
 }

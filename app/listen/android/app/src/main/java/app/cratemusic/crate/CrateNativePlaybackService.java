@@ -197,6 +197,12 @@ public class CrateNativePlaybackService extends MediaLibraryService {
     private PlaybackCheckpointStore checkpointStore;
     @Nullable
     private NativeDurableEventLog durableEventLog;
+    // Plays of native-owned queues, reported by native (AA5, D4).
+    @Nullable
+    private NativePlayReporting playReporting;
+    private final ExecutorService playEventExecutor = Executors.newSingleThreadExecutor();
+    @Nullable
+    private ConnectivityManager.NetworkCallback playReportingNetworkCallback;
     @Nullable
     private Cache streamCache;
     @Nullable
@@ -583,6 +589,11 @@ public class CrateNativePlaybackService extends MediaLibraryService {
                 Player.PositionInfo newPosition,
                 int reason
             ) {
+                NativePlayReporting reporting = playReporting;
+                if (reporting != null && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    // The jump is not listening time.
+                    reporting.markSeek(newPosition.positionMs);
+                }
                 if (
                     mixController != null &&
                     !mixController.isTransitionActive()
@@ -652,6 +663,7 @@ public class CrateNativePlaybackService extends MediaLibraryService {
             MAX_DURABLE_EVENTS
         );
         NativeEventSequence.advanceTo(durableEventLog.maxSequence());
+        startPlayReporting();
         checkpointStore = new PlaybackCheckpointStore(this);
         restoreCheckpoint();
         MediaSession.Callback sessionCallback = new MediaSession.Callback() {
@@ -1273,6 +1285,129 @@ public class CrateNativePlaybackService extends MediaLibraryService {
         player.prepare();
     }
 
+    // Controllers that mean a car drives playback: Android Auto (projection),
+    // the Android Automotive media center and the car's Assistant.
+    static final java.util.Set<String> CAR_CONTROLLERS = new java.util.HashSet<>(Arrays.asList(
+        "com.google.android.projection.gearhead",
+        "com.android.car.media",
+        "com.google.android.carassistant"
+    ));
+
+    private void startPlayReporting() {
+        DeviceProfileStore store = deviceProfileStore;
+        if (store == null || playReporting != null) return;
+        NativePlayReporting reporting = new NativePlayReporting(
+            getFilesDir(),
+            store,
+            new DeviceApiClient(store),
+            playReporterHost(),
+            playEventExecutor,
+            new NativePlayReporting.Scheduler() {
+                @Override
+                public void schedule(Runnable task, long delayMs) {
+                    mainHandler.postDelayed(task, delayMs);
+                }
+
+                @Override
+                public void cancel(Runnable task) {
+                    mainHandler.removeCallbacks(task);
+                }
+            }
+        );
+        playReporting = reporting;
+        reporting.start();
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity == null) return;
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                mainHandler.post(() -> {
+                    NativePlayReporting current = playReporting;
+                    if (current != null) current.onNetworkAvailable();
+                });
+            }
+        };
+        try {
+            connectivity.registerDefaultNetworkCallback(callback);
+            playReportingNetworkCallback = callback;
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Play reporting network callback not registered", error);
+        }
+    }
+
+    private void stopPlayReporting() {
+        NativePlayReporting reporting = playReporting;
+        playReporting = null;
+        if (reporting != null) reporting.release();
+        playEventExecutor.shutdown();
+        ConnectivityManager.NetworkCallback callback = playReportingNetworkCallback;
+        playReportingNetworkCallback = null;
+        if (callback == null) return;
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity == null) return;
+        try {
+            connectivity.unregisterNetworkCallback(callback);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Play reporting network callback not unregistered", error);
+        }
+    }
+
+    private NativePlayReporter.Host playReporterHost() {
+        return new NativePlayReporter.Host() {
+            @Nullable
+            @Override
+            public NativeTrack trackAt(String revision, int index) {
+                if (!revision.equals(queueState.revision())) return null;
+                if (index < 0 || index >= queueState.size()) return null;
+                return queueState.get(index);
+            }
+
+            @Override
+            public int queueSize() {
+                return queueState.size();
+            }
+
+            @Override
+            public String repeatMode() {
+                return player == null ? "off" : repeatModeName(player.getRepeatMode());
+            }
+
+            private boolean lastCarConnected = false;
+
+            @Override
+            public boolean carConnected() {
+                MediaLibrarySession session = mediaSession;
+                if (session == null) return false;
+                // The session's controllers are read on its application thread.
+                if (Looper.myLooper() != Looper.getMainLooper()) return lastCarConnected;
+                boolean car = false;
+                try {
+                    for (MediaSession.ControllerInfo controller : session.getConnectedControllers()) {
+                        if (CAR_CONTROLLERS.contains(controller.getPackageName())) {
+                            car = true;
+                            break;
+                        }
+                    }
+                } catch (RuntimeException error) {
+                    return lastCarConnected;
+                }
+                lastCarConnected = car;
+                return car;
+            }
+
+            @Nullable
+            @Override
+            public String serverId() {
+                return NativePlayReporting.serverIdOf(deviceProfileStore, System.currentTimeMillis());
+            }
+
+            @Override
+            public long nowWallMs() {
+                return System.currentTimeMillis();
+            }
+        };
+    }
+
     private void registerNetworkRecoveryCallback() {
         if (networkRecoveryCallback != null) return;
         ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
@@ -1784,6 +1919,7 @@ public class CrateNativePlaybackService extends MediaLibraryService {
 
     @Override
     public void onDestroy() {
+        stopPlayReporting();
         NativeCastQueueSource.detach(castQueueProvider);
         disarmNetworkRecovery();
         DeviceProfileStore.Listener profileListener = libraryProfileListener;
@@ -3216,6 +3352,8 @@ public class CrateNativePlaybackService extends MediaLibraryService {
 
     private void emit(String eventName, JSObject payload) {
         if (durableEventLog != null) durableEventLog.append(eventName, payload);
+        NativePlayReporting reporting = playReporting;
+        if (reporting != null) reporting.onEvent(eventName, payload);
         telemetry.emit(eventName, payload);
     }
 
