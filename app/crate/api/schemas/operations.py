@@ -88,6 +88,56 @@ class AdminEventingRuntimeResponse(BaseModel):
     sse_surfaces: list[AdminSseSurfaceResponse] = Field(default_factory=list)
 
 
+class AdminOpsOverviewSilence(BaseModel):
+    until: datetime | str | None = None
+    by: str | None = None
+
+
+class AdminOpsOverviewProblem(BaseModel):
+    key: str
+    subsystem: str
+    severity: str
+    title: str
+    detail: str = ""
+    href: str | None = None
+    since: datetime | str | None = None
+    silenced: AdminOpsOverviewSilence | None = None
+    escalated: bool = False
+
+
+class AdminOpsOverviewSubsystem(BaseModel):
+    id: str
+    label: str
+    state: str
+    silenced: bool = False
+    figure: str | None = None
+    href: str | None = None
+    reason: str | None = None
+
+
+class AdminOpsOverviewScope(BaseModel):
+    checked: int = 0
+    no_signal: int = 0
+
+
+class AdminOpsOverviewPulse(BaseModel):
+    listeners_now: int | None = None
+    streams_now: int | None = None
+    plays_24h: int | None = None
+    plays_typical: int | None = None
+    imports_24h: int | None = None
+    evaluated_at: datetime | str | None = None
+
+
+class AdminOpsOverviewResponse(BaseModel):
+    evaluated_at: datetime | str | None = None
+    verdict: str
+    scope: AdminOpsOverviewScope = Field(default_factory=AdminOpsOverviewScope)
+    subsystems: list[AdminOpsOverviewSubsystem] = Field(default_factory=list)
+    problems: list[AdminOpsOverviewProblem] = Field(default_factory=list)
+    pulse: AdminOpsOverviewPulse | None = None
+
+
 class AdminOpsSnapshotResponse(BaseModel):
     snapshot: SnapshotMetadataResponse
     status: ScannerStatusResponse
@@ -102,6 +152,7 @@ class AdminOpsSnapshotResponse(BaseModel):
     eventing: AdminEventingRuntimeResponse = Field(
         default_factory=AdminEventingRuntimeResponse
     )
+    overview: AdminOpsOverviewResponse | None = None
 
 
 class WorkerLogEntryResponse(BaseModel):

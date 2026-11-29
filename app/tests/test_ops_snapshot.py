@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_build_live_activity_payload_prefers_worker_runtime_state(monkeypatch):
     import crate.db.ops_snapshot_builders as ops_snapshot
     import crate.db.ops_snapshot_activity as ops_snapshot_activity
@@ -131,3 +134,204 @@ def test_build_analysis_payload_returns_empty_when_runtime_state_missing(monkeyp
     assert payload["stale"] is True
     assert payload["total"] == 0
     assert payload["last_fingerprinted"] == {}
+
+
+def _overview_state(evaluated_at, **overrides):
+    state = {
+        "evaluated_at": evaluated_at.isoformat(),
+        "verdict": "ok",
+        "scope": {"checked": 11, "no_signal": 0},
+        "subsystems": [
+            {
+                "id": "workers",
+                "label": "Workers",
+                "state": "ok",
+                "silenced": False,
+                "figure": "3 running",
+                "href": "/tasks",
+                "reason": None,
+            }
+        ],
+        "problems": [
+            {
+                "key": "storage:disk_full",
+                "subsystem": "storage",
+                "severity": "warning",
+                "title": "Disk almost full",
+                "detail": "92% used",
+                "href": "/storage",
+                "since": evaluated_at.isoformat(),
+                "silenced": None,
+                "escalated": False,
+            }
+        ],
+        "pulse": None,
+        "history": {"workers": [1, 2, 3]},
+        "updated_at": evaluated_at,
+    }
+    state.update(overrides)
+    return state
+
+
+def test_build_overview_section_none_state_returns_none():
+    from datetime import datetime, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    assert build_overview_section(None, datetime.now(timezone.utc)) is None
+
+
+def test_build_overview_section_fresh_state_has_no_stall_and_strips_history():
+    from datetime import datetime, timedelta, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    state = _overview_state(now - timedelta(seconds=179))
+
+    section = build_overview_section(state, now)
+
+    assert section is not None
+    assert "history" not in section
+    assert "updated_at" not in section
+    assert section["verdict"] == "ok"
+    assert [p["key"] for p in section["problems"]] == ["storage:disk_full"]
+    assert section["subsystems"][0]["state"] == "ok"
+    # input is not mutated
+    assert "history" in state
+
+
+def test_build_overview_section_stale_state_prepends_stall_problem():
+    from datetime import datetime, timedelta, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    evaluated_at = now - timedelta(seconds=181)
+    state = _overview_state(evaluated_at)
+
+    section = build_overview_section(state, now)
+
+    assert section["verdict"] == "critical"
+    assert section["problems"][0] == {
+        "key": "workers:overview_stalled",
+        "subsystem": "workers",
+        "severity": "critical",
+        "title": "Health evaluation has not run for 3 min",
+        "detail": "The worker service loop is not evaluating the system.",
+        "href": "/tasks",
+        "since": evaluated_at.isoformat(),
+        "silenced": None,
+        "escalated": False,
+    }
+    assert section["problems"][1]["key"] == "storage:disk_full"
+    assert section["subsystems"][0]["state"] == "critical"
+    assert "history" not in section
+    assert state["verdict"] == "ok"
+    assert state["subsystems"][0]["state"] == "ok"
+
+
+@pytest.mark.parametrize("evaluated_at", [None, "not-a-date"])
+def test_build_overview_section_missing_or_bad_evaluated_at_is_stalled(evaluated_at):
+    from datetime import datetime, timezone
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    state = _overview_state(now)
+    state["evaluated_at"] = evaluated_at
+
+    section = build_overview_section(state, now)
+
+    assert section["problems"][0]["key"] == "workers:overview_stalled"
+    assert section["verdict"] == "critical"
+
+
+def _patch_snapshot_deps(monkeypatch, overview_state):
+    import crate.db.ops_snapshot_pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "get_worker_live_state", lambda: {})
+    monkeypatch.setattr(pipeline, "get_latest_scan", lambda: None)
+    monkeypatch.setattr(
+        pipeline, "count_import_queue_items", lambda status="pending": 0
+    )
+    monkeypatch.setattr(pipeline, "get_library_stats", lambda include_formats=False: {})
+    monkeypatch.setattr(pipeline, "get_overview_stat_summary", lambda: {})
+    monkeypatch.setattr(pipeline, "get_track_distribution_summary", lambda: {})
+    monkeypatch.setattr(pipeline, "build_stats_payload", lambda **kw: {})
+    monkeypatch.setattr(pipeline, "build_analytics_payload", lambda **kw: {})
+    monkeypatch.setattr(pipeline, "build_live_activity_payload", lambda wl: {})
+    monkeypatch.setattr(pipeline, "build_recent_activity_payload", lambda **kw: {})
+    monkeypatch.setattr(pipeline, "build_analysis_payload", lambda: {})
+    monkeypatch.setattr(pipeline, "build_public_status_payload", lambda *a, **kw: {})
+    monkeypatch.setattr(pipeline, "get_issue_counts", lambda: {})
+    monkeypatch.setattr(pipeline, "build_upcoming_shows_payload", lambda: [])
+    monkeypatch.setattr(pipeline, "build_runtime_payload", lambda: {})
+    monkeypatch.setattr(pipeline, "build_eventing_payload", lambda: {})
+    monkeypatch.setattr(pipeline, "set_ops_runtime_state", lambda *a, **kw: None)
+
+    def fake_state(key, *, max_age_seconds=None):
+        assert key == "system_overview"
+        return overview_state
+
+    monkeypatch.setattr(pipeline, "get_ops_runtime_state", fake_state)
+    return pipeline
+
+
+def test_build_ops_snapshot_payload_includes_overview(monkeypatch):
+    from datetime import datetime, timezone
+
+    pipeline = _patch_snapshot_deps(
+        monkeypatch, _overview_state(datetime.now(timezone.utc))
+    )
+
+    payload = pipeline.build_ops_snapshot_payload()
+
+    assert payload["overview"]["verdict"] == "ok"
+    assert payload["overview"]["problems"][0]["key"] == "storage:disk_full"
+    assert "history" not in payload["overview"]
+
+
+def test_build_ops_snapshot_payload_overview_none_without_state(monkeypatch):
+    pipeline = _patch_snapshot_deps(monkeypatch, None)
+
+    payload = pipeline.build_ops_snapshot_payload()
+
+    assert payload["overview"] is None
+
+
+def test_ops_snapshot_endpoint_keeps_overview_field(test_app):
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    from crate.db.ops_overview_snapshot import build_overview_section
+
+    section = build_overview_section(
+        _overview_state(datetime.now(timezone.utc)), datetime.now(timezone.utc)
+    )
+    snapshot = {
+        "snapshot": {
+            "scope": "ops:dashboard",
+            "subject_key": "global",
+            "generated_at": "2026-11-29T12:00:00+00:00",
+            "built_at": "2026-11-29T12:00:00+00:00",
+            "stale_after": "2026-11-29T12:01:00+00:00",
+            "stale": False,
+            "version": 1,
+        },
+        "status": {"scanning": False, "issue_count": 0},
+        "stats": {"artists": 0, "albums": 0, "tracks": 0},
+        "analytics": {},
+        "live": {"worker_slots": {"max": 1, "active": 0}},
+        "recent": {"pending_imports": 0},
+        "analysis": {},
+        "overview": section,
+    }
+    with patch("crate.api.admin_ops.get_cached_ops_snapshot", return_value=snapshot):
+        resp = test_app.get("/api/admin/ops-snapshot")
+
+    assert resp.status_code == 200, resp.text
+    overview = resp.json()["overview"]
+    assert overview["problems"][0]["key"] == "storage:disk_full"
+    assert overview["subsystems"][0]["id"] == "workers"
+    assert "history" not in overview
