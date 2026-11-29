@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from crate.federation import integrity_check
+from crate.federation import integrity, integrity_check
 from crate.worker_handlers import federation as handler
 from tests.test_federation_integrity_repair import (
     cursor_row,
@@ -33,6 +33,16 @@ DELTA_OK = {
     "cursor": OPAQUE,
     "caught_up": True,
 }
+
+
+REAL_FIRST_CHECK_DUE = integrity.first_check_due
+PEER = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture(autouse=True)
+def first_check_always_due(monkeypatch):
+    """Never-checked peers are due here; the P11 spread has its own tests."""
+    monkeypatch.setattr(integrity, "first_check_due", lambda *a, **k: True)
 
 
 @pytest.fixture
@@ -252,3 +262,36 @@ def test_old_owner_without_route_keeps_sync_result(pg_db, monkeypatch):
         < row["integrity_next_at"] - before
         < timedelta(hours=24, minutes=1)
     )
+
+
+def test_integrity_due_spreads_the_first_check(monkeypatch):
+    """Ruling P11: a never-checked peer is due from its own daily offset."""
+    monkeypatch.setattr(integrity, "first_check_due", REAL_FIRST_CHECK_DUE)
+    local = LOCAL["node_uid"]
+    offset = integrity.first_check_offset(PEER, local)
+    day = datetime(2026, 11, 30, tzinfo=UTC)
+    opens = day + offset
+    never = {"cursor": OPAQUE, "integrity_next_at": None}
+    assert not handler._integrity_due(
+        never, PEER, local_uid=local, now=opens - timedelta(seconds=1)
+    )
+    assert handler._integrity_due(never, PEER, local_uid=local, now=opens)
+    assert handler._integrity_due(
+        never, PEER, local_uid=local, now=opens + timedelta(hours=11, minutes=59)
+    )
+    # A recorded next time still decides once the peer was checked.
+    future = {"cursor": OPAQUE, "integrity_next_at": opens + timedelta(hours=1)}
+    assert not handler._integrity_due(future, PEER, local_uid=local, now=opens)
+    assert handler._integrity_due(
+        {"cursor": OPAQUE, "integrity_next_at": (opens - timedelta(seconds=1))},
+        PEER,
+        local_uid=local,
+        now=opens,
+    )
+
+
+def test_sync_skips_never_checked_peer_before_its_offset(session_env, monkeypatch):
+    monkeypatch.setattr(integrity, "first_check_due", lambda *a, **k: False)
+    result = session_env.run({"cursor": OPAQUE, "integrity_next_at": None})
+    assert "integrity" not in result
+    assert session_env.checks == []

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 INTEGRITY_CONTRACT = "crate.federation.integrity/1"
@@ -27,6 +27,9 @@ MAX_BUCKET_RESPONSE_ITEMS = 4096
 # Ruling P8: the over-cap ``pending`` result seen on this many different set
 # watermarks in a row queues the full bootstrap anyway.
 INTEGRITY_OVERCAP_ESCALATION = 3
+# Ruling P11: a peer never checked is due in a daily window that opens at its
+# own offset, so receivers do not all run their first check at once.
+FIRST_CHECK_WINDOW = timedelta(hours=12)
 
 _SEP = "\x1f"
 _BUCKET_RE = re.compile(r"^(artist|album|track):[0-9a-f]{1,4}$")
@@ -71,6 +74,33 @@ def choose_prefix_len(count: int) -> int:
         if count <= BUCKET_TARGET_ITEMS * 16**length:
             return length
     return MAX_PREFIX_LEN
+
+
+def first_check_offset(node_uid: str, salt: str = "") -> timedelta:
+    """Deterministic offset in [0, 24 h) of a peer's first integrity check.
+
+    Derived from the peer's node uid; ``salt`` (the checking node's uid)
+    spreads the receivers of one owner as well.
+    """
+    seed = f"{salt}/{node_uid}".encode()
+    seconds = int.from_bytes(hashlib.sha256(seed).digest()[:8], "big") % 86_400
+    return timedelta(seconds=seconds)
+
+
+def first_check_due(node_uid: str, now: datetime, salt: str = "") -> bool:
+    """Whether a never-checked peer is due at ``now``.
+
+    Due inside the ``FIRST_CHECK_WINDOW`` that opens each UTC day at the
+    peer's ``first_check_offset``: long enough that a periodic sync always
+    lands in it, so the first check waits at most a day.
+    """
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    now = now.astimezone(UTC)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    opened = day_start + first_check_offset(node_uid, salt)
+    since = (now - opened) % timedelta(days=1)
+    return since < FIRST_CHECK_WINDOW
 
 
 def bucket_id(entity_type: str, uid: str, prefix_len: int) -> str:

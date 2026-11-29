@@ -438,7 +438,22 @@ def _sync_peer_catalog_delta(
     }
 
 
-def _integrity_due(stored_cursor: dict) -> bool:
+def _integrity_due(
+    stored_cursor: dict,
+    node_uid: str,
+    *,
+    local_uid: str = "",
+    now: datetime | None = None,
+) -> bool:
+    """Whether the FED7 integrity check of ``node_uid`` is due.
+
+    A peer never checked (``integrity_next_at`` NULL) is due only inside its
+    daily first-check window (Ruling P11), so the receivers of an upgrade do
+    not all check at once.
+    """
+    from crate.federation.integrity import first_check_due
+
+    current = now or datetime.now(UTC)
     due = stored_cursor.get("integrity_next_at")
     if isinstance(due, str):
         try:
@@ -446,10 +461,10 @@ def _integrity_due(stored_cursor: dict) -> bool:
         except ValueError:
             due = None
     if due is None:
-        return True
+        return first_check_due(str(node_uid), current, salt=str(local_uid or ""))
     if due.tzinfo is None:
         due = due.replace(tzinfo=UTC)
-    return due <= datetime.now(UTC)
+    return due <= current
 
 
 def _run_integrity_after_delta(
@@ -779,7 +794,11 @@ def _sync_peer_catalog_session(
             # ``tombstone_catalog_items_missing_from_session`` could then
             # tombstone live rows). This caught-up delta branch is the only
             # call site: bootstraps and partial checkpoints never reach it.
-            if delta_result.get("caught_up") and _integrity_due(stored_cursor):
+            if delta_result.get("caught_up") and _integrity_due(
+                stored_cursor,
+                node_uid,
+                local_uid=str(local_node.get("node_uid") or ""),
+            ):
                 delta_result["integrity"] = _run_integrity_after_delta(
                     node_uid,
                     peer=peer,

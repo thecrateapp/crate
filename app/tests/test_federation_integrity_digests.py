@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from crate.federation.integrity import (
@@ -115,3 +117,36 @@ def test_collector_rejects_out_of_order():
         c.add("track", "a0000000", **_NONE)
     with pytest.raises(ValueError):
         c.add("track", "b0000000", **_NONE)
+
+
+def test_first_check_offset_is_deterministic_and_bounded():
+    from crate.federation.integrity import first_check_offset
+
+    peer = "11111111-1111-1111-1111-111111111111"
+    local = "22222222-2222-2222-2222-222222222222"
+    assert first_check_offset(peer, local) == first_check_offset(peer, local)
+    offsets = {
+        first_check_offset(f"{i:08x}-0000-4000-8000-000000000000", local)
+        for i in range(64)
+    }
+    assert len(offsets) > 32  # spread, not one shared instant
+    assert all(timedelta(0) <= o < timedelta(hours=24) for o in offsets)
+    assert first_check_offset(peer, local) != first_check_offset(peer, "other")
+
+
+def test_first_check_due_before_and_after_offset():
+    from crate.federation.integrity import (
+        FIRST_CHECK_WINDOW,
+        first_check_due,
+        first_check_offset,
+    )
+
+    day = datetime(2026, 11, 30, tzinfo=UTC)
+    for peer in (f"{i:08x}-0000-4000-8000-000000000000" for i in range(32)):
+        opens = day + first_check_offset(peer)
+        assert first_check_due(peer, opens)
+        assert first_check_due(peer, opens + FIRST_CHECK_WINDOW - timedelta(seconds=1))
+        assert not first_check_due(peer, opens - timedelta(seconds=1))
+        assert not first_check_due(peer, opens + FIRST_CHECK_WINDOW)
+        # Naive datetimes are read as UTC.
+        assert first_check_due(peer, opens.replace(tzinfo=None))
