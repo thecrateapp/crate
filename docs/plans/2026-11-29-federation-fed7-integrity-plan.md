@@ -9,7 +9,7 @@
 - **Owner:** the maintenance worker builds a digest set per permission scope when one is requested, at a watermark read in one repeatable-read snapshot. A signed route serves the set, and a second route serves the live contents of a few buckets for repair.
 - **Receiver:** after a caught-up delta sync, the receiver compares its local digests with the owner's set, at most once every 24 h. It repairs the differing buckets under the FED-D11 fence and never moves the cursor. On massive divergence it queues a full bootstrap instead.
 
-**Tech Stack:** Python 3.13, FastAPI, SQLAlchemy `text()` on psycopg2, Dramatiq maintenance queue, Alembic migration 173 with a `schema_sections` module, PostgreSQL 15, pytest with `pg_db`.
+**Tech Stack:** Python 3.13, FastAPI, SQLAlchemy `text()` on psycopg2, Dramatiq maintenance queue, Alembic migration 176 with a `schema_sections` module, PostgreSQL 15, pytest with `pg_db`.
 
 **Spec:**
 - `docs/plans/2026-11-10-federation-hybrid-design.md` (FED-D7, D9–D12, D18, §4 "Replication", §8 budgets);
@@ -31,7 +31,7 @@
 
 - **No building in requests:** a request never builds a digest set. Only the maintenance worker does (AGENTS.md: "Never rebuild snapshots in a request").
 - **Fencing:** every receiver write calls `fence_catalog_sync_write` first, in the same transaction (FED-D11), and checkpoints only move forward. The integrity check never writes `cursor`, `last_applied_cursor` or `snapshot_cursor`.
-- **Migration:** number `173`, `down_revision = "172"`. The schema lives in `crate/db/schema_sections/federation_catalog_integrity_v173.py` and is wired only from its own migration, never from `schema_bootstrap`.
+- **Migration:** number `176`, `down_revision = "175"`. The schema lives in `crate/db/schema_sections/federation_catalog_integrity_v176.py` and is wired only from its own migration, never from `schema_bootstrap`.
 - **Database access:** all SQL lives under `crate/db/` (`crate.db.jobs.*`, `crate.db.queries.*`, `crate.db.repositories.*`). `from crate.db import …` is forbidden outside the package.
 - **Capability:** the new capability is `catalog.integrity`, authorised by the existing `catalog.sync` grant. It is added to `CAPABILITIES` and `CAPABILITY_ENDPOINTS` in `crate/federation/contracts.py`, and changes are additive (FED-D18).
 - **Contract string:** `crate.federation.integrity/1`.
@@ -106,12 +106,12 @@
 - [ ] **Step 4:** Run the same command. Expected: all PASS.
 - [ ] **Step 5:** Commit `feat(federation): add bucket digest primitives for catalog integrity`.
 
-### Task 2: Owner digest sets (migration 173, worker build)
+### Task 2: Owner digest sets (migration 176, worker build)
 
 **Files:**
 - Create:
-  - `app/crate/db/schema_sections/federation_catalog_integrity_v173.py`
-  - `app/crate/db/migrations/versions/173_federation_catalog_integrity.py`
+  - `app/crate/db/schema_sections/federation_catalog_integrity_v176.py`
+  - `app/crate/db/migrations/versions/176_federation_catalog_integrity.py`
   - `app/crate/db/jobs/federation_catalog_digests.py`
   - `app/crate/federation/integrity_builder.py`
 - Modify:
@@ -123,7 +123,7 @@
 **Interfaces:**
 - Consumes: Task 1's `DigestCollector`. It also consumes `snapshot_read_session`, `catalog_high_water_mark`, `list_federation_manifest_rows`, `shape_manifest_item`, `catalog_policy_params`, `catalog_scope_digest` and `_live_scopes`.
 - Produces:
-  - **Schema (v173).**
+  - **Schema (v176).**
     - Table `federation_catalog_digest_sets`, with these columns:
 
       | Column | Type |
@@ -137,7 +137,7 @@
       | `buckets_json` | `JSONB NOT NULL DEFAULT '{}'` |
 
     - On `federation_catalog_cursors`: `integrity_next_at TIMESTAMPTZ` and `integrity_json JSONB NOT NULL DEFAULT '{}'::jsonb`.
-    - The functions are `create_federation_catalog_integrity_v173_schema(op)` and `drop_federation_catalog_integrity_v173_schema(op)`. The downgrade drops the table and both columns.
+    - The functions are `create_federation_catalog_integrity_v176_schema(op)` and `drop_federation_catalog_integrity_v176_schema(op)`. The downgrade drops the table and both columns.
   - **Repository functions (`crate.db.jobs.federation_catalog_digests`).**
     - `get_digest_set(scope_digest: str, *, session=None) -> dict | None`
     - `request_digest_set(scope_digest: str) -> None`, which upserts `requested_at = NOW()`
@@ -152,7 +152,7 @@
   - **Task.** The type is `federation_build_catalog_digests`, on the maintenance pool with the same `TaskPoolConfig` shape as the snapshot task. It has no scheduler entry (H4).
 
 - [ ] **Step 1: Write the failing tests** (pg_db):
-  - `test_migration_173_roundtrip`: upgrade creates the table and the columns, and downgrade removes them.
+  - `test_migration_176_roundtrip`: upgrade creates the table and the columns, and downgrade removes them.
   - `test_digest_set_matches_collector_over_manifest_items`: seed 3 artists, 5 albums and 40 tracks. The built `buckets_json` equals a collector fed by `iter_scope_manifest_items` under the same policy, and `total_items == 48`.
   - `test_digest_set_reads_one_snapshot`: a track inserted from another connection while the build iterates is not in the set (use the hook pattern of `tests/test_federation_snapshot_refresh.py`), and `watermark` is the high-water mark from before the insert.
   - `test_scope_isolation`: a policy with `deny_entity_uids=[uid]` gives a different digest only in that uid's bucket.
@@ -286,7 +286,7 @@
   - `app/crate/worker_handlers/federation.py`: `_sync_peer_catalog_delta` and the delta branch of `_sync_peer_catalog_session`;
   - `app/tests/test_federation_snapshot_capacity.py`: digest timings in the report;
   - `docs/technical/federation-protocol.md`: a new "Integrity by bucket digests (FED7)" section;
-  - `docs/technical/federation-upgrade-and-rollback.md`: migration 173;
+  - `docs/technical/federation-upgrade-and-rollback.md`: migration 176;
   - `docs/technical/federation-operations-runbook.md`: reading `integrity_json`.
 - Test: `app/tests/test_federation_integrity_sync.py`
 
@@ -317,7 +317,7 @@
     - the bucket scheme and its constants;
     - the receiver schedule and statuses, and the H2, H3 and H5 rules;
     - the measured numbers.
-  - **Upgrade doc:** migration 173 (table plus two cursor columns). A downgrade loses only the digest sets and the last result. Mixed versions are safe: a new receiver sees `unsupported` from an old owner, and an old receiver never calls the routes.
+  - **Upgrade doc:** migration 176 (table plus two cursor columns). A downgrade loses only the digest sets and the last result. Mixed versions are safe: a new receiver sees `unsupported` from an old owner, and an old receiver never calls the routes.
   - **Runbook:** each `integrity_json` status, with what to do about it.
 - [ ] **Step 6:** Run `tests/test_federation_integrity_*.py` plus the existing catalog sync tests touched by the wiring. Expected: PASS.
 - [ ] **Step 7:** Commit `feat(federation): run the integrity check after caught-up delta syncs` and `docs(federation): document FED7 integrity digests`.
