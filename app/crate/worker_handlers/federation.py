@@ -377,6 +377,7 @@ def _sync_peer_catalog_delta(
     pages = 0
     previous_sequence = None
     summary_descriptor = None
+    caught_up = False
     while max_pages is None or pages < max(1, max_pages):
         path = (
             "/api/federation/v1/catalog/delta"
@@ -425,6 +426,7 @@ def _sync_peer_catalog_delta(
         current = next_cursor
         previous_sequence = scanned_sequence
         if not data.get("has_more"):
+            caught_up = True
             break
     _refresh_summary_if_announced(peer, local_node, summary_descriptor)
     return {
@@ -433,6 +435,77 @@ def _sync_peer_catalog_delta(
         "synced": total_applied,
         "pages": pages,
         "cursor": current,
+        # False when ``max_pages`` stopped the run on a page with more to come.
+        "caught_up": caught_up,
+    }
+
+
+def _integrity_due(stored_cursor: dict) -> bool:
+    due = stored_cursor.get("integrity_next_at")
+    if isinstance(due, str):
+        try:
+            due = datetime.fromisoformat(due)
+        except ValueError:
+            due = None
+    if due is None:
+        return True
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=UTC)
+    return due <= datetime.now(UTC)
+
+
+def _run_integrity_after_delta(
+    node_uid: str,
+    *,
+    peer: dict,
+    local_node: dict,
+    sync_generation: int,
+    should_stop: Callable[[], bool],
+) -> dict:
+    """Run the FED7 integrity check; never lets it change the sync's status.
+
+    ``CatalogSyncFenced`` propagates. Any other error is logged, recorded as
+    ``failed`` (retried in an hour) and swallowed.
+    """
+    from crate.db.repositories.federation_integrity import record_integrity_result
+    from crate.federation import integrity_check
+    from crate.federation.catalog import CatalogSyncFenced
+    from crate.federation.integrity import INTEGRITY_RETRY_FAILED
+
+    try:
+        outcome = integrity_check.run_integrity_check(
+            peer=peer,
+            local_node=local_node,
+            sync_generation=sync_generation,
+            should_stop=should_stop,
+        )
+    except CatalogSyncFenced:
+        raise
+    except Exception as exc:
+        log.warning("Peer catalog integrity check failed", exc_info=True)
+        now = datetime.now(UTC)
+        outcome = {
+            "status": "failed",
+            "error": type(exc).__name__,
+            "mismatched": 0,
+            "repaired": 0,
+            "checked_at": now.isoformat(),
+        }
+        try:
+            record_integrity_result(
+                node_uid,
+                result=outcome,
+                next_at=now + INTEGRITY_RETRY_FAILED,
+                sync_generation=sync_generation,
+            )
+        except CatalogSyncFenced:
+            raise
+        except Exception:
+            log.warning("Unable to record the integrity failure", exc_info=True)
+    return {
+        "status": outcome.get("status"),
+        "mismatched": int(outcome.get("mismatched") or 0),
+        "repaired": int(outcome.get("repaired") or 0),
     }
 
 
@@ -702,6 +775,20 @@ def _sync_peer_catalog_session(
         if delta_result.get("status") != "full_sync_required":
             # One renewal per successful run, not per page.
             _renew_catalog_lease(node_uid, sync_generation)
+            # SAFETY: the integrity repair re-stamps rows with its own
+            # sync-session uid, so it must never run in the middle of a
+            # manifest or snapshot session (a later
+            # ``tombstone_catalog_items_missing_from_session`` could then
+            # tombstone live rows). This caught-up delta branch is the only
+            # call site: bootstraps and partial checkpoints never reach it.
+            if delta_result.get("caught_up") and _integrity_due(stored_cursor):
+                delta_result["integrity"] = _run_integrity_after_delta(
+                    node_uid,
+                    peer=peer,
+                    local_node=local_node,
+                    sync_generation=sync_generation,
+                    should_stop=should_stop,
+                )
             emit_catalog_sync_completed(
                 node_uid,
                 int(delta_result.get("synced") or 0),
