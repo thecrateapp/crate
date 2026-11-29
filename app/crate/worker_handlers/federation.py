@@ -1310,6 +1310,15 @@ def _handle_federation_build_catalog_snapshots(
     return refresh_catalog_snapshots(should_stop=lambda: is_cancelled(task_id))
 
 
+def _handle_federation_build_catalog_digests(
+    task_id: str, params: dict, config: dict
+) -> dict:
+    """Build the requested per-scope integrity digest sets (never in a request)."""
+    from crate.federation.integrity_builder import refresh_catalog_digest_sets
+
+    return refresh_catalog_digest_sets(should_stop=lambda: is_cancelled(task_id))
+
+
 def _handle_federation_fetch_peer_summaries(
     task_id: str, params: dict, config: dict
 ) -> dict:
@@ -1333,5 +1342,6 @@ FEDERATION_TASK_HANDLERS: dict[str, TaskHandler] = {
     "federation_directory_refresh": _handle_directory_refresh,
     "federation_build_catalog_summaries": _handle_federation_build_catalog_summaries,
     "federation_build_catalog_snapshots": _handle_federation_build_catalog_snapshots,
+    "federation_build_catalog_digests": _handle_federation_build_catalog_digests,
     "federation_fetch_peer_summaries": _handle_federation_fetch_peer_summaries,
 }
