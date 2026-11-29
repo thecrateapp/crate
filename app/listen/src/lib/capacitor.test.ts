@@ -7,11 +7,16 @@ vi.mock("@capacitor/core", () => ({
   },
 }));
 
+const { getAppInfo } = vi.hoisted(() => ({
+  getAppInfo: vi.fn(async () => ({ id: "app.cratemusic.crate" })),
+}));
+
 vi.mock("@capacitor/app", () => ({
   App: {
     addListener: vi.fn(),
     getLaunchUrl: vi.fn(async () => null),
     exitApp: vi.fn(),
+    getInfo: getAppInfo,
   },
 }));
 
@@ -92,6 +97,7 @@ describe("capacitor OAuth callback helpers", () => {
     setSecureSessionValue.mockReset();
     waitForPendingSecureSessionWrites.mockReset();
     waitForPendingSecureSessionWrites.mockResolvedValue(undefined);
+    getAppInfo.mockReset().mockResolvedValue({ id: "app.cratemusic.crate" });
   });
 
   it("rejects desktop token callbacks without an expected state", async () => {
@@ -190,6 +196,56 @@ describe("capacitor OAuth callback helpers", () => {
         )}`,
       ),
     ).toEqual({ handled: false, next: "/" });
+  });
+
+  it("derives the debug callback scheme from a debug install", async () => {
+    // A release-mode bundle (VITE_CRATE_OAUTH_SCHEME unset or "cratemusic")
+    // synced into the debug APK still signs in through the debug app.
+    vi.stubEnv("VITE_CRATE_OAUTH_SCHEME", "cratemusic");
+    getAppInfo.mockResolvedValue({ id: "app.cratemusic.crate.debug" });
+    apiMock.mockResolvedValue({
+      provider: "google",
+      login_url: "https://accounts.example/authorize",
+    });
+    setSecureSessionValue.mockResolvedValue(undefined);
+
+    await beginNativeOAuth("google", "/stats");
+
+    expect(apiMock).toHaveBeenCalledWith(
+      "server-a",
+      "/api/auth/oauth/google/start",
+      "POST",
+      expect.objectContaining({
+        return_to: "cratemusic-dbg://oauth/callback",
+      }),
+    );
+    expect(
+      await consumeOAuthCallbackUrl(
+        `cratemusic://oauth/callback?code=one-time-code-token&state=${"s".repeat(
+          43,
+        )}`,
+      ),
+    ).toEqual({ handled: false, next: "/" });
+  });
+
+  it("keeps the configured scheme when the app id cannot be read", async () => {
+    getAppInfo.mockRejectedValue(new Error("App plugin unavailable"));
+    apiMock.mockResolvedValue({
+      provider: "google",
+      login_url: "https://accounts.example/authorize",
+    });
+    setSecureSessionValue.mockResolvedValue(undefined);
+
+    await beginNativeOAuth("google", "/stats");
+
+    expect(apiMock).toHaveBeenCalledWith(
+      "server-a",
+      "/api/auth/oauth/google/start",
+      "POST",
+      expect.objectContaining({
+        return_to: "cratemusic://oauth/callback",
+      }),
+    );
   });
 
   it("exchanges a one-time callback code and always deletes its verifier", async () => {
