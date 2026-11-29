@@ -6,7 +6,8 @@ controls) can browse the listener's library, search it and start playback
 without the WebView. This is phase AA1 of
 `docs/plans/2026-11-28-android-auto-design.md`; the device token and device
 profile it relies on are AA2, the server API is AA3. Voice requests, the
-native refill of radios and mixes and JS adopting car queues are AA4.
+native refill of radios and mixes and JS adopting car queues are AA4. Native
+reporting the plays of those queues is AA5.
 
 ## Pieces
 
@@ -17,6 +18,9 @@ native refill of radios and mixes and JS adopting car queues are AA4.
 | `DeviceLibraryRepository`    | Calls `/api/me/device/browse`, `/search` and `/queue` through `DeviceApiClient` and the device token, with an in-memory ETag cache. Blocking; runs on a two-thread executor.             |
 | `VoiceSearchResolver`        | Turns a voice request into a queue request through the repository's search and browse (AA4, see "Voice requests").                                                                       |
 | `CrateMixPlayer`             | Its command interceptor hands media items the library resolved to the service (`interceptSetMediaItems`, `interceptAddMediaItems`) instead of to a deck.                                 |
+| `NativePlayReporter`         | Turns the service's events of `native:*` revisions into play events, with JS's rules (AA5, see "Plays of native-owned queues").                                                          |
+| `NativePlayOutbox`           | The play events waiting on disk until the server takes them.                                                                                                                             |
+| `NativePlayReporting`        | Wires the reporter to the outbox and the device API: flush triggers, backoff, sign-out.                                                                                                  |
 
 The manifest exports the service with the `androidx.media3.session.MediaLibraryService`,
 `androidx.media3.session.MediaSessionService` and `android.media.browse.MediaBrowserService`
@@ -281,10 +285,97 @@ car's queue (`useNativeOwnedQueueAdoption`):
   remove address the adopted revision as usual. Playing something else loads a JS
   queue with a JS revision, and JS's continuation applies again.
 
-Plays of native-owned queues are not reported by native yet (AA5). Once JS has
-adopted a queue, its play tracker follows that queue's events like any other, so
-the app reports those plays while it runs; AA5 must make JS skip `native:*`
-revisions when `NativePlayReporter` takes them over (D4).
+Native reports the plays of an adopted queue, as of any native-owned one; JS's
+play tracker skips them (see "Plays of native-owned queues"). Adopting first ends
+the play JS was counting for its own queue, while JS's revision is still
+current, so JS reports that one.
+
+## Plays of native-owned queues (AA5)
+
+Decision D4: whoever owns the queue revision reports its plays. Native reports
+the queues it owns (`native:*`: started from the car, a voice request, a resume
+rebuilt through the device API), whether the WebView runs, is frozen, adopted
+the queue or is dead. JS reports the queues it loads.
+
+### NativePlayReporter
+
+The service hands every event it emits to JS (`emit`) to the reporter as well,
+so native follows exactly what JS's tracker followed (`use-play-event-tracker.ts`
+through `use-native-playback-reconciliation.ts`), with the same rules:
+
+- **Listened time** grows by each forward position step of at most 5 s
+  (`positionChanged`, `stateChanged`; checkpoints: their 5 s interval plus 1.5 s),
+  only while playing. A seek (`DISCONTINUITY_REASON_SEEK`) moves the cursor
+  without counting, like JS's `markSeekPosition`.
+- **A play starts** on `trackChanged`, or on the first playing event of a track
+  without one (a move only a state read reported), with the track's metadata
+  from the queue and the player's duration once known (else the queue's).
+- **A play ends**: an automatic advance, a repeat, or a move to the next index
+  (or the wrap with repeat all) completes it; any other move skips it
+  (`nativeTransitionFlushReason`); `queueEnded` completes it; another revision
+  (JS loaded a queue, a new car request) or the service going away interrupts it.
+  A Next or queue jump the listener asked for (the car, the notification, the
+  app through the plugin) skips it even onto the next index, as JS's own Next
+  does: the request marks the transition that follows within 5 s, unless that
+  transition is automatic. Without a request, a move to the next index (a Smart
+  Mix handoff) completes it.
+- **Kept**: a play of at least 2 s, or a completed one of any length. Completion
+  ratio is listened time over the duration, capped at 1, or null without one.
+
+The payload is the one JS posts to `POST /api/me/play-events`: a fresh
+`client_event_id` (UUID), `track_entity_uid` (the server resolves the library
+id, global uid and path), title, artist, album, `started_at`/`ended_at` in
+`Date.toISOString()` form, `played_seconds`, `track_duration_seconds`,
+`completion_ratio`, `was_skipped`, `was_completed`, `context_artist`,
+`context_album`, and null play source, playlist context and playback session
+(a car queue has no Listen play source; JS adopts it with none). `device_type`
+is `car` when a car controller (Android Auto `com.google.android.projection.gearhead`,
+the Automotive media center, the car's Assistant) was connected to the session
+during the play, otherwise `android`, which is what JS reports on Android;
+`app_platform` is `listen-android`, also JS's value. A phone play reads the same
+server-side whoever reported it, and car plays are told apart.
+
+The play under way is saved (`native_open_play.json`) when it starts and with
+every checkpoint. If the process dies, the next service start reports it as
+interrupted, with what its last checkpoint counted and that checkpoint's time as
+`ended_at`; at most one checkpoint interval is lost.
+
+### Durable outbox
+
+`NativePlayOutbox` (`native_play_outbox.json`, rewritten through a temp file
+and a rename) holds each finished play with the server id of the profile it was
+played under, at most 500, oldest dropped first. Sending runs on a single
+background thread with the device token (`DeviceApiClient`):
+
+- **2xx**: removed. The server deduplicates on `client_event_id` (a unique index
+  on `(user_id, client_event_id)`, checked before the insert), so resending an
+  event whose answer was lost records it once.
+- **Network error, 5xx, 408, 429**: retried after 30 s, doubling to at most
+  30 minutes per entry. Entries never expire on retries alone: a long offline
+  drive keeps its plays (bounded by the 500 entries).
+- **Other 4xx, 403 included**: dropped and logged (`CrateNativePlays`).
+- **No usable profile, or a 401** (the client clears the profile): nothing is
+  touched; the plays wait for the profile JS mints next.
+- Only entries of the current profile's server are sent.
+
+The outbox is sent on service start, right after each play, when the default
+network becomes available, when JS writes a device profile, and when an entry's
+backoff ends. JS clearing the profile (`clearProfile`: logout, server switch,
+Reset access keys) drops pending plays and the open one, as JS's `clearQueue`
+does on logout and account switch.
+
+### JS skips native-owned plays
+
+- `usePlayEventTracker` takes `isPlayReportedNatively` (the Android native
+  player holds a `native:*` revision) and posts nothing while it is true. It is
+  decided when a play ends: a car play JS flushes right before it loads a queue
+  of its own is native's (native reports it as interrupted), and the first track
+  of the queue JS starts (its session opens before the native load assigns the
+  JS revision) is JS's.
+- Durable native events of `native:*` revisions that JS replays after a process
+  death are ignored (`applyReplayedNativeEvent`); the state read that follows
+  places the queue.
+- Once JS replaces the queue, its revision is JS's again and JS reports as before.
 
 ## Testing with the Desktop Head Unit
 
@@ -303,6 +394,15 @@ refill, ignored JS configuration and `getQueue` in `NativeLibraryServiceTest`,
 `nativeQueueNeedsAdoption` and the appended-track sync of adopted queues. On the
 server, `test_device_library_api.py` covers the descriptor recorded on the
 device token, its continuation with that token, and `station:artist:<uid>`.
+AA5 adds `NativePlayReporterTest` (payload, thresholds, transitions, car versus
+phone, a replaced queue, process-death recovery), `NativePlayOutboxTest`
+(persistence, backoff, drops, waiting without a profile, bounds),
+`NativePlayReportingTest` (offline then reconnect, restart, sign-out),
+the event wiring in `NativeLibraryServiceTest`, and in Listen the skip in
+`use-play-event-tracker.test.ts`, the ignored replays in
+`use-native-playback-play-sessions.test.tsx` and the adoption flush in
+`use-native-owned-queue-adoption.test.ts`; on the server,
+`test_native_device_tokens.py` checks that a retried device play is recorded once.
 
 On a device, with the Desktop Head Unit (DHU):
 
@@ -354,13 +454,34 @@ AA4 gate on the DHU:
   reorder and remove a track in the app: the car follows. Play an album from the
   app: the car shows the app's queue.
 
+AA5 gate on the DHU (watch `adb logcat -s CrateNativePlays`):
+
+- **Once**: play an album from the car for three tracks: let one finish, skip one
+  after 30 s, skip one after a second. History shows two plays with device
+  "car" (the second skipped) and none for the last; Stats count them once. Open
+  Crate on the phone mid-track (adoption), finish the track: still one play.
+- **Phone**: start a voice request from the phone's Assistant without the DHU:
+  its plays show device "android", like the app's.
+- **JS again**: play an album from the app: its plays are reported by JS, once.
+- **Offline**: with a car queue playing, turn on airplane mode after the stream
+  is cached (or play downloaded tracks once AA6 lands) and let two tracks end;
+  `adb shell run-as app.cratemusic.crate.debug cat files/native_play_outbox.json`
+  lists them. Turn the network back on: they are posted within seconds and the
+  file empties.
+- **Process death**: mid-track, `adb shell am kill` the process; start playback
+  again from the car: the interrupted play appears once, with the seconds up to
+  the last checkpoint.
+
 `adb shell dumpsys media_session` lists the session and its controllers.
 
 ## Not yet (later phases)
 
-- Play reporting of native-owned queues by native (`NativePlayReporter`): AA5.
-  JS reports the plays of a car queue it adopted while it runs; AA5 moves them to
-  native and makes JS skip `native:*` revisions.
+- Plays on the default Cast receiver are not reported by anyone: neither JS's
+  tracker (no progress reaches it while a Cast session is active) nor native
+  (the local player is paused). This predates AA5 and holds for JS and
+  `native:*` queues alike; the receiver refill (CQ) reuses the service queue's
+  revision and does not change it.
+- Car queues report no play source (album, playlist, radio) yet.
 - A track found by voice plays alone; there is no track radio in the device API.
 - Artwork in browse lists: the API returns canonical artwork paths that need the
   device token, which car hosts cannot send. Browse items carry no artwork yet;
