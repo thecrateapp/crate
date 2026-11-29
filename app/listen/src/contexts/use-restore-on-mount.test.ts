@@ -247,6 +247,57 @@ describe("useRestoreOnMount", () => {
       expect(opts.pushToEngine).not.toHaveBeenCalled();
     });
 
+    it("adopts the car's queue as the app's queue on a cold start", async () => {
+      setStored([TRACK_A, TRACK_B, TRACK_C], 1, 12, true, {
+        nativeRevision: "rev-1",
+      });
+      nativePlayerMock.getState.mockResolvedValue(null);
+      nativePlayerMock.getNativeOwnedQueue.mockResolvedValue({
+        revision: "native:car",
+        queueSize: 12,
+      });
+      const adoptNativeOwnedQueue = vi.fn().mockResolvedValue(true);
+      const opts = {
+        ...createOptions({ queue: [TRACK_A, TRACK_B, TRACK_C] }),
+        adoptNativeOwnedQueue,
+      };
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(adoptNativeOwnedQueue).toHaveBeenCalledTimes(1);
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
+    });
+
+    it("adopts a car queue when nothing was persisted", async () => {
+      const adoptNativeOwnedQueue = vi.fn().mockResolvedValue(true);
+      const opts = { ...createOptions(), adoptNativeOwnedQueue };
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(adoptNativeOwnedQueue).toHaveBeenCalledTimes(1);
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
+    });
+
+    it("does not adopt when native still holds the persisted queue", async () => {
+      setStored([TRACK_A, TRACK_B], 1, 0, true, { nativeRevision: "rev-1" });
+      nativePlayerMock.getState.mockResolvedValue(
+        nativeState({ queueSize: 2, index: 1 }),
+      );
+      const adoptNativeOwnedQueue = vi.fn().mockResolvedValue(true);
+      const opts = {
+        ...createOptions({ queue: [TRACK_A, TRACK_B] }),
+        adoptNativeOwnedQueue,
+      };
+
+      renderHook(() => useRestoreOnMount(opts));
+      await flushPlaybackResolution();
+
+      expect(adoptNativeOwnedQueue).not.toHaveBeenCalled();
+      expect(opts.pushToEngine).not.toHaveBeenCalled();
+    });
+
     it("pushes the persisted queue when native kept no checkpoint", async () => {
       setStored([TRACK_A, TRACK_B], 1, 0, false, { nativeRevision: "rev-1" });
       nativePlayerMock.getState.mockResolvedValue(

@@ -70,8 +70,28 @@ type NativePlaybackPermissionStatus = {
   notifications?: PermissionState;
 };
 
+/** A track of a queue native started itself, as getQueue lists it. */
+export type NativeQueueTrack = {
+  id: string;
+  entityUid?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artwork?: string;
+  durationMs?: number;
+};
+
+/** A native-owned queue (a car started it) with what JS needs to adopt it. */
+export type NativeOwnedQueueSnapshot = EngineState & {
+  tracks: NativeQueueTrack[];
+  appendedSequence: number;
+};
+
 type CrateNativePlaybackPlugin = {
   checkPermissions(): Promise<NativePlaybackPermissionStatus>;
+  getQueue(): Promise<
+    EngineState & { tracks?: NativeQueueTrack[]; appendedSequence?: number }
+  >;
   requestPermissions(options?: {
     permissions?: string[];
   }): Promise<NativePlaybackPermissionStatus>;
@@ -166,7 +186,9 @@ export const NATIVE_QUEUE_REVISION_EVENT = "crate:native-queue-revision";
 /**
  * Revisions of queues native started itself (Android Auto and other media
  * browsers resolve them through the device API). JS never loaded them, so it
- * must not replace one with its persisted queue; adopting them is AA4.
+ * must not replace one with its persisted queue; it adopts them instead
+ * (getNativeOwnedQueueSnapshot + adoptNativeOwnedQueue), and the revision
+ * stays native-owned until JS loads a queue of its own.
  */
 export const NATIVE_OWNED_REVISION_PREFIX = "native:";
 
@@ -624,6 +646,12 @@ export class AndroidNativeEngine implements PlaybackEngine {
   ): Promise<void> {
     const context = this.continuationContext;
     const generation = ++this.continuationGeneration;
+    if (isNativeOwnedQueueRevision(this.queueRevision)) {
+      // Native continues the queues it started with the device token and
+      // ignores JS configurations for them: mint no continuation token.
+      this.backgroundContinuationConfigured = false;
+      return;
+    }
     try {
       if (
         !context ||
@@ -878,6 +906,53 @@ export class AndroidNativeEngine implements PlaybackEngine {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * A native-owned queue with its tracks, for JS to adopt. Null when native
+   * holds nothing or a JS-loaded queue, or the shell predates getQueue.
+   */
+  async getNativeOwnedQueueSnapshot(): Promise<NativeOwnedQueueSnapshot | null> {
+    try {
+      await this.ensureReady();
+      const queue = await nativePlayback.getQueue();
+      const tracks = Array.isArray(queue.tracks) ? queue.tracks : [];
+      if (!isNativeOwnedQueueRevision(queue.revision) || tracks.length === 0)
+        return null;
+      return {
+        ...queue,
+        mixState: actualNativeMixState(queue.mixState, queue.revision),
+        tracks,
+        appendedSequence:
+          typeof queue.appendedSequence === "number"
+            ? queue.appendedSequence
+            : 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * JS takes over a queue native started itself: its events become current
+   * and later edits (next, reorder, append) address it. Nothing JS planned
+   * or configured for its previous queue carries over. Native keeps that
+   * queue's continuation (device token) until JS loads a queue of its own,
+   * which gets a JS revision again.
+   */
+  adoptNativeOwnedQueue(revision: string, appendedSequence = 0): void {
+    if (!isNativeOwnedQueueRevision(revision)) return;
+    this.queueRevision = revision;
+    this.queueGeneration += 1;
+    this.planInstallGeneration += 1;
+    this.continuationGeneration += 1;
+    this.replanTransitionPlans = undefined;
+    this.installedPlans = [];
+    this.continuationContext = undefined;
+    this.continuationCursor = null;
+    this.backgroundContinuationConfigured = false;
+    this.continuationExpiresAtMs = 0;
+    this.adoptedSequence = Math.max(0, appendedSequence);
   }
 
   /**
