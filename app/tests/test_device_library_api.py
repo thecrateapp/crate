@@ -1112,9 +1112,7 @@ def test_device_token_radio_is_continued_with_the_same_token(
     assert continued.status_code == 200, continued.text
     body = continued.json()
     assert body["status"] == "ok"
-    assert [t["entityUid"] for t in body["tracks"]] == [
-        t["entity_uid"] for t in rest
-    ]
+    assert [t["entityUid"] for t in body["tracks"]] == [t["entity_uid"] for t in rest]
     assert body["tracks"][0]["artwork"] == (
         f"/api/albums/by-entity/{album['entity_uid']}/cover?size=512"
     )
