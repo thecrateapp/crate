@@ -19,8 +19,11 @@ def check(signals: Signals, now: datetime) -> SubsystemResult:
         return _no_signal("No data")
     if summary.get("configured") is False:
         return _no_signal("Error Inbox not configured")
-    # Counts from an inbox that stopped syncing (3 missed syncs) are not current.
-    if is_stale(summary.get("last_synced_at"), SYNC_CADENCE_SECONDS, now):
+    # Counts from an inbox whose sync passes stopped succeeding (3 missed passes) are
+    # not current. Freshness follows the pass itself, not issue rows: a clean inbox
+    # stamps no rows yet is current.
+    last_success_at = (summary.get("sync") or {}).get("last_success_at")
+    if is_stale(last_success_at, SYNC_CADENCE_SECONDS, now):
         return _no_signal("stale input")
 
     problems: list[Problem] = []

@@ -71,7 +71,7 @@ def sources(monkeypatch):
         "count_failed_tasks_since": lambda since: 0,
         "inbox_summary": lambda **_kw: {
             "configured": True,
-            "last_synced_at": NOW.isoformat(),
+            "sync": {"status": "ok", "last_success_at": NOW.isoformat()},
             "open": 0,
             "critical_open": 0,
             "untriaged": 0,
@@ -205,7 +205,7 @@ def test_changed_overview_emits_an_event(pg_db, sources, monkeypatch):
         "inbox_summary",
         lambda **_kw: {
             "configured": True,
-            "last_synced_at": NOW,
+            "sync": {"status": "ok", "last_success_at": NOW.isoformat()},
             "open": 1,
             "critical_open": 1,
             "untriaged": 0,

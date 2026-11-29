@@ -27,7 +27,8 @@ def keys(result):
 def summary(**kw):
     base = {
         "configured": True,
-        "last_synced_at": ago(seconds=60).isoformat(),
+        "last_synced_at": None,
+        "sync": {"status": "ok", "last_success_at": ago(seconds=60).isoformat()},
         "open": 5,
         "critical_open": 0,
         "untriaged": 0,
@@ -45,27 +46,37 @@ def test_errors_missing_and_unconfigured():
     assert r.no_signal_reason == "Error Inbox not configured" and r.figure is None
 
 
-def test_errors_stale_sync_is_no_signal():
-    fresh = errors.check(
-        Signals(error_summary=summary(last_synced_at=ago(seconds=899).isoformat())),
+def synced(seconds):
+    return {"status": "ok", "last_success_at": ago(seconds=seconds).isoformat()}
+
+
+def test_errors_clean_inbox_with_a_recent_sync_is_ok():
+    # Zero unresolved issues: no row is stamped, so last_synced_at stays empty.
+    r = errors.check(
+        Signals(error_summary=summary(open=0, last_synced_at=None, sync=synced(30))),
         NOW,
     )
+    assert r.no_signal_reason is None
+    assert r.problems == () and r.figure == "0 open · 0 critical"
+
+
+def test_errors_sync_boundary_is_no_signal_past_900_s():
+    fresh = errors.check(Signals(error_summary=summary(sync=synced(899))), NOW)
     assert fresh.no_signal_reason is None and fresh.figure == "5 open · 0 critical"
     stale = errors.check(
-        Signals(
-            error_summary=summary(
-                last_synced_at=ago(seconds=901).isoformat(), critical_open=2
-            )
-        ),
-        NOW,
+        Signals(error_summary=summary(sync=synced(901), critical_open=2)), NOW
     )
     assert stale.no_signal_reason == "stale input"
     assert stale.problems == () and stale.figure is None
 
 
-def test_errors_never_synced_is_no_signal():
-    r = errors.check(Signals(error_summary=summary(last_synced_at=None)), NOW)
-    assert r.no_signal_reason == "stale input"
+def test_errors_without_a_successful_sync_is_no_signal():
+    recent_rows = ago(seconds=10).isoformat()
+    for sync in (None, {"status": "failed", "last_success_at": None}):
+        r = errors.check(
+            Signals(error_summary=summary(sync=sync, last_synced_at=recent_rows)), NOW
+        )
+        assert r.no_signal_reason == "stale input"
 
 
 def test_errors_ok_figure():
