@@ -81,7 +81,9 @@ final class CastQueueRefillHost {
         try {
             SessionManager sessions = CastContext.getSharedInstance(appContext).getSessionManager();
             DeviceProfileStore profiles = DeviceProfileStore.get(appContext);
-            CastTicketClient tickets = new CastTicketClient(new DeviceApiClient(profiles));
+            DeviceApiClient api = new DeviceApiClient(profiles);
+            CastTicketClient tickets = new CastTicketClient(api);
+            CastArtworkClient artwork = new CastArtworkClient(api);
             Handler main = new Handler(Looper.getMainLooper());
             ExecutorService background = Executors.newSingleThreadExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "crate-cast-queue");
@@ -91,6 +93,7 @@ final class CastQueueRefillHost {
             CastQueueRefill refill = new CastQueueRefill(
                 NativeCastQueueSource::current,
                 tickets::request,
+                artwork::request,
                 new CastQueueRefill.Scheduler() {
                     @Override
                     public void post(Runnable task) {

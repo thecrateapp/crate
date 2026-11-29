@@ -96,6 +96,7 @@ _ALLOWED = [
     ("POST", "/api/playback/transition-plans"),
     ("POST", "/api/playback/continuation"),
     ("POST", "/api/me/cast/tickets"),
+    ("POST", "/api/auth/media-access"),
 ]
 
 _DENIED = [
@@ -105,7 +106,7 @@ _DENIED = [
     ("DELETE", "/api/auth/device-tokens/1"),
     ("POST", "/api/auth/access-tokens"),
     ("POST", "/api/playback/continuation-token"),
-    ("POST", "/api/auth/media-access"),
+    ("GET", "/api/auth/media-access"),
     ("POST", "/api/auth/logout"),
     ("DELETE", "/api/auth/sessions/s-1"),
     # Settings, profile and preferences writes.
@@ -885,3 +886,46 @@ def test_device_token_dies_when_another_session_revokes_all_others(client):
     assert response.json()["revoked"] == 1
     assert client.get("/api/auth/me", headers=device).status_code == 401
     assert client.get("/api/auth/me", headers=other_headers).status_code == 200
+
+
+def test_device_token_media_tickets_work_until_the_token_is_revoked(
+    client, monkeypatch
+):
+    from crate import media_access
+
+    monkeypatch.setattr(media_access, "_redis_client", lambda: None)
+    monkeypatch.setenv("DOMAIN", "localhost")
+    _, _, headers = _signed_in("device-http-tickets@test.com")
+    minted = _mint(client, headers).json()
+    device = _bearer(minted["token"])
+    stream_path = "/api/tracks/999999/stream"
+
+    issued = client.post(
+        "/api/auth/media-access",
+        json={
+            "targets": [
+                {"audience": "artwork", "path": "/api/albums/999999/cover"},
+                {"audience": "stream", "path": stream_path},
+            ]
+        },
+        headers=device,
+    )
+    assert issued.status_code == 200, issued.text
+    tickets = {item["audience"]: item["ticket"] for item in issued.json()["tickets"]}
+    refused = client.post(
+        "/api/auth/media-access",
+        json={"targets": [{"audience": "sse", "path": "/api/me/connect/events"}]},
+        headers=device,
+    )
+    assert refused.status_code == 403
+
+    # No bearer: the ticket alone authenticates, so the guard answers 404.
+    ticketed = client.get(f"{stream_path}?media_ticket={tickets['stream']}")
+    assert ticketed.status_code == 404
+    assert ticketed.json()["detail"] == "Track not found"
+
+    revoked = client.delete(f"/api/auth/device-tokens/{minted['id']}", headers=headers)
+    assert revoked.status_code == 204
+    assert (
+        client.get(f"{stream_path}?media_ticket={tickets['stream']}").status_code == 401
+    )

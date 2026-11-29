@@ -542,3 +542,300 @@ def test_jam_websocket_rejects_a_ticket_without_an_active_matching_session(
         jam._auth_ws(websocket)
 
     assert exc_info.value.status_code == 401
+
+
+# CQ artwork: the native device token (scope device.native) mints artwork and
+# stream tickets for the Cast receiver, never event-stream or socket tickets.
+
+_DEVICE_USER = {
+    "id": 7,
+    "auth_type": "access_token",
+    "access_token_id": 31,
+    "token_type": "native_device",
+    "scopes": ["device.native"],
+}
+
+
+def _media_access_client(monkeypatch: pytest.MonkeyPatch, user: dict) -> TestClient:
+    from crate.api import media_access as media_access_api
+
+    monkeypatch.setattr(media_access_api, "_require_auth", lambda _request: user)
+    app = FastAPI()
+    app.include_router(media_access_api.router)
+    return TestClient(app)
+
+
+def test_device_token_issues_artwork_and_stream_tickets(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _media_access_client(monkeypatch, dict(_DEVICE_USER))
+
+    response = client.post(
+        "/api/auth/media-access",
+        json={
+            "targets": [
+                {"audience": "artwork", "path": "/api/albums/by-entity/a-1/cover"},
+                {"audience": "artwork", "path": "/api/artists/12/photo?size=512"},
+                {"audience": "stream", "path": "/api/tracks/12/stream"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert [
+        (item["audience"], item["path"]) for item in response.json()["tickets"]
+    ] == [
+        ("artwork", "/api/albums/by-entity/a-1/cover"),
+        ("artwork", "/api/artists/12/photo"),
+        ("stream", "/api/tracks/12/stream"),
+    ]
+    stored = [json.loads(value) for value in fake_redis.values.values()]
+    assert {item["access_token_id"] for item in stored} == {31}
+    assert all("session_id" not in item for item in stored)
+    assert set(fake_redis.ttls.values()) == {
+        media_access.ACCESS_TOKEN_MEDIA_TTL_SECONDS
+    }
+
+
+@pytest.mark.parametrize(
+    ("audience", "path"),
+    [
+        ("sse", "/api/events/task/task-1"),
+        ("sse", "/api/me/connect/events"),
+        ("ws", "/api/jam/rooms/room-1/ws"),
+    ],
+)
+def test_device_token_cannot_issue_event_or_socket_tickets(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+    audience: str,
+    path: str,
+) -> None:
+    client = _media_access_client(monkeypatch, dict(_DEVICE_USER))
+
+    response = client.post(
+        "/api/auth/media-access",
+        json={
+            "targets": [
+                {"audience": "artwork", "path": "/api/albums/12/cover"},
+                {"audience": audience, "path": path},
+            ]
+        },
+    )
+
+    assert response.status_code == 403
+    assert fake_redis.values == {}
+
+
+@pytest.mark.parametrize(
+    ("audience", "path"),
+    [
+        ("artwork", "/api/users/7/avatar"),
+        ("artwork", "/api/albums/12/cover/extra"),
+        ("stream", "/api/vdj/tracks/by-entity/track-1/stream"),
+    ],
+)
+def test_device_token_cannot_issue_tickets_outside_its_allowlist(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+    audience: str,
+    path: str,
+) -> None:
+    client = _media_access_client(monkeypatch, dict(_DEVICE_USER))
+
+    response = client.post(
+        "/api/auth/media-access",
+        json={"targets": [{"audience": audience, "path": path}]},
+    )
+
+    assert response.status_code == 403
+    assert fake_redis.values == {}
+
+
+def test_device_token_without_its_scope_cannot_issue_tickets(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _media_access_client(
+        monkeypatch, {**_DEVICE_USER, "scopes": ["vdj.media.read"]}
+    )
+
+    response = client.post(
+        "/api/auth/media-access",
+        json={"targets": [{"audience": "stream", "path": "/api/tracks/12/stream"}]},
+    )
+
+    assert response.status_code == 403
+    assert "device.native" in response.json()["detail"]
+    assert fake_redis.values == {}
+
+
+@pytest.mark.parametrize("audience", ["artwork", "sse"])
+def test_vdj_tokens_still_issue_only_stream_tickets(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+    audience: str,
+) -> None:
+    client = _media_access_client(
+        monkeypatch,
+        {
+            "id": 7,
+            "auth_type": "access_token",
+            "access_token_id": 42,
+            "scopes": ["vdj.media.read"],
+        },
+    )
+    path = "/api/albums/12/cover" if audience == "artwork" else "/api/events"
+
+    response = client.post(
+        "/api/auth/media-access",
+        json={"targets": [{"audience": audience, "path": path}]},
+    )
+
+    assert response.status_code == 403
+    assert "VirtualDJ" in response.json()["detail"]
+    assert fake_redis.values == {}
+
+
+def test_vdj_tokens_without_the_media_scope_still_cannot_issue_tickets(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _media_access_client(
+        monkeypatch,
+        {
+            "id": 7,
+            "auth_type": "access_token",
+            "access_token_id": 42,
+            "scopes": ["vdj.play_events.write"],
+        },
+    )
+
+    response = client.post(
+        "/api/auth/media-access",
+        json={
+            "targets": [
+                {
+                    "audience": "stream",
+                    "path": "/api/vdj/tracks/by-entity/track-1/stream",
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 403
+    assert "vdj.media.read" in response.json()["detail"]
+
+
+def _device_artwork_request(ticket: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "scheme": "https",
+            "server": ("api.example.test", 443),
+            "client": ("127.0.0.1", 1234),
+            "path": "/api/albums/12/cover",
+            "query_string": f"media_ticket={ticket}".encode(),
+            "headers": [],
+        }
+    )
+
+
+def _device_token_row(token_id: int) -> dict:
+    return {
+        "id": token_id,
+        "user_id": 7,
+        "email": "listener@example.test",
+        "role": "user",
+        "token_type": "native_device",
+        "session_id": "session-1",
+        "scopes": ["device.native"],
+    }
+
+
+def test_auth_middleware_resolves_a_device_artwork_ticket_without_a_bearer(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crate.api.auth import AuthMiddleware
+
+    monkeypatch.setattr(
+        "crate.db.repositories.access_tokens.resolve_access_token_by_id",
+        _device_token_row,
+    )
+    monkeypatch.setattr(
+        AuthMiddleware,
+        "_resolve_session_user",
+        lambda self, user_id, session_id: {"id": user_id},
+    )
+    issued = media_access.issue_media_access_ticket(
+        user_id=7,
+        access_token_id=31,
+        audience="artwork",
+        path="/api/albums/12/cover",
+    )
+
+    user = __import__("asyncio").run(
+        AuthMiddleware(MagicMock()).resolve_user(_device_artwork_request(issued.ticket))
+    )
+
+    assert user is not None
+    assert user["access_token_id"] == 31
+    assert user["token_type"] == "native_device"
+
+
+def test_auth_middleware_refuses_a_device_ticket_once_the_token_is_revoked(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crate.api.auth import AuthMiddleware
+
+    # resolve_access_token_by_id only returns unrevoked, unexpired tokens, so
+    # every use of a ticket re-checks the device token behind it.
+    monkeypatch.setattr(
+        "crate.db.repositories.access_tokens.resolve_access_token_by_id",
+        lambda token_id: None,
+    )
+    issued = media_access.issue_media_access_ticket(
+        user_id=7,
+        access_token_id=31,
+        audience="artwork",
+        path="/api/albums/12/cover",
+    )
+
+    user = __import__("asyncio").run(
+        AuthMiddleware(MagicMock()).resolve_user(_device_artwork_request(issued.ticket))
+    )
+
+    assert user is None
+
+
+def test_auth_middleware_refuses_a_device_ticket_once_its_session_ends(
+    fake_redis: _FakeRedis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crate.api.auth import AuthMiddleware
+
+    monkeypatch.setattr(
+        "crate.db.repositories.access_tokens.resolve_access_token_by_id",
+        _device_token_row,
+    )
+    monkeypatch.setattr(
+        AuthMiddleware,
+        "_resolve_session_user",
+        lambda self, user_id, session_id: None,
+    )
+    issued = media_access.issue_media_access_ticket(
+        user_id=7,
+        access_token_id=31,
+        audience="artwork",
+        path="/api/albums/12/cover",
+    )
+
+    user = __import__("asyncio").run(
+        AuthMiddleware(MagicMock()).resolve_user(_device_artwork_request(issued.ticket))
+    )
+
+    assert user is None

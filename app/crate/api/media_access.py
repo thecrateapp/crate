@@ -3,7 +3,12 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from crate.api.auth import _require_auth
+from crate.api.auth import (
+    _NATIVE_DEVICE_ACCESS_TOKEN_ROUTES,
+    _as_native_device_token_user,
+    _matches_routes,
+    _require_auth,
+)
 from crate.media_access import (
     MediaAccessUnavailable,
     MediaAudience,
@@ -12,6 +17,11 @@ from crate.media_access import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# A native device token (scope device.native) hands tickets to a Cast
+# receiver, which fetches artwork and streams without a bearer. It never
+# opens event streams or sockets.
+_NATIVE_DEVICE_AUDIENCES: frozenset[MediaAudience] = frozenset({"artwork", "stream"})
 
 
 class MediaAccessTicketResponse(BaseModel):
@@ -34,12 +44,37 @@ class MediaAccessTicketsResponse(BaseModel):
     tickets: list[MediaAccessTicketResponse]
 
 
+def _check_native_device_targets(targets: list[MediaAccessTargetRequest]) -> None:
+    """Refuse audiences and paths a native device token could not use itself.
+
+    A ticket resolves back to the device token, so a path outside the token's
+    route allowlist would be refused anyway; refusing it here keeps useless
+    tickets out of the store.
+    """
+    for target in targets:
+        if target.audience not in _NATIVE_DEVICE_AUDIENCES:
+            raise HTTPException(
+                status_code=403,
+                detail="Device tokens can only issue artwork and stream tickets",
+            )
+        try:
+            path = normalize_media_access_path(target.path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not _matches_routes(_NATIVE_DEVICE_ACCESS_TOKEN_ROUTES, "GET", path):
+            raise HTTPException(
+                status_code=403,
+                detail="Device tokens cannot issue tickets for this path",
+            )
+
+
 @router.post("/media-access", response_model=MediaAccessTicketsResponse)
 def create_media_access_tickets(
     request: Request,
     payload: MediaAccessTicketsRequest,
 ) -> MediaAccessTicketsResponse:
     user = _require_auth(request)
+    native_device_user = _as_native_device_token_user(user)
     user_id = user.get("id")
     is_access_token = user.get("auth_type") == "access_token"
     session_id = user.get("session_id") if not is_access_token else None
@@ -53,12 +88,14 @@ def create_media_access_tickets(
             raise HTTPException(
                 status_code=401, detail="A valid access token is required"
             )
-        if "vdj.media.read" not in set(user.get("scopes") or []):
+        if native_device_user is not None:
+            _check_native_device_targets(payload.targets)
+        elif "vdj.media.read" not in set(user.get("scopes") or []):
             raise HTTPException(
                 status_code=403,
                 detail="Access token is missing required scope: vdj.media.read",
             )
-        if any(target.audience != "stream" for target in payload.targets):
+        elif any(target.audience != "stream" for target in payload.targets):
             raise HTTPException(
                 status_code=403,
                 detail="VirtualDJ access tokens can only issue stream tickets",

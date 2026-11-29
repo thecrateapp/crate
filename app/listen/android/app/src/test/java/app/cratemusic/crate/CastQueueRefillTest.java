@@ -81,6 +81,7 @@ public class CastQueueRefillTest {
     private static final class FakeReceiver implements CastQueueRefill.ReceiverQueue {
         final List<CastQueueWindowPlanner.ReceiverItem> items = new ArrayList<>();
         final List<String> appended = new ArrayList<>();
+        final List<String> appendedArtwork = new ArrayList<>();
         final List<Integer> removed = new ArrayList<>();
         int currentItemId = -1;
         boolean repeatSingle = false;
@@ -180,6 +181,7 @@ public class CastQueueRefillTest {
                         )
                     );
                     appended.add(entry.target.trackId);
+                    appendedArtwork.add(entry.artworkUrl);
                 }
             }
             done.complete(!failCommands);
@@ -218,6 +220,23 @@ public class CastQueueRefillTest {
         }
     }
 
+    // Artwork ticket requests: every cover gets "ticket-<n>" unless failing.
+    private static final class FakeArtwork implements CastQueueRefill.ArtworkSource {
+        final List<List<String>> requests = new ArrayList<>();
+        boolean fail = false;
+        boolean throwError = false;
+
+        @Override
+        public Map<String, String> request(List<String> artworkUrls) {
+            requests.add(new ArrayList<>(artworkUrls));
+            if (throwError) throw new IllegalStateException("network went away");
+            Map<String, String> tickets = new HashMap<>();
+            if (fail) return tickets;
+            for (String url : artworkUrls) tickets.put(url, "ticket-" + requests.size());
+            return tickets;
+        }
+    }
+
     // Background work the test releases one by one, to race skips against it.
     private static final class ManualExecutor implements java.util.concurrent.Executor {
         final ArrayDeque<Runnable> pending = new ArrayDeque<>();
@@ -237,11 +256,16 @@ public class CastQueueRefillTest {
     private final FakeScheduler scheduler = new FakeScheduler();
     private final FakeReceiver receiver = new FakeReceiver();
     private final FakeTickets tickets = new FakeTickets();
+    private final FakeArtwork artwork = new FakeArtwork();
     private final ManualExecutor background = new ManualExecutor();
     private NativeCastQueueSource.Snapshot snapshot;
     private CastQueueRefill refill;
 
     private static NativeTrack track(String id) {
+        return track(id, "");
+    }
+
+    private static NativeTrack track(String id, String artworkUrl) {
         return new NativeTrack(
             id,
             "",
@@ -250,11 +274,26 @@ public class CastQueueRefillTest {
             "Title " + id,
             "Artist",
             "Album",
-            "",
+            artworkUrl,
             "",
             180_000L,
             null
         );
+    }
+
+    private static String cover(int albumId) {
+        return "https://api.example/api/albums/" + albumId + "/cover?size=512";
+    }
+
+    // Tracks a..e; a and b share album 1, the rest have one album each.
+    private static NativeCastQueueSource.Snapshot queueWithArtwork() {
+        List<NativeTrack> tracks = new ArrayList<>();
+        tracks.add(track("a", cover(1)));
+        tracks.add(track("b", cover(1)));
+        tracks.add(track("c", cover(3)));
+        tracks.add(track("d", cover(4)));
+        tracks.add(track("e", cover(5)));
+        return new NativeCastQueueSource.Snapshot("r1", tracks, "off");
     }
 
     private static NativeCastQueueSource.Snapshot queue(String revision, String repeat, String... ids) {
@@ -266,7 +305,7 @@ public class CastQueueRefillTest {
     @Before
     public void setUp() {
         snapshot = queue("r1", "off", "a", "b", "c", "d", "e");
-        refill = new CastQueueRefill(() -> snapshot, tickets, scheduler, background);
+        refill = new CastQueueRefill(() -> snapshot, tickets, artwork, scheduler, background);
     }
 
     private void drainBackground() {
@@ -498,6 +537,120 @@ public class CastQueueRefillTest {
         assertEquals(3, item.queueIndex);
         assertNull(CastQueueRefill.windowItem(5, new JSONObject()).trackId);
         assertNull(CastQueueRefill.windowItem(5, null).trackId);
+    }
+
+    @Test
+    public void tracksWithoutArtworkNeverAskForArtworkTickets() {
+        receiver.load("a", 0);
+        refill.bind(receiver);
+        scheduler.runDue();
+
+        assertTrue(artwork.requests.isEmpty());
+        assertEquals(Arrays.asList(null, null), receiver.appendedArtwork);
+    }
+
+    @Test
+    public void mintsTheWindowsArtworkInOneRequestAndSetsItOnEachItem() {
+        snapshot = queueWithArtwork();
+        receiver.load("a", 0);
+        refill.bind(receiver);
+        scheduler.runDue();
+
+        // One request, before the stream tickets, for the inserts and the
+        // covers after them, each cover once.
+        assertEquals(1, artwork.requests.size());
+        assertEquals(Arrays.asList(cover(1), cover(3), cover(4), cover(5)), artwork.requests.get(0));
+        assertEquals(Arrays.asList("a", "b", "c"), receiver.trackIds());
+        assertEquals(
+            Arrays.asList(
+                "https://cast.example/api/albums/1/cover?size=512&media_ticket=ticket-1",
+                "https://cast.example/api/albums/3/cover?size=512&media_ticket=ticket-1"
+            ),
+            receiver.appendedArtwork
+        );
+
+        // Later items reuse the tickets: no new artwork request per skip.
+        receiver.advance();
+        settle();
+        receiver.advance();
+        settle();
+        assertEquals(Arrays.asList("b", "c", "d", "e"), receiver.appended);
+        assertEquals(1, artwork.requests.size());
+        assertEquals(
+            "https://cast.example/api/albums/5/cover?size=512&media_ticket=ticket-1",
+            receiver.appendedArtwork.get(3)
+        );
+    }
+
+    @Test
+    public void queuesWithoutArtworkWhenItsRequestFailsAndRetriesLater() {
+        snapshot = queueWithArtwork();
+        artwork.fail = true;
+        receiver.load("a", 0);
+        refill.bind(receiver);
+        scheduler.runDue();
+
+        assertEquals(1, artwork.requests.size());
+        assertEquals(Arrays.asList("a", "b", "c"), receiver.trackIds());
+        assertEquals(Arrays.asList(null, null), receiver.appendedArtwork);
+
+        // A skip within the retry window queues without asking again.
+        receiver.advance();
+        settle();
+        assertEquals(1, artwork.requests.size());
+        assertEquals(Arrays.asList("b", "c", "d"), receiver.appended);
+
+        // After the retry window the next refill asks again, and gets them.
+        artwork.fail = false;
+        scheduler.advance(CastQueueRefill.ARTWORK_RETRY_MS);
+        receiver.advance();
+        settle();
+        assertEquals(2, artwork.requests.size());
+        assertEquals(
+            "https://cast.example/api/albums/5/cover?size=512&media_ticket=ticket-2",
+            receiver.appendedArtwork.get(3)
+        );
+    }
+
+    @Test
+    public void anArtworkCrashNeverStopsTheQueue() {
+        snapshot = queueWithArtwork();
+        artwork.throwError = true;
+        receiver.load("a", 0);
+        refill.bind(receiver);
+        scheduler.runDue();
+
+        assertEquals(Arrays.asList("a", "b", "c"), receiver.trackIds());
+        assertEquals(Arrays.asList(null, null), receiver.appendedArtwork);
+        assertFalse(refill.isBusy());
+    }
+
+    @Test
+    public void dropsLateArtworkFromAnEndedSessionButKeepsItsTickets() {
+        snapshot = queueWithArtwork();
+        background.direct = false;
+        receiver.load("a", 0);
+        refill.bind(receiver);
+        scheduler.runDue();
+        assertTrue(refill.isBusy());
+
+        refill.unbind(receiver);
+        background.runNext();
+        scheduler.runDue();
+        assertTrue(receiver.appended.isEmpty());
+
+        // A new session reuses the minted tickets without asking again.
+        background.direct = true;
+        FakeReceiver next = new FakeReceiver();
+        next.load("a", 0);
+        refill.bind(next);
+        scheduler.runDue();
+        assertEquals(1, artwork.requests.size());
+        assertEquals(Arrays.asList("a", "b", "c"), next.trackIds());
+        assertEquals(
+            "https://cast.example/api/albums/1/cover?size=512&media_ticket=ticket-1",
+            next.appendedArtwork.get(0)
+        );
     }
 
     @Test
