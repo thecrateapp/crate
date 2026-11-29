@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from crate.db.tx import optional_scope, read_scope
@@ -73,7 +75,7 @@ def delete_problem_silences(
             text("DELETE FROM ops_problem_silences WHERE problem_key = ANY(:keys)"),
             {"keys": keys},
         )
-        return int(result.rowcount or 0)
+        return int(cast(CursorResult, result).rowcount or 0)
 
     with optional_scope(session) as s:
         return _impl(s)
