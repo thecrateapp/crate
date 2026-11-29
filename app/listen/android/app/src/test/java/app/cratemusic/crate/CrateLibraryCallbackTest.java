@@ -238,7 +238,9 @@ public class CrateLibraryCallbackTest {
 
         List<MediaItem> tracks = children(callback.onGetChildren(null, null, ALBUM, 0, 50, null));
 
-        MediaItem listed = tracks.get(0);
+        // Play all and Shuffle come first (AA6); the track follows.
+        assertEquals(3, tracks.size());
+        MediaItem listed = tracks.get(2);
         assertEquals(ALBUM + "|" + TRACK, listed.mediaId);
         assertTrue(listed.mediaMetadata.isPlayable);
         assertFalse(listed.mediaMetadata.isBrowsable);
@@ -624,5 +626,160 @@ public class CrateLibraryCallbackTest {
         assertTrue(other.isAccepted);
         assertFalse(other.availableSessionCommands.contains(root));
         assertTrue(other.availablePlayerCommands.contains(androidx.media3.common.Player.COMMAND_PLAY_PAUSE));
+    }
+
+    // ── AA6: containers open, artwork never shows a warning ──────────
+
+    static final CarArtwork ARTWORK = new CarArtwork(
+        "app.cratemusic.crate.artwork",
+        name -> android.net.Uri.parse("android.resource://app.cratemusic.crate/drawable/ic_car_" + name)
+    );
+
+    private CrateLibraryCallback withArtwork() {
+        return new CrateLibraryCallback(
+            new MediaSession.Callback() {},
+            new DeviceLibraryRepository(store, new DeviceApiClient(store, transport, () -> 0L), () -> true, () -> 0L),
+            MoreExecutors.newDirectExecutorService(),
+            Runnable::run,
+            host,
+            new CrateLibraryCallback.Strings("Crate", "Sign in", "Offline", "Nothing", "Todo", "Aleatorio"),
+            ARTWORK
+        );
+    }
+
+    @Test
+    public void containersOpenInsteadOfPlaying() throws Exception {
+        transport.answer(200, page(
+            "home",
+            item(ALBUM, "album", true, true),
+            item("playlist:4", "playlist", true, true),
+            item("artist:3f0c1e9a-7b6d-4c2e-8a5f-1d9b7e3c2a41", "artist", true, true),
+            item("mix:daily", "mix", true, false),
+            item("station:artist:7", "station", true, false)
+        ));
+
+        List<MediaItem> home = children(callback.onGetChildren(null, null, "home", 0, 50, null));
+
+        for (MediaItem container : home.subList(0, 3)) {
+            assertTrue(container.mediaId, container.mediaMetadata.isBrowsable);
+            assertFalse(container.mediaId, container.mediaMetadata.isPlayable);
+        }
+        // Mixes and stations have no children: they keep playing on tap.
+        for (MediaItem playable : home.subList(3, 5)) {
+            assertTrue(playable.mediaId, playable.mediaMetadata.isPlayable);
+            assertFalse(playable.mediaId, playable.mediaMetadata.isBrowsable);
+        }
+    }
+
+    @Test
+    public void containerChildrenStartWithLocalizedPlayAllAndShuffle() throws Exception {
+        CrateLibraryCallback car = withArtwork();
+        transport.answer(200, page(
+            ALBUM,
+            item(TRACK, "track", true, false),
+            item("track:7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "track", true, false)
+        ));
+
+        List<MediaItem> rows = children(car.onGetChildren(null, null, ALBUM, 0, 50, null));
+
+        assertEquals(4, rows.size());
+        MediaItem playAll = rows.get(0);
+        MediaItem shuffle = rows.get(1);
+        assertEquals(CrateLibraryCallback.PLAY_ALL_PREFIX + ALBUM, playAll.mediaId);
+        assertEquals("Todo", playAll.mediaMetadata.title.toString());
+        assertEquals(CrateLibraryCallback.SHUFFLE_PREFIX + ALBUM, shuffle.mediaId);
+        assertEquals("Aleatorio", shuffle.mediaMetadata.title.toString());
+        for (MediaItem action : rows.subList(0, 2)) {
+            assertTrue(action.mediaMetadata.isPlayable);
+            assertFalse(action.mediaMetadata.isBrowsable);
+            assertTrue(action.mediaMetadata.artworkUri.toString().startsWith("android.resource://"));
+        }
+        assertEquals(ALBUM + "|" + TRACK, rows.get(2).mediaId);
+        // onGetItem knows the action rows without a request.
+        assertEquals("Todo", car.onGetItem(null, null, playAll.mediaId).get().value.mediaMetadata.title.toString());
+
+        // The API pages shift by the two rows: page 1 of size 2 is the tracks.
+        List<MediaItem> second = children(car.onGetChildren(null, null, ALBUM, 1, 2, null));
+        assertEquals(ALBUM + "|" + TRACK, second.get(0).mediaId);
+        assertEquals(1, transport.requests.size());
+    }
+
+    @Test
+    public void emptyContainersAndOtherNodesGetNoActionRows() throws Exception {
+        transport
+            .answer(200, page("playlist:4"))
+            .answer(200, page("radio", item("station:artist:7", "station", true, false)));
+
+        assertTrue(children(callback.onGetChildren(null, null, "playlist:4", 0, 50, null)).isEmpty());
+        List<MediaItem> radio = children(callback.onGetChildren(null, null, "radio", 0, 50, null));
+        assertEquals(1, radio.size());
+        assertEquals("station:artist:7", radio.get(0).mediaId);
+    }
+
+    @Test
+    public void playAllAndShuffleStartTheContainer() throws Exception {
+        transport.answer(200, queue("u1", "u2")).answer(200, queue("u1", "u2"));
+
+        callback.onSetMediaItems(
+            null,
+            null,
+            Collections.singletonList(request(CrateLibraryCallback.PLAY_ALL_PREFIX + "liked")),
+            0,
+            0L
+        ).get();
+        JSONObject playAll = new JSONObject(transport.last().body);
+        assertEquals("liked", playAll.getString("node"));
+        assertFalse(playAll.has("shuffle"));
+        assertFalse(playAll.has("start_item_id"));
+
+        callback.onSetMediaItems(
+            null,
+            null,
+            Collections.singletonList(request(CrateLibraryCallback.SHUFFLE_PREFIX + ALBUM)),
+            0,
+            0L
+        ).get();
+        JSONObject shuffle = new JSONObject(transport.last().body);
+        assertEquals(ALBUM, shuffle.getString("node"));
+        assertTrue(shuffle.getBoolean("shuffle"));
+
+        // Not a container: refused without a request.
+        assertTrue(
+            CrateLibraryCallback.playRequest(
+                Collections.singletonList(request(CrateLibraryCallback.SHUFFLE_PREFIX + "mix:daily")),
+                0
+            ).rejected
+        );
+        assertEquals(2, transport.requests.size());
+    }
+
+    @Test
+    public void itemsCarryProviderArtworkOrABundledIcon() throws Exception {
+        CrateLibraryCallback car = withArtwork();
+        String uid = TRACK.substring("track:".length());
+        transport.answer(200, page(
+            "search",
+            item(ALBUM, "album", true, true)
+                .put("artwork_url", "/api/albums/by-entity/" + uid + "/cover?size=512"),
+            item("artist:" + uid, "artist", true, true),
+            item("track:x", "track", true, false)
+                .put("artwork_url", "https://elsewhere.example/cover.jpg")
+        ));
+
+        List<MediaItem> results = children(car.onGetSearchResult(null, null, "abba", 0, 10, null));
+
+        assertEquals(
+            "content://app.cratemusic.crate.artwork/api/albums/by-entity/" + uid + "/cover?size=512",
+            results.get(0).mediaMetadata.artworkUri.toString()
+        );
+        // No artwork, or artwork the provider will not fetch: the kind's icon.
+        assertEquals(
+            "android.resource://app.cratemusic.crate/drawable/ic_car_artist",
+            results.get(1).mediaMetadata.artworkUri.toString()
+        );
+        assertEquals(
+            "android.resource://app.cratemusic.crate/drawable/ic_car_track",
+            results.get(2).mediaMetadata.artworkUri.toString()
+        );
     }
 }

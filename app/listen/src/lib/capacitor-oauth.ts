@@ -20,9 +20,10 @@ import {
   setCurrentServerId,
   waitForPendingSecureSessionWrites,
 } from "@/lib/server-store";
+import { isNative } from "@/lib/capacitor-runtime";
 import {
-  getNativeOAuthCallbackUrl,
-  getNativeOAuthScheme,
+  nativeOAuthCallbackUrl,
+  nativeOAuthSchemeForApp,
 } from "@/lib/mobile-build-config";
 
 const OAUTH_NEXT_KEY = "crate-oauth-next";
@@ -38,6 +39,23 @@ const activeOAuthStates = new Set<string>();
 const activeNativeOAuthLinkStates = new Set<string>();
 
 type OAuthProvider = "google" | "apple";
+
+// The installed Capacitor app's id (app.cratemusic.crate or its .debug
+// variant), or null outside Capacitor or when the App plugin cannot tell.
+async function installedAppId(): Promise<string | null> {
+  if (!isNative) return null;
+  try {
+    const { App } = await import("@capacitor/app");
+    const info = await App.getInfo();
+    return typeof info?.id === "string" ? info.id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function nativeOAuthScheme(): Promise<string> {
+  return nativeOAuthSchemeForApp(await installedAppId());
+}
 
 interface NativeOAuthRecord {
   verifier: string;
@@ -406,12 +424,13 @@ export async function beginNativeOAuth(
   };
   const recordKey = oauthRecordKey(state);
   await writeNativeOAuthRecord(recordKey, JSON.stringify(record));
+  const returnTo = nativeOAuthCallbackUrl(await nativeOAuthScheme());
   try {
     const response = await apiForServer<{
       provider: string;
       login_url: string;
     }>(serverId, `/api/auth/oauth/${provider}/start`, "POST", {
-      return_to: getNativeOAuthCallbackUrl(),
+      return_to: returnTo,
       invite_token: inviteToken,
       native_code_challenge: challenge,
       native_state: state,
@@ -586,9 +605,9 @@ export async function consumeOAuthCallbackUrl(
       parsed.hostname === "oauth" &&
       parsed.pathname === "/link-callback";
     const isNativeLoginCallback =
-      parsed.protocol === `${getNativeOAuthScheme()}:` &&
       parsed.hostname === "oauth" &&
-      parsed.pathname === "/callback";
+      parsed.pathname === "/callback" &&
+      parsed.protocol === `${await nativeOAuthScheme()}:`;
 
     if (!isNativeLinkCallback && !isNativeLoginCallback) {
       return { handled: false, next: "/" };

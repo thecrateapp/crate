@@ -256,7 +256,10 @@ callbacks, JUnit for pure classes, Vitest for the JS wiring.
   unknown sources enabled on a test phone.
 - A gate per phase: AA1 shows the signed-out and signed-in roots on the DHU; AA4 starts and
   controls an album and a voice search; AA5 shows car plays in history after process death; CQ
-  plays five tracks in a row on a Chromecast with the screen off.
+  plays five tracks in a row on a Chromecast with the screen off; AA6 shows artwork (or a
+  neutral icon, never a warning) on every browse item, opens albums with Play all and Shuffle,
+  plays the artist's radio for "play <artist>" and starts an artist station in about a second
+  (gate list in `docs/technical/android-auto.md`).
 
 ## Resolved questions (Diego, 2026-11-28)
 

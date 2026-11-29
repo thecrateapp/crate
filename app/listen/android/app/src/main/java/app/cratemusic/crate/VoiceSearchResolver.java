@@ -20,6 +20,9 @@ import java.util.Locale;
 //    album or artist the request names when it carries a media focus), and
 //    the best match plays:
 //    - a focus (song, album, artist) asks for that kind first;
+//    - without a song or album focus, an artist named exactly the query
+//      (case, accents and punctuation folded) wins over a track or album
+//      with that title: "play Pendulum" is the artist's radio (AA6);
 //    - an item whose title is the query plays before partial matches,
 //      preferring the artist the request names;
 //    - else the first track, else the first album, else the first artist.
@@ -169,6 +172,17 @@ final class VoiceSearchResolver {
         List<String> order = kindOrder(focus);
         String wanted = normalized(needle);
         String artist = artistHint == null ? "" : normalized(artistHint);
+        // "Play Pendulum" without a song or album focus means the artist when
+        // one is named exactly that, even if a track or album shares the
+        // title. A request naming another artist ("Pendulum by X") keeps the
+        // title match below.
+        if (focus == Focus.ANY && (artist.isEmpty() || artist.equals(wanted))) {
+            for (DeviceLibraryRepository.Item item : items) {
+                if (isCandidate(item, "artist") && normalized(item.title).equals(wanted)) {
+                    return item;
+                }
+            }
+        }
         // Exact titles first, by the artist named when there is one.
         if (!artist.isEmpty()) {
             for (String kind : order) {

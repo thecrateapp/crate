@@ -61,6 +61,22 @@ public class AndroidAutoManifestTest {
     }
 
     @Test
+    public void exportsTheReadOnlyArtworkProviderPerBuild() throws Exception {
+        NodeList providers = parse("AndroidManifest.xml").getElementsByTagName("provider");
+        Element artwork = null;
+        for (int index = 0; index < providers.getLength(); index++) {
+            Element provider = (Element) providers.item(index);
+            if (".CrateArtworkProvider".equals(provider.getAttributeNS(ANDROID, "name"))) artwork = provider;
+        }
+        if (artwork == null) throw new AssertionError("No artwork provider");
+        // Car hosts open icon URIs without a grant; debug and release builds
+        // each get their own authority.
+        assertEquals("true", artwork.getAttributeNS(ANDROID, "exported"));
+        assertEquals("${applicationId}.artwork", artwork.getAttributeNS(ANDROID, "authorities"));
+        assertEquals("", artwork.getAttributeNS(ANDROID, "writePermission"));
+    }
+
+    @Test
     public void declaresTheAutomotiveMediaDescriptor() throws Exception {
         Document manifest = parse("AndroidManifest.xml");
         NodeList metadata = manifest.getElementsByTagName("meta-data");

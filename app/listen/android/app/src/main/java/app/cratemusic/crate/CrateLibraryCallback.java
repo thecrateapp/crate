@@ -48,7 +48,15 @@ import java.util.concurrent.Executor;
 // - RECENT_ITEM_ID, the current or last queue, for playback resumption;
 // - "<container>|track:<uid>" for a track listed inside a playable container
 //   (album, playlist, liked, artist top tracks), so playing it starts the
-//   whole container at that track.
+//   whole container at that track;
+// - PLAY_ALL_PREFIX and SHUFFLE_PREFIX + "<container>", the first two rows
+//   of a playable container's children (AA6).
+//
+// Containers are browsable only in the car: Android Auto plays an item that
+// is both browsable and playable on tap, so the listener could never reach
+// an album's tracks. Their children start with "Play all" and "Shuffle";
+// mixes and stations, which have no children, stay playable. Item artwork
+// comes through CarArtwork (CrateArtworkProvider or a bundled icon).
 //
 // A play request is resolved into tracks through POST /api/me/device/queue on
 // the background executor; the media items handed back to the session carry
@@ -67,6 +75,9 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
     static final String SEARCH_NODE = "search";
     static final String EXTRA_LIBRARY_QUEUE = BuildConfig.APPLICATION_ID + ".LIBRARY_QUEUE";
     static final char CONTAINER_SEPARATOR = '|';
+    static final String PLAY_ALL_PREFIX = "crate:play-all:";
+    static final String SHUFFLE_PREFIX = "crate:shuffle:";
+    static final int CONTAINER_ACTIONS = 2;
     static final int DEFAULT_ROOT_CHILDREN_LIMIT = 4;
     private static final int MAX_PENDING_RESOLUTIONS = 8;
     // Media browsers that may read the listener's library, besides trusted
@@ -135,16 +146,31 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
         final String signIn;
         final String unavailable;
         final String noResults;
+        final String playAll;
+        final String shuffle;
 
         Strings(String appName, String signIn, String unavailable) {
             this(appName, signIn, unavailable, unavailable);
         }
 
         Strings(String appName, String signIn, String unavailable, String noResults) {
+            this(appName, signIn, unavailable, noResults, "Play all", "Shuffle");
+        }
+
+        Strings(
+            String appName,
+            String signIn,
+            String unavailable,
+            String noResults,
+            String playAll,
+            String shuffle
+        ) {
             this.appName = appName;
             this.signIn = signIn;
             this.unavailable = unavailable;
             this.noResults = noResults;
+            this.playAll = playAll;
+            this.shuffle = shuffle;
         }
     }
 
@@ -154,6 +180,7 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
     private final Executor mainExecutor;
     private final Host host;
     private final Strings strings;
+    private final CarArtwork artwork;
     private final Map<String, Resolution> pending = new LinkedHashMap<String, Resolution>() {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Resolution> eldest) {
@@ -169,12 +196,25 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
         Host host,
         Strings strings
     ) {
+        this(sessionCallback, repository, executor, mainExecutor, host, strings, CarArtwork.NONE);
+    }
+
+    CrateLibraryCallback(
+        MediaSession.Callback sessionCallback,
+        DeviceLibraryRepository repository,
+        ListeningExecutorService executor,
+        Executor mainExecutor,
+        Host host,
+        Strings strings,
+        CarArtwork artwork
+    ) {
         this.sessionCallback = sessionCallback;
         this.repository = repository;
         this.executor = executor;
         this.mainExecutor = mainExecutor;
         this.host = host;
         this.strings = strings;
+        this.artwork = artwork;
     }
 
     // ── Session callbacks kept in the service ────────────────────────
@@ -270,12 +310,30 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
         if (node.indexOf(CONTAINER_SEPARATOR) >= 0 || node.startsWith("crate:")) {
             return LibraryResult.ofError(SessionError.ERROR_BAD_VALUE);
         }
-        DeviceLibraryRepository.Page result = repository.browse(node, page, pageSize);
+        if (page < 0 || pageSize < 1) return LibraryResult.ofError(SessionError.ERROR_BAD_VALUE);
+        // A playable container lists Play all and Shuffle first: the API's
+        // children shift by CONTAINER_ACTIONS rows.
+        int actions = !isRoot && isPlayableContainer(node) ? CONTAINER_ACTIONS : 0;
+        long start = (long) page * (long) pageSize;
+        List<MediaItem> actionRows = new ArrayList<>();
+        for (long index = start; index < actions && index < start + pageSize; index++) {
+            actionRows.add(index == 0 ? playAllItem(node) : shuffleItem(node));
+        }
+        long apiStart = Math.max(0L, start - actions);
+        int apiCount = pageSize - actionRows.size();
+        DeviceLibraryRepository.Page result = apiCount > 0
+            ? repository.browseRange(node, apiStart, apiCount)
+            : repository.browseRange(node, 0L, 1);
         switch (result.status) {
             case OK: {
-                List<MediaItem> items = new ArrayList<>();
+                if (actions > 0 && result.items.isEmpty() && apiStart == 0L) {
+                    // Nothing to play: no Play all or Shuffle either.
+                    return LibraryResult.ofItemList(Collections.emptyList(), params);
+                }
+                List<MediaItem> items = new ArrayList<>(actionRows);
+                if (apiCount <= 0) return LibraryResult.ofItemList(items, params);
                 for (DeviceLibraryRepository.Item item : result.items) {
-                    items.add(toMediaItem(item, node));
+                    items.add(toMediaItem(item, node, artwork));
                     if (isRoot && items.size() >= rootLimit) break;
                 }
                 return LibraryResult.ofItemList(items, params);
@@ -330,11 +388,15 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
             NativeTrack track = host.currentTrack();
             return track == null ? null : recentItem(track);
         }
+        String playAll = actionContainer(mediaId, PLAY_ALL_PREFIX);
+        if (playAll != null) return playAllItem(playAll);
+        String shuffle = actionContainer(mediaId, SHUFFLE_PREFIX);
+        if (shuffle != null) return shuffleItem(shuffle);
         int separator = mediaId.indexOf(CONTAINER_SEPARATOR);
         String parent = separator > 0 ? mediaId.substring(0, separator) : "";
         String itemId = separator > 0 ? mediaId.substring(separator + 1) : mediaId;
         DeviceLibraryRepository.Item item = repository.knownItem(itemId);
-        return item == null ? null : toMediaItem(item, parent);
+        return item == null ? null : toMediaItem(item, parent, artwork);
     }
 
     // ── Search ───────────────────────────────────────────────────────
@@ -392,7 +454,7 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
         long start = (long) page * (long) pageSize;
         List<MediaItem> items = new ArrayList<>();
         for (long index = start; index < result.items.size() && index < start + pageSize; index++) {
-            items.add(toMediaItem(result.items.get((int) index), SEARCH_NODE));
+            items.add(toMediaItem(result.items.get((int) index), SEARCH_NODE, artwork));
         }
         return LibraryResult.ofItemList(items, params);
     }
@@ -630,6 +692,14 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
     }
 
     private static PlayRequest singleRequest(String mediaId) {
+        String playAll = actionContainer(mediaId, PLAY_ALL_PREFIX);
+        if (playAll != null) {
+            return PlayRequest.of(DeviceLibraryRepository.QueueRequest.forNode(playAll, null));
+        }
+        String shuffle = actionContainer(mediaId, SHUFFLE_PREFIX);
+        if (shuffle != null) {
+            return PlayRequest.of(DeviceLibraryRepository.QueueRequest.forNodeShuffled(shuffle));
+        }
         int separator = mediaId.indexOf(CONTAINER_SEPARATOR);
         if (separator > 0) {
             String parent = mediaId.substring(0, separator);
@@ -659,6 +729,15 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
             node.startsWith("album:") ||
             node.startsWith("playlist:") ||
             node.startsWith("artist:");
+    }
+
+    // The container a Play all or Shuffle row starts, or null when mediaId
+    // is not that action.
+    @Nullable
+    static String actionContainer(@Nullable String mediaId, String prefix) {
+        if (mediaId == null || !mediaId.startsWith(prefix)) return null;
+        String node = mediaId.substring(prefix.length());
+        return isPlayableContainer(node) && node.indexOf(CONTAINER_SEPARATOR) < 0 ? node : null;
     }
 
     @Nullable
@@ -786,6 +865,26 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
         return new MediaItem.Builder().setMediaId(RECENT_ITEM_ID).build();
     }
 
+    // The first two rows of a playable container's children.
+    MediaItem playAllItem(String container) {
+        return actionItem(PLAY_ALL_PREFIX + container, strings.playAll, CarArtwork.ICON_PLAY);
+    }
+
+    MediaItem shuffleItem(String container) {
+        return actionItem(SHUFFLE_PREFIX + container, strings.shuffle, CarArtwork.ICON_SHUFFLE);
+    }
+
+    private MediaItem actionItem(String mediaId, String title, String icon) {
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+            .setTitle(title)
+            .setIsBrowsable(false)
+            .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MIXED);
+        Uri iconUri = artwork.icon(icon);
+        if (iconUri != null) metadata.setArtworkUri(iconUri);
+        return new MediaItem.Builder().setMediaId(mediaId).setMediaMetadata(metadata.build()).build();
+    }
+
     private static MediaItem folderItem(String mediaId, String title, @Nullable Bundle extras) {
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
             .setTitle(title)
@@ -797,16 +896,25 @@ final class CrateLibraryCallback implements MediaLibrarySession.Callback {
     }
 
     // A browse or search item. Tracks inside a playable container get a
-    // composite id so playing one starts its container there.
-    static MediaItem toMediaItem(DeviceLibraryRepository.Item item, String parentNode) {
+    // composite id so playing one starts its container there. A container
+    // the API marks browsable and playable is browsable only: Android Auto
+    // plays such an item on tap instead of opening it, and its children
+    // start with Play all and Shuffle.
+    static MediaItem toMediaItem(
+        DeviceLibraryRepository.Item item,
+        String parentNode,
+        CarArtwork artwork
+    ) {
         String mediaId = item.isTrack() && isPlayableContainer(parentNode)
             ? parentNode + CONTAINER_SEPARATOR + item.id
             : item.id;
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
             .setTitle(item.title)
             .setIsBrowsable(item.browsable)
-            .setIsPlayable(item.playable)
+            .setIsPlayable(item.playable && !item.browsable)
             .setMediaType(mediaType(item));
+        Uri artworkUri = artwork.forItem(item);
+        if (artworkUri != null) metadata.setArtworkUri(artworkUri);
         if (!item.subtitle.isEmpty()) {
             metadata.setSubtitle(item.subtitle);
             if (item.isTrack()) metadata.setArtist(item.subtitle);

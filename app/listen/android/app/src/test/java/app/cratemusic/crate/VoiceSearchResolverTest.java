@@ -130,6 +130,77 @@ public class VoiceSearchResolverTest {
         assertEquals("abba", VoiceSearchResolver.searchText(" abba ", null, VoiceSearchResolver.Focus.ANY));
     }
 
+    // "pon Pendulum": a track and an album titled like the artist, listed
+    // before the artist the way the device search groups its results.
+    final List<DeviceLibraryRepository.Item> pendulum = Arrays.asList(
+        item(ALBUM, "album", "Pendulum", "Creedence Clearwater Revival"),
+        item("track:title", "track", "Pendulum", "FKA twigs"),
+        item(ARTIST, "artist", "Pendulum", "")
+    );
+
+    @Test
+    public void anArtistNamedExactlyTheQueryBeatsTitlesWithoutAFocus() {
+        assertEquals(
+            ARTIST,
+            VoiceSearchResolver.bestMatch(pendulum, "Pendulum", VoiceSearchResolver.Focus.ANY, null).id
+        );
+        // Case, accents and punctuation are folded on both sides.
+        List<DeviceLibraryRepository.Item> accented = Arrays.asList(
+            item("track:t", "track", "Beyoncé", "Someone"),
+            item(ARTIST, "artist", "Beyoncé", "")
+        );
+        assertEquals(
+            ARTIST,
+            VoiceSearchResolver.bestMatch(accented, "  beyonce! ", VoiceSearchResolver.Focus.ANY, null).id
+        );
+        // The artist plays their radio.
+        VoiceSearchResolver.Match match = VoiceSearchResolver.matchFor(
+            VoiceSearchResolver.bestMatch(pendulum, "pendulum", VoiceSearchResolver.Focus.ANY, null)
+        );
+        assertEquals("station:" + ARTIST, match.request.node);
+    }
+
+    @Test
+    public void songAndAlbumFocusStillPickTheirKind() {
+        assertEquals(
+            "track:title",
+            VoiceSearchResolver.bestMatch(pendulum, "Pendulum", VoiceSearchResolver.Focus.TRACK, null).id
+        );
+        assertEquals(
+            ALBUM,
+            VoiceSearchResolver.bestMatch(pendulum, "Pendulum", VoiceSearchResolver.Focus.ALBUM, null).id
+        );
+        // A request naming another artist means the title by that artist.
+        assertEquals(
+            "track:title",
+            VoiceSearchResolver.bestMatch(pendulum, "Pendulum", VoiceSearchResolver.Focus.ANY, "FKA twigs").id
+        );
+        // A partial artist name keeps the existing order (exact titles first).
+        List<DeviceLibraryRepository.Item> partial = Arrays.asList(
+            item("track:title", "track", "Pendulum", "FKA twigs"),
+            item(ARTIST, "artist", "Pendulum Live", "")
+        );
+        assertEquals(
+            "track:title",
+            VoiceSearchResolver.bestMatch(partial, "Pendulum", VoiceSearchResolver.Focus.ANY, null).id
+        );
+    }
+
+    @Test
+    public void aVoiceArtistMatchStartsTheArtistStation() throws Exception {
+        transport.answer(200, CrateLibraryCallbackTest.page(
+            "search",
+            json(ALBUM, "album", "Pendulum", "Creedence Clearwater Revival"),
+            json("track:title", "track", "Pendulum", "FKA twigs"),
+            json(ARTIST, "artist", "Pendulum", "")
+        ));
+
+        VoiceSearchResolver.Match match = VoiceSearchResolver.resolve(repository, "Pendulum", null);
+
+        assertEquals("station:" + ARTIST, match.request.node);
+        assertEquals(ARTIST, match.fallback.node);
+    }
+
     @Test
     public void eachKindPlaysTheRightQueue() {
         VoiceSearchResolver.Match track = VoiceSearchResolver.matchFor(results.get(2));

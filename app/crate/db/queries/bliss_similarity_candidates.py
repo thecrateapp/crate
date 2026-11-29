@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from sqlalchemy import text
 
 from crate.db.bliss_vectors import to_pgvector_literal
@@ -120,6 +122,117 @@ def get_recommend_without_bliss_candidates(
         return [dict(row) for row in result]
 
 
+# Each seed's nearest analysed tracks, one LATERAL ORDER BY ... LIMIT per seed
+# so the cosine HNSW index (idx_library_tracks_bliss_embedding_cosine_hnsw)
+# answers each seed. The previous ROW_NUMBER() over the whole seeds x tracks
+# join ranked every analysed track for every seed: 5.1 s of the 5.3 s an
+# artist station took in POST /api/me/device/queue in production (AA6).
+_MULTI_SEED_SQL = f"""
+    WITH seeds AS MATERIALIZED (
+        SELECT
+            t.path AS seed_path,
+            t.bliss_embedding AS seed_bliss_embedding
+        FROM library_tracks t
+        JOIN library_albums a ON t.album_id = a.id
+        WHERE t.path = ANY(:bliss_seed_paths)
+          AND t.bliss_embedding IS NOT NULL
+          AND {playable_track_clause("t", "a")}
+    )
+    SELECT
+        s.seed_path,
+        n.track_id,
+        n.path,
+        n.title,
+        n.artist,
+        n.album_artist,
+        n.album,
+        n.year,
+        n.duration,
+        n.bliss_vector,
+        n.bpm,
+        n.audio_key,
+        n.audio_scale,
+        n.energy,
+        n.danceability,
+        n.valence,
+        n.rating,
+        ROW_NUMBER() OVER (
+            PARTITION BY s.seed_path
+            ORDER BY n.seed_distance ASC, n.track_id ASC
+        ) AS seed_rank
+    FROM seeds s
+    CROSS JOIN LATERAL (
+        SELECT
+            t.id AS track_id,
+            t.path,
+            t.title,
+            t.artist,
+            a.artist AS album_artist,
+            a.name AS album,
+            a.year,
+            t.duration,
+            t.bliss_vector,
+            t.bpm,
+            t.audio_key,
+            t.audio_scale,
+            t.energy,
+            t.danceability,
+            t.valence,
+            t.rating,
+            t.bliss_embedding <=> s.seed_bliss_embedding AS seed_distance
+        FROM library_tracks t
+        JOIN library_albums a ON t.album_id = a.id
+        WHERE t.bliss_embedding IS NOT NULL
+          AND t.path <> s.seed_path
+          AND t.path <> ALL(:all_seed_paths)
+          AND {playable_track_clause("t", "a")}
+        ORDER BY t.bliss_embedding <=> s.seed_bliss_embedding ASC
+        LIMIT :per_seed_limit
+    ) n
+"""
+_MAX_EF_SEARCH = 1000
+
+
+@contextmanager
+def _multi_seed_hnsw_settings(session, per_seed_limit: int, *, restore: bool):
+    """Exact-order HNSW scans deep enough for each seed's LIMIT.
+
+    The playable filters drop rows after the index scan; an iterative
+    strict-order scan keeps reading until each seed has its LIMIT, in distance
+    order (the settings the paths ANN queries use). SET LOCAL ends with the
+    transaction; a caller's session gets its previous settings back.
+    """
+    previous = (
+        session.execute(
+            text("""
+                SELECT current_setting('hnsw.ef_search', true) AS ef_search,
+                       current_setting('hnsw.iterative_scan', true) AS iterative_scan
+            """)
+        )
+        .mappings()
+        .one()
+        if restore
+        else None
+    )
+    ef_search = min(_MAX_EF_SEARCH, max(40, int(per_seed_limit)))
+    session.execute(text(f"SET LOCAL hnsw.ef_search = {ef_search}"))
+    session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+    try:
+        yield
+    finally:
+        if previous is not None:
+            session.execute(
+                text("""
+                    SELECT set_config('hnsw.ef_search', :ef_search, true),
+                           set_config('hnsw.iterative_scan', :iterative_scan, true)
+                """),
+                {
+                    "ef_search": previous["ef_search"] or "40",
+                    "iterative_scan": previous["iterative_scan"] or "off",
+                },
+            )
+
+
 def get_multi_seed_bliss_candidates(
     session=None,
     bliss_seed_paths: list[str] | None = None,
@@ -129,66 +242,22 @@ def get_multi_seed_bliss_candidates(
     if not bliss_seed_paths or not all_seed_paths or per_seed_limit <= 0:
         return []
     with bliss_session_scope(session) as active_session:
-        result = (
-            active_session.execute(
-                text(
-                    f"""
-                WITH seeds AS (
-                    SELECT
-                        t.path AS seed_path,
-                        t.bliss_embedding AS seed_bliss_embedding
-                    FROM library_tracks t
-                    JOIN library_albums a ON t.album_id = a.id
-                    WHERE t.path = ANY(:bliss_seed_paths)
-                      AND t.bliss_embedding IS NOT NULL
-                      AND {playable_track_clause("t", "a")}
-                ),
-                ranked AS (
-                    SELECT
-                        s.seed_path,
-                        t.id AS track_id,
-                        t.path,
-                        t.title,
-                        t.artist,
-                        a.artist AS album_artist,
-                        a.name AS album,
-                        a.year,
-                        t.duration,
-                        t.bliss_vector,
-                        t.bpm,
-                        t.audio_key,
-                        t.audio_scale,
-                        t.energy,
-                        t.danceability,
-                        t.valence,
-                        t.rating,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY s.seed_path
-                            ORDER BY t.bliss_embedding <=> s.seed_bliss_embedding ASC
-                        ) AS seed_rank
-                    FROM seeds s
-                    JOIN library_tracks t
-                      ON t.bliss_embedding IS NOT NULL
-                     AND t.path <> s.seed_path
-                     AND t.path <> ALL(:all_seed_paths)
-                    JOIN library_albums a ON t.album_id = a.id
-                    WHERE {playable_track_clause("t", "a")}
+        with _multi_seed_hnsw_settings(
+            active_session, per_seed_limit, restore=session is not None
+        ):
+            result = (
+                active_session.execute(
+                    text(_MULTI_SEED_SQL),
+                    {
+                        "bliss_seed_paths": bliss_seed_paths,
+                        "all_seed_paths": all_seed_paths,
+                        "per_seed_limit": per_seed_limit,
+                        **playable_media_params(),
+                    },
                 )
-                SELECT *
-                FROM ranked
-                WHERE seed_rank <= :per_seed_limit
-                """
-                ),
-                {
-                    "bliss_seed_paths": bliss_seed_paths,
-                    "all_seed_paths": all_seed_paths,
-                    "per_seed_limit": per_seed_limit,
-                    **playable_media_params(),
-                },
+                .mappings()
+                .all()
             )
-            .mappings()
-            .all()
-        )
         return [dict(row) for row in result]
 
 
