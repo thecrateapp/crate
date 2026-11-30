@@ -44,6 +44,7 @@ One page, in this order.
     through it.
 
   The transition loops.
+
 - **Sound needs a click** (browser autoplay rules): the hero starts silent, animated, with a visible
   "Listen to the transition" button; pressing it plays that transition's audio in sync with the picture. Audio stops
   when the hero leaves the viewport.
