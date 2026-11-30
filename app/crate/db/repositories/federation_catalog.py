@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from crate.db.repositories.federation_catalog_fence import (
@@ -560,7 +561,7 @@ def release_lease_expiry_announcement(
             ),
             {"uid": node_uid, "claimed": claimed_expires_at},
         )
-        return bool(result.rowcount)
+        return bool(cast(CursorResult, result).rowcount)
 
 
 def save_catalog_sync_checkpoint(

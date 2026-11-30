@@ -16,6 +16,7 @@ def test_protocol_contract_is_explicit_and_versioned():
             "catalog.sync",
             "catalog.summary",
             "catalog.snapshot",
+            "catalog.integrity",
             "catalog.artist.read",
             "catalog.album.read",
             "catalog.track.read",

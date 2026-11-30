@@ -13,8 +13,12 @@ from tests.conftest import approve_federation_node
 
 @pytest.fixture
 def sync_worker(monkeypatch):
+    from crate.federation import integrity
     from crate.worker_handlers import federation
 
+    # These peers were never integrity-checked; keep the FED7 check (and its
+    # time-of-day first-check window, Ruling P11) out of the transport script.
+    monkeypatch.setattr(integrity, "first_check_due", lambda *_a, **_k: False)
     state = SimpleNamespace(paths=[], responses=[], batches=[], cursors=[], stored={})
 
     class Response:

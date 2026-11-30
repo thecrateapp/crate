@@ -154,6 +154,9 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
     "federation_build_catalog_snapshots": TaskTypeInfo(
         "Build Federation Catalog Snapshots", "federation"
     ),
+    "federation_build_catalog_digests": TaskTypeInfo(
+        "Build Federation Catalog Digests", "federation"
+    ),
     "federation_fetch_peer_summaries": TaskTypeInfo(
         "Fetch Federation Peer Summaries", "federation"
     ),

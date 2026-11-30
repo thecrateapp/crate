@@ -318,6 +318,26 @@ def catalog_high_water_mark(*, session: Session | None = None) -> int:
         return _impl(current)
 
 
+def catalog_changes_unpublished(*, session: Session | None = None) -> bool:
+    """Whether committed change intents still wait for the publisher.
+
+    Their library state is already readable but has no public sequence yet,
+    so a read at ``catalog_high_water_mark`` sees changes beyond it.
+    """
+
+    def _impl(current: Session) -> bool:
+        return bool(
+            current.execute(
+                text("SELECT EXISTS (SELECT 1 FROM federation_catalog_change_outbox)")
+            ).scalar_one()
+        )
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
 def catalog_retention_floor() -> int:
     with read_scope() as session:
         value = session.execute(
@@ -412,6 +432,7 @@ __all__ = [
     "CatalogHistoryExpired",
     "append_catalog_change",
     "append_local_catalog_change",
+    "catalog_changes_unpublished",
     "catalog_high_water_mark",
     "catalog_retention_floor",
     "cleanup_expired_catalog_changes",

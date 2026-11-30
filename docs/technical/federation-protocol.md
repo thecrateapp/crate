@@ -5,13 +5,17 @@ section: federation
 audience: [developer]
 status: canonical
 order: 210
-verified: 2026-11-28
+verified: 2026-11-29
 sources:
   [
     app/crate/api/federation.py,
     app/crate/federation/identity.py,
     app/crate/federation/pairing.py,
     app/crate/federation/authorization.py,
+    app/crate/federation/integrity.py,
+    app/crate/federation/integrity_builder.py,
+    app/crate/federation/integrity_check.py,
+    app/crate/db/repositories/federation_integrity.py,
   ]
 ---
 
@@ -268,6 +272,132 @@ pins the agreement with PostgreSQL for the other names, and
 Size: for the production-sized reference catalogue the filter is 185,204 bytes
 (about 181 KiB) raw and 246,940 bytes (about 241 KiB, 247 kB) as base64 in the
 JSON body, plus the artist counts. See [Federation capacity](federation-capacity.md).
+
+### Integrity by bucket digests (FED7)
+
+Deltas replay the owner's change feed, so a replica that missed or mis-applied a
+change stays wrong until that row changes again. FED7 lets a receiver compare its
+live replica with the owner's catalogue through small digests and repair only the
+buckets that differ. The contract string is `crate.federation.integrity/1` and the
+capability is `catalog.integrity`, authorised by the existing `catalog.sync` grant.
+Changes stay additive, so older peers simply do not have the routes.
+
+**Routes.** Both are signed `GET` requests.
+
+| Route                                                                   | Answers                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/federation/v1/catalog/integrity`                                  | `200` the digest set: `contract`, `scope_digest`, `watermark`, `built_at`, `total_items`, `prefix_lens`, `buckets` (bucket id to digest) and `outbox_pending` (P9 below). `404 integrity_pending` when no set built in the last hour exists yet; the request stamps `requested_at` and queues one deduplicated build. `403` without the `catalog.sync` grant.                                |
+| `/api/federation/v1/catalog/integrity/buckets?scope_digest=...&ids=a,b` | `200` per bucket, its `digest` and live `items`, all read at one snapshot with its `watermark`. `400 missing_scope_digest` without `scope_digest`, `400 invalid_bucket_ids` for malformed, duplicated or more than 16 ids. `410 integrity_scope_changed` when the sharing scope no longer matches `scope_digest`. `413 bucket_response_too_large` above 4096 items. `403` without the grant. |
+
+A request never builds a digest set (H4). Only the maintenance worker builds one,
+on demand, and the route serves sets built in the last hour (`DIGEST_SET_MAX_AGE`).
+There is no scheduled build.
+
+**Fingerprint (H1).** The digest covers one fingerprint per live row: `entity_type`,
+`remote_entity_uid`, `title`, `artist`, `album`, `year`, `track_number` and
+`disc_number`, joined with `\x1f` and hashed with SHA-256 (the first
+`LINE_DIGEST_BYTES = 16` bytes are kept). It deliberately excludes
+`remote_revision`, which differs between the delta path (`sha256:<payload hash>`)
+and manifest or snapshot imports (the owner's `updated_at`), and
+`duration_seconds`, which PostgreSQL rounds on the delta path and the manifest
+normaliser truncates. Drift in quality, analysis, genres or artwork is therefore
+not detected here; the change feed stays responsible for those fields. Tombstoned
+rows are not part of either side.
+
+**Buckets.** Rows are grouped by `entity_type` and the leading hex characters of
+their uid. The prefix length per type is the smallest `L` in `1..MAX_PREFIX_LEN`
+(4) with `count <= BUCKET_TARGET_ITEMS * 16**L` (128 items per bucket as the
+target). A bucket digest is the first `BUCKET_DIGEST_HEX = 32` hex characters of
+the SHA-256 over its line digests in strict `(entity_type, uid)` byte order.
+`prefix_lens` tells the receiver which lengths to digest with.
+
+**Receiver schedule and statuses.** After a delta sync that has caught up (the last
+page had no `has_more`) and whose `integrity_next_at` is due (or empty and inside
+the peer's first-check window, P11 below), the receiver runs the check and stores the result in `federation_catalog_cursors.integrity_json`
+and the next due time in `integrity_next_at`.
+
+| Status               | Meaning                                                                                                                                                                                                             | Next check |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `completed`          | Compared, differing buckets repaired                                                                                                                                                                                | 24 h       |
+| `unsupported`        | The owner has no integrity routes (404, 405, 401, 403, or an unknown contract)                                                                                                                                      | 24 h       |
+| `full_repair_queued` | More than 256 buckets differ with the cursor at the set's watermark, or the P8 escalation; one `federation_sync_catalog` with `force_full` was queued                                                               | 24 h       |
+| `pending`            | The owner has no fresh set yet, the check was stopped, or more than 256 buckets differ while the replica is ahead of the set (`ahead_of_digest_set`, P7) or the owner's publisher lags (`owner_outbox_pending`, P9) | 10 min     |
+| `behind`             | The receiver's `last_applied_cursor` is below the set's watermark                                                                                                                                                   | 10 min     |
+| `scope_changed`      | The owner answered `410` between the set and a bucket fetch                                                                                                                                                         | 10 min     |
+| `stale`              | A repair chunk was refused because the cursor moved past the bucket response's watermark or a session is mid-bootstrap (P10)                                                                                        | 10 min     |
+| `failed`             | Network error, malformed answer (including a `prefix_lens` value outside 1..4, `invalid_prefix_lens`) or any other error                                                                                            | 1 h        |
+
+Rules that shape the schedule:
+
+- **H2, integrity never revokes.** A `401` or `403` from the integrity routes means
+  `unsupported` and never revokes the lease. FED4 reserves revocation for delta and
+  manifest.
+- **H3, repair never moves the cursor.** Repair writes are fenced like every
+  receiver write and never touch `cursor`, `last_applied_cursor` or
+  `snapshot_cursor`. A chunk is refused (`stale`) when `last_applied_cursor` is above
+  the watermark of the owner's bucket response. The deltas that follow correct
+  anything in between, because they replay in commit order, and a repair never
+  regresses a row newer than its bucket response.
+- **H5, massive divergence goes to bootstrap.** More than
+  `INTEGRITY_MAX_REPAIR_BUCKETS = 256` differing buckets queues one
+  `federation_sync_catalog` task with `force_full` for that peer, which tries the
+  snapshot first. No bucket is fetched.
+- **P7, a replica ahead of the set is not bootstrapped.** When more than 256 buckets
+  differ but `last_applied_cursor` is above the set's watermark `W`, the owner's
+  changes after `W` count as mismatches even though the replica is correct. The
+  check records `pending` and retries in 10 minutes against a fresher set (at most
+  one hour old) instead of queueing `force_full`. `force_full` is queued only when
+  the cap is exceeded with the cursor at `W`, or by the P8 escalation.
+- **P8, persistent over-cap waits escalate.** `integrity_json` keeps
+  `overcap_pending`, the number of consecutive over-cap `pending` results seen on
+  different set watermarks, and `overcap_watermark`, the last one. The same set
+  seen again does not advance the counter; a check that compared nothing (the next
+  set still building, `behind`, a transport error) keeps it; any other result drops
+  it. The third such result queues `force_full` anyway and records
+  `full_repair_queued` with `escalated: true`: a replica that stays over the cap
+  across fresh sets is probably broken. A busy owner's healthy replica can therefore
+  bootstrap after about three set generations of sustained churn above 256 buckets.
+- **P9, a stalled owner publisher is waited out.** Library transactions stage
+  change intents in `federation_catalog_change_outbox`; the publisher gives them a
+  sequence later. The builder records, in the snapshot it digests, whether that
+  outbox held unpublished intents and the set route serves it as the additive
+  boolean `outbox_pending` (the contract string is unchanged; older receivers ignore
+  it). Those changes are in the digests but beyond `W`, so when the cap is exceeded
+  and `outbox_pending` is true the receiver records `pending`
+  (`owner_outbox_pending`) instead of queueing `force_full`. It counts toward P8.
+- **P10, repair refuses mid-session.** Right after the fence, the repair transaction
+  refuses with no writes when the locked `cursor` is not an opaque delta cursor
+  (a manifest or snapshot partial checkpoint). The check records it as `stale`.
+- **P11, first checks are spread.** A peer never checked (`integrity_next_at` empty)
+  is due only inside a 12-hour window that opens each UTC day at a deterministic
+  offset in `[0, 24 h)`, hashed from the peer's node uid salted with the checking
+  node's uid. Receivers therefore do not all check at once after an upgrade; the
+  first check waits at most a day.
+- **The check runs only in the caught-up delta branch.** Integrity repair re-stamps
+  rows with its own sync-session uid, so it must never run in the middle of a
+  manifest or snapshot session: a later `tombstone_catalog_items_missing_from_session`
+  could then tombstone live rows. A sync that bootstraps, resumes a partial
+  checkpoint or stops on `max_pages` runs no check.
+- **A check never fails the sync.** `CatalogSyncFenced` propagates and records
+  nothing. Any other error is logged, recorded as `failed` and leaves the sync's
+  status and the peer's backoff untouched. The sync result gains
+  `integrity: {status, mismatched, repaired}` and the delta result gains
+  `caught_up`.
+
+**Measured cost.** The opt-in capacity profile
+(`CRATE_FEDERATION_SNAPSHOT_CAPACITY=1`, 1,050 artists, 11,000 albums, 140,000
+tracks, 152,050 items, owner and replica in one PostgreSQL) reports:
+
+| Measure                                                      | Value                         |
+| ------------------------------------------------------------ | ----------------------------- |
+| `digest_build_s`, the owner's `build_catalog_digest_set`     | 3.8 s                         |
+| `local_digest_s`, the receiver's `local_bucket_digests`      | 4.3 s                         |
+| `digest_set_bytes`, the serialised `/catalog/integrity` body | 205,289 bytes (4,368 buckets) |
+
+For comparison the same run took 5.9 s to generate the snapshot and 18.8 s to
+import it. The digests of the owner and the snapshot-imported replica matched
+bucket for bucket. The build runs on the maintenance worker at most once an hour
+per requested scope, and the check reads the replica once per day per peer.
 
 ## Playback relay
 

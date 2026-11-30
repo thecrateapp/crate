@@ -889,6 +889,7 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "federation_directory_refresh",
             "federation_build_catalog_summaries",
             "federation_build_catalog_snapshots",
+            "federation_build_catalog_digests",
             "federation_fetch_peer_summaries",
         ),
     ),

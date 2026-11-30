@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from crate.db.jobs.federation_catalog_changes import (
     catalog_high_water_mark,
@@ -54,6 +55,46 @@ def snapshot_root() -> Path:
     return cache_root() / "federation-snapshots"
 
 
+def iter_scope_manifest_items(
+    policy: dict,
+    include_genres: bool,
+    *,
+    session: Any,
+    page_size: int | None = None,
+    on_page: Callable[[], None] | None = None,
+) -> Iterator[dict]:
+    """Yield the scope's shaped manifest items in keyset order.
+
+    Pages through ``list_federation_manifest_rows`` on ``session`` (callers pass
+    a repeatable-read session so every page sees one catalogue state) and skips
+    rows the policy shapes to ``None``. ``on_page`` is a test hook called after
+    each page has been yielded.
+    """
+    params = catalog_policy_params(policy)
+    size = page_size or _PAGE_SIZE
+    after_type, after_uid = "", ""
+    while True:
+        rows = list_federation_manifest_rows(
+            after_entity_type=after_type,
+            after_entity_uid=after_uid,
+            limit=size,
+            policy_params=params,
+            session=session,
+        )
+        for row in rows:
+            item = shape_manifest_item(
+                row, policy=policy, include_genres=include_genres
+            )
+            if item is not None:
+                yield item
+        if on_page is not None:
+            on_page()
+        if len(rows) < size:
+            return
+        after_type = str(rows[-1]["entity_type"])
+        after_uid = str(rows[-1]["remote_entity_uid"])
+
+
 def build_catalog_snapshot(
     policy: dict,
     include_genres: bool,
@@ -72,7 +113,6 @@ def build_catalog_snapshot(
     generation_uid = str(uuid.uuid4())
     tmp_dir = root / f".tmp-{generation_uid}"
     final_dir = root / generation_uid
-    params = catalog_policy_params(policy)
     blocks: list[dict] = []
     total = 0
     try:
@@ -102,30 +142,14 @@ def build_catalog_snapshot(
         with snapshot_read_session() as session:
             watermark = catalog_high_water_mark(session=session)
             pending: list[dict] = []
-            after_type, after_uid = "", ""
-            while True:
-                rows = list_federation_manifest_rows(
-                    after_entity_type=after_type,
-                    after_entity_uid=after_uid,
-                    limit=_PAGE_SIZE,
-                    policy_params=params,
-                    session=session,
-                )
-                for row in rows:
-                    item = shape_manifest_item(
-                        row, policy=policy, include_genres=include_genres
-                    )
-                    if item is None:
-                        continue
-                    pending.append(item)
-                    total += 1
-                    if len(pending) >= block_items:
-                        flush(pending)
-                        pending = []
-                if len(rows) < _PAGE_SIZE:
-                    break
-                after_type = str(rows[-1]["entity_type"])
-                after_uid = str(rows[-1]["remote_entity_uid"])
+            for item in iter_scope_manifest_items(
+                policy, include_genres, session=session, page_size=_PAGE_SIZE
+            ):
+                pending.append(item)
+                total += 1
+                if len(pending) >= block_items:
+                    flush(pending)
+                    pending = []
             if pending or not blocks:
                 flush(pending)
 
@@ -294,4 +318,9 @@ def _refresh_locked(*, should_stop: Callable[[], bool], now: datetime | None) ->
     return result
 
 
-__all__ = ["build_catalog_snapshot", "refresh_catalog_snapshots", "snapshot_root"]
+__all__ = [
+    "build_catalog_snapshot",
+    "iter_scope_manifest_items",
+    "refresh_catalog_snapshots",
+    "snapshot_root",
+]
