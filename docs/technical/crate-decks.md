@@ -1,14 +1,53 @@
 ---
-title: Crate Decks server contract
-summary: What the server offers the Crate Decks desktop DJ client - session, capabilities, synchronised cues and the fields it relies on.
+title: Decks client and server contract
+summary: How the Decks desktop DJ client works with a Crate server - client architecture, the S1-S7 contract, operation, compatibility and releases.
 section: reference
-audience: [developer]
+audience: [developer, operator]
 status: canonical
 order: 35
-verified: 2026-11-16
+verified: 2026-11-30
 sources:
+  - crate-decks:CRATE.md
+  - crate-decks:docs/plans/2026-11-02-crate-decks-design.md
+  - crate-decks:docs/plans/2026-11-02-crate-decks-implementation-plan.md
+  - crate-decks:docs/releases/decks-v0.1.0.md
+  - crate-decks:src/crate/appidentity.h
+  - crate-decks:src/crate/client/crateclient.h
+  - crate-decks:src/crate/client/crateclient.cpp
+  - crate-decks:src/crate/client/cratecapabilities.h
+  - crate-decks:src/crate/client/cratecapabilities.cpp
+  - crate-decks:src/crate/client/crateserveraddress.h
+  - crate-decks:src/crate/crateaddserverflow.cpp
+  - crate-decks:src/crate/crateservers.cpp
+  - crate-decks:src/crate/cratepreferences.h
+  - crate-decks:src/crate/cratepreferences.cpp
+  - crate-decks:src/crate/session/cratesession.h
+  - crate-decks:src/crate/session/cratesession.cpp
+  - crate-decks:src/crate/session/cratesecretstore.cpp
+  - crate-decks:src/crate/session/crateloopbackserver.cpp
+  - crate-decks:src/crate/db/crateserverschema.cpp
+  - crate-decks:src/crate/library/cratelibrarysync.h
+  - crate-decks:src/crate/library/crateeventsubscriber.h
+  - crate-decks:src/crate/library/crateeventsubscriber.cpp
+  - crate-decks:src/library/crateserver/crateserverfeature.cpp
+  - crate-decks:src/crate/cache/audiocache.h
+  - crate-decks:src/crate/playback/progressiveplayback.h
+  - crate-decks:src/crate/analysis/analysisimporter.h
+  - crate-decks:src/crate/analysis/profilestore.cpp
+  - crate-decks:src/crate/smartmix/smartmixdirector.h
+  - crate-decks:src/crate/smartmix/planclient.cpp
+  - crate-decks:src/crate/smartmix/autodjsmartmixadapter.cpp
+  - crate-decks:src/crate/writeback/outbox.h
+  - crate-decks:src/crate/writeback/cratecuesync.h
+  - crate-decks:src/crate/stems/stemjobs.h
+  - crate-decks:src/crate/update/updatecheck.h
+  - crate-decks:src/crate/update/updatecheck.cpp
+  - crate-decks:.github/workflows/crate-decks-release-linux.yml
   - app/crate/api/auth.py
   - app/crate/api/native_oauth_auth.py
+  - app/crate/api/cache_events.py
+  - app/readplane/internal/routes/cache_events.go
+  - app/crate/config.py
   - app/crate/api/capabilities.py
   - app/crate/api/schemas/capabilities.py
   - app/crate/api/decks.py
@@ -59,14 +98,263 @@ sources:
   - app/tests/test_search_playable_audio.py
 ---
 
-# Crate Decks server contract
+# Decks client and server contract
 
-Crate Decks is a desktop DJ client built on Mixxx. It uses a Crate server as its
-library: it browses and searches the user's local library, downloads original
-audio, imports Smart Mix profiles and asks the planner for transition plans. It
-lives in its own repository; this page is the server side of the contract. The
-server changes are additive and are announced through `GET /api/capabilities`,
-so Listen, VirtualDJ and OpenSubsonic clients are not affected.
+Decks (called Crate Decks until 2026-11-15) is a desktop DJ program that uses a
+Crate server as its library and its brain: it browses and searches the user's
+library, downloads the original audio, imports Smart Mix analysis, asks the
+planner for transitions, and writes plays, likes, ratings, cues and corrections
+back. This page covers both sides: how the client is built, the server contract
+it relies on (S1-S7, S9 and the Smart Mix Stems routes), how to operate it, how
+the contract evolves and how Decks is released. The Decks user manual
+([Decks user manual](../decks/user-manual.md)) covers using it.
+
+Client facts on this page come from `thecrateapp/crate-decks` at `main`
+(`58a405ad12`, 2026-11-30); the `crate-decks:` entries in `sources` are paths in
+that repository. Server facts come from this repository.
+
+## What Decks is
+
+- **A fork of Mixxx.** Decks starts from Mixxx `main` at `bc49961`
+  (2.7-alpha) and is a hard fork: it does not follow Mixxx releases and only
+  cherry-picks specific upstream fixes. It installs next to Mixxx without
+  sharing anything: executable `crate-decks`, settings in `~/.cratedecks/` on
+  Linux (`crate-decks.cfg`, `crate-decks.sqlite`, `crate-decks.log`), app ID
+  `app.cratemusic.decks`. It never reads or migrates a Mixxx profile.
+- **GPL, separate from the server.** Decks is GPL-2.0-or-later, like Mixxx, and
+  ships with its source, including the Crate code compiled into it. It talks to
+  the server only over HTTP, so the GPL does not reach the server; nothing in
+  this repository links Decks code.
+- **Its own repository.** Code, plans and releases live in
+  [`thecrateapp/crate-decks`](https://github.com/thecrateapp/crate-decks).
+  Server changes for Decks are made here, in this monorepo, never from the Decks
+  repository, and they are additive: each one is announced through
+  `GET /api/capabilities`, so Listen, VirtualDJ and OpenSubsonic clients are not
+  affected (design decision D13).
+
+## Client architecture
+
+All Crate code in Decks lives under `src/crate/`, `src/library/crateserver/`
+and its own skin, behind the CMake option `CRATE`. The inherited engine, decks,
+mixer, Auto DJ and controllers stay as they are; Decks drives them through their
+controls.
+
+### HTTP client
+
+`crate::Client` (`src/crate/client/crateclient.h`) is the only way Decks talks to
+a server; there is one per server, asynchronous on the Qt event loop.
+
+- Every request carries `X-Crate-App: decks/<version>` (the product version,
+  `0.1.0` today), `X-Device-Fingerprint` (a random ID created once per install
+  and kept in the settings as `[CrateDecks],DeviceFingerprint`) and, when
+  authenticated, `Authorization: Bearer <access token>`. The token never goes in
+  a URL, and redirects are followed only on the server's own origin.
+- At most 4 API requests are in flight per server; the rest wait in order.
+  Identical GETs in flight share one network request. Audio downloads and the
+  event stream do not take one of those slots.
+- On `401` it asks the session for one token renewal; the rejected requests and
+  the ones sent meanwhile wait for it and are replayed with the new token.
+- Retries are described in [Limits and retries](#limits-and-retries).
+- JSON answers that need heavy parsing (library pages, profiles) are fetched raw
+  and parsed on a worker thread, so the main thread does not block.
+
+### Session and keychain
+
+`crate::Session` (`src/crate/session/cratesession.h`) is the session of this
+install with one server (S1):
+
+- Sign-in with email and password (`POST /api/auth/login`) or through the
+  browser with Google or Apple (`POST /api/auth/oauth/{provider}/start`, then
+  `POST /api/auth/native/exchange`): PKCE (S256), a random `state`, and a
+  loopback listener on `http://127.0.0.1:<port>/callback` that waits up to five
+  minutes for the browser.
+- The access token stays in memory. The refresh token goes to the system
+  keychain (QtKeychain, service `app.cratemusic.decks`, one entry per server
+  profile ID); it never reaches the settings, the database or the log. When the
+  keychain fails, the refresh token is kept for this run only and the user is
+  told they will sign in again after a restart.
+- At start the session restores itself from the keychain with
+  `POST /api/auth/refresh`; offline it counts as signed in and renews once the
+  server answers. Sign-out ends the session locally at once and revokes it with
+  `POST /api/auth/logout`.
+- Server profiles (origin, account ID, display name and the last capabilities
+  answer) are rows of `crateserver_servers`, with no secrets.
+
+### Library mirror
+
+Decks mirrors each server's library into its own tables of `crate-decks.sqlite`,
+all prefixed `crateserver_` and created idempotently at every start; the
+inherited library schema is not modified.
+
+| Table                                                                | Holds                                                                                                    |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `crateserver_servers`                                                | Server profiles and their last capabilities answer                                                       |
+| `crateserver_tracks`                                                 | One row per server track a container listed, keyed by `(server_id, entity_uid)`                          |
+| `crateserver_containers`, `crateserver_container_tracks`             | The container tree (S3), each container's order, and each page's cursor, `ETag` and track count          |
+| `crateserver_libraries`                                              | The library's `track_count`                                                                              |
+| `crateserver_profiles`                                               | Mix profiles as the server sent them, by `profile_revision`, and the intro and outro cues Decks set      |
+| `crateserver_outbox`, `crateserver_ratings`, `crateserver_user_sync` | Writes not yet delivered, last rating sent, and the last synced revision and content of cues/corrections |
+| `crateserver_models`, `crateserver_stems`                            | Installed separation models and the stem sidecars Decks has per track                                    |
+
+`crate::library::LibrarySync` (`src/crate/library/cratelibrarysync.h`) fills
+them from the S3 routes: the tree, then each container's pages with its cursor.
+Every page is asked with the `ETag` it had last time as `If-None-Match`, so a
+`304` keeps the stored page. A container's tracks are replaced in one
+transaction once its last page arrives, so a sync that fails halfway leaves the
+old ones whole. `crate::library::EventSubscriber` listens to
+`GET /api/cache/events` and marks the containers that an event affects as dirty
+([Cache events](#cache-events)). Search goes to `GET /api/search?fields=dj`
+(S9) and does not use the mirror.
+
+### Audio cache and progressive playback
+
+`crate::cache::AudioCache` (`src/crate/cache/audiocache.h`, design D4) keeps a
+local copy of every track a deck plays:
+
+- Each track is downloaded whole from
+  `GET /api/tracks/by-entity/{uid}/stream` (the original file) into
+  `<cache>/<server_id>/<uid[0:2]>/<uid>.<ext>`, by default under
+  `~/.cache/Crate/Crate Decks/crate-audio` on Linux, with an index in
+  `<cache>/index.sqlite`.
+- Downloads wait in a priority queue: a deck being loaded, then the next Auto DJ
+  tracks, then the prefetch, then offline sets. At most two stream connections
+  per server; a deck's download pauses an offline set or prefetch download if
+  none is free.
+- A stopped download resumes with `Range: bytes=<n>-` and `If-Range: <ETag>`,
+  and a file is checked against `Content-Length` (or the track's `byte_length`)
+  before it is renamed into place. A cached file of another `source_revision`
+  is downloaded again.
+- The limit is 20 GiB by default, with 2 GiB always left free on the volume.
+  Least recently used files go first; offline sets and, for the session, tracks
+  in a deck or in the Auto DJ queue are pinned and never evicted.
+
+Progressive playback (design D14, plan F4b, merged 2026-11-29/30) lets a deck
+load an uncached FLAC, AAC, ALAC or Opus track once its first seconds are there,
+filling the file in the order the decoders need and keeping the downloaded
+ranges to resume. Play is held until 10 seconds ahead of the play head are there
+(5 to 30, configurable), or the DJ confirms. **It is off by default:** gate G3b
+(Diego, 2026-11-29) kept it as a preference, because Auto DJ prefetch and
+"Prewarm compatibles" already fetch the next tracks while a deck plays. The
+settings are `[Crate],ProgressivePlayback` and
+`[Crate],ProgressiveSecondsAhead` in `crate-decks.cfg`, both on the Crate page
+of the preferences.
+
+### Analysis importer
+
+`crate::analysis::ProfileStore` fetches mix profiles (S4 in batches of up to 200,
+or one by one) and `crate::analysis::AnalysisImporter`
+(`src/crate/analysis/analysisimporter.h`, design D6) applies one to a track
+before it loads:
+
+- Only `full` profiles; any other quality leaves the track to Decks' own
+  analysis.
+- Intro and outro cues come from the profile when the track has none, or when
+  they are the ones Decks set from an older revision. Cues the user set or moved
+  stay.
+- Crate's beat grid (only if it passes a constant-grid quality check) is not
+  applied: the importer supports it, but no preference turns it on. Crate's key
+  and ReplayGain from Crate's loudness are preferences, off by default
+  (`[Crate],KeyFromCrate` and `[Crate],GainFromLufs`). The F0 spike measured
+  Crate's grid 30 to 350 ms away from the local one and its key matching in 3
+  of 10 tracks.
+- A key the user set, in Decks or as a synced correction (S7), is never
+  replaced.
+
+### Smart Mix director
+
+`crate::SmartMixDirector` (`src/crate/smartmix/smartmixdirector.h`, design D8)
+plays one server-planned transition between two decks. `crate::PlanClient`
+requests plans from `POST /api/playback/transition-plans` with a
+`source: "decks"` context built from the capabilities
+([What Decks does with each capability](#what-decks-does-with-each-capability)).
+The director runs on the main thread from a 60 Hz `Qt::PreciseTimer`, never on
+the audio thread, and writes the deck and mixer controls:
+
+- Armed, it waits up to 3 s for the plan; without one it falls back
+  (`missing_plan`) and leaves the transition to Auto DJ.
+- From 8 s before the start it prepares the incoming deck at the plan's start
+  point (`incomingCueMs` plus the `beatPhaseOffsetMs` correction), with
+  quantize and sync lock off, neutral EQ and, in beatmatch, the plan's tempo
+  ratio. Keylock on the incoming deck is on by default
+  (`[Crate],SmartMixKeylock`).
+- Running, it starts the incoming deck when the outgoing one reaches the plan's
+  cue and follows the plan's crossfader curve, gains and bass handoff.
+- Any manual change of a control it drives stops it there; a deck stopped,
+  ejected or jumped back cancels the transition and restores the EQs and gains
+  it moved.
+
+Smart Mix in Auto DJ is offered only when a signed-in server announces
+`beatmatch`. The assistant mode asks for plans of the length the DJ prefers
+(8 s by default, 1 to 12 s).
+
+### Write-back, recommendations and stems
+
+- **Outbox** (`src/crate/writeback/outbox.h`, plan F7): play events, likes,
+  ratings and, since F8, cue sets and corrections go through
+  `crateserver_outbox`, so they survive a restart and an outage. Each server's
+  entries go out one at a time and in order; retries are in
+  [Limits and retries](#limits-and-retries). A track that plays for less than
+  30 s sends no play event (`[Crate],HistoryMinimumSeconds`).
+- **Cue sync** (`src/crate/writeback/cratecuesync.h`, plan F8): on load, the
+  server's set replaces the local one when its revision is newer; edits are sent
+  whole after a short debounce; on `409` the server's set wins when another
+  machine wrote it after the local edit, otherwise the edit is sent again on top
+  of it. Analysis alone never puts a set on the server.
+- **Recommendations** (plan F5): the Compatibles view reads
+  `GET /api/tracks/by-entity/{uid}/compatible`; Auto DJ can follow
+  `POST /api/paths/preview` and the radio routes (`/api/radio/*`).
+- **Stems** (`src/crate/stems/stemjobs.h`, Smart Mix Stems ST5): Decks keeps
+  Smart Mix playlists as offline sets, downloads the server's stem file of a
+  track when there is one, and otherwise separates it on the DJ's machine with
+  the htdemucs model (downloaded on first use, checked by size and SHA-256),
+  uploading the resulting analysis when the server allows it. Nothing separates
+  while a deck plays.
+
+## Contract at a glance
+
+| Contract                                                  | Routes                                                                                                                             | Feature                                       | Since Crate |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ----------- |
+| S1 session                                                | `/api/auth/login`, `/api/auth/oauth/{provider}/start`, `/api/auth/native/exchange`, `/api/auth/refresh`, `/api/auth/logout`        | -                                             | 3.2.0       |
+| S2 capabilities                                           | `GET /api/capabilities` (`decks` section)                                                                                          | -                                             | 3.2.0       |
+| S9 `playable` in DJ search                                | `GET /api/search?fields=dj`                                                                                                        | -                                             | 3.2.0       |
+| Stem analyses and stem files                              | `GET`/`PUT /api/decks/tracks/{uid}/stem-analysis`, `GET /api/decks/tracks/{uid}/stems`                                             | `stems`, `stem_upload`                        | 3.3.0       |
+| Smart Mix playlists                                       | `/api/smart-mix/playlists`                                                                                                         | `smart_mix.stems.playlists`                   | 3.3.0       |
+| Local refinement                                          | `POST /api/playback/transition-plans` with `localRefinement`                                                                       | `local_refinement`                            | 3.3.0       |
+| S3 library navigation                                     | `GET /api/decks/containers`, `GET /api/decks/containers/{kind}/{id}/tracks`                                                        | `library_cursor`                              | 3.4.0       |
+| S4 batch profiles                                         | `POST /api/decks/mix-profiles`                                                                                                     | `profiles_batch`                              | 3.4.0       |
+| S5 `decks` planner context                                | `POST /api/playback/transition-plans` with `source: "decks"`                                                                       | `beatmatch`, `bass_handoff`, `long_beatmatch` | 3.4.0       |
+| S9 audio and profile fields in DJ search                  | `GET /api/search?fields=dj`                                                                                                        | -                                             | 3.4.0       |
+| S6 now playing and play events (`deck`, `mix_session_id`) | `POST /api/me/now-playing`, `POST /api/me/play-events`                                                                             | -                                             | 3.5.0       |
+| S7 cues and corrections, corrections in plans (F8.SM)     | `POST /api/decks/cues/query`, `PUT /api/decks/cues/{uid}`, `POST /api/decks/corrections/query`, `PUT /api/decks/corrections/{uid}` | `cues`                                        | 3.5.0       |
+
+"Since Crate" is the first release tag of this repository whose
+`_decks_features()` or route carries the contract. Crate 3.2.0 is the oldest
+server Decks connects to; it needs 3.4.0 for the library and 3.5.0 for the
+whole contract. Decks also uses general routes that predate it: streams
+(`/api/tracks/by-entity/{uid}/stream`), single mix profiles, track info, likes,
+ratings, playlists, recommendations, radio and the cache events.
+
+### What Decks does with each capability
+
+Decks reads `GET /api/capabilities` without a session when a server is added,
+and again when it signs in (`stem_upload` depends on the account). It keeps the
+last answer in `crateserver_servers` and uses it while the server cannot be
+reached. Unknown features are ignored.
+
+| Server answer                                                 | Decks                                                                                                                                                                     |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `decks` section (Crate before 3.2.0) or `available: false` | Does not add the server: "This Crate server does not accept Decks."                                                                                                       |
+| `min_client_version` newer than the client                    | Does not add the server: "This Crate server needs a newer Decks." Checked before the contract version                                                                     |
+| `contract_version` other than 1                               | Does not add the server: "This Crate server and Decks do not speak the same version."                                                                                     |
+| No `library_cursor`                                           | The server's library stays empty in the sidebar and the event stream is not opened; the log says the server "does not serve the library to Decks (library_cursor)"        |
+| No `profiles_batch`                                           | One `GET /api/tracks/by-entity/{uid}/mix-profile?detail=full` per track. A batch that answers `404` or `405` (an announced feature the server lost) also switches to this |
+| No `beatmatch`                                                | Plans are asked with `allowBeatmatch: false`; Smart Mix in Auto DJ is not offered unless another signed-in server announces it                                            |
+| No `bass_handoff` or `long_beatmatch`                         | `allowBassHandoff` or `allowLongBeatmatch` is `false` in the plan context                                                                                                 |
+| No `smart-mix-v3` in `smart_mix.planner_versions`             | Plans are asked with `smart-mix-v2` and without `localRefinement`                                                                                                         |
+| No `local_refinement`                                         | `localRefinement: false`: Decks plays the server's plan as it is                                                                                                          |
+| No `cues`                                                     | Cue and correction sync is off for that server; cues stay local                                                                                                           |
+| No `stems`                                                    | No stem jobs for that server                                                                                                                                              |
+| No `stem_upload`                                              | Decks separates locally but does not upload its analysis                                                                                                                  |
 
 ## Session (S1)
 
@@ -117,8 +405,9 @@ need them.
 Rules:
 
 - `contract_version` changes only on incompatible changes. The server PR that
-  makes one bumps it, and the client handles both versions for one release.
-  Additive changes only add a value to `features`.
+  makes one bumps it, and the client handles both versions for one release
+  ([Compatibility](#compatibility-and-contract-versions)). Additive changes only
+  add a value to `features`.
 - Clients ignore unknown `features` values and degrade when one is missing.
 - Each feature is added by the server change that implements it:
 
@@ -709,9 +998,10 @@ Each plan then also carries:
 Without `localRefinement`, with another `source` or with `smart-mix-v2` the
 response does not change, and the flag does not split the plan cache outside
 the `decks` context. Android and the VirtualDJ plugin get exactly the plans and
-cache keys they got before. Until the `decks` context of S5 exists, `decks`
-plans like `playlist` and its bass handoff still follows the Android flag
-(`CRATE_ANDROID_BASS_HANDOFF_ENABLED`).
+cache keys they got before. Since S5 (Crate 3.4.0) the `decks` context has its
+own switches: its bass handoff follows `CRATE_DECKS_BASS_HANDOFF_ENABLED`
+(`_bass_handoff_allowed` in `app/crate/api/smart_mix.py`), never the Android
+flag.
 
 ## Now playing and play events (S6)
 
@@ -1205,3 +1495,236 @@ The Android client applies the offset the same way
 `_beat_phase_offset` (`app/crate/smart_mix/planner.py`), and the analyser
 computes `activeEndMs` in `detect_mix_cues`
 (`app/crate/smart_mix/cue_detection.py`).
+
+## Operation
+
+### Connecting Decks to a server
+
+There is nothing to register on the server. Every Crate from 3.2.0 answers
+`decks.available: true`, and Decks is recognised by its `X-Crate-App` header
+alone. The user adds the server in Decks (first start, or _Preferences · Crate_)
+by its address:
+
+- HTTPS is assumed when no scheme is typed. Plain HTTP is accepted without
+  asking only for this computer (`localhost`, `127.0.0.0/8`, `::1`), after a
+  confirmation on the local network (private ranges, link-local, names without
+  a dot and `.local`, `.lan`, `.home.arpa`, `.internal`), and never elsewhere
+  (`src/crate/client/crateserveraddress.h`).
+- Decks reads `GET /api/capabilities` without a session and refuses the server
+  as described in
+  [What Decks does with each capability](#what-decks-does-with-each-capability);
+  an answer that is not a capabilities document gives "This does not look like
+  a Crate server."
+- Then the user signs in, and the server keeps one session per machine.
+
+What the operator controls:
+
+| Setting                                                                                         | Effect on Decks                                                                                             |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `APPLE_CLIENT_ID` and the rest of the provider setup | Browser sign-in with that provider, as for Listen                                                           |
+| `NATIVE_OAUTH_EXCHANGE_ENABLED` (on by default)                                                 | Off, browser sign-in answers `503`; password sign-in still works                                            |
+| `CRATE_SMART_MIX_ENABLED` (off by default)                                                      | Smart Mix plans, and with it `beatmatch`, `bass_handoff`, `long_beatmatch` and `smart_mix.planner_versions` |
+| `CRATE_DECKS_BEATMATCH_ENABLED`, `CRATE_DECKS_BASS_HANDOFF_ENABLED` (on)                        | Decks' own beatmatch and bass handoff switches (S5); the Android flags never affect Decks                   |
+| `smart_mix.stems.contribute` permission, `stem_uploads_enabled`                                 | Who may upload stem analyses (`stem_upload`)                                                                |
+| Stem quota and stems directory                                                                  | Whether the server keeps stem files for Decks (`smart_mix.stems.storage`)                                   |
+| `CRATE_LOGIN_RATE_LIMIT_*`                                                                      | Failed password sign-ins allowed per email and per IP (5 per 15 minutes by default) before `429`            |
+
+### Authentication
+
+The session rules are in [Session (S1)](#session-s1) and the native
+authentication contract (`docs/technical/listen-native-auth-contract.md`,
+section "Native clients: Listen and Crate Decks"). In short:
+
+- **Password:** `POST /api/auth/login` with email and password returns an access
+  token and a refresh token in the JSON body. Decks never receives cookies.
+- **Browser (OAuth with PKCE and loopback):** Decks opens a listener on
+  `127.0.0.1` with a free port, then `POST /api/auth/oauth/{google|apple}/start`
+  with `return_to: http://127.0.0.1:<port>/callback`, a S256
+  `native_code_challenge` and a `native_state`. The server answers a
+  `login_url` that Decks opens in the browser. After the provider, the server
+  redirects the browser to the loopback with `code` and `state`; Decks checks
+  the state and calls `POST /api/auth/native/exchange` with the code and the
+  verifier. The provider callback stays on the registered Listen origin, so no
+  provider configuration is needed for Decks.
+- **Renewal:** access tokens last one hour and sessions 30 days, as for Listen.
+  Decks renews with `POST /api/auth/refresh` when a request gets `401`.
+- **Revocation:** sign-out calls `POST /api/auth/logout`. Revoking the session
+  from the admin session list makes the next renewal fail, and Decks asks the
+  user to sign in again.
+- **Access tokens** (`crv_`) never reach `/api/decks`; Decks does not use them.
+
+### Limits and retries
+
+Server limits that shape the client:
+
+- Library pages: `limit` 1 to 500. Profile, cue and correction queries: 1 to 200
+  UIDs. Stem analysis uploads: 64 KiB.
+- Password sign-in: `429` after the failed attempts allowed by
+  `CRATE_LOGIN_RATE_LIMIT_*`.
+
+What `crate::Client` does (`ClientOptions` in
+`src/crate/client/crateclient.h`):
+
+- GET, PUT and DELETE are retried on `429`, `502`, `503` and `504`, up to 3
+  attempts in all. The wait is exponential from 500 ms with jitter (0.5 to 1.5
+  times), or the server's `Retry-After` in seconds when it sends one. A
+  `Retry-After` longer than 30 s is not waited for: the request fails. A
+  `Retry-After` HTTP date is not read; the backoff applies.
+- POST is never retried by the client, so a sign-in, a query or a plan request
+  that fails reports the error. Network errors without an HTTP answer are not
+  retried either; a request that transfers nothing for 30 s fails.
+- A `304` is not an error: the caller keeps what it has.
+
+Writes go through the outbox, which retries on its own
+(`src/crate/writeback/outbox.h`): no network, no session, `408`, `425`, `429` or
+a `5xx` are retried after 1 s, 5 s, 30 s and 5 min, then every 30 min, and an
+entry stuck that long is set aside so it does not block other tracks. Any other
+`4xx` drops the entry with a log line. Entries older than seven days are dropped
+unsent.
+
+Audio downloads retry a transfer that breaks off after receiving data up to 3
+times, resuming from where it stopped.
+
+### Cache events
+
+Decks keeps its mirror current with the server's cache invalidation stream,
+`GET /api/cache/events` (server-sent events, signed-in users only). The Go read
+plane relays it, with FastAPI as fallback (`app/readplane/internal/routes/cache_events.go`,
+`app/crate/api/cache_events.py`).
+
+- Each event is `id: <n>` and `data: <scope>`; a heartbeat comes every 30 s.
+- On reconnect Decks sends `Last-Event-ID`, and the server replays the events
+  it missed from the last 500 kept in Redis. A client away for longer than
+  those 500 events misses the rest; the next start fetches the tree again.
+- Decks reconnects after 1 s, doubling up to 60 s.
+- The stream is opened only for servers that announce `library_cursor`.
+
+How Decks reads the scopes (`EventSubscriber::invalidationOf`):
+
+| Scope                 | Decks marks dirty                         |
+| --------------------- | ----------------------------------------- |
+| `playlist:<id>`       | That playlist                             |
+| `crate:<id>`          | That crate                                |
+| `playlists`, `crates` | The tree, which is fetched again          |
+| `likes`               | The `likes` container                     |
+| `history`             | The `recent` container                    |
+| `library`, `*`        | Everything, and the tree is fetched again |
+| Anything else         | Nothing                                   |
+
+The server sends `X-Accel-Buffering: no` and `Cache-Control: no-cache`; a
+reverse proxy in front of Crate must not buffer or time out this stream, or
+Decks only learns of changes when it reconnects.
+
+### Logs and diagnosis
+
+**On the DJ's machine.** Decks logs to `crate-decks.log` in its settings folder
+(`~/.cratedecks/` on Linux, or the folder given with `--settingsPath`). Each
+Crate component logs under its own name, for example `crate::Client`,
+`crate::Session`, `crate::library::LibrarySync`,
+`crate::library::EventSubscriber`, `crate::cache::AudioCache`,
+`crate::PlanClient` and `crate::AutoDJSmartMixAdapter`. `--log-level debug`
+adds the retries and the per-request detail. Tokens, passwords and the
+keychain's contents are never logged.
+
+| Symptom                                      | Where to look                                                                                                                    |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| "Cannot reach the server" when adding it     | The address and TLS; `GET /api/capabilities` from that machine                                                                   |
+| Server refused when adding it                | `decks` in `GET /api/capabilities`: Crate version, `min_client_version`, `contract_version`                                      |
+| Signed out after every restart               | "The keychain is unavailable" in the log: the system keychain is missing or locked                                               |
+| Browser sign-in never comes back             | "Cannot listen on 127.0.0.1" (a local firewall), a timeout after five minutes, or `503` with `NATIVE_OAUTH_EXCHANGE_ENABLED` off |
+| Empty library in the sidebar                 | "does not serve the library to Decks (library_cursor)": the server is older than 3.4.0                                           |
+| Library does not follow changes              | `crate::library::EventSubscriber` reconnecting in the log; a proxy buffering `/api/cache/events`                                 |
+| No Smart Mix in Auto DJ                      | `beatmatch` missing: `CRATE_SMART_MIX_ENABLED` or `CRATE_DECKS_BEATMATCH_ENABLED` off on the server                              |
+| Plays, likes or cues not reaching the server | Outbox lines in the log: retrying, set aside, or dropped with the server's answer                                                |
+
+**On the server.** Decks requests are ordinary API requests: they show in the
+`crate-api` logs with their status (`docker compose logs --tail=100 crate-api
+crate-readplane`, see [Operations](operations.md)). Every Decks session is stored
+with app ID `crate-decks` and its own device fingerprint, so the admin session
+list shows one session per machine and marks it active while Decks sends
+now-playing heartbeats (S6). Decks plays appear in stats under `app_platform`
+and `play_source_type` `decks`. Plan requests are Smart Mix requests with
+`source: "decks"`; diagnose them as in the
+[Smart Mix operations](smart-mix-operations.md) doc.
+
+## Compatibility and contract versions
+
+Three values in `capabilities.decks` decide whether a Decks build and a server
+work together:
+
+- **`features`** carry every additive change. A new route or field the client
+  can live without gets a new feature name; old clients ignore it and new
+  clients degrade when an old server does not send it. This is the normal path,
+  and every change so far (S3 to ST3) took it: `contract_version` has been 1
+  since 3.2.0.
+- **`contract_version`** (`DECKS_CONTRACT_VERSION` in
+  `app/crate/api/capabilities.py`) goes up only when a change to S1-S7 breaks
+  existing clients: a route, field or meaning that a released Decks relies on
+  changes or goes away.
+- **`min_client_version`** (`DECKS_MIN_CLIENT_VERSION`, `0.1.0` today) is the
+  oldest Decks the server still serves. Decks compares it numerically
+  (`0.10.0` is newer than `0.2.0`) and checks it before the contract version,
+  because updating Decks is what fixes both.
+
+Raising `contract_version` follows the rule of the Decks plan: the client
+handles both versions for one release. Because server and client release
+separately, the order is:
+
+1. A Decks release learns contract `N + 1` and keeps working with `N`. Today
+   `Capabilities::compatibility()` accepts only `kDecksContractVersion`
+   (`src/crate/client/cratecapabilities.h`), so that release must accept both.
+2. The server PR makes the breaking change, bumps `DECKS_CONTRACT_VERSION` and
+   raises `DECKS_MIN_CLIENT_VERSION` to that Decks release, with this page and
+   `app/tests/test_capabilities_decks.py` in the same change.
+3. The next Decks release may drop contract `N`.
+
+A server that skips step 1 locks every installed Decks out with "do not speak
+the same version". Prefer a new feature and a deprecation period over a
+contract bump whenever both versions of a route can be served side by side.
+
+## Distribution and updates
+
+- **Versions and tags.** Decks releases are tagged `decks-vX.Y.Z` in the Decks
+  repository (only Diego creates them). The build takes its version from the
+  latest such tag (`0.1.0`, or `0.1.0-5-g<commit>` after it); without one it is
+  the product version plus the commit (`0.1.0-dev+g<commit>`). Mixxx's own tags
+  in the history do not count.
+- **Packages.** A `decks-vX.Y.Z` tag runs `crate-decks-release-linux.yml`, which
+  builds `crate-decks-<version>-x86_64.AppImage` (built on Ubuntu 22.04) and
+  `crate-decks-<version>-x86_64.deb` (Ubuntu 24.04), checks that both carry the
+  tag's version, writes `SHA256SUMS-linux.txt` and attaches them to a **draft**
+  GitHub release whose body is `docs/releases/<tag>.md`. Diego publishes it at
+  gate G6. The `.deb` installs next to Ubuntu's `mixxx` package; CI fails if
+  they share a file. The macOS DMG (ad-hoc signed, plan F9.PR2) and the Windows
+  MSI (unsigned, F9.PR3) are planned and not built yet; the first release notes
+  leave them as `TODO(G6)`.
+- **Update check.** At start, at most once a day, Decks asks
+  `https://api.github.com/repos/thecrateapp/crate-decks/releases/latest`
+  (drafts and prereleases are never returned) with `User-Agent: Decks/<version>`
+  and nothing else about the user. If that release's `decks-vX.Y.Z` tag is newer
+  than the build, it shows a notice that links to the release page. It never
+  downloads or installs anything. No network, a `404`, a rate limit or a server
+  error end silently. The last check time is `[Crate],UpdateCheckLast`.
+- **Turning it off.** _Preferences · Crate · This computer · Check for updates_,
+  or `[Crate],UpdateCheck` set to `0` in `crate-decks.cfg`. The check does not
+  run with `--smoke-test`.
+- **What a release needs from the server.** Each release's notes state the
+  oldest Crate it connects to; see
+  [Contract at a glance](#contract-at-a-glance) for the release that brings
+  each feature.
+
+## Further reading
+
+In the Decks repository:
+
+- [`CRATE.md`](https://github.com/thecrateapp/crate-decks/blob/main/CRATE.md):
+  relation with Mixxx, licence, build, version, CI and tests.
+- [Design](https://github.com/thecrateapp/crate-decks/blob/main/docs/plans/2026-11-02-crate-decks-design.md)
+  (decisions D1-D15, server changes S1-S7) and
+  [implementation plan](https://github.com/thecrateapp/crate-decks/blob/main/docs/plans/2026-11-02-crate-decks-implementation-plan.md)
+  (phases F0-F9 and gates), both in Spanish.
+- [Release notes of 0.1.0](https://github.com/thecrateapp/crate-decks/blob/main/docs/releases/decks-v0.1.0.md).
+
+In this repository: [Smart Mix operations](smart-mix-operations.md),
+[Smart Mix design](smart-mix-design.md#8-crate-decks-consumer) and the native
+authentication contract (`docs/technical/listen-native-auth-contract.md`).
