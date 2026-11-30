@@ -1,0 +1,14 @@
+---
+import Site from "../layouts/Site.astro";
+
+// Task 1 scaffold: the six sections of the design, filled by later tasks.
+const SECTIONS = ["hero", "what", "mixxx", "crate", "download", "footer"] as const;
+---
+
+<Site
+  title="Decks: your whole library as a DJ library"
+  description="Decks is Crate's DJ app: Smart Mix plans the transition, Decks plays it. A free fork of Mixxx that needs a Crate server."
+>
+  {SECTIONS.filter((id) => id !== "footer").map((id) => <section id={id} />)}
+  <footer id="footer" slot="after" />
+</Site>
