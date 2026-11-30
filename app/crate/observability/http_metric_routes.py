@@ -474,6 +474,8 @@ HTTP_ROUTES = frozenset(
         "/api/federation/v1/assets/artists/:param/photo",
         "/api/federation/v1/capabilities",
         "/api/federation/v1/catalog/delta",
+        "/api/federation/v1/catalog/integrity",
+        "/api/federation/v1/catalog/integrity/buckets",
         "/api/federation/v1/catalog/manifest",
         "/api/federation/v1/catalog/snapshot",
         "/api/federation/v1/catalog/snapshot/blocks/:param/:param",
