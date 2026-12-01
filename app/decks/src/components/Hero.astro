@@ -1,12 +1,19 @@
 ---
 import { parseDemo } from "../lib/demo";
+import "../styles/decks-tokens.css";
 
-// Only the selector's metadata is inlined; each demo's curves and waveforms
-// are fetched from /demos/<id>.json when it is selected.
+// Only the selector's and deck panels' metadata is inlined; each demo's
+// curves and waveforms are fetched from /demos/<id>.json when selected.
 const modules = import.meta.glob("../data/demos/*.json", { eager: true, import: "default" });
 const demos = Object.values(modules)
   .map((json) => parseDemo(json))
-  .map((demo) => ({ id: demo.id, title: demo.title, credits: demo.credits }));
+  .map((demo) => ({
+    id: demo.id,
+    title: demo.title,
+    credits: demo.credits,
+    outgoing: demo.outgoing,
+    incoming: demo.incoming,
+  }));
 const first = demos[0];
 ---
 
@@ -15,6 +22,23 @@ const first = demos[0];
     <canvas class="hero-canvas" data-frames="0"></canvas>
     <img class="hero-still" src="/media/shots/hero-still.webp" alt="" hidden />
   </div>
+  <div class="deck-panels">
+    {
+      (["outgoing", "incoming"] as const).map((side, index) => (
+        <article class={`deck-panel deck-${side}`}>
+          <span class="deck-letter">{index === 0 ? "A" : "B"}</span>
+          <div class="deck-meta">
+            <h2 class="deck-title">{first?.[side].title ?? ""}</h2>
+            <p class="deck-artist">{first?.[side].artist ?? ""}</p>
+          </div>
+          <div class="deck-numbers">
+            <span class="deck-bpm">{first ? first[side].bpm.toFixed(2) : ""}</span>
+            <span class="deck-key">{first?.[side].camelot ?? ""}</span>
+          </div>
+        </article>
+      ))
+    }
+  </div>
   <div class="hero-ui">
     <p class="hero-caption">
       <span class="hero-title">{first?.title ?? ""}</span>
@@ -22,16 +46,16 @@ const first = demos[0];
     </p>
     <div class="hero-demos" role="group" aria-label="Choose a transition">
       {
-                    demos.map((demo, index) => (
-                      <button
-                        type="button"
-                        class="hero-demo"
-                        data-demo={demo.id}
-                        aria-pressed={index === 0 ? "true" : "false"}
-                      >
-                        {demo.title}
-                      </button>
-                    ))
+        demos.map((demo, index) => (
+          <button
+            type="button"
+            class="hero-demo"
+            data-demo={demo.id}
+            aria-pressed={index === 0 ? "true" : "false"}
+          >
+            {demo.title}
+          </button>
+        ))
       }
     </div>
     <button type="button" class="hero-listen" disabled>Listen to the transition</button>
@@ -72,6 +96,10 @@ const first = demos[0];
     const still = section.querySelector<HTMLImageElement>(".hero-still")!;
     const copy = section.querySelector<HTMLElement>(".hero-copy")!;
     const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>(".hero-demo"));
+    const deckPanels = {
+      outgoing: section.querySelector<HTMLElement>(".deck-outgoing")!,
+      incoming: section.querySelector<HTMLElement>(".deck-incoming")!,
+    };
     interface DemoMeta {
       id: string;
       title: string;
@@ -147,11 +175,23 @@ const first = demos[0];
       listen.textContent = "Listen to the transition";
     }
 
+    function showTracks(current: DemoTransition) {
+      for (const side of ["outgoing", "incoming"] as const) {
+        const panel = deckPanels[side];
+        const track = current[side];
+        panel.querySelector(".deck-title")!.textContent = track.title;
+        panel.querySelector(".deck-artist")!.textContent = track.artist;
+        panel.querySelector(".deck-bpm")!.textContent = track.bpm.toFixed(2);
+        panel.querySelector(".deck-key")!.textContent = track.camelot;
+      }
+    }
+
     async function select(id: string) {
       const response = await fetch(`/demos/${id}.json`);
       demo = cache.get(id) ?? parseDemo(await response.json());
       cache.set(id, demo);
       pause();
+      showTracks(demo);
       audio.src = demo.audio[pickSource((mime) => audio.canPlayType(mime))];
       const current = createPlayer(audio, demo);
       player = current;
@@ -225,25 +265,104 @@ const first = demos[0];
     min-height: 100svh;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
     overflow: hidden;
+    /* the fixed site nav must not cover deck A's waveform */
+    padding-top: 68px;
   }
 
   .stage {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    flex: 1;
+    min-height: 340px;
   }
 
   .hero-canvas {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
   }
 
   .hero-still {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  .deck-panels {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    padding: 0 clamp(16px, 6vw, 96px);
+  }
+
+  .deck-panel {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    padding: 14px 18px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--decks-bg-panel);
+  }
+
+  .deck-letter {
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-2);
+  }
+
+  .deck-meta {
+    min-width: 0;
+  }
+
+  .deck-title {
+    margin: 0;
+    overflow: hidden;
+    font-family: var(--display);
+    font-size: clamp(16px, 1.8vw, 23px);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .deck-artist {
+    margin: 2px 0 0;
+    overflow: hidden;
+    color: var(--fg-2);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .deck-numbers {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 2px;
+    margin-left: auto;
+    text-align: right;
+  }
+
+  .deck-bpm {
+    font-family: var(--mono);
+    font-size: clamp(18px, 2.2vw, 28px);
+    letter-spacing: -0.05em;
+  }
+
+  .deck-key {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-2);
   }
 
   .hero-ui {
@@ -252,7 +371,7 @@ const first = demos[0];
     align-items: center;
     flex-wrap: wrap;
     gap: 16px;
-    padding: 24px clamp(16px, 6vw, 96px);
+    padding: 20px clamp(16px, 6vw, 96px);
   }
 
   .hero-caption {
@@ -313,7 +432,7 @@ const first = demos[0];
     position: relative;
     display: grid;
     gap: 16px;
-    padding: 0 clamp(16px, 6vw, 96px) 12vh;
+    padding: 0 clamp(16px, 6vw, 96px) 10vh;
     transition:
       opacity 0.7s var(--ease-out),
       transform 0.7s var(--spring-snappy);

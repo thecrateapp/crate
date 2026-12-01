@@ -1,0 +1,16 @@
+/* The Decks interface tokens for the hero, from res/crate-design/tokens.json
+   (crate-decks, GU1-approved design 14.3) and the GU1 mockups. The site has
+   no custom properties for these; the hero reads them with readTheme(). */
+:root {
+  --decks-bg-panel: #0d0e14;
+  --decks-text-muted: #999ca0;
+  --decks-text-subtle: #7e8084;
+  --decks-text-faint: #4a4c52;
+  --decks-wave-low-accent: #0e7490;
+  --decks-wave-mid-accent: #06b6d4;
+  --decks-wave-high-accent: #67e8f9;
+  --decks-wave-low-neutral: #4a4c52;
+  --decks-wave-mid-neutral: #999ca0;
+  --decks-wave-high-neutral: #f1f5f9;
+  --decks-wave-beat: rgba(241, 245, 249, 0.2);
+}
