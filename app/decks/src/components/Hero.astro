@@ -1,0 +1,353 @@
+---
+import { parseDemo } from "../lib/demo";
+
+// Only the selector's metadata is inlined; each demo's curves and waveforms
+// are fetched from /demos/<id>.json when it is selected.
+const modules = import.meta.glob("../data/demos/*.json", { eager: true, import: "default" });
+const demos = Object.values(modules)
+  .map((json) => parseDemo(json))
+  .map((demo) => ({ id: demo.id, title: demo.title, credits: demo.credits }));
+const first = demos[0];
+---
+
+<section id="hero" class="hero" aria-label="A Smart Mix transition you can hear">
+  <div class="stage" aria-hidden="true">
+    <canvas class="hero-canvas" data-frames="0"></canvas>
+    <img class="hero-still" src="/media/shots/hero-still.webp" alt="" hidden />
+  </div>
+  <div class="hero-ui">
+    <p class="hero-caption">
+      <span class="hero-title">{first?.title ?? ""}</span>
+      <span class="hero-credits">{first?.credits ?? ""}</span>
+    </p>
+    <div class="hero-demos" role="group" aria-label="Choose a transition">
+      {
+                    demos.map((demo, index) => (
+                      <button
+                        type="button"
+                        class="hero-demo"
+                        data-demo={demo.id}
+                        aria-pressed={index === 0 ? "true" : "false"}
+                      >
+                        {demo.title}
+                      </button>
+                    ))
+      }
+    </div>
+    <button type="button" class="hero-listen" disabled>Listen to the transition</button>
+    <p class="hero-note" hidden>Audio is not available in this preview.</p>
+  </div>
+  <div class="hero-copy">
+    <h1 class="display">Your whole library as a DJ library</h1>
+    <p class="tagline">Smart Mix plans the transition, Decks plays it.</p>
+    <p><a class="primary" href="#download">Download</a></p>
+    <p class="needs">Needs a Crate server</p>
+  </div>
+  <audio class="hero-audio" hidden></audio>
+  <script is:inline type="application/json" class="hero-data" set:html={JSON.stringify(demos)}
+  ></script>
+</section>
+
+<script>
+  import { parseDemo, type DemoTransition } from "../lib/demo";
+  import { frameAt } from "../lib/hero/frame";
+  import { createPlayer, pickSource, type HeroPlayer } from "../lib/hero/player";
+  import { perfGuard } from "../lib/hero/perf";
+  import { drawFrame, readTheme, type HeroSize } from "../lib/hero/render";
+
+  const section = document.querySelector<HTMLElement>("#hero");
+  const canvas = section?.querySelector<HTMLCanvasElement>(".hero-canvas");
+  const audio = section?.querySelector<HTMLAudioElement>(".hero-audio");
+  if (section && canvas && audio) {
+    initHero(section, canvas, audio);
+  }
+
+  function initHero(section: HTMLElement, canvas: HTMLCanvasElement, audio: HTMLAudioElement) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const listen = section.querySelector<HTMLButtonElement>(".hero-listen")!;
+    const note = section.querySelector<HTMLElement>(".hero-note")!;
+    const title = section.querySelector<HTMLElement>(".hero-title")!;
+    const credits = section.querySelector<HTMLElement>(".hero-credits")!;
+    const still = section.querySelector<HTMLImageElement>(".hero-still")!;
+    const copy = section.querySelector<HTMLElement>(".hero-copy")!;
+    const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>(".hero-demo"));
+    interface DemoMeta {
+      id: string;
+      title: string;
+      credits: string;
+    }
+    const metas: DemoMeta[] = JSON.parse(
+      section.querySelector(".hero-data")!.textContent ?? "[]",
+    );
+
+    const theme = readTheme();
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const size: HeroSize = { w: 0, h: 0, dpr: 1 };
+    const cache = new Map<string, DemoTransition>();
+    let demo: DemoTransition | undefined;
+    let player: HeroPlayer | undefined;
+    let running = false;
+    let rafId = 0;
+    let inView = true;
+    let degraded = false;
+
+    function draw() {
+      if (!demo || !player || canvas.hidden) return;
+      // Reduced motion: one still frame of the transition's midpoint, no loop
+      const frame = reduced.matches
+        ? frameAt(demo, demo.durationS / 2)
+        : frameAt(demo, player.time());
+      drawFrame(ctx!, frame, theme, size, demo);
+      canvas.dataset.frames = String(Number(canvas.dataset.frames ?? "0") + 1);
+    }
+
+    function syncLoop() {
+      const should = inView && !document.hidden && !reduced.matches && !degraded && !!demo;
+      if (should && !running) {
+        running = true;
+        rafId = requestAnimationFrame(tick);
+      } else if (!should && running) {
+        running = false;
+        cancelAnimationFrame(rafId);
+      }
+    }
+
+    function tick(timestamp: number) {
+      guard.frame(timestamp);
+      draw();
+      rafId = requestAnimationFrame(tick);
+    }
+
+    const guard = perfGuard({
+      thresholdFps: 50,
+      windowMs: 2000,
+      onDegrade: () => {
+        // A low-end visitor gets the still image; Listen keeps working
+        degraded = true;
+        syncLoop();
+        canvas.hidden = true;
+        still.hidden = false;
+      },
+    });
+
+    function resize() {
+      if (canvas.hidden) return;
+      const rect = canvas.getBoundingClientRect();
+      size.w = rect.width;
+      size.h = rect.height;
+      size.dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(size.w * size.dpr);
+      canvas.height = Math.round(size.h * size.dpr);
+      if (!running) draw();
+    }
+
+    function pause() {
+      player?.pause();
+      listen.textContent = "Listen to the transition";
+    }
+
+    async function select(id: string) {
+      const response = await fetch(`/demos/${id}.json`);
+      demo = cache.get(id) ?? parseDemo(await response.json());
+      cache.set(id, demo);
+      pause();
+      audio.src = demo.audio[pickSource((mime) => audio.canPlayType(mime))];
+      const current = createPlayer(audio, demo);
+      player = current;
+      listen.disabled = true;
+      listen.textContent = "Listen to the transition";
+      note.hidden = true;
+      void current.ready.then((ok) => {
+        if (player !== current) return;
+        listen.disabled = !ok;
+        note.hidden = ok;
+      });
+      const meta = metas.find((each) => each.id === id);
+      title.textContent = meta?.title ?? "";
+      credits.textContent = meta?.credits ?? "";
+      for (const button of buttons) {
+        button.setAttribute("aria-pressed", String(button.dataset.demo === id));
+      }
+      if (reduced.matches) {
+        draw();
+      } else {
+        syncLoop();
+      }
+    }
+
+    listen.addEventListener("click", () => {
+      if (!player) return;
+      if (audio.paused) {
+        player.play();
+        listen.textContent = "Pause the transition";
+      } else {
+        pause();
+      }
+    });
+    for (const button of buttons) {
+      button.addEventListener("click", () => void select(button.dataset.demo!));
+    }
+
+    new IntersectionObserver((entries) => {
+      inView = entries[0]?.isIntersecting ?? true;
+      if (!inView) pause(); // the audio stops when the hero leaves the viewport
+      syncLoop();
+    }).observe(section);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause();
+      syncLoop();
+    });
+    reduced.addEventListener("change", () => {
+      syncLoop();
+      if (reduced.matches) draw();
+    });
+    new ResizeObserver(resize).observe(canvas);
+    resize();
+
+    // The copy appears on scroll, but is in the HTML from the start
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (window.scrollY > window.innerHeight * 0.12) copy.classList.add("is-in");
+      },
+      { passive: true },
+    );
+
+    if (metas[0]) void select(metas[0].id);
+  }
+</script>
+
+<style>
+  .hero {
+    position: relative;
+    min-height: 100vh;
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: hidden;
+  }
+
+  .stage {
+    position: absolute;
+    inset: 0;
+  }
+
+  .hero-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .hero-still {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .hero-ui {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 24px clamp(16px, 6vw, 96px);
+  }
+
+  .hero-caption {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--fg-2);
+  }
+
+  .hero-demos {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .hero-demo {
+    min-height: 40px;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: none;
+    color: var(--fg-2);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .hero-demo[aria-pressed="true"] {
+    border-color: var(--cyan);
+    background: var(--cyan);
+    color: var(--bg);
+  }
+
+  .hero-listen {
+    min-height: 44px;
+    padding: 0 24px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--cyan);
+    color: var(--bg);
+    font-weight: 500;
+    font-size: 15px;
+    cursor: pointer;
+  }
+
+  .hero-listen:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .hero-note {
+    color: var(--fg-3);
+    font-size: 13px;
+  }
+
+  .hero-copy {
+    position: relative;
+    display: grid;
+    gap: 16px;
+    padding: 0 clamp(16px, 6vw, 96px) 12vh;
+    transition:
+      opacity 0.7s var(--ease-out),
+      transform 0.7s var(--spring-snappy);
+  }
+
+  .hero-copy .display {
+    margin: 0;
+    font-size: clamp(38px, 6.5vw, 88px);
+  }
+
+  .hero-copy .tagline {
+    margin: 0;
+    color: var(--fg-2);
+  }
+
+  .hero-copy .needs {
+    margin: 0;
+    color: var(--fg-3);
+    font-size: 14px;
+  }
+
+  /* The copy appears on scroll. Without JS, or with reduced motion, it is
+     simply there; :not(.is-in) keeps the hidden state from outranking the
+     revealed one. */
+  @media (prefers-reduced-motion: no-preference) {
+    :global(html.js) .hero-copy:not(.is-in) {
+      opacity: 0;
+      transform: translateY(22px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-copy {
+      transition: none;
+    }
+  }
+</style>
