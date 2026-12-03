@@ -12,6 +12,18 @@ import crate.db.queries.radio_stations as radio_stations
 from tests.conftest import PG_AVAILABLE
 
 
+@pytest.fixture(autouse=True)
+def _no_facet_mix_seeds(monkeypatch):
+    """These Home tests stub every other read; keep the facet profile read stubbed too."""
+    import crate.db.home_builder_mix_generation as mix_generation
+    import crate.db.home_personalized_collections as personalized_collections
+
+    monkeypatch.setattr(mix_generation, "_facet_mix_seeds", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        personalized_collections, "_facet_mix_seeds", lambda *_a, **_k: []
+    )
+
+
 def test_recent_global_artists_uses_canonical_catalog(monkeypatch):
     monkeypatch.setattr(
         home_builder_upcoming_artists,
@@ -1022,3 +1034,50 @@ def test_home_recently_played_orders_playlists_by_when_they_were_played(
     items = home_builder_recent_activity.build_recently_played(1, limit=3)
 
     assert [item["type"] for item in items] == ["artist", "album", "playlist"]
+
+
+def test_home_mix_detail_reads_facet_seeds_only_for_facet_mixes(monkeypatch):
+    from crate.db import home_personalized_collections
+
+    seed_calls: list[list[str]] = []
+    received: list[object] = []
+    monkeypatch.setattr(
+        home_personalized_collections,
+        "get_cached_home_context",
+        lambda *_args, **_kwargs: {
+            "interest_artists_lower": ["high vis"],
+            "top_genres_lower": [],
+            "top_artists": [],
+            "followed": [],
+        },
+    )
+    monkeypatch.setattr(
+        home_personalized_collections, "recent_releases_from_context", lambda _ctx: []
+    )
+    monkeypatch.setattr(
+        home_personalized_collections,
+        "_facet_mix_seeds",
+        lambda names: (
+            seed_calls.append(list(names))
+            or [{"dimension": "scene", "slug": "uk-punk", "name": "uk punk"}]
+        ),
+    )
+
+    def fake_build(*_args, facet_seeds=None, **_kwargs):
+        received.append(facet_seeds)
+        return ("", "", [])
+
+    monkeypatch.setattr(home_personalized_collections, "_build_mix_rows", fake_build)
+    monkeypatch.setattr(
+        home_personalized_collections, "_global_home_track_rows", lambda *_a, **_k: []
+    )
+
+    assert home_personalized_collections.get_home_mix(7, "daily-discovery") is None
+    assert seed_calls == []
+    assert received == [None]
+
+    home_personalized_collections.get_home_mix(7, "facet-scene-uk-punk")
+    assert seed_calls == [["high vis"]]
+    assert received[-1] == [
+        {"dimension": "scene", "slug": "uk-punk", "name": "uk punk"}
+    ]

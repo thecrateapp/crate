@@ -265,9 +265,7 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
         if not artist and params.get("artist_entity_uid"):
             from crate.db.repositories.library import get_library_artist_by_entity_uid
 
-            artist = get_library_artist_by_entity_uid(
-                str(params["artist_entity_uid"])
-            )
+            artist = get_library_artist_by_entity_uid(str(params["artist_entity_uid"]))
         genres = None
     if not artist:
         return {"status": "failed", "error": "Artist not found"}
@@ -298,9 +296,11 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
             tags = []
         if genres is None:
             genres = get_artist_canonical_genres_by_name(name, limit=30)
-        genres = [str(value) for value in genres if isinstance(value, (str, int, float))]
+        genres = [
+            str(value) for value in genres if isinstance(value, (str, int, float))
+        ]
         proposal = infer_artist_facets(
-            artist=artist,
+            artist=dict(artist),
             genres=[str(value) for value in genres],
             tags=[str(value) for value in tags if isinstance(value, (str, int, float))],
             ai_call=ai_call,

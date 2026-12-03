@@ -64,7 +64,12 @@ def get_home_mix(
         mix_id=mix_id,
         limit=limit,
         recent_releases=recent_releases,
-        facet_seeds=_facet_mix_seeds(context["interest_artists_lower"]),
+        # Only facet mixes need the facet profile read; skip it for every other mix.
+        facet_seeds=(
+            _facet_mix_seeds(context["interest_artists_lower"])
+            if mix_id.startswith("facet-")
+            else None
+        ),
     )
     global_rows = _global_rows_for_mix(
         mix_id,

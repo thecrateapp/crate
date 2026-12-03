@@ -124,7 +124,8 @@ def test_template_origins_fixed(pg_db, template):
     # The database pins the same origins (migration 173).
     assert V173_TEMPLATE_ORIGINS == TEMPLATE_ORIGINS
     assert set(V173_TEMPLATES) == set(OPENAI_COMPATIBLE_TEMPLATES)
-    assert V173_PATH_PREFIXES == OPENAI_COMPATIBLE_PATH_PREFIXES
+    # The migration pins the prefixes in a CHECK IN (...) list, so order is irrelevant.
+    assert set(V173_PATH_PREFIXES) == set(OPENAI_COMPATIBLE_PATH_PREFIXES)
     manifest = MANIFESTS[template]
 
     row = create(template=template, model_manifest=manifest)

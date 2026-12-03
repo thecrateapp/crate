@@ -221,7 +221,8 @@ def _reviewed_inference(
             status_code=422,
             detail="task_id is not a completed facet proposal for this artist",
         )
-    result = task.get("result") if isinstance(task.get("result"), dict) else {}
+    raw_result = task.get("result")
+    result: dict = raw_result if isinstance(raw_result, dict) else {}
     proposed = {
         _facet_key(item.get("type"), item.get("value"))
         for item in result.get("facets") or []
