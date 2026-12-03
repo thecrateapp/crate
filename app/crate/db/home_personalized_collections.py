@@ -9,6 +9,7 @@ from crate.db.home_builders import (
     _build_custom_mix_summaries,
     _build_favorite_artists,
     _build_mix_rows,
+    _facet_mix_seeds,
     _build_radio_stations,
     _build_recommended_tracks,
     _build_recently_played,
@@ -63,6 +64,7 @@ def get_home_mix(
         mix_id=mix_id,
         limit=limit,
         recent_releases=recent_releases,
+        facet_seeds=_facet_mix_seeds(context["interest_artists_lower"]),
     )
     global_rows = _global_rows_for_mix(
         mix_id,

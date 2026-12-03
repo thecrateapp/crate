@@ -147,7 +147,9 @@ def _handle_propose_genre_taxonomy_node(
             job_id=task_id,
         )
         # The builder revalidates the accepted call before returning.
-        proposal = build_genre_taxonomy_node_proposal(slug, ai_call=ai_call)
+        proposal = build_genre_taxonomy_node_proposal(
+            slug, ai_call=ai_call, facet_intent=params.get("facet_intent") is True
+        )
     except AIConfigurationError as error:
         return _failed(error)
     if not proposal.get("ok"):
@@ -230,10 +232,89 @@ def _handle_analyze_artist_hero_candidate(
     return analysis.model_dump(mode="json")
 
 
+def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dict:
+    del config
+    from crate.ai.consumers import resume_action
+    from crate.artist_facet_inference import infer_artist_facets
+    from crate.db.queries.browse_artist_genres import (
+        get_artist_canonical_genres_by_name,
+    )
+
+    artist_snapshot = params.get("artist_snapshot")
+    if isinstance(artist_snapshot, dict):
+        artist = {
+            key: artist_snapshot.get(key)
+            for key in (
+                "name",
+                "artist_type",
+                "country",
+                "area",
+                "formed",
+                "ended",
+                "mbid",
+                "tags_json",
+            )
+        }
+        if not str(artist.get("name") or "").strip():
+            return {"status": "failed", "error": "Artist name is required"}
+        supplied_genres = params.get("canonical_genres")
+        genres = supplied_genres if isinstance(supplied_genres, list) else []
+    else:
+        artist_id = params.get("artist_id")
+        artist = get_library_artist_by_id(int(artist_id)) if artist_id else None
+        if not artist and params.get("artist_entity_uid"):
+            from crate.db.repositories.library import get_library_artist_by_entity_uid
+
+            artist = get_library_artist_by_entity_uid(
+                str(params["artist_entity_uid"])
+            )
+        genres = None
+    if not artist:
+        return {"status": "failed", "error": "Artist not found"}
+    try:
+        ai_call = resume_action(
+            "artists.facets.infer",
+            params.get("ai_acceptance"),
+            actor_id=params.get("actor_user_id"),
+            job_id=task_id,
+        )
+        name = str(artist.get("name") or "")
+        tags = artist.get("tags_json") or []
+        if isinstance(tags, str):
+            try:
+                import json
+
+                tags = json.loads(tags)
+            except (TypeError, ValueError):
+                tags = []
+        if isinstance(tags, dict):
+            tags = [
+                str(tag)
+                for values in tags.values()
+                if isinstance(values, list)
+                for tag in values
+            ]
+        if not isinstance(tags, list):
+            tags = []
+        if genres is None:
+            genres = get_artist_canonical_genres_by_name(name, limit=30)
+        genres = [str(value) for value in genres if isinstance(value, (str, int, float))]
+        proposal = infer_artist_facets(
+            artist=artist,
+            genres=[str(value) for value in genres],
+            tags=[str(value) for value in tags if isinstance(value, (str, int, float))],
+            ai_call=ai_call,
+        )
+    except AIConfigurationError as error:
+        return _failed(error)
+    return {"artist_name": name, **proposal, "saved": False}
+
+
 AI_PROPOSAL_TASK_HANDLERS: dict[str, TaskHandler] = {
     "propose_genre_eq": _handle_propose_genre_eq,
     "generate_playlist_description": _handle_generate_playlist_description,
     "propose_genre_taxonomy_node": _handle_propose_genre_taxonomy_node,
     "refine_music_path": _handle_refine_music_path,
     "analyze_artist_hero_candidate": _handle_analyze_artist_hero_candidate,
+    "infer_artist_facets": _handle_infer_artist_facets,
 }

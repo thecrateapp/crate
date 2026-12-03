@@ -84,42 +84,100 @@ def get_artist_genres_by_name(artist_name: str, limit: int = 5) -> list[str]:
         return [row["name"] for row in rows]
 
 
-def get_artist_top_genres(artist_name: str) -> list[str]:
+def get_artist_canonical_genres_by_name(artist_name: str, limit: int = 30) -> list[str]:
+    """Return taxonomy-resolved genre names, deduplicated by canonical node."""
     with read_scope() as session:
         rows = (
             session.execute(
-                text(
-                    "SELECT g.name FROM artist_genres ag JOIN genres g ON ag.genre_id = g.id "
-                    "WHERE ag.artist_name = :artist_name ORDER BY ag.weight DESC"
-                ),
-                {"artist_name": artist_name},
-            )
-            .mappings()
-            .all()
-        )
-        return [row["name"] for row in rows]
-
-
-def get_artist_genre_profile(artist_name: str, limit: int = 100) -> list[dict]:
-    with read_scope() as session:
-        rows = (
-            session.execute(
-                text(
-                    """
-                SELECT g.name, g.slug, ag.weight, ag.source
-                FROM artist_genres ag
-                JOIN genres g ON g.id = ag.genre_id
-                WHERE ag.artist_name = :artist_name
-                ORDER BY ag.weight DESC NULLS LAST, g.name ASC
-                LIMIT :limit
-                """
-                ),
+                text("""
+                    SELECT canonical_name
+                    FROM (
+                        SELECT COALESCE(node.name, genre.name) AS canonical_name,
+                               COALESCE(node.slug, genre.slug) AS canonical_slug,
+                               MAX(assignment.weight) AS weight
+                        FROM artist_genres assignment
+                        JOIN genres genre ON genre.id = assignment.genre_id
+                        LEFT JOIN genre_taxonomy_aliases alias
+                          ON alias.alias_slug = genre.slug
+                        LEFT JOIN genre_taxonomy_nodes node
+                          ON node.id = alias.genre_id
+                        WHERE assignment.artist_name = :artist_name
+                        GROUP BY COALESCE(node.name, genre.name),
+                                 COALESCE(node.slug, genre.slug)
+                    ) resolved
+                    ORDER BY weight DESC NULLS LAST, canonical_name
+                    LIMIT :limit
+                """),
                 {"artist_name": artist_name, "limit": limit},
             )
             .mappings()
             .all()
         )
-        return [dict(row) for row in rows]
+        return [row["canonical_name"] for row in rows]
+
+
+def _artist_top_genres(session, artist_name: str) -> list[str]:
+    rows = (
+        session.execute(
+            text(
+                "SELECT g.name FROM artist_genres ag JOIN genres g ON ag.genre_id = g.id "
+                "WHERE ag.artist_name = :artist_name ORDER BY ag.weight DESC"
+            ),
+            {"artist_name": artist_name},
+        )
+        .mappings()
+        .all()
+    )
+    return [row["name"] for row in rows]
+
+
+def _artist_genre_profile(session, artist_name: str, limit: int) -> list[dict]:
+    rows = (
+        session.execute(
+            text(
+                """
+            SELECT g.name, g.slug, ag.weight, ag.source
+            FROM artist_genres ag
+            JOIN genres g ON g.id = ag.genre_id
+            WHERE ag.artist_name = :artist_name
+            ORDER BY ag.weight DESC NULLS LAST, g.name ASC
+            LIMIT :limit
+            """
+            ),
+            {"artist_name": artist_name, "limit": limit},
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(row) for row in rows]
+
+
+def get_artist_top_genres(artist_name: str) -> list[str]:
+    with read_scope() as session:
+        return _artist_top_genres(session, artist_name)
+
+
+def get_artist_genre_profile(artist_name: str, limit: int = 100) -> list[dict]:
+    with read_scope() as session:
+        return _artist_genre_profile(session, artist_name, limit)
+
+
+def get_artist_genre_page_data(
+    artist_name: str, artist_id: int | None, *, profile_limit: int = 100
+) -> dict:
+    """Read the artist page's genres, genre profile and facets in one scope."""
+    from crate.db.queries.artist_facets import get_artist_facets
+
+    with read_scope() as session:
+        return {
+            "top_genres": _artist_top_genres(session, artist_name),
+            "genre_rows": _artist_genre_profile(session, artist_name, profile_limit),
+            "facets": (
+                get_artist_facets(artist_id, session=session)
+                if isinstance(artist_id, int)
+                else []
+            ),
+        }
 
 
 def get_all_artist_genre_map(
@@ -179,7 +237,9 @@ def get_all_artist_genre_map_for_shows() -> dict[str, list[str]]:
 __all__ = [
     "get_all_artist_genre_map",
     "get_all_artist_genre_map_for_shows",
+    "get_artist_genre_page_data",
     "get_artist_genre_profile",
+    "get_artist_canonical_genres_by_name",
     "get_artist_genres_by_name",
     "get_artist_list_genres",
     "get_artist_list_genres_map",

@@ -551,11 +551,12 @@ def test_artist_payload_marks_matching_local_album_as_pre_release(monkeypatch):
         ],
     )
     monkeypatch.setattr(browse_artist, "get_album_quality_map", lambda _ids: {})
-    monkeypatch.setattr(browse_artist, "get_artist_top_genres", lambda _artist: [])
-    monkeypatch.setattr(browse_artist, "get_artist_genre_profile", lambda _artist: [])
     monkeypatch.setattr(
-        browse_artist, "build_genre_profile", lambda _items, limit=8: []
+        browse_artist,
+        "get_artist_genre_page_data",
+        lambda _artist, _artist_id: {"top_genres": [], "genre_rows": [], "facets": []},
     )
+    monkeypatch.setattr(browse_artist, "get_genre_catalog", lambda: {})
     monkeypatch.setattr(
         browse_artist, "get_open_issue_counts_for_artists", lambda _ids: {}
     )

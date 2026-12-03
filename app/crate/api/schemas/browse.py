@@ -64,6 +64,12 @@ class GenreProfileResponse(BaseModel):
     percent: int | None = None
 
 
+class GenreFacetProfileResponse(BaseModel):
+    dimension: str
+    slug: str
+    name: str
+
+
 class ArtistBrowseItemResponse(IdentityFieldsMixin):
     model_config = ConfigDict(extra="allow")
 
@@ -148,6 +154,7 @@ class ArtistDetailResponse(IdentityFieldsMixin):
     primary_format: str | None = None
     genres: list[str] = Field(default_factory=list)
     genre_profile: list[GenreProfileResponse] = Field(default_factory=list)
+    facet_profile: list[GenreFacetProfileResponse] = Field(default_factory=list)
     manual_genres: list[str] = Field(default_factory=list)
     issue_count: int
     is_v2: bool

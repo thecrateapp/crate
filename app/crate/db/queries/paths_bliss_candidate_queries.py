@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from crate.db.bliss_vectors import to_pgvector_literal
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.db.queries.playable_media_filters import (
     playable_album_clause,
     playable_media_params,
@@ -236,6 +237,28 @@ def find_anchor_track_row(
                   AND ag.artist_name IN (a.artist, t.artist)
             )"""
             params["scope_slug"] = endpoint_value
+        elif endpoint_type == "facet":
+            dimension, separator, slug = str(endpoint_value).partition(":")
+            if separator and dimension in ARTIST_FACET_DIMENSIONS and slug:
+                scope_clause = """AND EXISTS (
+                    SELECT 1
+                    FROM artist_facet_assignments facet
+                    JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
+                    WHERE facet.dimension = :facet_dimension
+                      AND facet.slug = COALESCE((
+                          SELECT canonical.slug
+                          FROM genre_taxonomy_facet_aliases alias
+                          JOIN genre_taxonomy_facet_values canonical
+                            ON canonical.id = alias.facet_id
+                          WHERE alias.dimension = :facet_dimension
+                            AND alias.alias_slug = :facet_slug
+                          LIMIT 1
+                      ), :facet_slug)
+                      AND LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
+                )"""
+                params.update({"facet_dimension": dimension, "facet_slug": slug})
+            else:
+                scope_clause = "AND FALSE"
         else:
             scope_clause = ""
 
@@ -250,6 +273,22 @@ def find_anchor_track_row(
                        t.bpm, t.audio_key, t.audio_scale, t.energy,
                        t.danceability, t.valence,
                        t.bliss_vector,
+                       ARRAY(
+                           SELECT DISTINCT facet.dimension || ':' || facet.slug
+                           FROM artist_facet_assignments facet
+                           JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
+                           WHERE LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
+                           UNION
+                           SELECT DISTINCT alias.dimension || ':' || alias.alias_slug
+                           FROM artist_facet_assignments facet
+                           JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
+                           JOIN genre_taxonomy_facet_values canonical
+                             ON canonical.dimension = facet.dimension
+                            AND canonical.slug = facet.slug
+                           JOIN genre_taxonomy_facet_aliases alias
+                             ON alias.facet_id = canonical.id
+                           WHERE LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
+                       ) AS artist_facet_refs,
                        (t.bliss_embedding <=> CAST(:probe_vector AS vector(20))) AS distance
                 FROM library_tracks t
                 JOIN library_albums a ON a.id = t.album_id
@@ -283,6 +322,22 @@ def find_anchor_track_row(
                            t.bpm, t.audio_key, t.audio_scale, t.energy,
                            t.danceability, t.valence,
                            t.bliss_vector,
+                           ARRAY(
+                               SELECT DISTINCT facet.dimension || ':' || facet.slug
+                               FROM artist_facet_assignments facet
+                               JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
+                               WHERE LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
+                               UNION
+                               SELECT DISTINCT alias.dimension || ':' || alias.alias_slug
+                               FROM artist_facet_assignments facet
+                               JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
+                               JOIN genre_taxonomy_facet_values canonical
+                                 ON canonical.dimension = facet.dimension
+                                AND canonical.slug = facet.slug
+                               JOIN genre_taxonomy_facet_aliases alias
+                                 ON alias.facet_id = canonical.id
+                               WHERE LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
+                           ) AS artist_facet_refs,
                            {fallback_distance} AS distance
                     FROM library_tracks t
                     JOIN library_albums a ON a.id = t.album_id

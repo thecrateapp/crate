@@ -1,5 +1,16 @@
 from __future__ import annotations
 
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
+
+# Backslash is PostgreSQL's default LIKE escape; naming it keeps the contract
+# explicit next to ``escape_like``.
+LIKE_ESCAPE = "ESCAPE '\\'"
+
+
+def escape_like(value: str) -> str:
+    """Make user text literal inside a LIKE/ILIKE pattern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 
 FIELD_COLUMNS: dict[str, str] = {
     "genre": "t.genre",
@@ -22,9 +33,28 @@ FIELD_COLUMNS: dict[str, str] = {
     "sample_rate": "t.sample_rate",
     "duration": "t.duration",
     "popularity": "t.popularity",
+    "facet_scene": "",
+    "facet_era": "",
+    "facet_origin": "",
+    "facet_label": "",
 }
 
-TEXT_FIELDS = {"genre", "artist", "album", "title", "format", "audio_key"}
+TEXT_FIELDS = {
+    "genre",
+    "artist",
+    "album",
+    "title",
+    "format",
+    "audio_key",
+    "facet_scene",
+    "facet_era",
+    "facet_origin",
+    "facet_label",
+}
+
+FACET_FIELDS: dict[str, str] = {
+    f"facet_{dimension}": dimension for dimension in ARTIST_FACET_DIMENSIONS
+}
 
 SORT_MAP: dict[str, str] = {
     "random": "RANDOM()",
@@ -56,5 +86,8 @@ __all__ = [
     "FIELD_COLUMNS",
     "SORT_MAP",
     "TEXT_FIELDS",
+    "FACET_FIELDS",
+    "LIKE_ESCAPE",
+    "escape_like",
     "LEAST_PLAYED_JOIN",
 ]
