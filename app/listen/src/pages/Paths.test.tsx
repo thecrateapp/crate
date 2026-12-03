@@ -547,7 +547,7 @@ describe("Music paths pages", () => {
 
   it("preserves selected endpoint IDs and length in the actual create request", async () => {
     vi.mocked(api).mockImplementation(async (url, method) => {
-      if (url === "/api/genres") return [];
+      if (url === "/api/genres" || url === "/api/facets/artists") return [];
       if (url.startsWith("/api/catalog/search"))
         return {
           artists: [

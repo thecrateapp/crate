@@ -51,7 +51,11 @@ export function useRadioController() {
             `/api/catalog/search?q=${encodeURIComponent(query)}&limit=5`,
           ),
           api<RadioGenre[]>("/api/genres"),
-          api<RadioFacet[]>("/api/facets/artists"),
+          // Facets only add seeds: a failed facet read (or a server without
+          // the route) must not turn a valid catalog search into an error.
+          api<RadioFacet[]>("/api/facets/artists").catch(
+            () => [] as RadioFacet[],
+          ),
         ]);
         if (!active) return;
         dispatch({
