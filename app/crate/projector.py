@@ -230,6 +230,8 @@ def _projection_actions(
         raise ValueError("Domain event payload must be an object")
     payload: Mapping[str, Any] = payload_raw
     actions: set[tuple[str, int | None]] = set()
+    if event_type == "genre.taxonomy.merged":
+        actions.add(("global-catalog-genres", None))
     if event_type in {
         "library.scan.completed",
         "track.analysis.updated",
@@ -289,6 +291,13 @@ def _projection_actions(
 
 def _execute_projection_action(action: tuple[str, int | None]) -> tuple[int, int]:
     name, subject = action
+    if name == "global-catalog-genres":
+        from crate.db.jobs.global_catalog_genres import (
+            refresh_global_catalog_genre_snapshots,
+        )
+
+        refresh_global_catalog_genre_snapshots()
+        return 0, 0
     if name == "ops":
         get_cached_ops_snapshot(fresh=True)
         return 1, 0

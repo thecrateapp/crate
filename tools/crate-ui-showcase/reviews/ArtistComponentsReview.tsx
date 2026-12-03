@@ -38,6 +38,14 @@ export function ArtistBioExample({
                 { name: "experimental", percent: 0, source: "lastfm" },
               ]
         }
+        facets={
+          sparse
+            ? []
+            : [
+                { dimension: "origin", slug: "france", name: "France" },
+                { dimension: "era", slug: "1960s", name: "1960s" },
+              ]
+        }
         bio={sparse ? "" : ARTIST_BIO_FIXTURE}
         bioExpanded={expanded}
         onBioToggle={() => setExpanded(!expanded)}

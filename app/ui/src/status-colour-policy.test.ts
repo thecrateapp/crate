@@ -47,6 +47,9 @@ function violations(
     'components/genres/GenreTaxonomyTree.tsx:"Delete genre"',
     "pages/Genres.tsx:{`Delete ${genre.name}`}",
     "pages/Genres.tsx:{`Delete ${g.name}`}",
+    // Diego, 2026-12-03 (docs/plans/2026-12-03-admin-ai-action-effect-handoff.md):
+    // curated raw-tag rows keep a danger delete, in the same reviewed form.
+    "components/genres/RawTagActions.tsx:{`Delete ${tag.name}`}",
   ]);
   const usedDeletes = new Set<string>();
   function reviewedDelete(

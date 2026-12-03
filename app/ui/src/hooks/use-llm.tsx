@@ -25,6 +25,7 @@ const permissions: Record<string, string> = {
   "shows.extract.ocr_text": "curation.shows.write",
   "artwork.hero.analyze": "library.metadata.write",
   "artists.bio.research": "library.metadata.write",
+  "artists.facets.infer": "library.metadata.write",
   "genres.description.generate": "curation.genres.write",
   "genres.taxonomy.propose": "curation.genres.write",
   "genres.eq.propose": "curation.genres.write",

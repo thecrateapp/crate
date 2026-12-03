@@ -92,7 +92,7 @@ export function PathEndpointPanelView({
               imageUrl: item.imageUrl,
               data: item,
             }))}
-            kinds={["genre", "artist", "album", "track"]}
+            kinds={["genre", "facet", "artist", "album", "track"]}
             searching={searching}
             error={error}
             onRetry={onRetry}

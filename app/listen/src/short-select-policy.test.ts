@@ -66,10 +66,22 @@ const DYNAMIC_SELECTS: Record<string, string> = {
     "Release type options are returned by the catalog API.",
   "app/ui/src/pages/Playlists.tsx:AdminSelect:categoryFilter":
     "Playlist category facets come from the API and include server-defined categories.",
-  "app/ui/src/pages/Playlists.tsx:AdminSelect:rule.value":
-    "Rule value choices depend on the selected field and catalog facets.",
-  'app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:String(rule.value ?? "")':
-    "Rule value choices depend on the selected field and catalog facets.",
+  "app/ui/src/pages/Playlists.tsx:AdminSelect:dropdownConfig.facetDimension ? artistFacetRuleValue(rule.value, dropdownOptions) : rule.value":
+    "Rule value choices depend on the selected field and catalog facets, including approved artist facet values from /api/facets/artists.",
+  'app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:dropdownConfig.facetDimension ? artistFacetRuleValue( rule.value, dropdownOptions, ) : String(rule.value ?? "")':
+    "Rule value choices depend on the selected field and catalog facets, including approved artist facet values from /api/facets/artists.",
+  "app/ui/src/pages/Playlists.tsx:AdminSelect:rule.field":
+    "Smart rule Field is a static catalogue of more than seven fields; it spreads the shared ARTIST_FACET_RULE_FIELDS module, which this scanner cannot resolve across files.",
+  "app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:rule.field":
+    "Smart rule Field is a static catalogue of more than seven fields; it spreads the shared ARTIST_FACET_RULE_FIELDS module, which this scanner cannot resolve across files.",
+  "app/ui/src/components/genres/FacetAssignmentsEditor.tsx:AdminSelect:dimension":
+    "Facet dimensions are the server-defined list returned by the facet inventory API (GENRE_FACET_DIMENSIONS); categorical form field.",
+  'app/ui/src/components/genres/FacetAssignmentsEditor.tsx:AdminSelect:picked ? sourceKey(picked) : ""':
+    "Assignment sources are hybrid tags returned by the facet-source search API for the current query.",
+  "app/ui/src/components/genres/GenreFacetsPane.tsx:AdminSelect:dimension":
+    "Dimension filter choices are the server-defined dimensions returned by the facet inventory API, plus All.",
+  "app/ui/src/components/genres/GenreMergeDialog.tsx:AdminSelect:targetSlug":
+    "Merge targets are the genres of the runtime taxonomy, excluding the source genre.",
   "app/ui/src/pages/Playlists.tsx:AdminSelect:rule.op":
     "Approved1AP operator Select; comparator options vary with the rule field type.",
   "app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:rule.op":

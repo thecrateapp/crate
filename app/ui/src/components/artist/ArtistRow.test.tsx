@@ -25,3 +25,17 @@ it("retains the same minimum-size frame and navigation when an artist photo fall
   fireEvent.click(screen.getByRole("button", { name: "Open Costa Norte" }));
   expect(open).toHaveBeenCalledTimes(1);
 });
+
+it("renders as an identity row when library metrics are unavailable", () => {
+  render(
+    <MemoryRouter>
+      <ArtistRow name="Depeche Mode" artistId={175} artistSlug="depeche-mode" />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole("img", { name: "Depeche Mode" })).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "Open Depeche Mode" }),
+  ).toHaveAttribute("href", "/artists/depeche-mode");
+  expect(screen.queryByText(/albums · .* tracks/)).not.toBeInTheDocument();
+});

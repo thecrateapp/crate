@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from fastapi import Response
 from fastapi.responses import JSONResponse
 
@@ -819,3 +820,144 @@ def test_upcoming_show_items_carry_their_show_id(test_app, monkeypatch):
     [show] = [item for item in response.json()["items"] if item["type"] == "show"]
     assert show["show_id"] == 41
     assert show["venue"] == "Sala Norte"
+
+
+@pytest.mark.parametrize(
+    ("artist_tags", "has_hybrid"),
+    [
+        (["rap", "rap-alias", "noise-rock"], False),
+        ([" RAP / 1960s ", "rap-1960s", "noise-rock"], True),
+    ],
+)
+def test_build_genre_facet_profile_matches_original_hybrid_slug(
+    artist_tags, has_hybrid
+):
+    from crate.api.browse_shared import build_genre_facet_profile
+
+    catalog = {
+        "rap": {
+            "facets": [{"dimension": "origin", "slug": "france", "name": "France"}],
+            "raw_tags": [
+                {
+                    "slug": "rap-1990s",
+                    "facets": [{"dimension": "era", "slug": "1990s", "name": "1990s"}],
+                },
+                {
+                    "slug": "rap-1960s",
+                    "facets": [
+                        {"dimension": "era", "slug": "1960s", "name": "1960s"},
+                        {"dimension": "origin", "slug": "france", "name": "France"},
+                    ],
+                },
+            ],
+        },
+        "noise-rock": {
+            "facets": [{"dimension": "origin", "slug": "france", "name": "France"}]
+        },
+    }
+
+    aliases = {"rap-alias": "rap", "rap-1960s": "rap", "rap-1990s": "rap"}
+    expected = []
+    if has_hybrid:
+        expected = [
+            {"dimension": "era", "slug": "1960s", "name": "1960s"},
+        ]
+    expected.append({"dimension": "label", "slug": "dischord", "name": "Dischord"})
+    if has_hybrid:
+        expected.append({"dimension": "origin", "slug": "france", "name": "France"})
+    assert (
+        build_genre_facet_profile(
+            catalog,
+            aliases.get,
+            artist_tags=artist_tags,
+            artist_facets=[
+                {"dimension": "label", "slug": "dischord", "name": "Dischord"}
+            ],
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("tag_source", "tags_json", "has_hybrid"),
+    [
+        ("enrichment", [], True),
+        ("manual", [], False),
+        (None, '["80s Hardcore"]', True),
+        (None, [], False),
+    ],
+)
+def test_artist_detail_keeps_hybrid_facets_independent_of_genre_pill_limit(
+    monkeypatch, tag_source, tags_json, has_hybrid
+):
+    from crate.api import browse_artist
+
+    genre_rows = [
+        {"name": "Hardcore punk", "slug": "hardcore-punk", "weight": 1.0},
+        *[
+            {"name": f"Genre {i}", "slug": f"genre-{i}", "weight": 0.5}
+            for i in range(7)
+        ],
+    ]
+    if tag_source:
+        genre_rows.append(
+            {
+                "name": "80s Hardcore",
+                "slug": "80s-hardcore",
+                "weight": 0.1,
+                "source": tag_source,
+            }
+        )
+    era = {"dimension": "era", "slug": "1980s", "name": "1980s"}
+    monkeypatch.setattr(browse_artist, "_require_auth", lambda _: {"id": 1})
+    monkeypatch.setattr(browse_artist, "has_library_data", lambda: True)
+    monkeypatch.setattr(
+        browse_artist,
+        "get_library_artist",
+        lambda name: {
+            "name": name,
+            "track_count": 0,
+            "total_size": 0,
+            "tags_json": tags_json,
+        },
+    )
+    monkeypatch.setattr(browse_artist, "get_library_albums", lambda _: [])
+    monkeypatch.setattr(
+        browse_artist,
+        "get_artist_genre_page_data",
+        lambda _name, _artist_id: {
+            "top_genres": [row["name"] for row in genre_rows],
+            "genre_rows": genre_rows,
+            "facets": [],
+        },
+    )
+    monkeypatch.setattr(browse_artist, "get_upcoming_releases_for_artist", lambda _: [])
+    monkeypatch.setattr(
+        browse_artist, "get_open_issue_counts_for_artists", lambda _: {}
+    )
+    monkeypatch.setattr(
+        browse_artist,
+        "get_genre_catalog",
+        lambda: {
+            "hardcore-punk": {
+                "name": "hardcore punk",
+                "raw_tags": [{"slug": "80s-hardcore", "facets": [era]}],
+            }
+        },
+    )
+    monkeypatch.setattr(
+        browse_artist, "resolve_genre_slug", {"80s-hardcore": "hardcore-punk"}.get
+    )
+
+    detail = browse_artist.api_artist(SimpleNamespace(), "Example Artist")
+
+    assert len(detail["genre_profile"]) == 8
+    assert all(genre["slug"] != "80s-hardcore" for genre in detail["genre_profile"])
+    assert (
+        sum(genre["slug"] == "hardcore-punk" for genre in detail["genre_profile"]) == 1
+    )
+    assert detail["facet_profile"] == ([era] if has_hybrid else [])
+    if tag_source:
+        assert "80s Hardcore" in detail["genres"]
+    if tags_json:
+        assert detail["tags_json"] == ["80s Hardcore"]

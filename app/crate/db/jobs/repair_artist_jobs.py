@@ -236,6 +236,45 @@ def merge_artist_into_artist(
             {"source_artist": source_artist_name},
         )
         session.execute(
+            text("""
+                INSERT INTO library_artist_facets
+                    (artist_id, dimension, slug, name, confidence, rationale,
+                     provenance, provenance_model, updated_at)
+                SELECT target.id, facet.dimension, facet.slug, facet.name,
+                       facet.confidence, facet.rationale, facet.provenance,
+                       facet.provenance_model, NOW()
+                FROM library_artist_facets facet
+                JOIN library_artists source ON source.id = facet.artist_id
+                JOIN library_artists target ON target.name = :target_artist
+                WHERE source.name = :source_artist
+                ON CONFLICT (artist_id, dimension, slug) DO UPDATE
+                SET confidence = CASE
+                        WHEN library_artist_facets.confidence = 'high'
+                          OR EXCLUDED.confidence = 'high' THEN 'high'
+                        WHEN library_artist_facets.confidence = 'medium'
+                          OR EXCLUDED.confidence = 'medium' THEN 'medium'
+                        ELSE 'low'
+                    END,
+                    rationale = COALESCE(
+                        NULLIF(library_artist_facets.rationale, ''), EXCLUDED.rationale
+                    ),
+                    provenance = CASE
+                        WHEN library_artist_facets.provenance = 'legacy'
+                        THEN EXCLUDED.provenance
+                        ELSE library_artist_facets.provenance
+                    END,
+                    provenance_model = COALESCE(
+                        library_artist_facets.provenance_model,
+                        EXCLUDED.provenance_model
+                    ),
+                    updated_at = NOW()
+            """),
+            {
+                "source_artist": source_artist_name,
+                "target_artist": target_artist_name,
+            },
+        )
+        session.execute(
             text("DELETE FROM library_artists WHERE name = :source_artist"),
             {"source_artist": source_artist_name},
         )

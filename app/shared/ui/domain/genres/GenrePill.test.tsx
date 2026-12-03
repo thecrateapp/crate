@@ -28,6 +28,40 @@ describe("resolveGenrePercent", () => {
 });
 
 describe("GenrePill", () => {
+  it("keeps the recipe colours by default and reads secondary with the quiet tone", () => {
+    render(
+      <>
+        <GenrePill item={{ name: "Shoegaze" }} />
+        <GenrePill item={{ name: "Dream pop" }} tone="quiet" />
+      </>,
+    );
+
+    const standard = screen.getByText("shoegaze").closest(".genre-pill");
+    const quiet = screen.getByText("dream pop").closest(".genre-pill");
+    expect(standard).not.toHaveClass("text-text-secondary");
+    expect(standard).not.toHaveClass("border-border-subtle");
+    expect(quiet).toHaveClass(
+      "border-border-subtle",
+      "bg-transparent",
+      "text-text-secondary",
+    );
+  });
+
+  it("keeps the quiet tone on removable pills", () => {
+    render(
+      <GenrePill
+        item={{ name: "Krautrock" }}
+        tone="quiet"
+        onRemove={vi.fn()}
+        removeLabel="Remove Krautrock"
+      />,
+    );
+
+    expect(screen.getByText("krautrock").closest(".genre-pill")).toHaveClass(
+      "text-text-secondary",
+    );
+  });
+
   it("keeps the remove action inside the pill container", () => {
     render(
       <GenrePill
@@ -41,7 +75,11 @@ describe("GenrePill", () => {
       name: "Remove Hardcore punk",
     });
     expect(removeButton.closest(".genre-pill")).toHaveClass("rounded-full");
-    expect(removeButton).toHaveClass("min-h-8", "min-w-8", "crate-touch-target");
+    expect(removeButton).toHaveClass(
+      "min-h-8",
+      "min-w-8",
+      "crate-touch-target",
+    );
     expect(removeButton).not.toHaveClass("pointer-coarse:min-h-11");
     expect(removeButton.closest(".genre-pill")).not.toHaveClass(
       "pointer-coarse:min-h-11",
@@ -80,11 +118,7 @@ describe("GenrePill", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(button).toHaveAttribute("type", "button");
     expect(button).not.toHaveAttribute("aria-pressed");
-    expect(button).toHaveClass(
-      "genre-pill",
-      "min-h-8",
-      "crate-touch-target",
-    );
+    expect(button).toHaveClass("genre-pill", "min-h-8", "crate-touch-target");
   });
 
   it.each([0, 100])("keeps the %s%% boundary visible", (percent) => {

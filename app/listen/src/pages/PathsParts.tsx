@@ -6,6 +6,7 @@ import {
   buildSearchResults,
   type RadioSearchResponse,
   type RadioGenre,
+  type RadioFacet,
 } from "./radio-model";
 import {
   catalogTrackItem,
@@ -38,17 +39,23 @@ export function EndpointPanel({
       setSearching(true);
       setError(false);
       try {
-        const [catalog, genres] = await Promise.all([
+        const [catalog, genres, facets] = await Promise.all([
           api<RadioSearchResponse & { tracks?: CatalogTrack[] }>(
             `/api/catalog/search?q=${encodeURIComponent(query)}&limit=5`,
           ),
           api<RadioGenre[]>("/api/genres"),
+          // Facets only add seeds: a failed facet read (or a server without
+          // the route) must not turn a valid catalog search into an error.
+          api<RadioFacet[]>("/api/facets/artists").catch(
+            () => [] as RadioFacet[],
+          ),
         ]);
         if (!active) return;
         const items: SearchResult[] = buildSearchResults(
           catalog,
           genres,
           query,
+          facets,
         );
         for (const track of catalog.tracks?.slice(0, 2) ?? []) {
           const item = catalogTrackItem(track);

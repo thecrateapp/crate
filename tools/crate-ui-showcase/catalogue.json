@@ -47,7 +47,7 @@
         "app/shared/fonts/roboto.css": "35db9bdbbf44ff112136713f55314e5792d707f7abf3bc4de1f13b8ff241e991",
         "app/shared/fonts/ibm-plex-sans.css": "d83c31dc3db48bac0f17dd3c44d78404e15656345bbc88e46ee80f813447af52",
         "app/shared/fonts/jetbrains-mono.css": "03d8e43bde9a8a9fc21310d2f6a1676a236c0cd6b2402b856d9527a42fa0c0af",
-        "app/shared/ui/icons/actions.tsx": "1de13f101244d99d1e8596688c1b3199a0eb2e4b51cbc50a1145ec35b6c00008",
+        "app/shared/ui/icons/actions.tsx": "a488a0cd26593cb2e38c6ec058a3bcf362b178dbdb1f4d818ef04de9e121f976",
         "app/shared/ui/icons/base.tsx": "e275dc16b7fa8f2b2f05ce74e4c0593bc713b4b11703bcb43b7017e20eb9536e",
         "app/shared/ui/icons/bot.tsx": "109ce723bd9115d78af06cde375e654c3f745ada2db55c305b8fd2e6fb04bf5b",
         "app/shared/ui/icons/index.tsx": "c941f7edf354605366329168920540feb46d9e74a07d7bc23f91b160c4a6957a",
@@ -65,7 +65,7 @@
         "app/shared/ui/tokens/metrics.css": "8a0ba360b0a7f57cda363ed27f9a4de036fa983645627eca123e9f88bcabcf44",
         "app/shared/ui/tokens/product.css": "ae227ee09af662d574acfc0d022b8bf6ae462187da8f2d6b72370820d9449c73",
         "app/shared/ui/tokens/radius.css": "70190253b3790eae1332dd78e3427765fb23ad8c544b0b13f8d6737d9d2999ea",
-        "app/shared/ui/tokens/recipes.css": "73a8844f11c31a817f2e548b475cff9eeb47a5c41d7b90764da9ac58f1777456",
+        "app/shared/ui/tokens/recipes.css": "be827b67ee801ffc1d6ce57be91734ff127e2d26c0584c8cb0a1feef43da93a9",
         "app/shared/ui/tokens/semantic.css": "f48ce59523a65c6ad48bacfeeed35743d777026d36c7862c60dcb94a2fb49276",
         "app/shared/ui/tokens/surfaces.css": "001f243989d839c91d430e6bd9302b9f5f02e4964bc0537ba9d937cea2ee224d",
         "app/shared/ui/tokens/themes.css": "32e91043130325ed786f6806b0953dd678253a21a1a6dddb627a002c8cdfd977",
@@ -73,8 +73,8 @@
         "app/shared/ui/tokens/z-index.css": "6eabb7a2757ecf11bc8266ca27af019c8df51a5214fb272478dec3402b8e374b",
         "app/shared/fonts/bricolage-grotesque.css": "5cfda59257c0eca03472772615ee85dae2f4858d21aa3550330e4b87c92206dc",
         "app/shared/fonts/poppins.css": "bc790b9ed88994d48fc29294710f4ba039e335be463b8898fc7ab8ae3e7347da",
-        "tools/crate-ui-showcase/stories/Fundamentals.stories.tsx": "12b50c1f3e62d0c86e7658954f154109f46c3bd067e95d5bbcb4945c1110fae1",
-        "tools/crate-ui-showcase/docs/Fundamentals.mdx": "fe4398cce9c50a7154f9844847ddf7786592d8f63ac5df4ab2b8ce6fac9c3963"
+        "tools/crate-ui-showcase/stories/Fundamentals.stories.tsx": "9563ac6a5a216d103a21b443cdff9bfd731f7e50517b563812bb4114aabae831",
+        "tools/crate-ui-showcase/docs/Fundamentals.mdx": "9c36d273f961d798b9318195c52d4e349b0a6e9d16ba1dfda86e8fdd4e79630b"
       },
       "category": "Foundations"
     },
@@ -234,9 +234,29 @@
       ],
       "knownIssues": [],
       "fingerprints": {
-        "app/shared/ui/domain/genres/GenrePill.tsx": "14157d29ac4772da51d757916af4de54f776adc0f6623282ac655cef295f0838",
-        "tools/crate-ui-showcase/stories/GenrePill.stories.tsx": "5e225db11fee150b12772c13ae3490154bab0f8e0bf23e0d51c40d7edb1a606e",
-        "tools/crate-ui-showcase/docs/GenrePill.mdx": "528768e56ede4fdda422bed72b8febfcee9902fc4fc8da98fb8f61259edde7a3"
+        "app/shared/ui/domain/genres/GenrePill.tsx": "bccbbf2356d906a6828a30218fe4dc4e52ffb9b35b9be4a7f2cd21870c268e1f",
+        "tools/crate-ui-showcase/stories/GenrePill.stories.tsx": "b08498b84e3bd9e917b6c6b3bf0b5f10db76a537f9f2f9dd1b75c25d1f6699c2",
+        "tools/crate-ui-showcase/docs/GenrePill.mdx": "ba85a15f4fd22130fbac80cdb2fab1d9db691b9ed6dca17058e2667670482688"
+      },
+      "category": "Data Display"
+    },
+    {
+      "id": "facet-pill",
+      "name": "FacetPill",
+      "purpose": "Display a non-hierarchical genre facet with its dimension, value and secondary facet accent.",
+      "coverage": "documented",
+      "adoption": "Adopted in Listen artist bio and Admin artist header",
+      "storyId": "components-facetpill",
+      "story": "tools/crate-ui-showcase/stories/FacetPill.stories.tsx",
+      "docs": "tools/crate-ui-showcase/docs/FacetPill.mdx",
+      "sources": [
+        "app/shared/ui/domain/genres/FacetPill.tsx"
+      ],
+      "knownIssues": [],
+      "fingerprints": {
+        "app/shared/ui/domain/genres/FacetPill.tsx": "6fed92a66d651cc62c5e8d62ff23753abd4a5cfdeb834fcc068537c4a4f7af19",
+        "tools/crate-ui-showcase/stories/FacetPill.stories.tsx": "82829367d395290a8984bb5d7d00da914dc77c344a54f5f04b4eb354294b936d",
+        "tools/crate-ui-showcase/docs/FacetPill.mdx": "6fd4bf62eaf042c3d9e4fc50bb104a250eb208cd78ab468b20dfdd3b8c6e1cf5"
       },
       "category": "Data Display"
     },
@@ -376,9 +396,9 @@
       ],
       "knownIssues": [],
       "fingerprints": {
-        "app/shared/ui/domain/ArtistBioProfile.tsx": "3f7589e63acd4d1ad9e67aaed1d211de0cf6c108ebf6390e8107294d631d19e5",
+        "app/shared/ui/domain/ArtistBioProfile.tsx": "25a399c29150435b5b6012ad4cd9812787207f1d98787510cb4ea2bdac1e5b29",
         "tools/crate-ui-showcase/stories/ArtistBioProfile.stories.tsx": "566cfde3d971f7b9b67a5dbb665cb5517dfc4c40f026861a57943567b06d1d49",
-        "tools/crate-ui-showcase/docs/ArtistBioProfile.mdx": "533d1c28eae9cf7d46384350b7b85969b0703ed56f28616cfa49772cd8170665"
+        "tools/crate-ui-showcase/docs/ArtistBioProfile.mdx": "fef32e62196a88fb4b7c63d5fdbf03c8cb056888cc6f542003c4ad1866e82005"
       },
       "category": "Data Display"
     },

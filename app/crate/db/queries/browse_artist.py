@@ -10,6 +10,7 @@ from crate.db.queries.browse_artist_filters import (
 from crate.db.queries.browse_artist_genres import (
     get_all_artist_genre_map,
     get_all_artist_genre_map_for_shows,
+    get_artist_genre_page_data,
     get_artist_genre_profile,
     get_artist_genres_by_name,
     get_artist_list_genres,
@@ -38,6 +39,7 @@ __all__ = [
     "get_all_artist_genre_map",
     "get_all_artist_genre_map_for_shows",
     "get_artist_all_tracks",
+    "get_artist_genre_page_data",
     "get_artist_genre_profile",
     "get_artist_genres_by_name",
     "get_artist_list_genres",

@@ -166,16 +166,24 @@ def recompute_entity_genre_memberships(
     global_entity_uid: str,
 ) -> None:
     """Rebuild only the direct genre rows for one canonical entity."""
+    _recompute_genre_memberships(session, [(entity_type, global_entity_uid)])
+
+
+def _recompute_genre_memberships(session, entities) -> None:
+    if not entities:
+        return
     params = {
-        "entity_type": entity_type,
-        "global_entity_uid": global_entity_uid,
+        "entity_types": [entity_type for entity_type, _ in entities],
+        "entity_uids": [str(uid) for _, uid in entities],
     }
     session.execute(
         text(
             """
-            DELETE FROM global_catalog_entity_genres
-            WHERE entity_type = :entity_type
-              AND global_entity_uid = CAST(:global_entity_uid AS uuid)
+            DELETE FROM global_catalog_entity_genres membership
+            USING unnest(CAST(:entity_types AS text[]), CAST(:entity_uids AS uuid[]))
+                AS affected(entity_type, global_entity_uid)
+            WHERE membership.entity_type = affected.entity_type
+              AND membership.global_entity_uid = affected.global_entity_uid
             """
         ),
         params,
@@ -216,9 +224,11 @@ def recompute_entity_genre_memberships(
                 NOW()
             FROM global_catalog_genre_assertions assertion
             JOIN global_catalog_sources source ON source.id = assertion.source_id
-            WHERE source.entity_type = :entity_type
-              AND source.global_entity_uid = CAST(:global_entity_uid AS uuid)
-              AND source.source_deleted_at IS NULL
+            JOIN unnest(CAST(:entity_types AS text[]), CAST(:entity_uids AS uuid[]))
+                AS affected(entity_type, global_entity_uid)
+              ON source.entity_type = affected.entity_type
+             AND source.global_entity_uid = affected.global_entity_uid
+            WHERE source.source_deleted_at IS NULL
               AND NOT source.source_stale
               AND assertion.invalidated_at IS NULL
               AND assertion.global_genre_uid IS NOT NULL
@@ -227,6 +237,46 @@ def recompute_entity_genre_memberships(
         ),
         params,
     )
+
+
+def remap_catalog_genre_assertions(session, source_uid, target_uid) -> None:
+    """Reassign live evidence for a merged genre and retain its assertion history."""
+    # Projectors lock this table on their initial assertion UPDATE, before alias lookup.
+    session.execute(
+        text("LOCK TABLE global_catalog_genre_assertions IN SHARE ROW EXCLUSIVE MODE")
+    )
+    entities = session.execute(
+        text(
+            """
+            WITH retired AS (
+                UPDATE global_catalog_genre_assertions
+                SET invalidated_at = NOW()
+                WHERE global_genre_uid = :source_uid AND invalidated_at IS NULL
+                RETURNING *
+            ), remapped AS (
+                INSERT INTO global_catalog_genre_assertions (
+                    source_id, global_genre_uid, taxonomy_id, taxonomy_version,
+                    taxonomy_digest, raw_label, mapping_method, confidence,
+                    weight, is_direct, source_revision
+                )
+                SELECT source_id, :target_uid, taxonomy_id, taxonomy_version,
+                       taxonomy_digest, raw_label, mapping_method, confidence,
+                       weight, is_direct, source_revision
+                FROM retired
+                ON CONFLICT DO NOTHING
+            )
+            SELECT source.entity_type, source.global_entity_uid
+            FROM retired
+            JOIN global_catalog_sources source ON source.id = retired.source_id
+            UNION
+            SELECT entity_type, global_entity_uid
+            FROM global_catalog_entity_genres
+            WHERE global_genre_uid = :source_uid
+            """
+        ),
+        {"source_uid": source_uid, "target_uid": target_uid},
+    ).all()
+    _recompute_genre_memberships(session, entities)
 
 
 def repair_stale_alias_assertions(session) -> dict[str, int]:

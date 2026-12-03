@@ -21,6 +21,7 @@ from crate.db.home_builder_curated_lists import (
     _build_radio_stations,
 )
 from crate.db.home_builder_mix_generation import (
+    _facet_mix_seeds,
     _build_custom_mix_summaries,
     _build_mix_rows,
     _global_rows_for_mix,
@@ -67,6 +68,7 @@ __all__ = [
     "_coerce_date",
     "_coerce_datetime",
     "_daily_rotation_index",
+    "_facet_mix_seeds",
     "_fallback_recent_interest_tracks",
     "_filter_interesting_releases",
     "_get_home_hero",

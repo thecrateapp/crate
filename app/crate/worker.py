@@ -861,6 +861,7 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "propose_genre_taxonomy_node",
             "refine_music_path",
             "analyze_artist_hero_candidate",
+            "infer_artist_facets",
         ),
     ),
     (

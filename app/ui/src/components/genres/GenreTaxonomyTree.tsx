@@ -21,6 +21,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
 import { useApi } from "@/hooks/use-api";
 import { useTaskPoll } from "@/hooks/use-task-poll";
 import { ApiError, api } from "@/lib/api";
@@ -40,6 +41,8 @@ import {
 } from "@crate/ui/shadcn/tooltip";
 import { GenreEqEditor } from "@/components/genres/GenreEqEditor";
 import { GenreManagementSection } from "@/components/genres/GenreManagementSection";
+import { GenreMergeDialog } from "@/components/genres/GenreMergeDialog";
+import { findGenreDuplicateSuggestions } from "@/components/genres/genre-duplicate-suggestions";
 import {
   RELATION_EDITOR_CONFIG,
   sameTaxonomyRelations,
@@ -49,6 +52,19 @@ import {
 import { ImageCropUpload } from "@/components/ImageCropUpload";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { ActionIconButton } from "@crate/ui/primitives/ActionIconButton";
+
+interface GenreFacet {
+  dimension: string;
+  slug: string;
+  name: string;
+}
+
+interface HybridRawTag {
+  slug: string;
+  name: string;
+  classification: "hybrid";
+  facets: GenreFacet[];
+}
 
 export interface TaxonomyNode {
   slug: string;
@@ -67,6 +83,7 @@ export interface TaxonomyNode {
   fusion_of_slugs: string[];
   fusion_genre_slugs: string[];
   alias_names: string[];
+  raw_tags?: HybridRawTag[];
   artist_count: number;
   album_count: number;
   track_count?: number;
@@ -207,6 +224,7 @@ function NodeDetailPanel({
   actionBusy,
   onRefetch,
   onDeleted,
+  onMerged,
   canCurate,
   canCreatePlaylists,
 }: {
@@ -216,6 +234,7 @@ function NodeDetailPanel({
   actionBusy: (key: string) => boolean;
   onRefetch?: () => void;
   onDeleted?: () => void;
+  onMerged: (targetSlug: string) => void;
   canCurate: boolean;
   canCreatePlaylists: boolean;
 }) {
@@ -233,6 +252,7 @@ function NodeDetailPanel({
   const [proposal, setProposal] = useState<TaxonomyNodeProposal | null>(null);
   const [proposalVersion, setProposalVersion] = useState(0);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const [coverBroken, setCoverBroken] = useState(false);
   const [coverVersion, setCoverVersion] = useState(0);
   const baselineNode = useRef(node);
@@ -547,9 +567,12 @@ function NodeDetailPanel({
             disabled={savingKey !== null && savingKey !== "proposal"}
           >
             {savingKey === "proposal" ? (
-              <Loader2 aria-hidden="true" className="animate-spin" />
+              <AiThinkingOrb
+                kind="taxonomy-node-enrichment"
+                label="Enriching genre with AI"
+              />
             ) : (
-              <Bot aria-hidden="true" />
+              <Bot aria-hidden="true" className="text-white" />
             )}
           </ActionIconButton>
         ) : null}
@@ -572,6 +595,17 @@ function NodeDetailPanel({
             busy={savingKey === "metadata"}
             onClick={saveMetadata}
           />
+        ) : null}
+        {canCurate && node.origin === "overlay" && nodeMap.size > 1 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={savingKey !== null}
+            onClick={() => setMergeOpen(true)}
+          >
+            Merge genre
+          </Button>
         ) : null}
         {canCurate ? (
           <ActionIconButton
@@ -652,6 +686,32 @@ function NodeDetailPanel({
         </div>
       </div>
 
+      {node.raw_tags && node.raw_tags.length > 0 ? (
+        <div className="space-y-2 border-t border-border-quiet pt-4">
+          <MonoLabel as="div" tone="accent" size="label">
+            Hybrid raw tags · {node.raw_tags.length}
+          </MonoLabel>
+          <div className="space-y-2">
+            {node.raw_tags.map((tag) => (
+              <div
+                key={tag.slug}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <GenrePill
+                  item={{ name: tag.name, slug: tag.slug, source: node.slug }}
+                  tone="quiet"
+                />
+                {tag.facets.map((facet) => (
+                  <InfoBadge key={`${facet.dimension}:${facet.slug}`}>
+                    {facet.dimension} · {facet.name}
+                  </InfoBadge>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {node.alias_names.length > 0 ? (
         <div className="border-t border-border-quiet pt-4">
           <MonoLabel as="div" tone="accent" size="label" className="mb-2">
@@ -662,7 +722,7 @@ function NodeDetailPanel({
               <GenrePill
                 key={alias}
                 item={{ name: alias, slug: alias, source: node.slug }}
-                className="border-border bg-transparent text-text-secondary"
+                tone="quiet"
               />
             ))}
           </div>
@@ -993,6 +1053,17 @@ function NodeDetailPanel({
             />
           </GenreManagementSection>
         ) : null}
+        {mergeOpen && (
+          <GenreMergeDialog
+            source={node}
+            genres={[...nodeMap.values()]}
+            onClose={() => setMergeOpen(false)}
+            onMerged={(targetSlug) => {
+              setMergeOpen(false);
+              onMerged(targetSlug);
+            }}
+          />
+        )}
         <ConfirmDialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
@@ -1061,6 +1132,10 @@ export function GenreTaxonomyTree({
   const selectionRef = useRef(selectedSlug);
   selectionRef.current = selectedSlug;
   const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [duplicateMerge, setDuplicateMerge] = useState<{
+    source: TaxonomyNode;
+    target: TaxonomyNode;
+  } | null>(null);
 
   const updateSelection = useCallback(
     (slug: string | null) => {
@@ -1138,6 +1213,10 @@ export function GenreTaxonomyTree({
   const selectedNode = selectedSlug
     ? (nodeMap.get(selectedSlug) ?? null)
     : null;
+  const duplicateSuggestions = useMemo(
+    () => findGenreDuplicateSuggestions(data?.nodes ?? []),
+    [data?.nodes],
+  );
 
   const runAction = useCallback(
     (key: string) => {
@@ -1323,6 +1402,12 @@ export function GenreTaxonomyTree({
         refetch();
         onChanged?.();
       }}
+      onMerged={(targetSlug) => {
+        if (selectionRef.current === selectedNode.slug)
+          updateSelection(targetSlug);
+        refetch();
+        onChanged?.();
+      }}
       canCurate={canCurate}
       canCreatePlaylists={canCreatePlaylists}
     />
@@ -1330,12 +1415,67 @@ export function GenreTaxonomyTree({
 
   return (
     <>
+      {duplicateMerge ? (
+        <GenreMergeDialog
+          source={duplicateMerge.source}
+          genres={[...nodeMap.values()]}
+          initialTargetSlug={duplicateMerge.target.slug}
+          onClose={() => setDuplicateMerge(null)}
+          onMerged={(targetSlug) => {
+            setDuplicateMerge(null);
+            if (selectionRef.current === duplicateMerge.source.slug)
+              updateSelection(targetSlug);
+            refetch();
+            onChanged?.();
+          }}
+        />
+      ) : null}
       <div className={showDetailPanel ? "flex items-start gap-6" : "min-w-0"}>
         {/* Left: Tree */}
         <div className={showDetailPanel ? "w-80 flex-shrink-0" : "min-w-0"}>
           <div className="max-h-[calc(100vh-220px)] overflow-y-auto space-y-1 pr-1">
             {data.top_level_slugs.map((slug) => renderNode(slug, 0))}
           </div>
+          {canCurate && duplicateSuggestions.length > 0 ? (
+            <details className="mt-5 border-t border-border-quiet pt-4">
+              <summary className="cursor-pointer list-none text-sm font-medium text-text-secondary">
+                Possible duplicate genres
+                <span className="ml-2 text-xs text-text-subtle">
+                  {duplicateSuggestions.length}
+                </span>
+              </summary>
+              <p className="mb-3 mt-2 text-xs leading-5 text-text-muted">
+                Compare names and aliases. Review each pair before merging.
+              </p>
+              <div className="space-y-2">
+                {duplicateSuggestions.map(
+                  ({ source, target, score, reason }) => (
+                    <div
+                      key={`${source.slug}:${target.slug}`}
+                      className="rounded-md border border-border-quiet bg-card p-3"
+                    >
+                      <p className="m-0 text-sm text-foreground">
+                        {source.name}
+                        <span className="px-1.5 text-text-subtle">→</span>
+                        {target.name}
+                      </p>
+                      <p className="mb-2 mt-1 text-xs text-text-muted">
+                        {reason} · {Math.round(score * 100)}%
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDuplicateMerge({ source, target })}
+                      >
+                        Review merge
+                      </Button>
+                    </div>
+                  ),
+                )}
+              </div>
+            </details>
+          ) : null}
         </div>
 
         {/* Right: Detail */}

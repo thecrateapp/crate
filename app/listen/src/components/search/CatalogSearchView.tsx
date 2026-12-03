@@ -35,14 +35,22 @@ const countKeys = {
   album: "search.albumsCount",
   track: "search.tracksCount",
   genre: "common.genre",
+  facet: "search.resultType.facet",
 } as const;
 const findingKeys = {
   artist: "search.findingArtists",
   album: "search.findingAlbums",
   track: "search.findingTracks",
   genre: "search.findingGenres",
+  facet: "search.findingFacets",
 } as const;
-const icons = { artist: User, album: Disc3, track: Music2, genre: Music2 };
+const icons = {
+  artist: User,
+  album: Disc3,
+  track: Music2,
+  genre: Music2,
+  facet: Music2,
+};
 /** Controlled domain search. Owning controllers retain debounce, transport and selection authority. */
 export function CatalogSearchView<T>({
   label,

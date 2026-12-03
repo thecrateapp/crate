@@ -62,6 +62,13 @@ import { api } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import { timeAgo } from "@/lib/utils";
 import { SearchInput } from "@crate/ui/primitives/SearchInput";
+import {
+  ARTIST_FACET_RULE_FIELDS,
+  artistFacetRuleOptions,
+  artistFacetRuleValue,
+  FACET_RULE_DIMENSIONS,
+  type ArtistFacetValue,
+} from "@/components/playlists/artist-facet-rule-options";
 
 interface SystemPlaylist {
   id: number;
@@ -119,6 +126,7 @@ const CATEGORY_OPTIONS = [
 
 const SMART_FIELDS = [
   { value: "genre", label: "Genre", type: "text" },
+  ...ARTIST_FACET_RULE_FIELDS,
   { value: "artist", label: "Artist", type: "text" },
   { value: "album", label: "Album", type: "text" },
   { value: "title", label: "Title", type: "text" },
@@ -160,7 +168,8 @@ const SORT_OPTIONS = [
 const DROPDOWN_FIELDS: Record<
   string,
   {
-    optionsKey: keyof FilterOptions;
+    optionsKey?: keyof FilterOptions;
+    facetDimension?: string;
     searchPlaceholder: string;
     placeholder: string;
   }
@@ -184,6 +193,26 @@ const DROPDOWN_FIELDS: Record<
     optionsKey: "keys",
     searchPlaceholder: "Search keys...",
     placeholder: "Select key",
+  },
+  facet_origin: {
+    facetDimension: "origin",
+    searchPlaceholder: "Search origins...",
+    placeholder: "Select origin",
+  },
+  facet_scene: {
+    facetDimension: "scene",
+    searchPlaceholder: "Search scenes...",
+    placeholder: "Select scene",
+  },
+  facet_label: {
+    facetDimension: "label",
+    searchPlaceholder: "Search labels...",
+    placeholder: "Select label",
+  },
+  facet_era: {
+    facetDimension: "era",
+    searchPlaceholder: "Search eras...",
+    placeholder: "Select era",
   },
 };
 
@@ -955,9 +984,18 @@ function CreateSmartPlaylistPanel({
     error: optionsError,
     refetch: refetchOptions,
   } = useApi<FilterOptions>("/api/playlists/filter-options");
+  const {
+    data: artistFacetValues,
+    loading: facetOptionsLoading,
+    error: facetOptionsError,
+    refetch: refetchFacetOptions,
+  } = useApi<ArtistFacetValue[]>("/api/facets/artists");
   const [errors, setErrors] = useState<CreationErrors>({ byRule: {} });
   const needsOptions = rules.some((rule) =>
-    Boolean(DROPDOWN_FIELDS[rule.field]),
+    Boolean(DROPDOWN_FIELDS[rule.field]?.optionsKey),
+  );
+  const needsFacetOptions = rules.some((rule) =>
+    Boolean(FACET_RULE_DIMENSIONS[rule.field]),
   );
 
   function updateRule(index: number, patch: Partial<DraftSmartRule>) {
@@ -996,7 +1034,11 @@ function CreateSmartPlaylistPanel({
     if (!name.trim()) return;
     const validation = validatePlaylistCreation({ rules, limit, featuredRank });
     setErrors(validation.errors);
-    if (!validation.valid || (needsOptions && !filterOptions)) return;
+    if (
+      !validation.valid ||
+      (needsOptions && !filterOptions) ||
+      (needsFacetOptions && !artistFacetValues)
+    ) return;
 
     setSaving(true);
     try {
@@ -1175,6 +1217,16 @@ function CreateSmartPlaylistPanel({
           {!filterOptions && optionsLoading ? (
             <LoadingState label="Loading rule options" />
           ) : null}
+          {needsFacetOptions && facetOptionsLoading && !artistFacetValues ? (
+            <LoadingState label="Loading artist facet values" />
+          ) : null}
+          {needsFacetOptions && facetOptionsError ? (
+            <ErrorState
+              message="Artist facet values could not be loaded."
+              onRetry={() => void refetchFacetOptions()}
+              retryLabel="Retry facet values"
+            />
+          ) : null}
           {optionsError ? (
             <ErrorState
               message={
@@ -1196,7 +1248,9 @@ function CreateSmartPlaylistPanel({
               const ops = getOpsForField(rule.field);
               const dropdownConfig = DROPDOWN_FIELDS[rule.field];
               const dropdownOptions =
-                dropdownConfig && filterOptions
+                dropdownConfig?.facetDimension
+                  ? artistFacetRuleOptions(rule.field, artistFacetValues)
+                  : dropdownConfig?.optionsKey && filterOptions
                   ? filterOptions[dropdownConfig.optionsKey].map((value) => ({
                       value,
                       label: value,
@@ -1303,11 +1357,19 @@ function CreateSmartPlaylistPanel({
                         </div>
                       ) : dropdownConfig ? (
                         <AdminSelect
-                          value={rule.value}
+                          value={
+                            dropdownConfig.facetDimension
+                              ? artistFacetRuleValue(rule.value, dropdownOptions)
+                              : rule.value
+                          }
                           onChange={(value) => updateRule(index, { value })}
                           options={dropdownOptions}
                           placeholder={dropdownConfig.placeholder}
-                          disabled={!filterOptions || saving}
+                          disabled={
+                            (dropdownConfig?.facetDimension
+                              ? !artistFacetValues
+                              : !filterOptions) || saving
+                          }
                           searchable
                           searchPlaceholder={dropdownConfig.searchPlaceholder}
                           allowClear={false}
@@ -1358,7 +1420,10 @@ function CreateSmartPlaylistPanel({
             <Button
               onClick={submit}
               disabled={
-                saving || !name.trim() || (needsOptions && !filterOptions)
+                saving ||
+                !name.trim() ||
+                (needsOptions && !filterOptions) ||
+                (needsFacetOptions && !artistFacetValues)
               }
             >
               {saving ? (

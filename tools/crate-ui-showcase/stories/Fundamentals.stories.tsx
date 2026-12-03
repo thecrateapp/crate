@@ -5,10 +5,11 @@ import {
   ArrowLeft,
   Play,
   Tag,
+  TagHorizontal,
   GripVertical,
   ArrowDownToLineBold,
   CRATE_ICON_SIZE,
-  Layers,
+  Layers as LayersIcon,
   SsdRound,
   CloudStorage,
   ServerPath,
@@ -184,7 +185,7 @@ export const Icons: Story = {
         <Bot aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
         <ArrowLeft aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
         <Play aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
-        <Layers aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
+        <LayersIcon aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
       </div>
       <div className="showcase-line" aria-label="Backup destination kinds">
         <SsdRound aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
@@ -196,6 +197,9 @@ export const Icons: Story = {
         <ActionButton label="Mark as facet">
           <Tag aria-hidden="true" />
         </ActionButton>
+        <ActionButton label="Infer artist facets">
+          <TagHorizontal aria-hidden="true" />
+        </ActionButton>
         <ActionButton label="Reorder items">
           <GripVertical aria-hidden="true" />
         </ActionButton>
@@ -206,6 +210,9 @@ export const Icons: Story = {
       <p>
         Tag, GripVertical and ArrowDownToLineBold expose the actual Solar
         aliases used for taxonomy, reorder and available-download actions.
+        TagHorizontal (Solar Tag Horizontal) marks artist and raw-tag facet
+        actions: Infer Facets on the Admin artist header and the facet action
+        on Genres tag rows.
         Layers (Solar Layers Minimalistic) marks stems and Smart Mix playlists.
         SsdRound, CloudStorage, ServerPath and FolderCloud mark the kinds of
         backup destination in Admin.

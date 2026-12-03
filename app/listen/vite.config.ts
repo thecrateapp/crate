@@ -5,6 +5,7 @@ import { sentryVitePlugin } from "@sentry/vite-plugin";
 import path from "path";
 import { createSentrySourcePathRewriter } from "../shared/web/sentry-source-paths";
 import {
+  isLocalApiTarget,
   loopbackProxyCookies,
   withoutBrowserOrigin,
 } from "./dev/proxy-cookies";
@@ -19,6 +20,8 @@ const sentryUploadEnabled = Boolean(
 const sentryRelease =
   process.env.SENTRY_RELEASE ||
   (process.env.GITHUB_SHA ? `crate-${process.env.GITHUB_SHA}` : undefined);
+
+const apiTarget = process.env.API_URL || "http://localhost:8585";
 
 export default defineConfig({
   plugins: [
@@ -106,12 +109,14 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: process.env.API_URL || "http://localhost:8585",
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         configure(proxy) {
-          proxy.on("proxyReq", withoutBrowserOrigin);
+          if (!isLocalApiTarget(apiTarget)) {
+            proxy.on("proxyReq", withoutBrowserOrigin);
+          }
           proxy.on("proxyRes", (response, request) => {
             response.headers["set-cookie"] = loopbackProxyCookies(
               response.headers["set-cookie"],
@@ -124,7 +129,7 @@ export default defineConfig({
         },
       },
       "/share": {
-        target: process.env.API_URL || "http://localhost:8585",
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
       },

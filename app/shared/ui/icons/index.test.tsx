@@ -16,6 +16,7 @@ import { CloudStorageIcon as SolarCloudStorageOutline } from "@solar-icons/react
 import { FolderCloudIcon as SolarFolderCloudOutline } from "@solar-icons/react/outline/folder-cloud";
 import { ServerPathIcon as SolarServerPathOutline } from "@solar-icons/react/outline/server-path";
 import { SsdRoundIcon as SolarSsdRoundOutline } from "@solar-icons/react/outline/ssd-round";
+import { TagHorizontalIcon as SolarTagHorizontalOutline } from "@solar-icons/react/outline/tag-horizontal";
 
 import {
   Eye,
@@ -38,6 +39,7 @@ import {
   Radar,
   ServerPath,
   SsdRound,
+  TagHorizontal,
 } from "./index";
 
 function renderSvgInner(ui: React.ReactElement) {
@@ -117,6 +119,11 @@ describe("@crate/ui/icons", () => {
   it("maps the decrement action to the Solar Minus Square outline", () => {
     expect(renderSvgInner(<Minus size={18} />)).toBe(
       renderSvgInner(<SolarMinusSquareOutline size={18} />),
+    );
+  });
+  it("exports the Solar Tag Horizontal outline for artist facets", () => {
+    expect(renderSvgInner(<TagHorizontal size={18} />)).toBe(
+      renderSvgInner(<SolarTagHorizontalOutline size={18} />),
     );
   });
 

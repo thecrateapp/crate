@@ -43,7 +43,7 @@ export function RadioSeedPanelView({
           query={query}
           onQueryChange={onQueryChange}
           items={items}
-          kinds={["genre", "artist", "album"]}
+          kinds={["facet", "genre", "artist", "album"]}
           searching={searching}
           disabled={starting}
           error={error}

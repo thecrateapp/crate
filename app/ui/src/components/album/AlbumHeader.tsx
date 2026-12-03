@@ -26,6 +26,10 @@ import {
   type GenreProfileItem,
 } from "@/components/genres/GenrePill";
 import { ImageCropUpload } from "@/components/ImageCropUpload";
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
 import { api } from "@/lib/api";
 import { useHealthDiagnosis } from "@/hooks/use-health-diagnosis";
 import {
@@ -336,11 +340,24 @@ export function AlbumHeader({
           <ActionGroup label="Album actions">
             {canEnrich ? (
               <ActionButton
-                label="Enrich"
+                label={analyzing ? "Enriching album" : "Enrich"}
                 onClick={handleEnrich}
-                loading={analyzing}
+                disabled={analyzing}
+                aria-busy={analyzing || undefined}
+                style={analyzing ? AI_BUSY_CONTROL_STYLE : undefined}
               >
-                <Bot data-admin-ux="album-enrich" aria-hidden="true" />
+                {analyzing ? (
+                  <AiThinkingOrb
+                    kind="album-enrichment"
+                    label="Enriching album"
+                  />
+                ) : (
+                  <Bot
+                    data-admin-ux="album-enrich"
+                    aria-hidden="true"
+                    className="text-white"
+                  />
+                )}
               </ActionButton>
             ) : null}
             {canDownload ? (

@@ -7,6 +7,10 @@ import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 import { waitForTask } from "@/lib/tasks";
 
@@ -555,13 +559,22 @@ export function ArtistArtworkGallery({
                         disabled={
                           busy !== null || pending || !heroAI?.available
                         }
-                        loading={pending}
+                        aria-busy={pending || undefined}
+                        style={pending ? AI_BUSY_CONTROL_STYLE : undefined}
                         onClick={() => void analyze(candidate)}
                       >
-                        <Bot
-                          data-admin-ux="artwork-ai-generate"
-                          aria-hidden="true"
-                        />
+                        {pending ? (
+                          <AiThinkingOrb
+                            kind="artwork-analysis"
+                            label={`Analyzing ${candidate.label}`}
+                          />
+                        ) : (
+                          <Bot
+                            data-admin-ux="artwork-ai-generate"
+                            aria-hidden="true"
+                            className="text-white"
+                          />
+                        )}
                       </ActionButton>
                       <Button
                         size="sm"

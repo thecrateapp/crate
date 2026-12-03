@@ -3,11 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { apiMock, useApiMock, useActionLLMStatusMock } = vi.hoisted(() => ({
-  apiMock: vi.fn(),
-  useApiMock: vi.fn(),
-  useActionLLMStatusMock: vi.fn(),
-}));
+const { apiMock, useApiMock, useActionLLMStatusMock, waitForTaskMock } =
+  vi.hoisted(() => ({
+    apiMock: vi.fn(),
+    useApiMock: vi.fn(),
+    useActionLLMStatusMock: vi.fn(),
+    waitForTaskMock: vi.fn(),
+  }));
+
+vi.mock("@/lib/tasks", () => ({ waitForTask: waitForTaskMock }));
 
 vi.mock("@/contexts/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/contexts/AuthContext")>()),
@@ -100,9 +104,85 @@ function renderGenrePage(initialEntry = "/genres/mathcore") {
   );
 }
 
-function renderGenreList() {
+function taxonomyNode(
+  slug: string,
+  name: string,
+  counts: { artist_count?: number; album_count?: number } = {},
+) {
+  return {
+    slug,
+    name,
+    description: null,
+    musicbrainz_mbid: null,
+    wikidata_url: null,
+    top_level: true,
+    parent_slugs: [],
+    children_slugs: [],
+    related_slugs: [],
+    influenced_by_slugs: [],
+    influences_slugs: [],
+    fusion_of_slugs: [],
+    fusion_genre_slugs: [],
+    alias_names: [],
+    artist_count: counts.artist_count ?? 3,
+    album_count: counts.album_count ?? 5,
+    eq_gains: null,
+    eq_preset_source: null,
+    eq_preset_inherited_from: null,
+  };
+}
+
+function taxonomyTree(...nodes: ReturnType<typeof taxonomyNode>[]) {
+  return {
+    data: {
+      nodes,
+      top_level_slugs: nodes.map((node) => node.slug),
+    },
+    loading: false,
+    error: null,
+    refetch: vi.fn(),
+  };
+}
+
+function rawTag(
+  slug: string,
+  name: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id: slug.length,
+    name,
+    slug,
+    artist_count: 4,
+    album_count: 5,
+    classification: "genre",
+    status: "unmapped",
+    canonical_slug: null,
+    canonical_name: null,
+    facets: [],
+    ...overrides,
+  };
+}
+
+function rawTagPage(...items: ReturnType<typeof rawTag>[]) {
+  return {
+    data: { items, next_offset: null },
+    loading: false,
+    error: null,
+    refetch: vi.fn(),
+  };
+}
+
+const empty = () => ({
+  data: null,
+  loading: false,
+  error: null,
+  refetch: vi.fn(),
+});
+
+function renderGenreList(initialEntry = "/genres") {
   return render(
-    <MemoryRouter initialEntries={["/genres"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/genres" element={<Genres />} />
         <Route path="/genres/:slug" element={<Genres />} />
@@ -115,6 +195,7 @@ function renderGenreList() {
 describe("Genres page", () => {
   beforeEach(() => {
     apiMock.mockReset();
+    waitForTaskMock.mockReset();
     apiMock.mockResolvedValue({ ok: true });
     useActionLLMStatusMock.mockReturnValue(null);
     useApiMock.mockReset();
@@ -136,8 +217,8 @@ describe("Genres page", () => {
           refetch: vi.fn(),
         };
       }
-      if (url === "/api/genres/unmapped?limit=100") {
-        return { data: [], loading: false, error: null, refetch: vi.fn() };
+      if (url === "/api/genres/taxonomy/tree") {
+        return taxonomyTree(taxonomyNode("rock", "Rock"));
       }
       if (url === "/api/genres/sound-intelligence/health") {
         return {
@@ -185,15 +266,20 @@ describe("Genres page", () => {
     });
   });
 
-  it("uses the taxonomy explorer by default and retains the tag grid", () => {
+  it("uses the taxonomy explorer by default and retains the canonical grid", () => {
     renderGenreList();
 
     expect(screen.getByTestId("genre-taxonomy-explorer")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
-    expect(screen.getByRole("button", { name: "Rock" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Canonical taxonomy genres" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Rock/ })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Taxonomy explorer" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Tree and wheel view" }),
+    );
 
     expect(screen.getByTestId("genre-taxonomy-explorer")).toBeInTheDocument();
   });
@@ -213,13 +299,13 @@ describe("Genres page", () => {
   it("selects mapped list entries in the taxonomy wheel instead of the old detail page", () => {
     renderGenreList();
     fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
-    fireEvent.click(screen.getByRole("button", { name: "Rock" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Rock/ }));
 
     expect(screen.getByLabelText("Current location")).toHaveTextContent(
-      "/genres?genre=rock",
+      "/genres?view=taxonomy&genre=rock",
     );
     expect(
-      screen.getByRole("button", { name: "Taxonomy explorer" }),
+      screen.getByRole("button", { name: "Tree and wheel view" }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("genre-taxonomy-explorer")).toHaveAttribute(
       "data-selected-slug",
@@ -227,42 +313,24 @@ describe("Genres page", () => {
     );
   });
 
-  it("does not make unmapped raw tags look like links to a genre detail page", () => {
-    useApiMock.mockImplementation((url: string | null) => {
-      if (url === "/api/genres") {
-        return {
-          data: [],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      if (url === "/api/genres/unmapped?limit=100") {
-        return {
-          data: [
-            {
-              id: 2,
-              name: "Drone metal",
-              slug: "drone-metal",
-              artist_count: 1,
-              album_count: 1,
-              mapped: false,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      return { data: null, loading: false, error: null, refetch: vi.fn() };
-    });
+  it("keeps unmapped raw tags in the Tags tab without links to a genre page", () => {
+    useApiMock.mockImplementation((url: string | null) =>
+      url?.startsWith("/api/genres/taxonomy/raw-tags?")
+        ? rawTagPage(rawTag("drone-metal", "Drone metal"))
+        : empty(),
+    );
 
-    renderGenreList();
-    fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
+    renderGenreList("/genres?view=tags");
 
-    expect(screen.getByText("Drone metal")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Drone metal" }),
+    ).toBeVisible();
+    expect(screen.getByText("unmapped")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Drone metal" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Drone metal/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -271,7 +339,7 @@ describe("Genres page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Select Mathcore" }));
 
     expect(screen.getByLabelText("Current location")).toHaveTextContent(
-      "/genres?genre=mathcore",
+      "/genres?view=taxonomy&genre=mathcore",
     );
   });
 
@@ -364,7 +432,7 @@ describe("Genres page", () => {
       screen.getByRole("button", { name: "Review Grime genre" }),
     );
     expect(screen.getByLabelText("Current location")).toHaveTextContent(
-      "/genres?genre=grime",
+      "/genres?view=taxonomy&genre=grime",
     );
   });
 
@@ -410,217 +478,258 @@ describe("Genres page", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
-  it("applies Hide empty genres to mapped and unmapped rows in grid view", () => {
-    useApiMock.mockImplementation((url: string | null) => {
-      if (url === "/api/genres") {
-        return {
-          data: [
-            {
-              id: 1,
-              name: "Rock",
-              slug: "rock",
-              artist_count: 3,
-              album_count: 5,
-              mapped: true,
-            },
-            {
-              id: 2,
-              name: "Empty ambient",
-              slug: "empty-ambient",
+  it("applies Hide empty genres to canonical genres in grid view", () => {
+    useApiMock.mockImplementation((url: string | null) =>
+      url === "/api/genres/taxonomy/tree"
+        ? taxonomyTree(
+            taxonomyNode("rock", "Rock"),
+            taxonomyNode("empty-ambient", "Empty ambient", {
               artist_count: 0,
               album_count: 0,
-              mapped: true,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      if (url === "/api/genres/unmapped?limit=100") {
-        return {
-          data: [
-            {
-              id: 3,
-              name: "Ghost tag",
-              slug: "ghost-tag",
-              artist_count: 0,
-              album_count: 0,
-              mapped: false,
-            },
-            {
-              id: 4,
-              name: "Live tag",
-              slug: "live-tag",
-              artist_count: 2,
-              album_count: 1,
-              mapped: false,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      return { data: null, loading: false, error: null, refetch: vi.fn() };
-    });
+            }),
+          )
+        : empty(),
+    );
 
     renderGenreList();
     fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
     expect(screen.getByText("Empty ambient")).toBeVisible();
-    expect(screen.getByText("Ghost tag")).toBeVisible();
-    expect(screen.getByText("Live tag")).toBeVisible();
+    expect(screen.getByText("Rock")).toBeVisible();
+    expect(screen.getByText("2 canonical genres")).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Hide empty genres" }));
 
     expect(screen.queryByText("Empty ambient")).not.toBeInTheDocument();
-    expect(screen.queryByText("Ghost tag")).not.toBeInTheDocument();
-    expect(screen.getByText("Live tag")).toBeVisible();
+    expect(screen.getByText("Rock")).toBeVisible();
+    expect(screen.getByText("1 canonical genres")).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Show empty genres" }),
     ).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("classifies an unmapped grid tag as a facet with its icon action", async () => {
+  it("sets a facet manually for an unmapped tag when AI is not configured", async () => {
     const user = userEvent.setup();
-    useApiMock.mockImplementation((url: string | null) => {
-      if (url === "/api/genres") {
-        return {
-          data: [
-            {
-              id: 7,
-              name: "Instrumental",
-              slug: "instrumental",
-              artist_count: 4,
-              album_count: 5,
-              mapped: false,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      if (url === "/api/genres/unmapped?limit=100") {
-        return {
-          data: [
-            {
-              id: 7,
-              name: "Instrumental",
-              slug: "instrumental",
-              artist_count: 4,
-              album_count: 5,
-              mapped: false,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      return { data: null, loading: false, error: null, refetch: vi.fn() };
-    });
+    useApiMock.mockImplementation((url: string | null) =>
+      url?.startsWith("/api/genres/taxonomy/raw-tags?")
+        ? rawTagPage(rawTag("instrumental", "Instrumental"))
+        : empty(),
+    );
 
-    renderGenreList();
-    await user.click(screen.getByRole("button", { name: "Grid view" }));
+    renderGenreList("/genres?view=tags");
     expect(
-      screen.queryByRole("button", { name: "Enrich Instrumental with AI" }),
+      screen.queryByRole("button", { name: "Infer taxonomy for Instrumental" }),
     ).not.toBeInTheDocument();
-    const facetButton = screen.getAllByRole("button", {
-      name: "Mark Instrumental as facet",
-    })[0];
-    expect(facetButton).toBeDefined();
-    if (!facetButton) throw new Error("Facet action was not rendered");
-    await user.click(facetButton);
+    await user.click(
+      screen.getByRole("button", { name: "Set facet for Instrumental" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Set Instrumental as a facet",
+      }),
+    ).toBeVisible();
+    expect(apiMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: /facet value/i })).toHaveValue(
+      "Instrumental",
+    );
+    await user.click(screen.getByRole("combobox", { name: /dimension/i }));
+    await user.click(screen.getByRole("option", { name: "Vocals" }));
+    await user.click(screen.getByRole("button", { name: "Save facet" }));
 
     await waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith(
         "/api/genres/taxonomy/raw-tags/instrumental/classification",
         "PUT",
-        { classification: "facet", facets: [] },
+        {
+          classification: "facet",
+          facets: [{ dimension: "vocals", name: "Instrumental" }],
+        },
       ),
     );
   });
 
-  it("shows AI enrichment only when configured and reviews raw-tag proposals before applying", async () => {
+  it("ignores an unmapped tag and restores an ignored one from its row", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    useApiMock.mockImplementation((url: string | null) =>
+      url?.startsWith("/api/genres/taxonomy/raw-tags?")
+        ? {
+            ...rawTagPage(
+              rawTag("live", "Live"),
+              rawTag("seen-live", "Seen live", {
+                classification: "ignore",
+                status: "ignored",
+              }),
+            ),
+            refetch,
+          }
+        : empty(),
+    );
+
+    renderGenreList("/genres?view=tags");
+    await user.click(screen.getByRole("button", { name: "Ignore Live" }));
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/genres/taxonomy/raw-tags/live/classification",
+        "PUT",
+        { classification: "ignore", facets: [] },
+      ),
+    );
+    expect(refetch).toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Restore as unmapped" }),
+    );
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenLastCalledWith(
+        "/api/genres/taxonomy/raw-tags/seen-live/classification",
+        "PUT",
+        { classification: "genre", facets: [] },
+      ),
+    );
+  });
+
+  it("infers a facet with AI and reviews the proposal before applying it", async () => {
     const user = userEvent.setup();
     useActionLLMStatusMock.mockReturnValue({ available: true });
-    useApiMock.mockImplementation((url: string | null) => {
-      if (url === "/api/genres") {
-        return {
-          data: [
-            {
-              id: 8,
-              name: "Dream pop",
-              slug: "dream-pop",
-              artist_count: 3,
-              album_count: 4,
-              mapped: false,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      if (url === "/api/genres/unmapped?limit=100") {
-        return {
-          data: [
-            {
-              id: 8,
-              name: "Dream pop",
-              slug: "dream-pop",
-              artist_count: 3,
-              album_count: 4,
-              mapped: false,
-            },
-          ],
-          loading: false,
-          error: null,
-          refetch: vi.fn(),
-        };
-      }
-      return { data: null, loading: false, error: null, refetch: vi.fn() };
-    });
-    apiMock.mockImplementation((path: string) => {
-      if (path.endsWith("/proposal")) {
-        return Promise.resolve({
-          ok: true,
-          slug: "dream-pop",
-          name: "Dream pop",
-          source_kind: "raw_genre",
-          recommended_action: "classify_facet",
-          description: "",
-          aliases: [],
-          relations: [],
-          facets: [
-            {
-              dimension: "mood",
-              slug: "dreamy",
-              name: "Dreamy",
-            },
-          ],
-          reasoning: "The tag describes a mood rather than a taxonomy genre.",
-        });
-      }
-      return Promise.resolve({ ok: true });
+    useApiMock.mockImplementation((url: string | null) =>
+      url?.startsWith("/api/genres/taxonomy/raw-tags?")
+        ? rawTagPage(rawTag("instrumental", "Instrumental"))
+        : empty(),
+    );
+    apiMock.mockImplementation(async (path: string) =>
+      path.endsWith("/proposal?facet_intent=true")
+        ? { task_id: "facet-job" }
+        : { ok: true },
+    );
+    waitForTaskMock.mockResolvedValue({
+      status: "completed",
+      result: {
+        ok: true,
+        slug: "instrumental",
+        source_kind: "raw_genre",
+        recommended_action: "classify_facet",
+        description: "",
+        aliases: [],
+        relations: [],
+        facets: [
+          {
+            dimension: "vocals",
+            name: "Instrumental music",
+            slug: "instrumental-music",
+          },
+        ],
+        reasoning: "The tag describes the absence of vocals.",
+      },
     });
 
-    renderGenreList();
-    await user.click(screen.getByRole("button", { name: "Grid view" }));
-    const enrichButtons = screen.getAllByRole("button", {
-      name: "Enrich Dream pop with AI",
+    renderGenreList("/genres?view=tags");
+    await user.click(
+      screen.getByRole("button", { name: "Infer facet for Instrumental" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "AI proposal · Instrumental",
+      }),
+    ).toBeVisible();
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/genres/taxonomy/instrumental/proposal?facet_intent=true",
+      "POST",
+      undefined,
+      { signal: undefined },
+    );
+    expect(waitForTaskMock).toHaveBeenCalledWith(
+      "facet-job",
+      180_000,
+      undefined,
+    );
+    expect(screen.getByText("Classify as a facet")).toBeVisible();
+    expect(screen.getByText("vocals · Instrumental music")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Apply proposal" }));
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenLastCalledWith(
+        "/api/genres/taxonomy/instrumental/proposal/apply",
+        "POST",
+        expect.objectContaining({
+          source_kind: "raw_genre",
+          recommended_action: "classify_facet",
+          facets: [{ dimension: "vocals", name: "Instrumental music" }],
+        }),
+      ),
+    );
+  });
+
+  it("falls back to the manual facet dialog when AI facet inference fails", async () => {
+    const user = userEvent.setup();
+    useActionLLMStatusMock.mockReturnValue({ available: true });
+    useApiMock.mockImplementation((url: string | null) =>
+      url?.startsWith("/api/genres/taxonomy/raw-tags?")
+        ? rawTagPage(rawTag("instrumental", "Instrumental"))
+        : empty(),
+    );
+    apiMock.mockResolvedValue({ task_id: "facet-job" });
+    waitForTaskMock.mockResolvedValue({ status: "failed", error: "LLM down" });
+
+    renderGenreList("/genres?view=tags");
+    await user.click(
+      screen.getByRole("button", { name: "Infer facet for Instrumental" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Set Instrumental as a facet",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "AI proposal · Instrumental" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows taxonomy inference only when configured and reviews raw-tag proposals before applying", async () => {
+    const user = userEvent.setup();
+    useActionLLMStatusMock.mockReturnValue({ available: true });
+    useApiMock.mockImplementation((url: string | null) =>
+      url?.startsWith("/api/genres/taxonomy/raw-tags?")
+        ? rawTagPage(rawTag("dream-pop", "Dream pop"))
+        : empty(),
+    );
+    apiMock.mockImplementation(async (path: string) =>
+      path.endsWith("/proposal") ? { task_id: "proposal-job" } : { ok: true },
+    );
+    waitForTaskMock.mockResolvedValue({
+      status: "completed",
+      result: {
+        ok: true,
+        slug: "dream-pop",
+        name: "Dream pop",
+        source_kind: "raw_genre",
+        recommended_action: "classify_facet",
+        description: "",
+        aliases: [],
+        relations: [],
+        facets: [{ dimension: "mood", slug: "dreamy", name: "Dreamy" }],
+        reasoning: "The tag describes a mood rather than a taxonomy genre.",
+      },
     });
-    expect(enrichButtons).toHaveLength(2);
-    const enrichButton = enrichButtons[0];
-    if (!enrichButton) throw new Error("AI action was not rendered");
-    await user.click(enrichButton);
+
+    renderGenreList("/genres?view=tags");
+    await user.click(
+      screen.getByRole("button", { name: "Infer taxonomy for Dream pop" }),
+    );
 
     expect(
       await screen.findByRole("heading", {
         name: "AI proposal · Dream pop",
       }),
     ).toBeVisible();
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/genres/taxonomy/dream-pop/proposal",
+      "POST",
+      undefined,
+      { signal: undefined },
+    );
     expect(screen.getByText("Classify as a facet")).toBeVisible();
     expect(screen.getByText("mood · Dreamy")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Apply proposal" }));
@@ -638,7 +747,49 @@ describe("Genres page", () => {
     );
   });
 
-  it("falls back to the tag grid when the wheel API lacks core taxonomy data", () => {
+  it.each([
+    ["Infer facet for Dream pop", "Inferring facet for Dream pop", "searching"],
+    [
+      "Infer taxonomy for Dream pop",
+      "Inferring taxonomy for Dream pop",
+      "connecting",
+    ],
+  ])(
+    "shows the thinking orb on %s while the model runs",
+    async (idleName, runningName, orbState) => {
+      const user = userEvent.setup();
+      useActionLLMStatusMock.mockReturnValue({ available: true });
+      useApiMock.mockImplementation((url: string | null) =>
+        url?.startsWith("/api/genres/taxonomy/raw-tags?")
+          ? rawTagPage(rawTag("dream-pop", "Dream pop"))
+          : empty(),
+      );
+      apiMock.mockResolvedValue({ task_id: "proposal-job" });
+      waitForTaskMock.mockReturnValue(new Promise(() => undefined));
+
+      renderGenreList("/genres?view=tags");
+      const idle = screen.getByRole("button", { name: idleName });
+      expect(idle.querySelector("svg")).not.toBeNull();
+      expect(
+        idle.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toBeNull();
+      await user.click(idle);
+
+      const running = await screen.findByRole("button", { name: runningName });
+      expect(running).toBeDisabled();
+      expect(running).toHaveAttribute("aria-busy", "true");
+      expect(running.style.opacity).toBe("1");
+      expect(running.querySelector("svg")).toBeNull();
+      expect(
+        running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toHaveAttribute("data-ai-orb-state", orbState);
+      expect(
+        screen.getByRole("button", { name: "Ignore Dream pop" }),
+      ).toBeDisabled();
+    },
+  );
+
+  it("falls back to the canonical grid when the wheel API lacks core taxonomy data", () => {
     renderGenreList();
 
     fireEvent.click(
@@ -651,7 +802,7 @@ describe("Genres page", () => {
     );
     expect(
       screen.getByText(
-        "Showing the tag grid until core taxonomy data is available.",
+        "Showing canonical genres in the grid until the taxonomy wheel is available.",
       ),
     ).toBeVisible();
     expect(
@@ -674,29 +825,42 @@ describe("Genres page", () => {
     ).toBeVisible();
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Could not load the genre catalog.");
+    expect(
+      screen.queryByText(/Showing the last successful results/),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("offers a clear-search action when the genre filter has no matches", () => {
+  it("renders the header without Sound intelligence when health data is partial", () => {
     useApiMock.mockImplementation((url: string | null) =>
-      url === "/api/genres"
+      url === "/api/genres/sound-intelligence/health"
         ? {
-            data: [
-              {
-                id: 4,
-                name: "Mathcore",
-                slug: "mathcore",
-                artist_count: 2,
-                album_count: 3,
-                mapped: true,
-              },
-            ],
+            data: { eq: { total_genres: 3, sources: [] } },
             loading: false,
             error: null,
             refetch: vi.fn(),
           }
-        : { data: null, loading: false, error: null, refetch: vi.fn() },
+        : empty(),
+    );
+
+    renderGenreList();
+
+    const counts = screen.getByLabelText("Genre taxonomy counts");
+    expect(counts).toHaveTextContent("… taxonomy nodes");
+    expect(counts).toHaveTextContent("… unmapped tags");
+    expect(
+      screen.queryByRole("region", {
+        name: "Genre EQ coverage and taxonomy health",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers a clear-search action when the genre filter has no matches", () => {
+    useApiMock.mockImplementation((url: string | null) =>
+      url === "/api/genres/taxonomy/tree"
+        ? taxonomyTree(taxonomyNode("mathcore", "Mathcore"))
+        : empty(),
     );
 
     renderGenreList();
@@ -706,9 +870,126 @@ describe("Genres page", () => {
     });
 
     expect(
-      screen.getByRole("heading", { name: "No genres match this search" }),
+      screen.getByRole("heading", {
+        name: "No canonical genres match this search",
+      }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(screen.getByText("Mathcore")).toBeVisible();
+  });
+});
+
+describe("Genres facets pane", () => {
+  it("shows approved artist assignments separately from editable hybrid tag rules", async () => {
+    const user = userEvent.setup();
+    const origin = { dimension: "origin", slug: "basildon", name: "Basildon" };
+    const artist = {
+      kind: "artist",
+      slug: "basildon-band",
+      name: "Basildon Band",
+      artist_id: 42,
+      artist_slug: "basildon-band",
+      canonical_slug: null,
+      canonical_name: null,
+      facets: [origin],
+      revision: "b".repeat(64),
+    };
+    useApiMock.mockImplementation((path: string | null) => ({
+      data:
+        path == null
+          ? null
+          : path.includes("/origin/basildon/sources")
+            ? { items: [artist], next_offset: null }
+            : {
+                dimensions: ["origin"],
+                items: [{ ...origin }],
+                next_offset: null,
+              },
+      refetch: vi.fn(),
+      loading: false,
+      error: null,
+    }));
+
+    renderGenrePage("/genres?view=facets");
+    await user.click(
+      screen.getByRole("button", { name: "Select origin: basildon" }),
+    );
+
+    const artistLink = screen.getByRole("link", { name: "Open Basildon Band" });
+    expect(artistLink).toHaveAttribute("href", "/artists/basildon-band");
+    expect(screen.getByText("0 sources")).toBeVisible();
+    expect(screen.queryByText("NaN sources")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Edit facets for Basildon Band" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens a hybrid assignment and sends only that source's reviewed facets", async () => {
+    const user = userEvent.setup();
+    const era = { dimension: "era", slug: "1980s", name: "1980s" };
+    const scene = { dimension: "scene", slug: "diy", name: "DIY" };
+    const hybrid = {
+      slug: "80s-hardcore",
+      name: "80s hardcore",
+      kind: "hybrid",
+      canonical_slug: "hardcore-punk",
+      canonical_name: "hardcore punk",
+      facets: [era, scene],
+      revision: "a".repeat(64),
+    };
+    useApiMock.mockImplementation((path: string | null) => ({
+      data:
+        path == null
+          ? null
+          : path.includes("/era/1980s/sources") ||
+              path?.includes("facet-sources?kind=hybrid")
+            ? { items: [hybrid], next_offset: null }
+            : {
+                dimensions: ["era", "scene"],
+                items: [{ ...era, artist_count: 0, hybrid_count: 1 }],
+                next_offset: null,
+              },
+      refetch: vi.fn(),
+      loading: false,
+      error: null,
+    }));
+    apiMock.mockResolvedValue({});
+    renderGenrePage("/genres?view=facets&genre=hardcore-punk");
+
+    await user.click(screen.getByRole("button", { name: "Select era: 1980s" }));
+    expect(
+      screen.getByText("Hybrid mapping · mapped to hardcore punk"),
+    ).toBeVisible();
+    await user.click(
+      screen.getByRole("button", { name: "Edit facets for 80s hardcore" }),
+    );
+    expect(
+      screen.getByText(
+        "When an artist has this original tag, the profile receives hardcore punk and the assigned facet values.",
+      ),
+    ).toBeVisible();
+    const save = screen.getByRole("button", { name: "Save decomposition" });
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remove scene: diy" }));
+    expect(
+      screen.getByRole("button", { name: "Remove era: 1980s" }),
+    ).toBeDisabled();
+    await user.click(save);
+
+    expect(apiMock).toHaveBeenCalledWith(
+      "/api/genres/taxonomy/raw-tags/80s-hardcore/classification",
+      "PUT",
+      {
+        classification: "hybrid",
+        expected_revision: hybrid.revision,
+        facets: [{ dimension: "era", name: "1980s" }],
+      },
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Current location")).toHaveTextContent(
+      /view=facets.*facet=era(%3A|:)1980s/,
+    );
   });
 });

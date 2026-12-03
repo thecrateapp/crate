@@ -271,6 +271,10 @@ const TEXT_FIELDS = new Set([
   "title",
   "format",
   "audio_key",
+  "facet_origin",
+  "facet_scene",
+  "facet_label",
+  "facet_era",
 ]);
 const NUMBER_FIELDS = new Set([
   "year",

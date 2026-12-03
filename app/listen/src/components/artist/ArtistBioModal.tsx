@@ -107,6 +107,7 @@ export function ArtistBioModal({
             : []),
         ]}
         genres={genreItems}
+        facets={artist.facet_profile}
         bio={bio}
         bioExpanded={bioExpanded}
         onBioToggle={() => setBioExpanded((expanded) => !expanded)}
