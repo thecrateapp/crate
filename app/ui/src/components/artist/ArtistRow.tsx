@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { EntityRow } from "@crate/ui/domain/entity";
 import { GenrePillRow } from "@crate/ui/domain/genres/GenrePill";
@@ -10,9 +11,9 @@ interface ArtistRowProps {
   name: string;
   artistId?: number;
   artistSlug?: string;
-  albums: number;
-  tracks: number;
-  total_size_mb: number;
+  albums?: number;
+  tracks?: number;
+  total_size_mb?: number;
   listeners?: number;
   genres?: string[];
   primary_format?: string;
@@ -22,6 +23,7 @@ interface ArtistRowProps {
   selectMode?: boolean;
   isSelected?: boolean;
   onClick?: () => void;
+  trailingAccessory?: ReactNode;
   /** Browse preserves square artist covers; artist entity views default to portraits. */
   artworkShape?: "circle" | "square";
 }
@@ -41,9 +43,13 @@ export function ArtistRow({
   selectMode,
   isSelected,
   onClick,
+  trailingAccessory,
   artworkShape = "circle",
 }: ArtistRowProps) {
   const [imgError, setImgError] = useState(false);
+  const hasLibraryCounts = albums != null && tracks != null;
+  const hasTrailingStats =
+    hasLibraryCounts || total_size_mb != null || (listeners ?? 0) > 0;
   return (
     <EntityRow
       title={name}
@@ -107,19 +113,26 @@ export function ArtistRow({
         </>
       }
       trailing={
-        <>
-          <MonoLabel as="span" className="hidden sm:block">
-            {albums} albums · {tracks} tracks
-          </MonoLabel>
-          <MonoLabel as="span" className="hidden lg:block">
-            {formatSize(total_size_mb)}
-          </MonoLabel>
-          {listeners != null && listeners > 0 ? (
-            <MonoLabel as="span" className="hidden md:block">
-              {formatCompact(listeners)} listeners
-            </MonoLabel>
-          ) : null}
-        </>
+        hasTrailingStats || trailingAccessory ? (
+          <>
+            {hasLibraryCounts ? (
+              <MonoLabel as="span" className="hidden sm:block">
+                {albums} albums · {tracks} tracks
+              </MonoLabel>
+            ) : null}
+            {total_size_mb != null ? (
+              <MonoLabel as="span" className="hidden lg:block">
+                {formatSize(total_size_mb)}
+              </MonoLabel>
+            ) : null}
+            {listeners != null && listeners > 0 ? (
+              <MonoLabel as="span" className="hidden md:block">
+                {formatCompact(listeners)} listeners
+              </MonoLabel>
+            ) : null}
+            {trailingAccessory}
+          </>
+        ) : undefined
       }
     />
   );

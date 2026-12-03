@@ -340,7 +340,11 @@ export function AlbumHeader({
                 onClick={handleEnrich}
                 loading={analyzing}
               >
-                <Bot data-admin-ux="album-enrich" aria-hidden="true" />
+                <Bot
+                  data-admin-ux="album-enrich"
+                  aria-hidden="true"
+                  className="text-white"
+                />
               </ActionButton>
             ) : null}
             {canDownload ? (

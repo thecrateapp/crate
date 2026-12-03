@@ -16,6 +16,7 @@ import { DocHeading } from "../components/DocHeading";
 
 - One identity for Admin and Listen. Self-hosted Bricolage Grotesque (display), Roboto (body) and JetBrains Mono faces; token-based colors and surfaces.
 - No selectable visual themes or duplicated hex recipes.
+- Facet values use `--facet-accent`, an alias of the warning amber (`--state-warning`) kept as its own token. FacetPill applies it through the `.crate-facet-pill-value` recipe beside the GenrePill rules.
 - Samples and token tables read the real CSS. Scene geometry does not change a component's anatomy.
 
 <DocHeading as="h2">Real component</DocHeading>
@@ -261,6 +262,9 @@ replace MonoLabel, informative-badge or filter typography. Compact counts use re
 Bricolage display numerals remain an explicit StatNumber role rather than a blanket counter font.
 The Icons story now renders the actual Solar Tag, GripVertical and ArrowDownToLineBold aliases
 inside shared ActionButton controls, with accessible names and the common tooltip/target recipe.
+TagHorizontal (Solar Tag Horizontal outline) joins the action catalogue for facet actions: the
+Admin artist Infer Facets action and the facet action on Genres tag rows. The Icons story renders
+it inside a shared ActionButton beside Tag; it is a distinct glyph, not a Tag replacement.
 
 This catalogue reconciliation documents current source. It does not certify all Admin/Listen
 consumers or add a new visual approval. The focused progress/upcoming stories reuse actual

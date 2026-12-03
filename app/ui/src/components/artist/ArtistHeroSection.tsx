@@ -7,8 +7,13 @@ import {
   GenrePillRow,
   type GenreProfileItem,
 } from "@/components/genres/GenrePill";
+import {
+  FacetPillRow,
+  type GenreFacetProfileItem,
+} from "@crate/ui/domain/genres/FacetPill";
 import { PageHero } from "@crate/ui/domain/hero";
 import { ArtistHeroFrame } from "@crate/ui/domain/ArtistHeroFrame";
+import { ArtistFacetInferenceAction } from "./ArtistFacetInferenceAction";
 import { ActionButton, ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import {
@@ -57,6 +62,7 @@ interface ArtistHeroSectionProps {
   upcomingShow?: ArtistShowEvent;
   popularityScore: number;
   genreProfile?: GenreProfileItem[];
+  facetProfile?: GenreFacetProfileItem[];
   tags: string[];
   enriching: boolean;
   isAdmin: boolean;
@@ -82,6 +88,8 @@ interface ArtistHeroSectionProps {
   onEnrich: () => void;
   onAnalyze: () => void;
   onEditMetadata?: () => void;
+  onInferFacets?: () => void;
+  inferringFacets?: boolean;
   onRepair: () => void;
   onDiagnose?: () => void;
   diagnosing?: boolean;
@@ -112,6 +120,7 @@ export function ArtistHeroSection({
   upcomingShow,
   popularityScore,
   genreProfile,
+  facetProfile,
   tags,
   enriching,
   isAdmin,
@@ -137,6 +146,8 @@ export function ArtistHeroSection({
   onEnrich,
   onAnalyze,
   onEditMetadata,
+  onInferFacets,
+  inferringFacets = false,
   onRepair,
   onDiagnose,
   diagnosing = false,
@@ -184,6 +195,12 @@ export function ArtistHeroSection({
         <ActionButton label="Edit" onClick={onEditMetadata}>
           <Pencil data-admin-ux="artist-edit" aria-hidden="true" />
         </ActionButton>
+      ) : null}
+      {canEditMetadata && onInferFacets ? (
+        <ArtistFacetInferenceAction
+          onClick={onInferFacets}
+          loading={inferringFacets}
+        />
       ) : null}
       {canCreateCorePlaylist && onCreateCorePlaylist ? (
         <ActionButton
@@ -398,6 +415,7 @@ export function ArtistHeroSection({
             ))}
           </div>
         ) : null}
+        <FacetPillRow items={facetProfile ?? []} max={6} className="mt-1.5" />
       </PageHero>
       {canEditArtwork ? (
         <>

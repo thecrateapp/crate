@@ -1,4 +1,5 @@
 import type { GenreProfileItem } from "@/components/genres/GenrePill";
+import type { GenreFacetProfileItem } from "@crate/ui/domain/genres/FacetPill";
 
 export interface ArtistData {
   id?: number;
@@ -9,6 +10,7 @@ export interface ArtistData {
   albums: ArtistAlbumSummary[];
   genres?: string[];
   genre_profile?: GenreProfileItem[];
+  facet_profile?: GenreFacetProfileItem[];
   manual_genres?: string[];
   total_tracks?: number;
   total_size_mb?: number;

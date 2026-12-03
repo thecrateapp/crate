@@ -53,6 +53,12 @@ import {
   PlaylistArtwork,
   type PlaylistArtworkTrack,
 } from "@/components/playlists/PlaylistArtwork";
+import {
+  ARTIST_FACET_RULE_FIELDS,
+  artistFacetRuleOptions,
+  artistFacetRuleValue,
+  type ArtistFacetValue,
+} from "@/components/playlists/artist-facet-rule-options";
 
 import { Button } from "@crate/ui/shadcn/button";
 import { Input } from "@crate/ui/shadcn/input";
@@ -220,6 +226,7 @@ const CATEGORY_OPTIONS = [
 
 const RULE_FIELDS = [
   { value: "genre", label: "Genre", type: "text" },
+  ...ARTIST_FACET_RULE_FIELDS,
   { value: "artist", label: "Artist", type: "text" },
   { value: "album", label: "Album", type: "text" },
   { value: "title", label: "Title", type: "text" },
@@ -261,7 +268,8 @@ const SORT_OPTIONS = [
 const DROPDOWN_FIELDS: Record<
   string,
   {
-    optionsKey: keyof FilterOptions;
+    optionsKey?: keyof FilterOptions;
+    facetDimension?: string;
     searchPlaceholder: string;
     placeholder: string;
   }
@@ -285,6 +293,26 @@ const DROPDOWN_FIELDS: Record<
     optionsKey: "keys",
     searchPlaceholder: "Search keys...",
     placeholder: "Select key",
+  },
+  facet_origin: {
+    facetDimension: "origin",
+    searchPlaceholder: "Search origins...",
+    placeholder: "Select origin",
+  },
+  facet_scene: {
+    facetDimension: "scene",
+    searchPlaceholder: "Search scenes...",
+    placeholder: "Select scene",
+  },
+  facet_label: {
+    facetDimension: "label",
+    searchPlaceholder: "Search labels...",
+    placeholder: "Select label",
+  },
+  facet_era: {
+    facetDimension: "era",
+    searchPlaceholder: "Search eras...",
+    placeholder: "Select era",
   },
 };
 
@@ -500,6 +528,12 @@ export function PlaylistEditor() {
   const { data: filterOptions } = useApi<FilterOptions>(
     "/api/playlists/filter-options",
   );
+  const {
+    data: artistFacetValues,
+    loading: facetOptionsLoading,
+    error: facetOptionsError,
+    refetch: refetchFacetOptions,
+  } = useApi<ArtistFacetValue[]>("/api/facets/artists");
   const llmStatus = useActionLLMStatus("playlists.description.generate");
   const llmAvailable = llmStatus?.available ?? false;
   const llmUnavailableReason =
@@ -1402,11 +1436,26 @@ export function PlaylistEditor() {
                 onChange={(value) => setField("requireFullMixProfile", value)}
                 disabled={saving || generating}
               />
+              {rules.some((rule) => DROPDOWN_FIELDS[rule.field]?.facetDimension) &&
+              facetOptionsLoading &&
+              !artistFacetValues ? (
+                <LoadingState label="Loading artist facet values" />
+              ) : null}
+              {rules.some((rule) => DROPDOWN_FIELDS[rule.field]?.facetDimension) &&
+              facetOptionsError ? (
+                <ErrorState
+                  message="Artist facet values could not be loaded."
+                  onRetry={() => void refetchFacetOptions()}
+                  retryLabel="Retry facet values"
+                />
+              ) : null}
               <div className="space-y-5">
                 {rules.map((rule, index) => {
                   const dropdownConfig = DROPDOWN_FIELDS[rule.field];
                   const dropdownOptions =
-                    dropdownConfig && filterOptions
+                    dropdownConfig?.facetDimension
+                      ? artistFacetRuleOptions(rule.field, artistFacetValues)
+                      : dropdownConfig?.optionsKey && filterOptions
                       ? filterOptions[dropdownConfig.optionsKey].map(
                           (value) => ({ value, label: value }),
                         )
@@ -1547,7 +1596,14 @@ export function PlaylistEditor() {
                             error={fieldError(`rules.${index}.value`)}
                           >
                             <AdminSelect
-                              value={String(rule.value ?? "")}
+                              value={
+                                dropdownConfig.facetDimension
+                                  ? artistFacetRuleValue(
+                                      rule.value,
+                                      dropdownOptions,
+                                    )
+                                  : String(rule.value ?? "")
+                              }
                               onChange={(value) => updateRule(index, { value })}
                               options={dropdownOptions}
                               placeholder={dropdownConfig.placeholder}

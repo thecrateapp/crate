@@ -30,6 +30,8 @@ const libraryScope = [
   "app/ui/src/components/artist/ArtistAvatar.tsx",
   "app/ui/src/components/artist/ArtistBioResearchAction.tsx",
   "app/ui/src/components/artist/ArtistBioResearchDialog.tsx",
+  "app/ui/src/components/artist/ArtistFacetInferenceAction.tsx",
+  "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx",
   "app/ui/src/components/artist/ArtistCard.tsx",
   "app/ui/src/components/artist/ArtistDiscographySection.tsx",
   "app/ui/src/components/artist/ArtistGenreSelector.tsx",
@@ -670,7 +672,7 @@ const approvedLibraryControls = new Map<string, number>([
   ],
   [
     "app/ui/src/pages/Playlists.tsx:@crate/ui/primitives/ErrorState:ErrorState",
-    4,
+    5,
   ],
   [
     "app/ui/src/pages/Upcoming.tsx:@crate/ui/primitives/ErrorState:ErrorState",
@@ -679,7 +681,7 @@ const approvedLibraryControls = new Map<string, number>([
   ["app/ui/src/pages/Users.tsx:@crate/ui/primitives/ErrorState:ErrorState", 1],
   // Final review: exact shared controls and locally composed surfaces, all bounded.
   // PlaylistEditor: retry/disclosure/busy controls, with child glyphs audited below.
-  ["app/ui/src/pages/PlaylistEditor.tsx:@crate/ui/domain/states:ErrorState", 3],
+  ["app/ui/src/pages/PlaylistEditor.tsx:@crate/ui/domain/states:ErrorState", 4],
   [
     "app/ui/src/pages/PlaylistEditor.tsx:@crate/ui/domain/navigation/BackLink:BackLink",
     2,
@@ -1084,6 +1086,26 @@ const approvedLibraryControls = new Map<string, number>([
     1,
   ],
   [
+    "app/ui/src/components/artist/ArtistFacetInferenceAction.tsx:@crate/ui/primitives/ActionGroup:ActionButton",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/dialog:DialogContent",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/dialog:DialogFooter",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/button:Button",
+    2,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistHeroSection.tsx:./ArtistFacetInferenceAction:ArtistFacetInferenceAction",
+    1,
+  ],
+  [
     "app/ui/src/components/artist/ArtistCard.tsx:@crate/ui/domain/entity:EntityCard",
     1,
   ],
@@ -1341,6 +1363,10 @@ const approvedLibraryControls = new Map<string, number>([
     1,
   ],
   [
+    "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistFacetInferenceDialog:ArtistFacetInferenceDialog",
+    1,
+  ],
+  [
     "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistHeroSection:ArtistHeroSection",
     1,
   ],
@@ -1503,7 +1529,15 @@ const approvedUx = new Map([
     ["@crate/ui/icons", "Loader2"],
   ],
   ["ArtistBioResearchDialog:bio-apply-loading", ["@crate/ui/icons", "Loader2"]],
+  [
+    "ArtistFacetInferenceDialog:artist-infer-facets-loading",
+    ["@crate/ui/icons", "Loader2"],
+  ],
   ["ArtistBioResearchAction:artist-research-bio", ["@crate/ui/icons", "Bot"]],
+  [
+    "ArtistFacetInferenceAction:artist-infer-facets",
+    ["@crate/ui/icons", "TagHorizontal"],
+  ],
   ["ArtistArtworkGallery:artwork-upload", ["@crate/ui/icons", "ImagePlus"]],
   ["ArtistArtworkGallery:artwork-search", ["@crate/ui/icons", "Search"]],
   ["ArtistArtworkGallery:artwork-loading", ["@crate/ui/icons", "Loader2"]],

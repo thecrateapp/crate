@@ -561,6 +561,7 @@ export function ArtistArtworkGallery({
                         <Bot
                           data-admin-ux="artwork-ai-generate"
                           aria-hidden="true"
+                          className="text-white"
                         />
                       </ActionButton>
                       <Button

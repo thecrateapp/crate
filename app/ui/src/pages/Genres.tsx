@@ -1,5 +1,5 @@
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
-import { useState, useMemo, useCallback } from "react";
+import { useState, useCallback } from "react";
 import {
   Navigate,
   useNavigate,
@@ -15,13 +15,7 @@ import { ActionIconButton } from "@crate/ui/primitives/ActionIconButton";
 import { InstrumentPanel } from "@crate/ui/primitives/InstrumentPanel";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
-import {
-  Bot,
-  Loader2,
-  Settings,
-  SlidersHorizontal,
-  Tag,
-} from "@crate/ui/icons";
+import { Settings, SlidersHorizontal } from "@crate/ui/icons";
 import { Button } from "@crate/ui/shadcn/button";
 import {
   DropdownMenu,
@@ -36,6 +30,14 @@ import { TooltipHint } from "@crate/ui/shadcn/tooltip";
 import { GridSkeleton } from "@/components/ui/grid-skeleton";
 import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { GenreTaxonomyExplorer } from "@/components/genres/GenreTaxonomyExplorer";
+import { GenreFacetsPane } from "@/components/genres/GenreFacetsPane";
+import { GenreTaxonomyGrid } from "@/components/genres/GenreTaxonomyGrid";
+import { GenreTagsPane } from "@/components/genres/GenreTagsPane";
+import { RawTagFacetDialog } from "@/components/genres/RawTagFacetDialog";
+import {
+  requestRawTagProposal,
+  type TaxonomyProposal,
+} from "@/components/genres/raw-tag-proposal";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
 import { useTaskPoll } from "@/hooks/use-task-poll";
@@ -43,9 +45,15 @@ import { useActionLLMStatus } from "@/hooks/use-llm";
 import { ApiError, api } from "@/lib/api";
 import { waitForTask } from "@/lib/tasks";
 import { formatNumber } from "@/lib/utils";
-import { LayoutGrid, Network, Trash2 } from "lucide-react";
+import { LayoutGrid, Network } from "lucide-react";
 import { toast } from "sonner";
 import { SearchInput } from "@crate/ui/primitives/SearchInput";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@crate/ui/shadcn/tabs";
 
 interface Genre {
   id: number;
@@ -92,12 +100,14 @@ interface InvalidTaxonomyStatus {
   items: InvalidTaxonomyNode[];
 }
 
+// The health snapshot can arrive partially (older API builds, or a projector
+// refresh that has not filled every section yet), so each section is optional.
 interface SoundIntelligenceHealth {
-  eq: {
+  eq?: {
     total_genres: number;
     sources: { source: string; count: number; percent: number }[];
   };
-  taxonomy: {
+  taxonomy?: {
     node_count: number;
     top_level_count: number;
     orphan_count: number;
@@ -110,12 +120,17 @@ interface SoundIntelligenceHealth {
     ai_edge_count: number;
     missing_effective_eq_count: number;
   };
-  listening_priorities: {
+  listening_priorities?: {
     slug: string;
     name: string;
     weighted_play_count: number;
     listening_share_90d_pct: number;
   }[];
+}
+
+interface FacetInventoryCount {
+  total_count?: number;
+  items: unknown[];
 }
 
 interface GenreDeleteResponse {
@@ -127,30 +142,6 @@ interface GenreDeleteResponse {
   removed_artist_assignments: number;
   removed_album_assignments: number;
   removed_raw_genres: string[];
-}
-
-interface TaxonomyProposal {
-  ok: boolean;
-  slug: string;
-  name?: string | null;
-  source_kind: "raw_genre" | "taxonomy_node";
-  recommended_action:
-    | "create_node"
-    | "alias_existing"
-    | "delete_marginal"
-    | "classify_facet"
-    | "needs_review";
-  recommended_target_slug?: string | null;
-  description: string;
-  aliases: string[];
-  relations: {
-    relation_type: string;
-    target_slugs: string[];
-    confidence: number;
-    reasoning: string;
-  }[];
-  facets: { dimension: string; slug: string; name: string }[];
-  reasoning: string;
 }
 
 interface UnmappedGenreProposal {
@@ -168,69 +159,9 @@ const TAXONOMY_ACTION_LABELS: Record<
   alias_existing: "Map to an existing genre",
   delete_marginal: "Map to an existing genre",
   classify_facet: "Classify as a facet",
+  classify_hybrid: "Split into genre and facets",
   needs_review: "Needs curator review",
 };
-
-function UnmappedGenreActions({
-  genre,
-  busyAction,
-  canDelete,
-  canEnrich,
-  onAction,
-  onDelete,
-}: {
-  genre: Genre;
-  busyAction: UnmappedGenreAction | null;
-  canDelete: boolean;
-  canEnrich: boolean;
-  onAction: (genre: Genre, action: UnmappedGenreAction) => void;
-  onDelete: (genre: Genre) => void;
-}) {
-  return (
-    <div className="flex shrink-0 items-center gap-1">
-      {canDelete ? (
-        <>
-          <ActionIconButton
-            variant="row"
-            title={`Mark ${genre.name} as facet`}
-            disabled={busyAction !== null}
-            onClick={() => onAction(genre, "facet")}
-          >
-            {busyAction === "facet" ? (
-              <Loader2 aria-hidden="true" className="animate-spin" />
-            ) : (
-              <Tag aria-hidden="true" />
-            )}
-          </ActionIconButton>
-          {canEnrich ? (
-            <ActionIconButton
-              variant="row"
-              tone="primary"
-              title={`Enrich ${genre.name} with AI`}
-              disabled={busyAction !== null}
-              onClick={() => onAction(genre, "enrich")}
-            >
-              {busyAction === "enrich" ? (
-                <Loader2 aria-hidden="true" className="animate-spin" />
-              ) : (
-                <Bot aria-hidden="true" />
-              )}
-            </ActionIconButton>
-          ) : null}
-          <ActionIconButton
-            variant="row"
-            tone="danger"
-            title={`Delete ${genre.name}`}
-            disabled={busyAction !== null}
-            onClick={() => onDelete(genre)}
-          >
-            <Trash2 aria-hidden="true" />
-          </ActionIconButton>
-        </>
-      ) : null}
-    </div>
-  );
-}
 
 const EQ_SOURCE_LABELS: Record<string, string> = {
   genre_taxonomy_preset: "Direct genre EQ",
@@ -324,9 +255,6 @@ function GenreList() {
     error,
     refetch,
   } = useApi<Genre[]>("/api/genres");
-  const { data: unmappedGenres, refetch: refetchUnmapped } = useApi<Genre[]>(
-    "/api/genres/unmapped?limit=100",
-  );
   const { data: invalidTaxonomy, refetch: refetchInvalidTaxonomy } =
     useApi<InvalidTaxonomyStatus>(
       canCurateGenres ? "/api/genres/taxonomy/invalid?limit=8" : null,
@@ -335,6 +263,11 @@ function GenreList() {
     useApi<SoundIntelligenceHealth>(
       canCurateGenres ? "/api/genres/sound-intelligence/health" : null,
     );
+  const taxonomyHealth = soundHealth?.taxonomy ?? null;
+  const eqHealth = soundHealth?.eq ?? null;
+  const listeningPriorities = soundHealth?.listening_priorities ?? [];
+  const { data: facetInventory, refetch: refetchFacetInventory } =
+    useApi<FacetInventoryCount>("/api/genres/taxonomy/facets?limit=100");
   const { pollTask } = useTaskPoll();
   const [filter, setFilter] = useState("");
   const [indexing, setIndexing] = useState(false);
@@ -347,15 +280,23 @@ function GenreList() {
   >({});
   const [unmappedProposal, setUnmappedProposal] =
     useState<UnmappedGenreProposal | null>(null);
+  const [facetTarget, setFacetTarget] = useState<Genre | null>(null);
   const [wheelUnavailable, setWheelUnavailable] = useState(false);
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tagRefresh, setTagRefresh] = useState(0);
+  const activeView = ["taxonomy", "facets", "tags"].includes(
+    searchParams.get("view") ?? "taxonomy",
+  )
+    ? (searchParams.get("view") ?? "taxonomy")
+    : "taxonomy";
   const selectedGenreSlug = searchParams.get("genre");
 
   const selectGenre = useCallback(
     (slug: string | null) => {
       setViewMode("explorer");
       const nextSearchParams = new URLSearchParams(searchParams);
+      nextSearchParams.set("view", "taxonomy");
       if (slug) nextSearchParams.set("genre", slug);
       else nextSearchParams.delete("genre");
       navigate({ pathname: "/genres", search: nextSearchParams.toString() });
@@ -370,13 +311,14 @@ function GenreList() {
 
   const afterSuccess = useCallback(() => {
     refetch();
-    refetchUnmapped();
+    setTagRefresh((current) => current + 1);
     if (canCurateGenres) refetchInvalidTaxonomy();
     if (canCurateGenres) refetchSoundHealth();
+    refetchFacetInventory();
   }, [
     canCurateGenres,
     refetch,
-    refetchUnmapped,
+    refetchFacetInventory,
     refetchInvalidTaxonomy,
     refetchSoundHealth,
   ]);
@@ -387,36 +329,33 @@ function GenreList() {
   ) {
     setUnmappedActionBusy((current) => ({ ...current, [genre.slug]: action }));
     try {
-      if (action === "facet") {
-        await api(
-          `/api/genres/taxonomy/raw-tags/${encodeURIComponent(genre.slug)}/classification`,
-          "PUT",
-          { classification: "facet", facets: [] },
-        );
-        toast.success(`${genre.name} marked as a facet`);
-        afterSuccess();
-        return;
-      }
-
-      const proposal = await api<TaxonomyProposal>(
-        `/api/genres/taxonomy/${encodeURIComponent(genre.slug)}/proposal`,
-        "POST",
-      );
+      const proposal = await requestRawTagProposal(genre.slug, {
+        forFacet: action === "facet",
+      });
       setUnmappedProposal({ genre, proposal });
     } catch (error) {
       toast.error(
         error instanceof ApiError
           ? error.message
           : action === "facet"
-            ? `Failed to mark ${genre.name} as a facet`
+            ? `Could not infer a facet for ${genre.name}`
             : `Failed to enrich ${genre.name} with AI`,
       );
+      if (action === "facet") setFacetTarget(genre);
     } finally {
       setUnmappedActionBusy((current) => {
         const next = { ...current };
         delete next[genre.slug];
         return next;
       });
+    }
+  }
+
+  function classifyRawTag(genre: Genre) {
+    if (taxonomyProposalLLM?.available) {
+      void handleUnmappedAction(genre, "facet");
+    } else {
+      setFacetTarget(genre);
     }
   }
 
@@ -444,41 +383,15 @@ function GenreList() {
     toast.success(
       proposal.recommended_action === "classify_facet"
         ? `${genre.name} classified as a facet`
-        : `${genre.name} taxonomy proposal applied`,
+        : proposal.recommended_action === "classify_hybrid"
+          ? `${genre.name} split into genre and facets`
+          : `${genre.name} taxonomy proposal applied`,
     );
     afterSuccess();
     setUnmappedProposal(null);
   }
 
   const { run, isBusy } = useGenreTask(pollTask, afterSuccess);
-
-  const filtered = useMemo(() => {
-    if (!genres) return [];
-    return genres
-      .filter(
-        (g) =>
-          g.name.toLowerCase().includes(filter.toLowerCase()) &&
-          (!hideEmpty || g.artist_count > 0 || g.album_count > 0),
-      )
-      .sort((a, b) => b.artist_count - a.artist_count);
-  }, [genres, filter, hideEmpty]);
-
-  const filteredUnmapped = useMemo(
-    () =>
-      (unmappedGenres ?? [])
-        .filter(
-          (genre) =>
-            genre.name.toLowerCase().includes(filter.toLowerCase()) &&
-            (!hideEmpty || genre.artist_count > 0 || genre.album_count > 0),
-        )
-        .slice(0, 12),
-    [unmappedGenres, filter, hideEmpty],
-  );
-
-  const mappedCount = useMemo(
-    () => (genres ?? []).filter((genre) => genre.mapped).length,
-    [genres],
-  );
 
   async function reindex() {
     setIndexing(true);
@@ -524,41 +437,7 @@ function GenreList() {
     <PageHeaderLayout
       as="header"
       actions={
-        <PageHeaderActions label="Genre taxonomy controls">
-          <ActionIconButton
-            variant="row"
-            active={hideEmpty}
-            aria-pressed={hideEmpty}
-            aria-label={hideEmpty ? "Show empty genres" : "Hide empty genres"}
-            title={hideEmpty ? "Show empty genres" : "Hide empty genres"}
-            onClick={() => setHideEmpty(!hideEmpty)}
-          >
-            <SlidersHorizontal aria-hidden="true" />
-          </ActionIconButton>
-          <div
-            role="group"
-            aria-label="Genre taxonomy views"
-            className="flex items-center gap-1"
-          >
-            <ActionIconButton
-              variant="row"
-              active={viewMode === "grid"}
-              aria-pressed={viewMode === "grid"}
-              onClick={() => setViewMode("grid")}
-              title="Grid view"
-            >
-              <LayoutGrid size={14} />
-            </ActionIconButton>
-            <ActionIconButton
-              variant="row"
-              active={viewMode === "explorer"}
-              aria-pressed={viewMode === "explorer"}
-              onClick={() => setViewMode("explorer")}
-              title="Taxonomy explorer"
-            >
-              <Network size={14} />
-            </ActionIconButton>
-          </div>
+        <PageHeaderActions label="Genre taxonomy maintenance">
           {canCurateGenres ? (
             <DropdownMenu
               open={taxonomyMaintenanceOpen}
@@ -590,7 +469,9 @@ function GenreList() {
                         { limit: 80 },
                         {
                           successMessage: (r) =>
-                            `MusicBrainz sync: ${r.edges_synced ?? 0} edges, ${r.matched_musicbrainz ?? 0} matched`,
+                            `MusicBrainz sync: ${r.edges_synced ?? 0} edges, ${
+                              r.matched_musicbrainz ?? 0
+                            } matched`,
                           errorMessage: "MusicBrainz sync failed",
                           pollTimeout: 60 * 60 * 1000,
                         },
@@ -612,7 +493,9 @@ function GenreList() {
                         { limit: 160 },
                         {
                           successMessage: (r) =>
-                            `Enrichment: ${r.updated ?? 0} updated, ${r.remaining_without_external ?? 0} missing`,
+                            `Enrichment: ${r.updated ?? 0} updated, ${
+                              r.remaining_without_external ?? 0
+                            } missing`,
                           errorMessage: "Description enrichment failed",
                           pollTimeout: 45 * 60 * 1000,
                         },
@@ -645,7 +528,9 @@ function GenreList() {
                         },
                         {
                           successMessage: (r) =>
-                            `Inference: ${r.mapped ?? 0} mapped, ${r.remaining_unmapped ?? 0} unmapped`,
+                            `Inference: ${r.mapped ?? 0} mapped, ${
+                              r.remaining_unmapped ?? 0
+                            } unmapped`,
                           errorMessage: "Taxonomy inference failed",
                         },
                       )
@@ -674,7 +559,9 @@ function GenreList() {
                             const summary =
                               (r.summary as
                                 Record<string, unknown> | undefined) || {};
-                            return `Proposal: ${summary.alias_proposals ?? 0} aliases, ${summary.node_proposals ?? 0} nodes`;
+                            return `Proposal: ${
+                              summary.alias_proposals ?? 0
+                            } aliases, ${summary.node_proposals ?? 0} nodes`;
                           },
                           errorMessage: "Taxonomy rebuild proposal failed",
                           pollTimeout: 60 * 60 * 1000,
@@ -697,7 +584,9 @@ function GenreList() {
                         {},
                         {
                           successMessage: (r) =>
-                            `Cleanup: ${r.deleted_count ?? 0} invalid nodes removed`,
+                            `Cleanup: ${
+                              r.deleted_count ?? 0
+                            } invalid nodes removed`,
                           errorMessage: "Genre taxonomy cleanup failed",
                         },
                       )
@@ -732,62 +621,58 @@ function GenreList() {
       }
     >
       <div>
-        <h1 className="crate-page-title">
-          Genres
-        </h1>
+        <h1 className="crate-page-title">Genres</h1>
         <p className="mt-3 max-w-3xl text-sm text-text-muted">
           {GENRE_LIST_DESCRIPTION}
         </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {genres ? (
-            <>
-              <InfoBadge>{formatNumber(genres.length)} library tags</InfoBadge>
-              <InfoBadge tone="accent">
-                {formatNumber(mappedCount)} mapped
-              </InfoBadge>
-            </>
-          ) : (
-            <InfoBadge>Loading genre catalog</InfoBadge>
-          )}
-          {canCurateGenres && invalidTaxonomy ? (
-            <InfoBadge
-              tone={invalidTaxonomy.invalid_count > 0 ? "warning" : "success"}
-            >
-              {invalidTaxonomy.invalid_count > 0
+        <div
+          className="mt-4 flex flex-wrap gap-2"
+          aria-label="Genre taxonomy counts"
+        >
+          <InfoBadge>
+            {taxonomyHealth ? formatNumber(taxonomyHealth.node_count) : "…"}{" "}
+            taxonomy nodes
+          </InfoBadge>
+          <InfoBadge tone="accent">
+            {facetInventory
+              ? formatNumber(
+                  facetInventory.total_count || facetInventory.items.length,
+                )
+              : "…"}{" "}
+            facets
+          </InfoBadge>
+          <InfoBadge
+            tone={taxonomyHealth?.unmapped_raw_count ? "warning" : "neutral"}
+          >
+            {taxonomyHealth
+              ? formatNumber(taxonomyHealth.unmapped_raw_count)
+              : "…"}{" "}
+            unmapped tags
+          </InfoBadge>
+          <InfoBadge
+            tone={
+              invalidTaxonomy?.invalid_count
+                ? "warning"
+                : invalidTaxonomy
+                  ? "success"
+                  : "neutral"
+            }
+          >
+            {invalidTaxonomy
+              ? invalidTaxonomy.invalid_count > 0
                 ? `${formatNumber(invalidTaxonomy.invalid_count)} invalid nodes`
-                : "Taxonomy clean"}
-            </InfoBadge>
-          ) : null}
+                : "Taxonomy clean"
+              : "Checking taxonomy"}
+          </InfoBadge>
         </div>
       </div>
     </PageHeaderLayout>
   );
 
-  if (error && !genres) {
-    return (
-      <main className="min-w-0 space-y-8">
-        {pageHeader}
-        <OpsRefreshNotice
-          message="Could not load the genre catalog. Try again."
-          onRetry={refetch}
-        />
-      </main>
-    );
-  }
-  if (loading && !genres) {
-    return (
-      <main className="min-w-0 space-y-8">
-        {pageHeader}
-        <GridSkeleton count={12} columns="grid-cols-4" />
-      </main>
-    );
-  }
-
   return (
     <main className="min-w-0 space-y-8 pb-6">
       {pageHeader}
-
-      {canCurateGenres && soundHealth ? (
+      {canCurateGenres && taxonomyHealth && eqHealth ? (
         <InstrumentPanel
           as="section"
           headingLevel={2}
@@ -797,7 +682,7 @@ function GenreList() {
             tone: "accent",
           }}
           description="Listening-led EQ priorities and effective preset coverage across the taxonomy."
-          meta={`${formatNumber(soundHealth.eq.total_genres)} taxonomy nodes`}
+          meta={`${formatNumber(eqHealth.total_genres)} taxonomy nodes`}
         >
           <div className="grid gap-8 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
             <section
@@ -816,9 +701,9 @@ function GenreList() {
                 No direct preset or preset inherited from a parent. Multi-genre
                 listening is split evenly across its tags.
               </p>
-              {soundHealth.listening_priorities.length ? (
+              {listeningPriorities.length ? (
                 <div className="space-y-1">
-                  {soundHealth.listening_priorities.map((priority) => (
+                  {listeningPriorities.map((priority) => (
                     <button
                       key={priority.slug}
                       type="button"
@@ -865,7 +750,7 @@ function GenreList() {
                 Genre EQ coverage
               </MonoLabel>
               <div className="space-y-1">
-                {soundHealth.eq.sources
+                {eqHealth.sources
                   .filter((source) => source.count > 0)
                   .map((source) => (
                     <div
@@ -889,7 +774,9 @@ function GenreList() {
                         </MonoLabel>
                       </div>
                       <ProgressHairline
-                        label={`${EQ_SOURCE_LABELS[source.source] ?? source.source} EQ coverage`}
+                        label={`${
+                          EQ_SOURCE_LABELS[source.source] ?? source.source
+                        } EQ coverage`}
                         value={source.percent / 100}
                         valueText={`${source.percent}%`}
                       />
@@ -903,9 +790,13 @@ function GenreList() {
                   Needs mapping
                 </MonoLabel>
                 <dd
-                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${soundHealth.taxonomy.unmapped_raw_count > 0 ? "text-state-warning-text" : "text-text-primary"}`}
+                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${
+                    taxonomyHealth.unmapped_raw_count > 0
+                      ? "text-state-warning-text"
+                      : "text-text-primary"
+                  }`}
                 >
-                  {formatNumber(soundHealth.taxonomy.unmapped_raw_count)}
+                  {formatNumber(taxonomyHealth.unmapped_raw_count)}
                 </dd>
                 <p className="m-0 mt-1 text-xs text-text-muted">
                   Raw library tags outside the graph
@@ -916,9 +807,13 @@ function GenreList() {
                   Orphan nodes
                 </MonoLabel>
                 <dd
-                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${soundHealth.taxonomy.orphan_count > 0 ? "text-state-warning-text" : "text-text-primary"}`}
+                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${
+                    taxonomyHealth.orphan_count > 0
+                      ? "text-state-warning-text"
+                      : "text-text-primary"
+                  }`}
                 >
-                  {formatNumber(soundHealth.taxonomy.orphan_count)}
+                  {formatNumber(taxonomyHealth.orphan_count)}
                 </dd>
                 <p className="m-0 mt-1 text-xs text-text-muted">
                   Nodes without a parent relation
@@ -929,11 +824,13 @@ function GenreList() {
                   No genre EQ
                 </MonoLabel>
                 <dd
-                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${soundHealth.taxonomy.missing_effective_eq_count > 0 ? "text-state-warning-text" : "text-text-primary"}`}
+                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${
+                    taxonomyHealth.missing_effective_eq_count > 0
+                      ? "text-state-warning-text"
+                      : "text-text-primary"
+                  }`}
                 >
-                  {formatNumber(
-                    soundHealth.taxonomy.missing_effective_eq_count,
-                  )}
+                  {formatNumber(taxonomyHealth.missing_effective_eq_count)}
                 </dd>
                 <p className="m-0 mt-1 text-xs text-text-muted">
                   Nodes without a direct or inherited preset
@@ -944,9 +841,13 @@ function GenreList() {
                   Missing copy
                 </MonoLabel>
                 <dd
-                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${soundHealth.taxonomy.missing_description_count > 0 ? "text-state-warning-text" : "text-text-primary"}`}
+                  className={`m-0 mt-2 font-mono text-2xl font-normal tabular-nums ${
+                    taxonomyHealth.missing_description_count > 0
+                      ? "text-state-warning-text"
+                      : "text-text-primary"
+                  }`}
                 >
-                  {formatNumber(soundHealth.taxonomy.missing_description_count)}
+                  {formatNumber(taxonomyHealth.missing_description_count)}
                 </dd>
                 <p className="m-0 mt-1 text-xs text-text-muted">
                   Nodes without an editorial description
@@ -956,259 +857,187 @@ function GenreList() {
           </div>
         </InstrumentPanel>
       ) : null}
-
-      {error ? (
-        <OpsRefreshNotice
-          message="Could not refresh the genre catalog. Showing the last successful results."
-          onRetry={refetch}
-        />
-      ) : null}
-
-      <OpsPanel
-        title="Genre taxonomy"
-        titleTone="accent"
-        description="Navigate the curated graph or inspect the library’s raw genre tags."
+      <Tabs
+        value={activeView}
+        onValueChange={(value) => {
+          const next = new URLSearchParams(searchParams);
+          next.set("view", value);
+          setSearchParams(next);
+        }}
+        className="min-w-0"
       >
-        <div className="flex flex-col gap-4">
-          <div className="min-w-0">
-            <SearchInput
-              label="Filter genres"
-              clearLabel="Clear filter"
-              containerClassName="min-w-0"
-              value={filter}
-              onValueChange={setFilter}
-              placeholder="Filter genres..."
+        <TabsList aria-label="Genre management sections">
+          <TabsTrigger value="taxonomy">Taxonomy</TabsTrigger>
+          <TabsTrigger value="facets">Facets</TabsTrigger>
+          <TabsTrigger value="tags">Tags</TabsTrigger>
+        </TabsList>
+        <TabsContent value="taxonomy" className="mt-6 space-y-8">
+          {error && !genres ? (
+            <OpsRefreshNotice
+              message="Could not load the genre catalog. Try again."
+              onRetry={refetch}
             />
-          </div>
-
-          {wheelUnavailable ? (
-            <div
-              className="flex flex-wrap items-center gap-2 text-sm text-text-muted"
-              role="status"
-            >
-              <InfoBadge tone="warning">Wheel unavailable</InfoBadge>
-              <span>
-                Showing the tag grid until core taxonomy data is available.
-              </span>
-            </div>
+          ) : loading && !genres ? (
+            <GridSkeleton count={12} columns="grid-cols-4" />
           ) : null}
 
-          {canCurateGenres && !!invalidTaxonomy?.invalid_count && (
-            <div className="space-y-4 border-l-2 border-state-warning/60 pl-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 shrink-0 rounded-full bg-state-warning-text"
-                />
-                <MonoLabel as="h3" tone="accent" size="eyebrow">
-                  Taxonomy cleanup recommended
-                </MonoLabel>
-                <InfoBadge tone="warning">
-                  {invalidTaxonomy.invalid_count} invalid nodes
-                </InfoBadge>
-                <InfoBadge tone="warning">
-                  {invalidTaxonomy.alias_count} aliases
-                </InfoBadge>
-                <InfoBadge tone="warning">
-                  {invalidTaxonomy.edge_count} edges
-                </InfoBadge>
-              </div>
-              <p className="m-0 text-sm text-text-muted">
-                MusicBrainz syncs previously stored malformed taxonomy nodes.
-                You can remove them safely with the cleanup task.
-              </p>
-              <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2 xl:grid-cols-4">
-                {invalidTaxonomy.items.map((item) => (
-                  <div
-                    key={`invalid-taxonomy-${item.slug}`}
-                    className="min-w-0 border-b border-border-quiet py-2"
-                  >
-                    <div className="truncate text-sm font-medium text-text-primary">
-                      {item.name || item.slug}
-                    </div>
-                    <div className="mt-0.5 truncate text-xs text-text-muted">
-                      {item.reason?.replace(/-/g, " ") || "invalid node"}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {viewMode === "explorer" ? (
-            <GenreTaxonomyExplorer
-              filter={filter}
-              hideEmpty={hideEmpty}
-              canCurate={canCurateGenres}
-              canCreatePlaylists={canCuratePlaylists}
-              onChanged={afterSuccess}
-              onUnsupported={handleWheelUnavailable}
-              selectedSlug={selectedGenreSlug}
-              onSelectGenre={selectGenre}
+          {error && genres ? (
+            <OpsRefreshNotice
+              message="Could not refresh the genre catalog. Showing the last successful results."
+              onRetry={refetch}
             />
-          ) : (
-            <>
-              {(unmappedGenres?.length || 0) > 0 && (
-                <div className="space-y-3 border-l-2 border-state-warning/60 pl-4">
+          ) : null}
+
+          <OpsPanel
+            title="Genre taxonomy"
+            titleTone="accent"
+            description="Explore and curate canonical genres in the library taxonomy."
+            action={
+              <div
+                role="group"
+                aria-label="Genre taxonomy controls"
+                className="inline-flex items-center gap-1"
+              >
+                <ActionIconButton
+                  variant="row"
+                  active={hideEmpty}
+                  aria-pressed={hideEmpty}
+                  aria-label={
+                    hideEmpty ? "Show empty genres" : "Hide empty genres"
+                  }
+                  title={hideEmpty ? "Show empty genres" : "Hide empty genres"}
+                  onClick={() => setHideEmpty(!hideEmpty)}
+                >
+                  <SlidersHorizontal aria-hidden="true" />
+                </ActionIconButton>
+                <ActionIconButton
+                  variant="row"
+                  active={viewMode === "grid"}
+                  aria-pressed={viewMode === "grid"}
+                  onClick={() => setViewMode("grid")}
+                  title="Grid view"
+                >
+                  <LayoutGrid size={14} />
+                </ActionIconButton>
+                <ActionIconButton
+                  variant="row"
+                  active={viewMode === "explorer"}
+                  aria-pressed={viewMode === "explorer"}
+                  onClick={() => setViewMode("explorer")}
+                  title="Tree and wheel view"
+                >
+                  <Network size={14} />
+                </ActionIconButton>
+              </div>
+            }
+          >
+            <div className="flex flex-col gap-4">
+              <div className="min-w-0">
+                <SearchInput
+                  label="Filter genres"
+                  clearLabel="Clear filter"
+                  containerClassName="min-w-0"
+                  value={filter}
+                  onValueChange={setFilter}
+                  placeholder="Filter genres..."
+                />
+              </div>
+
+              {wheelUnavailable ? (
+                <div
+                  className="flex flex-wrap items-center gap-2 text-sm text-text-muted"
+                  role="status"
+                >
+                  <InfoBadge tone="warning">Wheel unavailable</InfoBadge>
+                  <span>
+                    Showing canonical genres in the grid until the taxonomy
+                    wheel is available.
+                  </span>
+                </div>
+              ) : null}
+
+              {canCurateGenres && !!invalidTaxonomy?.invalid_count && (
+                <div className="space-y-4 border-l-2 border-state-warning/60 pl-4">
                   <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-state-warning-text"
+                    />
                     <MonoLabel as="h3" tone="accent" size="eyebrow">
-                      Needs taxonomy mapping
+                      Taxonomy cleanup recommended
                     </MonoLabel>
                     <InfoBadge tone="warning">
-                      {filteredUnmapped.length} shown
+                      {invalidTaxonomy.invalid_count} invalid nodes
+                    </InfoBadge>
+                    <InfoBadge tone="warning">
+                      {invalidTaxonomy.alias_count} aliases
+                    </InfoBadge>
+                    <InfoBadge tone="warning">
+                      {invalidTaxonomy.edge_count} edges
                     </InfoBadge>
                   </div>
                   <p className="m-0 text-sm text-text-muted">
-                    Genres from tags or MusicBrainz that still sit outside the
-                    curated graph. This list shows up to 100 tags; run inference
-                    to map them.
+                    MusicBrainz syncs previously stored malformed taxonomy
+                    nodes. You can remove them safely with the cleanup task.
                   </p>
-                  {filteredUnmapped.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2 xl:grid-cols-3">
-                      {filteredUnmapped.map((genre) => (
-                        <div
-                          key={`unmapped-${genre.slug}`}
-                          className="flex min-w-0 items-center justify-between gap-3 border-b border-border-quiet py-2 text-left"
-                        >
-                          <div className="min-w-0 flex-1 text-left">
-                            <div className="truncate text-sm font-medium text-text-primary">
-                              {genre.name}
-                            </div>
-                            <MonoLabel as="div" className="mt-1">
-                              {formatNumber(genre.artist_count)} artists ·{" "}
-                              {formatNumber(genre.album_count)} albums
-                            </MonoLabel>
-                          </div>
-                          <UnmappedGenreActions
-                            genre={genre}
-                            busyAction={unmappedActionBusy[genre.slug] ?? null}
-                            canDelete={canCurateGenres}
-                            canEnrich={taxonomyProposalLLM?.available === true}
-                            onAction={handleUnmappedAction}
-                            onDelete={setDeleteTarget}
-                          />
+                  <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2 xl:grid-cols-4">
+                    {invalidTaxonomy.items.map((item) => (
+                      <div
+                        key={`invalid-taxonomy-${item.slug}`}
+                        className="min-w-0 border-b border-border-quiet py-2"
+                      >
+                        <div className="truncate text-sm font-medium text-text-primary">
+                          {item.name || item.slug}
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="m-0 text-sm text-text-muted" role="status">
-                      No unmapped genres match this filter.
-                    </p>
-                  )}
+                        <div className="mt-0.5 truncate text-xs text-text-muted">
+                          {item.reason?.replace(/-/g, " ") || "invalid node"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              {filtered.length === 0 ? (
-                <div className="border-y border-border-quiet px-5 py-10 text-center">
-                  <h3 className="m-0 font-display text-lg font-semibold text-text-primary">
-                    {genres?.length === 0
-                      ? "No genres indexed yet"
-                      : "No genres match this search"}
-                  </h3>
-                  <p className="mx-auto mb-0 mt-2 max-w-md text-sm text-text-muted">
-                    {genres?.length === 0
-                      ? "Index the library to build its genre catalog and taxonomy."
-                      : "Try a broader name or clear the search to see the full catalog."}
-                  </p>
-                  {genres?.length === 0 && canCurateGenres ? (
-                    <Button
-                      className="mt-4"
-                      onClick={reindex}
-                      disabled={indexing}
-                    >
-                      {indexing ? "Indexing…" : "Index Genres"}
-                    </Button>
-                  ) : filter ? (
-                    <Button
-                      className="mt-4"
-                      variant="outline"
-                      onClick={() => setFilter("")}
-                    >
-                      Clear search
-                    </Button>
-                  ) : null}
-                </div>
+              {viewMode === "explorer" ? (
+                <GenreTaxonomyExplorer
+                  filter={filter}
+                  hideEmpty={hideEmpty}
+                  canCurate={canCurateGenres}
+                  canCreatePlaylists={canCuratePlaylists}
+                  onChanged={afterSuccess}
+                  onUnsupported={handleWheelUnavailable}
+                  selectedSlug={selectedGenreSlug}
+                  onSelectGenre={selectGenre}
+                />
               ) : (
-                <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2 xl:grid-cols-3">
-                  {filtered.map((g) => (
-                    <div
-                      key={g.id}
-                      className={`group min-w-0 border-b border-border-quiet py-3 text-left ${g.mapped ? "" : "border-l-2 border-l-state-warning/60 pl-3"}`}
-                    >
-                      <div className="mb-2 flex items-start justify-between gap-2">
-                        {g.mapped ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              selectGenre(g.canonical_slug ?? g.slug)
-                            }
-                            className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left"
-                          >
-                            <div className="truncate text-sm font-semibold text-text-primary group-hover:text-accent-action-hi">
-                              {g.name}
-                            </div>
-                          </button>
-                        ) : (
-                          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary">
-                            {g.name}
-                          </span>
-                        )}
-                        <div className="flex shrink-0 items-center gap-1">
-                          <InfoBadge tone={g.mapped ? "accent" : "warning"}>
-                            {g.mapped ? "mapped" : "unmapped"}
-                          </InfoBadge>
-                          {g.mapped && canCurateGenres ? (
-                            <ActionIconButton
-                              variant="row"
-                              tone="danger"
-                              title={`Delete ${g.name}`}
-                              onClick={() => setDeleteTarget(g)}
-                            >
-                              <Trash2 aria-hidden="true" />
-                            </ActionIconButton>
-                          ) : null}
-                          {!g.mapped ? (
-                            <UnmappedGenreActions
-                              genre={g}
-                              busyAction={unmappedActionBusy[g.slug] ?? null}
-                              canDelete={canCurateGenres}
-                              canEnrich={
-                                taxonomyProposalLLM?.available === true
-                              }
-                              onAction={handleUnmappedAction}
-                              onDelete={setDeleteTarget}
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                      {g.canonical_name && g.canonical_name !== g.name && (
-                        <div className="mb-1 truncate text-sm text-text-secondary">
-                          <MonoLabel as="span" className="mr-1">
-                            Canonical
-                          </MonoLabel>
-                          {g.canonical_name}
-                        </div>
-                      )}
-                      {g.top_level_name && (
-                        <div className="mb-1 truncate text-sm text-text-secondary">
-                          <MonoLabel as="span" className="mr-1">
-                            Family
-                          </MonoLabel>
-                          {g.top_level_name}
-                        </div>
-                      )}
-                      <MonoLabel as="div" className="mt-2">
-                        {formatNumber(g.artist_count)} artists ·{" "}
-                        {formatNumber(g.album_count)} albums
-                      </MonoLabel>
-                    </div>
-                  ))}
-                </div>
+                <GenreTaxonomyGrid
+                  filter={filter}
+                  hideEmpty={hideEmpty}
+                  onSelectGenre={(slug) => selectGenre(slug)}
+                />
               )}
-            </>
-          )}
-        </div>
-      </OpsPanel>
+            </div>
+          </OpsPanel>
+        </TabsContent>
+        <TabsContent value="facets" className="mt-6">
+          <GenreFacetsPane
+            canCurate={canCurateGenres}
+            onInventoryChanged={refetchFacetInventory}
+          />
+        </TabsContent>
+        <TabsContent value="tags" className="mt-6">
+          <GenreTagsPane
+            canCurate={canCurateGenres}
+            canSuggest={taxonomyProposalLLM?.available === true}
+            busy={unmappedActionBusy}
+            onChanged={afterSuccess}
+            onClassify={(tag) => classifyRawTag(tag as Genre)}
+            onInfer={(tag) => void handleUnmappedAction(tag as Genre, "enrich")}
+            onDelete={(tag) => setDeleteTarget(tag as Genre)}
+            key={tagRefresh}
+          />
+        </TabsContent>
+      </Tabs>
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -1227,6 +1056,18 @@ function GenreList() {
           deleteTarget?.name ?? "Genre"
         } · removes raw genre assignments from artists and albums`}
       />
+
+      {facetTarget && (
+        <RawTagFacetDialog
+          key={facetTarget.slug}
+          genre={facetTarget}
+          onClose={() => setFacetTarget(null)}
+          onSaved={() => {
+            setFacetTarget(null);
+            afterSuccess();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={unmappedProposal !== null}
@@ -1308,7 +1149,9 @@ function GenreList() {
                     {unmappedProposal.proposal.relations
                       .map(
                         (relation) =>
-                          `${relation.relation_type}: ${relation.target_slugs.join(", ")}`,
+                          `${
+                            relation.relation_type
+                          }: ${relation.target_slugs.join(", ")}`,
                       )
                       .join(" · ")}
                   </p>
@@ -1326,10 +1169,23 @@ function GenreList() {
               ) : null}
               {unmappedProposal.proposal.recommended_action ===
               "needs_review" ? (
-                <InfoBadge tone="warning">
-                  AI could not make a safe recommendation. The tag remains
-                  unmapped.
-                </InfoBadge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <InfoBadge tone="warning">
+                    AI could not make a safe recommendation. The tag remains
+                    unmapped.
+                  </InfoBadge>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setFacetTarget(unmappedProposal.genre);
+                      setUnmappedProposal(null);
+                    }}
+                  >
+                    Enter facet manually
+                  </Button>
+                </div>
               ) : null}
             </div>
           ) : null

@@ -55,6 +55,13 @@ export interface RadioGenre {
   name: string;
 }
 
+export interface RadioFacet {
+  dimension: "scene" | "era" | "origin" | "label";
+  slug: string;
+  name: string;
+  artist_count?: number;
+}
+
 export type RadioState = {
   discoveryAvailable: boolean;
   starting: boolean;
@@ -148,6 +155,7 @@ export function buildSearchResults(
   searchData: RadioSearchResponse,
   genresData: RadioGenre[],
   query: string,
+  facetsData: RadioFacet[] = [],
 ): SearchResult[] {
   const items: SearchResult[] = [];
   const queryLower = query.toLowerCase();
@@ -156,6 +164,15 @@ export function buildSearchResults(
     .filter((item) => item.name.toLowerCase().includes(queryLower))
     .slice(0, 3)) {
     items.push({ type: "genre", value: genre.slug, label: genre.name });
+  }
+  for (const facet of facetsData
+    .filter((item) => item.name.toLowerCase().includes(queryLower))
+    .slice(0, 4)) {
+    items.push({
+      type: "facet",
+      value: `${facet.dimension}:${facet.slug}`,
+      label: `${facet.dimension}: ${facet.name}`,
+    });
   }
   for (const artist of searchData.artists?.slice(0, 3) ?? []) {
     items.push({

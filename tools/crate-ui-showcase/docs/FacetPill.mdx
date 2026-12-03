@@ -1,0 +1,21 @@
+import { Meta, Canvas, Controls } from "@storybook/addon-docs/blocks";
+import * as Stories from "../stories/FacetPill.stories";
+import { EntryDetails } from "../components/Catalogue";
+import { DocHeading } from "../components/DocHeading";
+
+<Meta of={Stories} />
+
+<DocHeading as="h1">FacetPill</DocHeading>
+
+<EntryDetails id="facet-pill" />
+
+<DocHeading as="h2">Contract</DocHeading>
+
+- Shows a facet dimension and value in one rounded pill, separated with the same vertical divider as GenrePill.
+- Values use `--facet-accent`, which resolves to the warning amber. Style facet values through that token, not through `--state-warning` directly.
+- FacetPillRow wraps and bounds a list of deduplicated dimension/slug values.
+- The visible dimension and value are the accessible text: a visually hidden ": " joins them, so assistive technology reads "dimension: value". No aria-label, aria-hidden value or native title tooltip; interactive wrappers (buttons, links) supply their own action names.
+
+<DocHeading as="h2">Component</DocHeading>
+
+<Canvas of={Stories.FacetValues} />

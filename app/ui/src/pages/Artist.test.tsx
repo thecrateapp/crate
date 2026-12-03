@@ -516,3 +516,61 @@ it("passes the loaded catalogue identity to Stats without another catalogue requ
     }),
   );
 });
+
+it("approves an inferred facet proposal with the task that produced it", async () => {
+  const refetch = vi.fn();
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data:
+      url === "/api/artist-slugs/artist"
+        ? {
+            id: 7,
+            entity_uid: "artist-uid",
+            slug: "artist",
+            name: "Artist",
+            albums: [],
+          }
+        : null,
+    loading: false,
+    error: null,
+    refetch,
+  }));
+  const facets = [
+    {
+      type: "scene",
+      value: "east bay punk",
+      confidence: "high",
+      rationale: "Closely associated with the East Bay punk scene.",
+    },
+  ];
+  mockApi.mockImplementation(async (url: string) =>
+    url.endsWith("/facets/infer") ? { task_id: "facet-task" } : {},
+  );
+  mockWaitForTask.mockResolvedValue({
+    status: "completed",
+    result: { facets, summary: "", abstained: false, model: "test-model" },
+  } as Awaited<ReturnType<typeof waitForTask>>);
+
+  renderWithAdminProviders(
+    <Routes>
+      <Route path="/artists/:artistSlug" element={<Artist />} />
+    </Routes>,
+    { route: "/artists/artist" },
+  );
+  await waitFor(() => expect(mockHero).toHaveBeenCalled());
+  const { onInferFacets } = mockHero.mock.lastCall![0] as {
+    onInferFacets: () => void;
+  };
+  act(() => onInferFacets());
+
+  const approve = await screen.findByRole("button", { name: "Approve facets" });
+  await userEvent.click(approve);
+
+  await waitFor(() =>
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/artists/by-entity/artist-uid/facets/approve",
+      "POST",
+      { facets, task_id: "facet-task" },
+    ),
+  );
+  expect(mockWaitForTask).toHaveBeenCalledWith("facet-task", 180000);
+});

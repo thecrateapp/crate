@@ -37,7 +37,7 @@ export function AIButton({
           data-admin-ux="ai-bot"
           aria-hidden="true"
           size={CRATE_ICON_SIZE.sm}
-          className="size-4 shrink-0 scale-125"
+          className="size-4 shrink-0 scale-125 text-white"
         />
       ) : null}
       {children}
