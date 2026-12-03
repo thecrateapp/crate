@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isLocalApiTarget,
   loopbackProxyCookies,
   withoutBrowserOrigin,
 } from "../dev/proxy-cookies";
@@ -46,4 +47,20 @@ describe("development API proxy request origin", () => {
     withoutBrowserOrigin({ removeHeader: (name) => headers.delete(name) });
     expect([...headers.keys()]).toEqual(["cookie"]);
   });
+  it.each([
+    ["http://localhost:8585", true],
+    ["http://127.0.0.1:8585", true],
+    ["http://[::1]:8585", true],
+    ["http://api:8585", true],
+    ["http://host.docker.internal:8585", true],
+    ["https://api.lespedants.org", false],
+    ["http://192.168.1.20:8585", false],
+    ["https://localhost.attacker.test", false],
+    ["not a url", false],
+  ])(
+    "only strips the Origin for remote API targets (%s local: %s)",
+    (target, local) => {
+      expect(isLocalApiTarget(target)).toBe(local);
+    },
+  );
 });
