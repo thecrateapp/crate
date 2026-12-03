@@ -53,7 +53,9 @@ export function ArtistFacetInferenceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>Review facets for {artist.name}</DialogTitle>
+          <DialogTitle className="font-display">
+            Review facets for {artist.name}
+          </DialogTitle>
           <DialogDescription>
             Review the proposed facets. Approval replaces this artist’s
             previously approved AI facets.
