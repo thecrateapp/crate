@@ -65,39 +65,41 @@ export function GenreMergeDialog({
       description="Choose the genre to keep. The source becomes an alias, and its tags, facets, and relationships move to the destination."
       size="sm"
     >
-      <ModalBody className="grid gap-4 p-5">
-        <FormField label="Destination genre">
-          <AdminSelect
-            searchable
-            searchPlaceholder="Search genres…"
-            placeholder="Choose a genre"
-            value={targetSlug}
-            onChange={(value) => {
-              setTargetSlug(value);
-              setError("");
-            }}
-            options={genres
-              .filter((genre) => genre.slug !== source.slug)
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((genre) => ({
-                value: genre.slug,
-                label: genre.name,
-                searchText: genre.slug,
-              }))}
-            allowClear={false}
-            disabled={saving}
-            triggerClassName="w-full max-w-none"
-          />
-        </FormField>
-        <p className="m-0 text-sm text-text-muted">
-          The destination keeps its existing metadata. This merge cannot be
-          undone.
-        </p>
-        {error && (
-          <p role="alert" className="m-0 text-sm text-state-warning-text">
-            {error}
+      <ModalBody>
+        <div className="grid gap-4 p-5">
+          <FormField label="Destination genre">
+            <AdminSelect
+              searchable
+              searchPlaceholder="Search genres…"
+              placeholder="Choose a genre"
+              value={targetSlug}
+              onChange={(value) => {
+                setTargetSlug(value);
+                setError("");
+              }}
+              options={genres
+                .filter((genre) => genre.slug !== source.slug)
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((genre) => ({
+                  value: genre.slug,
+                  label: genre.name,
+                  searchText: genre.slug,
+                }))}
+              allowClear={false}
+              disabled={saving}
+              triggerClassName="w-full max-w-none"
+            />
+          </FormField>
+          <p className="m-0 text-sm text-text-muted">
+            The destination keeps its existing metadata. This merge cannot be
+            undone.
           </p>
-        )}
+          {error && (
+            <p role="alert" className="m-0 text-sm text-state-warning-text">
+              {error}
+            </p>
+          )}
+        </div>
       </ModalBody>
       <ModalFooter>
         <Button

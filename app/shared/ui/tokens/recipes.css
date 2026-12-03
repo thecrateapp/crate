@@ -1914,7 +1914,7 @@ button.genre-pill:hover,
 
 /* FacetPill value: the independent facet accent, never a semantic state tone. */
 .crate-facet-pill-value {
-  color: var(--facet-accent);
+  color: var(--state-warning);
 }
 
 .explore-genre-card {

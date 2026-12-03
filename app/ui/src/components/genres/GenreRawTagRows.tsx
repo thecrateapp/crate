@@ -181,7 +181,7 @@ function GenreRawTagRow({
         ) : null}
       </div>
       <div className="flex min-w-0 items-center justify-between gap-3">
-        <MonoLabel as="p" className="mb-0 truncate">
+        <MonoLabel as="p" className="truncate">
           {formatNumber(tag.artist_count)} artists ·{" "}
           {formatNumber(tag.album_count)} albums
         </MonoLabel>

@@ -864,14 +864,14 @@ function GenreList() {
           next.set("view", value);
           setSearchParams(next);
         }}
-        className="min-w-0"
+        className="min-w-0 gap-10"
       >
         <TabsList aria-label="Genre management sections">
           <TabsTrigger value="taxonomy">Taxonomy</TabsTrigger>
           <TabsTrigger value="facets">Facets</TabsTrigger>
           <TabsTrigger value="tags">Tags</TabsTrigger>
         </TabsList>
-        <TabsContent value="taxonomy" className="mt-6 space-y-8">
+        <TabsContent value="taxonomy" className="space-y-8">
           {error && !genres ? (
             <OpsRefreshNotice
               message="Could not load the genre catalog. Try again."
@@ -1019,13 +1019,13 @@ function GenreList() {
             </div>
           </OpsPanel>
         </TabsContent>
-        <TabsContent value="facets" className="mt-6">
+        <TabsContent value="facets">
           <GenreFacetsPane
             canCurate={canCurateGenres}
             onInventoryChanged={refetchFacetInventory}
           />
         </TabsContent>
-        <TabsContent value="tags" className="mt-6">
+        <TabsContent value="tags">
           <GenreTagsPane
             canCurate={canCurateGenres}
             canSuggest={taxonomyProposalLLM?.available === true}

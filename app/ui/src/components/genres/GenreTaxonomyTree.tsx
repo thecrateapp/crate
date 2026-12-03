@@ -687,8 +687,8 @@ function NodeDetailPanel({
       </div>
 
       {node.raw_tags && node.raw_tags.length > 0 ? (
-        <div className="border-t border-border-quiet pt-4">
-          <MonoLabel as="div" tone="accent" size="label" className="mb-2">
+        <div className="space-y-2 border-t border-border-quiet pt-4">
+          <MonoLabel as="div" tone="accent" size="label">
             Hybrid raw tags · {node.raw_tags.length}
           </MonoLabel>
           <div className="space-y-2">
@@ -699,7 +699,7 @@ function NodeDetailPanel({
               >
                 <GenrePill
                   item={{ name: tag.name, slug: tag.slug, source: node.slug }}
-                  className="border-border bg-transparent text-text-secondary"
+                  tone="quiet"
                 />
                 {tag.facets.map((facet) => (
                   <InfoBadge key={`${facet.dimension}:${facet.slug}`}>
@@ -722,7 +722,7 @@ function NodeDetailPanel({
               <GenrePill
                 key={alias}
                 item={{ name: alias, slug: alias, source: node.slug }}
-                className="border-border bg-transparent text-text-secondary"
+                tone="quiet"
               />
             ))}
           </div>

@@ -54,7 +54,6 @@ const colors = [
   "--text-subtle",
   "--accent-action",
   "--accent-action-hi",
-  "--facet-accent",
   "--state-warning-text",
   "--border-quiet",
 ];

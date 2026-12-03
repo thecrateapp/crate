@@ -53,9 +53,7 @@ export function ArtistFacetInferenceDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle className="font-display">
-            Review facets for {artist.name}
-          </DialogTitle>
+          <DialogTitle>Review facets for {artist.name}</DialogTitle>
           <DialogDescription>
             Review the proposed facets. Approval replaces this artist’s
             previously approved AI facets.
@@ -99,9 +97,9 @@ export function ArtistFacetInferenceDialog({
                 {facets.map((facet) => (
                   <li
                     key={`${facet.type}:${facet.value}`}
-                    className="flex gap-3 py-3 first:pt-0"
+                    className="flex items-baseline gap-3 py-3 first:pt-0"
                   >
-                    <MonoLabel tone="accent" className="mt-0.5 shrink-0">
+                    <MonoLabel tone="accent" className="shrink-0">
                       {facet.type}
                     </MonoLabel>
                     <div className="min-w-0">

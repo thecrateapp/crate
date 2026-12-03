@@ -69,7 +69,7 @@ export function GenreTaxonomyGrid({
         />
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <MonoLabel as="p" className="m-0">
+        <MonoLabel as="p">
           {formatNumber(nodes.length)} canonical genres
         </MonoLabel>
       </div>
@@ -80,7 +80,7 @@ export function GenreTaxonomyGrid({
               key={node.slug}
               type="button"
               onClick={() => onSelectGenre(node.slug)}
-              className="group flex h-full min-w-0 flex-col items-start border-b border-border-quiet py-3 text-left transition-colors"
+              className="group flex h-full min-w-0 flex-col items-start gap-3 border-b border-border-quiet py-3 text-left transition-colors"
             >
               <span className="flex w-full min-w-0 items-center justify-between gap-3">
                 <span className="min-w-0 truncate font-display text-sm font-semibold text-accent-action-hi">
@@ -89,7 +89,7 @@ export function GenreTaxonomyGrid({
                 {node.origin === "core" ? <InfoBadge>core</InfoBadge> : null}
               </span>
               {node.parent_slugs.length || node.alias_names.length ? (
-                <span className="mt-3 flex min-w-0 flex-col gap-1 text-xs text-text-muted">
+                <span className="flex min-w-0 flex-col gap-1 text-xs text-text-muted">
                   {node.parent_slugs.length ? (
                     <span className="min-w-0">
                       <MonoLabel as="span" size="label">
@@ -120,7 +120,7 @@ export function GenreTaxonomyGrid({
                   ) : null}
                 </span>
               ) : null}
-              <MonoLabel as="span" className="mt-3">
+              <MonoLabel as="span">
                 {formatNumber(node.artist_count)} artists ·{" "}
                 {formatNumber(node.album_count)} albums
               </MonoLabel>

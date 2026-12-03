@@ -84,93 +84,96 @@ export function FacetDuplicateReviewDialog({
       closeOnEscape={!saving}
       closeOnOverlay={!saving}
     >
-      <ModalBody className="grid gap-5 p-5">
-        {suggestions.error ? (
-          <OpsRefreshNotice
-            message="Could not load suggestions."
-            onRetry={suggestions.refetch}
-          />
-        ) : suggestions.loading ? (
-          <p role="status" className="m-0 py-5 text-sm text-text-muted">
-            Finding similar values…
-          </p>
-        ) : items.length ? (
-          <HairlineList as="ul" label="Similar facet values">
-            {items.map((pair) => {
-              const key = `${pair.dimension}:${pair.left.slug}:${pair.right.slug}`;
-              const active = selected === pair;
-              return (
-                <HairlineRow
-                  key={key}
-                  asChild
-                  active={active}
-                  trailing={
-                    <InfoBadge>
-                      {Math.round(pair.similarity * 100)}% match
-                    </InfoBadge>
-                  }
-                >
-                  <button
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={`Review ${pair.left.name} and ${pair.right.name}`}
-                    onClick={() => choose(pair)}
-                  >
-                    <span className="flex min-w-0 flex-wrap items-center gap-2">
-                      <FacetPill item={pair.left} />
-                      <span className="text-text-muted">and</span>
-                      <FacetPill item={pair.right} />
-                    </span>
-                  </button>
-                </HairlineRow>
-              );
-            })}
-          </HairlineList>
-        ) : (
-          <p role="status" className="m-0 py-5 text-sm text-text-muted">
-            No similar facet values need review.
-          </p>
-        )}
-
-        {selected && keepValue && mergeValue && (
-          <section className="grid gap-3 border-t border-border-quiet pt-4">
-            <MonoLabel as="h3" tone="accent" size="eyebrow">
-              Merge decision
-            </MonoLabel>
-            <div className="flex flex-wrap items-center gap-2">
-              <FacetPill item={mergeValue} />
-              <span className="text-sm text-text-muted">
-                will become an alias of
-              </span>
-              <FacetPill item={keepValue} />
-            </div>
-            <div
-              role="group"
-              aria-label="Canonical facet value to keep"
-              className="flex flex-wrap gap-2"
-            >
-              {[selected.left, selected.right].map((facet) => (
-                <FilterChip
-                  key={facet.slug}
-                  active={keepSlug === facet.slug}
-                  disabled={saving}
-                  onClick={() => setKeepSlug(facet.slug)}
-                >
-                  {facet.name}
-                </FilterChip>
-              ))}
-            </div>
-            <p className="m-0 text-sm text-text-muted">
-              Artist assignments and hybrid tag mappings move to the kept value.
-              Existing playlist rules using the old spelling will keep working.
+      <ModalBody>
+        <div className="grid gap-5 p-5">
+          {suggestions.error ? (
+            <OpsRefreshNotice
+              message="Could not load suggestions."
+              onRetry={suggestions.refetch}
+            />
+          ) : suggestions.loading ? (
+            <p role="status" className="m-0 py-5 text-sm text-text-muted">
+              Finding similar values…
             </p>
-            {error ? (
-              <p role="alert" className="m-0 text-sm text-state-warning-text">
-                {error}
+          ) : items.length ? (
+            <HairlineList as="ul" label="Similar facet values">
+              {items.map((pair) => {
+                const key = `${pair.dimension}:${pair.left.slug}:${pair.right.slug}`;
+                const active = selected === pair;
+                return (
+                  <HairlineRow
+                    key={key}
+                    asChild
+                    active={active}
+                    trailing={
+                      <InfoBadge>
+                        {Math.round(pair.similarity * 100)}% match
+                      </InfoBadge>
+                    }
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={`Review ${pair.left.name} and ${pair.right.name}`}
+                      onClick={() => choose(pair)}
+                    >
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
+                        <FacetPill item={pair.left} />
+                        <span className="text-text-muted">and</span>
+                        <FacetPill item={pair.right} />
+                      </span>
+                    </button>
+                  </HairlineRow>
+                );
+              })}
+            </HairlineList>
+          ) : (
+            <p role="status" className="m-0 py-5 text-sm text-text-muted">
+              No similar facet values need review.
+            </p>
+          )}
+
+          {selected && keepValue && mergeValue && (
+            <section className="grid gap-3 border-t border-border-quiet pt-4">
+              <MonoLabel as="h3" tone="accent" size="eyebrow">
+                Merge decision
+              </MonoLabel>
+              <div className="flex flex-wrap items-center gap-2">
+                <FacetPill item={mergeValue} />
+                <span className="text-sm text-text-muted">
+                  will become an alias of
+                </span>
+                <FacetPill item={keepValue} />
+              </div>
+              <div
+                role="group"
+                aria-label="Canonical facet value to keep"
+                className="flex flex-wrap gap-2"
+              >
+                {[selected.left, selected.right].map((facet) => (
+                  <FilterChip
+                    key={facet.slug}
+                    active={keepSlug === facet.slug}
+                    disabled={saving}
+                    onClick={() => setKeepSlug(facet.slug)}
+                  >
+                    {facet.name}
+                  </FilterChip>
+                ))}
+              </div>
+              <p className="m-0 text-sm text-text-muted">
+                Artist assignments and hybrid tag mappings move to the kept
+                value. Existing playlist rules using the old spelling will keep
+                working.
               </p>
-            ) : null}
-          </section>
-        )}
+              {error ? (
+                <p role="alert" className="m-0 text-sm text-state-warning-text">
+                  {error}
+                </p>
+              ) : null}
+            </section>
+          )}
+        </div>
       </ModalBody>
       <ModalFooter>
         <Button variant="ghost" disabled={saving} onClick={onClose}>

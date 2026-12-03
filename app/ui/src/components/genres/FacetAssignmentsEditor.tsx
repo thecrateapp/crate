@@ -82,104 +82,111 @@ export function FacetAssignmentsEditor(props: EditorProps) {
       closeOnEscape={!saving}
       closeOnOverlay={!saving}
     >
-      <ModalBody className="grid gap-6 p-5">
-        {target === "add" && (
-          <FormField label="Source" kind="group">
-            {(control) => (
-              <div className="grid gap-2" role="group" {...control}>
-                <SearchInput
-                  label="Search sources"
-                  placeholder="Search hybrid tags…"
-                  maxLength={128}
-                  onDebouncedChange={setQuery}
-                  disabled={saving}
-                />
-                <AdminSelect
-                  ariaLabel="Assignment source"
-                  value={picked ? sourceKey(picked) : ""}
-                  onChange={(value) => {
-                    if (picked && sourceKey(picked) === value) return;
-                    setSubmitReady(false);
-                    setPicked(
-                      options.find((item) => sourceKey(item) === value) ?? null,
-                    );
-                  }}
-                  options={(picked &&
-                  !options.some((item) => sourceKey(item) === sourceKey(picked))
-                    ? [picked, ...options]
-                    : options
-                  ).map((item) => ({
-                    value: sourceKey(item),
-                    label: `${item.name} · Hybrid tag`,
-                  }))}
-                  placeholder={
-                    search.loading ? "Loading sources…" : "Choose a hybrid tag"
-                  }
-                  allowClear={false}
-                  triggerClassName={fieldWidth}
-                  disabled={saving || !options.length}
-                />
-                {search.error ? (
-                  <OpsRefreshNotice
-                    message="Could not load sources."
-                    onRetry={search.refetch}
+      <ModalBody>
+        <div className="grid gap-6 p-5">
+          {target === "add" && (
+            <FormField label="Source" kind="group">
+              {(control) => (
+                <div className="grid gap-2" role="group" {...control}>
+                  <SearchInput
+                    label="Search sources"
+                    placeholder="Search hybrid tags…"
+                    maxLength={128}
+                    onDebouncedChange={setQuery}
+                    disabled={saving}
                   />
-                ) : null}
-                {!search.loading && !search.error && !options.length ? (
-                  <p role="status">No sources match this search.</p>
-                ) : null}
-              </div>
-            )}
-          </FormField>
-        )}
-        {ref && !source ? (
-          detail.error ? (
-            <OpsRefreshNotice
-              message="Could not load assignments."
-              onRetry={detail.refetch}
-            />
-          ) : (
-            <p role="status">
-              {detail.loading || !detail.data || detail.data.items.length
-                ? "Loading assignments…"
-                : "This source is no longer available."}
-            </p>
-          )
-        ) : null}
-        {source && (
-          <>
-            {source.kind === "hybrid" && source.canonical_name && (
-              <section
-                aria-label="Canonical genre produced by this hybrid tag"
-                className="grid gap-2 border-t border-border-quiet pt-4"
-              >
-                <MonoLabel as="h3" size="label">
-                  Canonical genre
-                </MonoLabel>
-                <div>
-                  <GenrePill
-                    item={{
-                      name: source.canonical_name,
-                      slug: source.canonical_slug ?? source.canonical_name,
+                  <AdminSelect
+                    ariaLabel="Assignment source"
+                    value={picked ? sourceKey(picked) : ""}
+                    onChange={(value) => {
+                      if (picked && sourceKey(picked) === value) return;
+                      setSubmitReady(false);
+                      setPicked(
+                        options.find((item) => sourceKey(item) === value) ??
+                          null,
+                      );
                     }}
+                    options={(picked &&
+                    !options.some(
+                      (item) => sourceKey(item) === sourceKey(picked),
+                    )
+                      ? [picked, ...options]
+                      : options
+                    ).map((item) => ({
+                      value: sourceKey(item),
+                      label: `${item.name} · Hybrid tag`,
+                    }))}
+                    placeholder={
+                      search.loading
+                        ? "Loading sources…"
+                        : "Choose a hybrid tag"
+                    }
+                    allowClear={false}
+                    triggerClassName={fieldWidth}
+                    disabled={saving || !options.length}
                   />
+                  {search.error ? (
+                    <OpsRefreshNotice
+                      message="Could not load sources."
+                      onRetry={search.refetch}
+                    />
+                  ) : null}
+                  {!search.loading && !search.error && !options.length ? (
+                    <p role="status">No sources match this search.</p>
+                  ) : null}
                 </div>
-                <p className="m-0 text-sm text-text-muted">
-                  This genre and the assigned facets apply to an artist only
-                  while the original hybrid tag is present.
-                </p>
-              </section>
-            )}
-            <FacetDraft
-              key={sourceKey(source)}
-              {...props}
-              source={source}
-              saving={saving}
-              setSaving={setSaving}
-              setSubmitReady={setSubmitReady}
-            />
-          </>
-        )}
+              )}
+            </FormField>
+          )}
+          {ref && !source ? (
+            detail.error ? (
+              <OpsRefreshNotice
+                message="Could not load assignments."
+                onRetry={detail.refetch}
+              />
+            ) : (
+              <p role="status">
+                {detail.loading || !detail.data || detail.data.items.length
+                  ? "Loading assignments…"
+                  : "This source is no longer available."}
+              </p>
+            )
+          ) : null}
+          {source && (
+            <>
+              {source.kind === "hybrid" && source.canonical_name && (
+                <section
+                  aria-label="Canonical genre produced by this hybrid tag"
+                  className="grid gap-2 border-t border-border-quiet pt-4"
+                >
+                  <MonoLabel as="h3" size="label">
+                    Canonical genre
+                  </MonoLabel>
+                  <div>
+                    <GenrePill
+                      item={{
+                        name: source.canonical_name,
+                        slug: source.canonical_slug ?? source.canonical_name,
+                      }}
+                    />
+                  </div>
+                  <p className="m-0 text-sm text-text-muted">
+                    This genre and the assigned facets apply to an artist only
+                    while the original hybrid tag is present.
+                  </p>
+                </section>
+              )}
+              <FacetDraft
+                key={sourceKey(source)}
+                {...props}
+                source={source}
+                saving={saving}
+                setSaving={setSaving}
+                setSubmitReady={setSubmitReady}
+              />
+            </>
+          )}
+        </div>
       </ModalBody>
       <ModalFooter>
         <Button variant="ghost" disabled={saving} onClick={onClose}>

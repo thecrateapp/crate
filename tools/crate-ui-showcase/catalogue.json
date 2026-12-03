@@ -63,9 +63,9 @@
         "app/shared/ui/tokens/index.css": "f8d2752d17d286f270fdaa2a21cd2f5111e39620f3207ced101a4269629a2c79",
         "app/shared/ui/tokens/interactive.css": "25b88613c48a5fb0f6a0a390069229f87dea84f649c0b7a27629c1bcf22aa9c2",
         "app/shared/ui/tokens/metrics.css": "8a0ba360b0a7f57cda363ed27f9a4de036fa983645627eca123e9f88bcabcf44",
-        "app/shared/ui/tokens/product.css": "8adb15f7cb36f92b2d29363397e9ac0ef76dae1e635a2f28df4f6dbe8e2c65ea",
+        "app/shared/ui/tokens/product.css": "ae227ee09af662d574acfc0d022b8bf6ae462187da8f2d6b72370820d9449c73",
         "app/shared/ui/tokens/radius.css": "70190253b3790eae1332dd78e3427765fb23ad8c544b0b13f8d6737d9d2999ea",
-        "app/shared/ui/tokens/recipes.css": "d5a0d37f115897195ccbede6af915c38df83d08d9c4f50e06697d1deeb042349",
+        "app/shared/ui/tokens/recipes.css": "be827b67ee801ffc1d6ce57be91734ff127e2d26c0584c8cb0a1feef43da93a9",
         "app/shared/ui/tokens/semantic.css": "f48ce59523a65c6ad48bacfeeed35743d777026d36c7862c60dcb94a2fb49276",
         "app/shared/ui/tokens/surfaces.css": "001f243989d839c91d430e6bd9302b9f5f02e4964bc0537ba9d937cea2ee224d",
         "app/shared/ui/tokens/themes.css": "32e91043130325ed786f6806b0953dd678253a21a1a6dddb627a002c8cdfd977",
@@ -73,8 +73,8 @@
         "app/shared/ui/tokens/z-index.css": "6eabb7a2757ecf11bc8266ca27af019c8df51a5214fb272478dec3402b8e374b",
         "app/shared/fonts/bricolage-grotesque.css": "5cfda59257c0eca03472772615ee85dae2f4858d21aa3550330e4b87c92206dc",
         "app/shared/fonts/poppins.css": "bc790b9ed88994d48fc29294710f4ba039e335be463b8898fc7ab8ae3e7347da",
-        "tools/crate-ui-showcase/stories/Fundamentals.stories.tsx": "ea5aac577262c889e4bfa2e9fdb573e9b70ee96f7cf94ac9ab0f433e7c26d6a6",
-        "tools/crate-ui-showcase/docs/Fundamentals.mdx": "c7ba7b630c2eca1eefc7ff5975c890911cd5d32bcfa4aadb3e0f8f5496fa1ab7"
+        "tools/crate-ui-showcase/stories/Fundamentals.stories.tsx": "9563ac6a5a216d103a21b443cdff9bfd731f7e50517b563812bb4114aabae831",
+        "tools/crate-ui-showcase/docs/Fundamentals.mdx": "9c36d273f961d798b9318195c52d4e349b0a6e9d16ba1dfda86e8fdd4e79630b"
       },
       "category": "Foundations"
     },
@@ -234,9 +234,9 @@
       ],
       "knownIssues": [],
       "fingerprints": {
-        "app/shared/ui/domain/genres/GenrePill.tsx": "14157d29ac4772da51d757916af4de54f776adc0f6623282ac655cef295f0838",
-        "tools/crate-ui-showcase/stories/GenrePill.stories.tsx": "5e225db11fee150b12772c13ae3490154bab0f8e0bf23e0d51c40d7edb1a606e",
-        "tools/crate-ui-showcase/docs/GenrePill.mdx": "528768e56ede4fdda422bed72b8febfcee9902fc4fc8da98fb8f61259edde7a3"
+        "app/shared/ui/domain/genres/GenrePill.tsx": "bccbbf2356d906a6828a30218fe4dc4e52ffb9b35b9be4a7f2cd21870c268e1f",
+        "tools/crate-ui-showcase/stories/GenrePill.stories.tsx": "b08498b84e3bd9e917b6c6b3bf0b5f10db76a537f9f2f9dd1b75c25d1f6699c2",
+        "tools/crate-ui-showcase/docs/GenrePill.mdx": "ba85a15f4fd22130fbac80cdb2fab1d9db691b9ed6dca17058e2667670482688"
       },
       "category": "Data Display"
     },
@@ -256,7 +256,7 @@
       "fingerprints": {
         "app/shared/ui/domain/genres/FacetPill.tsx": "6fed92a66d651cc62c5e8d62ff23753abd4a5cfdeb834fcc068537c4a4f7af19",
         "tools/crate-ui-showcase/stories/FacetPill.stories.tsx": "82829367d395290a8984bb5d7d00da914dc77c344a54f5f04b4eb354294b936d",
-        "tools/crate-ui-showcase/docs/FacetPill.mdx": "67cb7f3ff625f98dda713a553daff74580e8f4bff24d00a26e95782f5e715241"
+        "tools/crate-ui-showcase/docs/FacetPill.mdx": "6fd4bf62eaf042c3d9e4fc50bb104a250eb208cd78ab468b20dfdd3b8c6e1cf5"
       },
       "category": "Data Display"
     },

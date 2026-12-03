@@ -51,9 +51,6 @@
     var(--state-danger)
   );
   --genre-tone-default: var(--accent-action);
-  /* Facet accent (FacetPill values): the warning amber, kept behind its own
-     token so facet styling can diverge later without touching warning states. */
-  --facet-accent: var(--state-warning);
   --genre-tone-ink: color-mix(
     in srgb,
     var(--surface-canvas) 80%,

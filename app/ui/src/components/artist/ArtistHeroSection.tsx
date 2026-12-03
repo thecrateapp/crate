@@ -415,7 +415,11 @@ export function ArtistHeroSection({
             ))}
           </div>
         ) : null}
-        <FacetPillRow items={facetProfile ?? []} max={6} className="mt-1.5" />
+        {facetProfile && facetProfile.length > 0 ? (
+          <div className="mt-1.5">
+            <FacetPillRow items={facetProfile} max={6} />
+          </div>
+        ) : null}
       </PageHero>
       {canEditArtwork ? (
         <>
