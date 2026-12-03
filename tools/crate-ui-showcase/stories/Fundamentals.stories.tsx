@@ -9,7 +9,7 @@ import {
   GripVertical,
   ArrowDownToLineBold,
   CRATE_ICON_SIZE,
-  Layers,
+  Layers as LayersIcon,
   SsdRound,
   CloudStorage,
   ServerPath,
@@ -186,7 +186,7 @@ export const Icons: Story = {
         <Bot aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
         <ArrowLeft aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
         <Play aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
-        <Layers aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
+        <LayersIcon aria-hidden="true" size={CRATE_ICON_SIZE.lg} />
       </div>
       <div className="showcase-line" aria-label="Backup destination kinds">
         <SsdRound aria-hidden="true" size={CRATE_ICON_SIZE.lg} />

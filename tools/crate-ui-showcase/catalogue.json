@@ -73,7 +73,7 @@
         "app/shared/ui/tokens/z-index.css": "6eabb7a2757ecf11bc8266ca27af019c8df51a5214fb272478dec3402b8e374b",
         "app/shared/fonts/bricolage-grotesque.css": "5cfda59257c0eca03472772615ee85dae2f4858d21aa3550330e4b87c92206dc",
         "app/shared/fonts/poppins.css": "bc790b9ed88994d48fc29294710f4ba039e335be463b8898fc7ab8ae3e7347da",
-        "tools/crate-ui-showcase/stories/Fundamentals.stories.tsx": "22e819de4f903471f8feaddb19807280421062cb37f2a245c29fe33f5a6a642a",
+        "tools/crate-ui-showcase/stories/Fundamentals.stories.tsx": "ea5aac577262c889e4bfa2e9fdb573e9b70ee96f7cf94ac9ab0f433e7c26d6a6",
         "tools/crate-ui-showcase/docs/Fundamentals.mdx": "c7ba7b630c2eca1eefc7ff5975c890911cd5d32bcfa4aadb3e0f8f5496fa1ab7"
       },
       "category": "Foundations"
