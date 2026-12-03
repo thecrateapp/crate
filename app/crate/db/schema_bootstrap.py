@@ -214,3 +214,8 @@ def create_schema(cur):
     )
 
     create_account_data_v168_schema(cur)
+    from crate.db.schema_sections.ai_provider_templates_v173 import (
+        create_ai_provider_templates_v173_schema,
+    )
+
+    create_ai_provider_templates_v173_schema(cur)

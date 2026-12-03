@@ -63,7 +63,12 @@ export interface Profile {
   versions: Version[];
 }
 export type OpenAICompatibleTemplate =
-  "moonshot" | "dashscope_intl" | "openrouter" | "custom";
+  | "moonshot"
+  | "moonshot_code"
+  | "nvidia_nim"
+  | "dashscope_intl"
+  | "openrouter"
+  | "custom";
 export type ReasoningControl =
   "none" | "thinking" | "enable_thinking" | "reasoning_effort" | "reasoning";
 /** One model an admin declares for an OpenAI-compatible connection. */

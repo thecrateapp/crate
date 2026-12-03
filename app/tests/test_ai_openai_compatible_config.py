@@ -17,10 +17,10 @@ from crate.ai.contracts import (
 )
 from crate.credentials import load_secret
 from crate.db.repositories import ai_configuration as store
-from crate.db.schema_sections.ai_openai_compatible_v153 import (
-    V153_PATH_PREFIXES,
-    V153_TEMPLATE_ORIGINS,
-    V153_TEMPLATES,
+from crate.db.schema_sections.ai_provider_templates_v173 import (
+    V173_PATH_PREFIXES,
+    V173_TEMPLATE_ORIGINS,
+    V173_TEMPLATES,
 )
 from crate.db.tx import read_scope
 
@@ -29,6 +29,22 @@ KIMI = {
     "context_window": 262144,
     "max_output_tokens": 32768,
     "structured_output": "json_object",
+    "reasoning": "reasoning_effort",
+    "reasoning_levels": ["low", "high", "max"],
+}
+KIMI_CODE = {
+    "model_id": "k3-256k",
+    "context_window": 262144,
+    "max_output_tokens": 32768,
+    "structured_output": "json_object",
+    "reasoning": "reasoning_effort",
+    "reasoning_levels": ["low", "high", "max"],
+}
+NVIDIA_KIMI = {
+    "model_id": "moonshotai/kimi-k3.1-pro",
+    "context_window": 1048576,
+    "max_output_tokens": 65536,
+    "structured_output": "json_schema",
     "reasoning": "reasoning_effort",
     "reasoning_levels": ["low", "high", "max"],
 }
@@ -55,14 +71,17 @@ LOCAL = {
 }
 MANIFESTS = {
     "moonshot": [KIMI],
+    "moonshot_code": [KIMI_CODE],
+    "nvidia_nim": [NVIDIA_KIMI],
     "dashscope_intl": [QWEN],
     "openrouter": [ROUTED],
     "custom": [LOCAL],
 }
 TEMPLATE_ORIGINS = {
-    "moonshot": ("https://api.moonshot.ai", "/v1"),
-    "dashscope_intl": ("https://dashscope-intl.aliyuncs.com", "/compatible-mode/v1"),
-    "openrouter": ("https://openrouter.ai", "/api/v1"),
+    template: target
+    for template, target in V173_TEMPLATE_ORIGINS.items()
+    if template
+    in {"moonshot", "moonshot_code", "nvidia_nim", "dashscope_intl", "openrouter"}
 }
 CUSTOM = {
     "template": "custom",
@@ -102,10 +121,10 @@ def test_template_origins_fixed(pg_db, template):
         OPENAI_COMPATIBLE_TEMPLATES[template].origin,
         OPENAI_COMPATIBLE_TEMPLATES[template].path_prefix,
     ) == (origin, prefix)
-    # The database pins the same origins (migration 153).
-    assert V153_TEMPLATE_ORIGINS == TEMPLATE_ORIGINS
-    assert set(V153_TEMPLATES) == set(OPENAI_COMPATIBLE_TEMPLATES)
-    assert V153_PATH_PREFIXES == OPENAI_COMPATIBLE_PATH_PREFIXES
+    # The database pins the same origins (migration 173).
+    assert V173_TEMPLATE_ORIGINS == TEMPLATE_ORIGINS
+    assert set(V173_TEMPLATES) == set(OPENAI_COMPATIBLE_TEMPLATES)
+    assert V173_PATH_PREFIXES == OPENAI_COMPATIBLE_PATH_PREFIXES
     manifest = MANIFESTS[template]
 
     row = create(template=template, model_manifest=manifest)
