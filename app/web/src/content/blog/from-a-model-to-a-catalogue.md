@@ -1,6 +1,6 @@
 ---
 title: "From a small model to a precomputed music catalogue"
-description: "Crate Brain set out to train a small model that profiles artists. Building its training data showed that a catalogue merged from open dumps, with a source for every facet, fits the job better."
+description: "Crate Brain set out to train a small model that profiles artists. Its training data pointed to a catalogue merged from open dumps instead."
 date: 2026-12-22
 tags: [AI, audio analysis, genres, datasets]
 sources:
