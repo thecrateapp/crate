@@ -1372,6 +1372,7 @@ export function PlaylistEditor() {
                   ) : null}
                   <AIButton
                     actionId="playlists.description.generate"
+                    kind="playlist-description"
                     type="button"
                     onClick={handleGenerateDescription}
                     loading={describing}
@@ -1436,13 +1437,16 @@ export function PlaylistEditor() {
                 onChange={(value) => setField("requireFullMixProfile", value)}
                 disabled={saving || generating}
               />
-              {rules.some((rule) => DROPDOWN_FIELDS[rule.field]?.facetDimension) &&
+              {rules.some(
+                (rule) => DROPDOWN_FIELDS[rule.field]?.facetDimension,
+              ) &&
               facetOptionsLoading &&
               !artistFacetValues ? (
                 <LoadingState label="Loading artist facet values" />
               ) : null}
-              {rules.some((rule) => DROPDOWN_FIELDS[rule.field]?.facetDimension) &&
-              facetOptionsError ? (
+              {rules.some(
+                (rule) => DROPDOWN_FIELDS[rule.field]?.facetDimension,
+              ) && facetOptionsError ? (
                 <ErrorState
                   message="Artist facet values could not be loaded."
                   onRetry={() => void refetchFacetOptions()}
@@ -1452,10 +1456,9 @@ export function PlaylistEditor() {
               <div className="space-y-5">
                 {rules.map((rule, index) => {
                   const dropdownConfig = DROPDOWN_FIELDS[rule.field];
-                  const dropdownOptions =
-                    dropdownConfig?.facetDimension
-                      ? artistFacetRuleOptions(rule.field, artistFacetValues)
-                      : dropdownConfig?.optionsKey && filterOptions
+                  const dropdownOptions = dropdownConfig?.facetDimension
+                    ? artistFacetRuleOptions(rule.field, artistFacetValues)
+                    : dropdownConfig?.optionsKey && filterOptions
                       ? filterOptions[dropdownConfig.optionsKey].map(
                           (value) => ({ value, label: value }),
                         )

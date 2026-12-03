@@ -1,6 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { ArtistFacetInferenceAction } from "./ArtistFacetInferenceAction";
@@ -12,15 +11,7 @@ import {
 vi.mock("@/hooks/use-llm", () => ({
   useActionLLMStatus: () => ({ available: true, model_id: "gemini-3.8-flash" }),
 }));
-vi.mock("@/lib/api", () => ({ api: vi.fn() }));
-vi.mock("@/lib/tasks", () => ({ waitForTask: vi.fn() }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
-import { api } from "@/lib/api";
-import { waitForTask } from "@/lib/tasks";
-
-const mockApi = vi.mocked(api);
-const mockWaitForTask = vi.mocked(waitForTask);
 const artist = {
   id: 12,
   entity_uid: "artist-uid",
@@ -39,93 +30,105 @@ const proposal: ArtistFacetProposalResult = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockApi
-    .mockResolvedValueOnce({ task_id: "facet-task" })
-    .mockResolvedValueOnce({ facets: [] });
-  mockWaitForTask.mockResolvedValue({
-    status: "completed",
-    result: proposal as unknown as Record<string, unknown>,
-  });
 });
 
-it("runs from the header action and opens review only after the proposal arrives", async () => {
-  function Harness() {
-    const [loading, setLoading] = useState(false);
-    const [result, setResult] = useState<ArtistFacetProposalResult | null>(
-      null,
-    );
-
-    async function infer() {
-      setLoading(true);
-      try {
-        const { task_id } = await api<{ task_id: string }>(
-          "/api/artists/by-entity/artist-uid/facets/infer",
-          "POST",
-        );
-        const task = await waitForTask(task_id, 180000);
-        setResult(task.result as ArtistFacetProposalResult);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    return (
-      <>
-        <ArtistFacetInferenceAction
-          onClick={() => void infer()}
-          loading={loading}
-        />
-        <ArtistFacetInferenceDialog
-          open={result !== null}
-          onOpenChange={(open) => {
-            if (!open) setResult(null);
-          }}
-          artist={artist}
-          proposal={result}
-          saving={false}
-          onApprove={() =>
-            void api(
-              "/api/artists/by-entity/artist-uid/facets/approve",
-              "POST",
-              {
-                facets: result?.facets,
-              },
-            )
-          }
-        />
-      </>
-    );
-  }
-
-  render(<Harness />);
+it("keeps the tag glyph at rest and runs the searching orb while inferring", async () => {
+  const onClick = vi.fn();
+  const { rerender } = render(<ArtistFacetInferenceAction onClick={onClick} />);
   const action = screen.getByRole("button", { name: "Infer facets" });
   expect(action).toHaveAttribute("data-size", "icon-lg");
   expect(
     action.querySelector('[data-admin-ux="artist-infer-facets"]'),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("dialog")).toBeNull();
-
+  expect(action.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
   await userEvent.click(action);
-  await waitFor(() =>
-    expect(
-      screen.getByRole("dialog", { name: "Review facets for Green Day" }),
-    ).toBeInTheDocument(),
+  expect(onClick).toHaveBeenCalledOnce();
+
+  rerender(<ArtistFacetInferenceAction onClick={onClick} loading />);
+  const running = screen.getByRole("button", { name: "Inferring facets" });
+  expect(running).toBe(action);
+  expect(running).toBeDisabled();
+  expect(running).toHaveAttribute("aria-busy", "true");
+  // The orb is the progress signal, so the busy control is not dimmed.
+  expect(running.style.opacity).toBe("1");
+  const orb = running.querySelector('[data-admin-ux="ai-thinking-orb"]');
+  expect(orb?.tagName).toBe("CANVAS");
+  expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
+  expect(orb).toHaveAttribute("aria-label", "Inferring facets");
+  expect(orb).toHaveStyle({ width: "20px", height: "20px" });
+  expect(
+    running.querySelector('[data-admin-ux="artist-infer-facets"]'),
+  ).toBeNull();
+  expect(running.querySelector(".animate-spin")).toBeNull();
+});
+
+it("waits with the 64 px orb, then shows the proposal for review", () => {
+  const onApprove = vi.fn();
+  const { rerender } = render(
+    <ArtistFacetInferenceDialog
+      open
+      onOpenChange={vi.fn()}
+      artist={artist}
+      proposal={null}
+      waiting
+      saving={false}
+      onApprove={onApprove}
+    />,
   );
-  expect(mockApi).toHaveBeenNthCalledWith(
-    1,
-    "/api/artists/by-entity/artist-uid/facets/infer",
-    "POST",
+  const dialog = screen.getByRole("dialog", {
+    name: "Review facets for Green Day",
+  });
+  const orb = within(dialog).getByRole("img", {
+    name: "Inferring facets for Green Day",
+  });
+  expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
+  expect(orb).toHaveStyle({ width: "64px", height: "64px" });
+  expect(
+    within(dialog).getByText(
+      "Waiting for the model. This can take up to 3 minutes.",
+    ),
+  ).toBeVisible();
+  // The footer action closes the wait; the model keeps working.
+  expect(
+    within(dialog)
+      .getAllByRole("button", { name: "Close" })
+      .find((button) => button.dataset.variant === "outline"),
+  ).toBeEnabled();
+  expect(
+    within(dialog).queryByRole("button", { name: "Approve facets" }),
+  ).toBeNull();
+
+  rerender(
+    <ArtistFacetInferenceDialog
+      open
+      onOpenChange={vi.fn()}
+      artist={artist}
+      proposal={proposal}
+      saving={false}
+      onApprove={onApprove}
+    />,
   );
-  expect(screen.getByText("east bay punk")).toBeInTheDocument();
-  await userEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Approve facets",
-    }),
+  expect(screen.queryByRole("img", { name: /Inferring facets/ })).toBeNull();
+  expect(screen.getByText("east bay punk")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Approve facets" })).toBeEnabled();
+});
+
+it("shows a failed inference inside the dialog without offering approval", () => {
+  render(
+    <ArtistFacetInferenceDialog
+      open
+      onOpenChange={vi.fn()}
+      artist={artist}
+      proposal={null}
+      error="Provider request could not be completed"
+      saving={false}
+      onApprove={vi.fn()}
+    />,
   );
-  expect(mockApi).toHaveBeenNthCalledWith(
-    2,
-    "/api/artists/by-entity/artist-uid/facets/approve",
-    "POST",
-    { facets: proposal.facets },
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Provider request could not be completed",
   );
+  expect(screen.queryByRole("img", { name: /Inferring facets/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve facets" })).toBeNull();
+  expect(screen.queryByTestId("artist-facet-proposal")).toBeNull();
 });

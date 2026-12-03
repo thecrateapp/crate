@@ -747,6 +747,48 @@ describe("Genres page", () => {
     );
   });
 
+  it.each([
+    ["Infer facet for Dream pop", "Inferring facet for Dream pop", "searching"],
+    [
+      "Infer taxonomy for Dream pop",
+      "Inferring taxonomy for Dream pop",
+      "connecting",
+    ],
+  ])(
+    "shows the thinking orb on %s while the model runs",
+    async (idleName, runningName, orbState) => {
+      const user = userEvent.setup();
+      useActionLLMStatusMock.mockReturnValue({ available: true });
+      useApiMock.mockImplementation((url: string | null) =>
+        url?.startsWith("/api/genres/taxonomy/raw-tags?")
+          ? rawTagPage(rawTag("dream-pop", "Dream pop"))
+          : empty(),
+      );
+      apiMock.mockResolvedValue({ task_id: "proposal-job" });
+      waitForTaskMock.mockReturnValue(new Promise(() => undefined));
+
+      renderGenreList("/genres?view=tags");
+      const idle = screen.getByRole("button", { name: idleName });
+      expect(idle.querySelector("svg")).not.toBeNull();
+      expect(
+        idle.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toBeNull();
+      await user.click(idle);
+
+      const running = await screen.findByRole("button", { name: runningName });
+      expect(running).toBeDisabled();
+      expect(running).toHaveAttribute("aria-busy", "true");
+      expect(running.style.opacity).toBe("1");
+      expect(running.querySelector("svg")).toBeNull();
+      expect(
+        running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toHaveAttribute("data-ai-orb-state", orbState);
+      expect(
+        screen.getByRole("button", { name: "Ignore Dream pop" }),
+      ).toBeDisabled();
+    },
+  );
+
   it("falls back to the canonical grid when the wheel API lacks core taxonomy data", () => {
     renderGenreList();
 

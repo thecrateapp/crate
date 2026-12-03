@@ -21,6 +21,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
 import { useApi } from "@/hooks/use-api";
 import { useTaskPoll } from "@/hooks/use-task-poll";
 import { ApiError, api } from "@/lib/api";
@@ -566,7 +567,10 @@ function NodeDetailPanel({
             disabled={savingKey !== null && savingKey !== "proposal"}
           >
             {savingKey === "proposal" ? (
-              <Loader2 aria-hidden="true" className="animate-spin" />
+              <AiThinkingOrb
+                kind="taxonomy-node-enrichment"
+                label="Enriching genre with AI"
+              />
             ) : (
               <Bot aria-hidden="true" className="text-white" />
             )}

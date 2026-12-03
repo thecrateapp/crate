@@ -1,5 +1,5 @@
 import { useLibrarySearch } from "@/hooks/use-library-search";
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useApi } from "@/hooks/use-api";
 import { useHealthDiagnosis } from "@/hooks/use-health-diagnosis";
@@ -1360,6 +1360,17 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     null,
   );
   const [facetApprovalLoading, setFacetApprovalLoading] = useState(false);
+  const [facetInferenceError, setFacetInferenceError] = useState<string | null>(
+    null,
+  );
+  // The dialog opens as soon as inference is queued. If the curator closes it
+  // while the model works, the result must not reopen it on its own.
+  const [facetDialogOpen, setFacetDialogOpenState] = useState(false);
+  const facetDialogOpenRef = useRef(false);
+  const setFacetDialogOpen = (open: boolean) => {
+    facetDialogOpenRef.current = open;
+    setFacetDialogOpenState(open);
+  };
   const {
     data,
     artistName,
@@ -1453,6 +1464,8 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     setFacetInferenceLoading(true);
     setFacetProposal(null);
     setFacetProposalTaskId(null);
+    setFacetInferenceError(null);
+    setFacetDialogOpen(true);
     try {
       const endpoint = artistActionApiPath(
         { artistId: data.id, artistEntityUid: data.entity_uid },
@@ -1466,10 +1479,18 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
       }
       setFacetProposalTaskId(task_id);
       setFacetProposal((task.result ?? {}) as ArtistFacetProposalResult);
+      if (!facetDialogOpenRef.current)
+        toast.success(`Facet proposal ready for ${artistName}`, {
+          action: {
+            label: "Review",
+            onClick: () => setFacetDialogOpen(true),
+          },
+        });
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Facet inference failed",
-      );
+      const message =
+        error instanceof Error ? error.message : "Facet inference failed";
+      setFacetInferenceError(message);
+      toast.error(message);
     } finally {
       setFacetInferenceLoading(false);
     }
@@ -1492,6 +1513,7 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
       await refetch();
       setFacetProposal(null);
       setFacetProposalTaskId(null);
+      setFacetDialogOpen(false);
       toast.success("Artist facets approved");
     } catch (error) {
       toast.error(
@@ -1636,12 +1658,22 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onMergeArtist={(artist) => void mergeArtistInto(artist)}
       />
       <ArtistFacetInferenceDialog
-        open={facetProposal !== null}
+        open={facetDialogOpen}
         onOpenChange={(open) => {
-          if (!open && !facetApprovalLoading) setFacetProposal(null);
+          if (open || facetApprovalLoading) return;
+          setFacetDialogOpen(false);
+          // Closing a finished review discards it; closing while the model
+          // works keeps the task running and its result for the toast action.
+          if (!facetInferenceLoading) {
+            setFacetProposal(null);
+            setFacetProposalTaskId(null);
+            setFacetInferenceError(null);
+          }
         }}
         artist={data}
         proposal={facetProposal}
+        waiting={facetInferenceLoading}
+        error={facetInferenceError}
         saving={facetApprovalLoading}
         onApprove={() => void approveArtistFacets()}
       />

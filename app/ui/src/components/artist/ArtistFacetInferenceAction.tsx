@@ -1,5 +1,9 @@
 import { TagHorizontal } from "@crate/ui/icons";
 import { ActionButton } from "@crate/ui/primitives/ActionGroup";
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 
 export function ArtistFacetInferenceAction({
@@ -17,14 +21,19 @@ export function ArtistFacetInferenceAction({
         loading ? "Inferring artist facets" : "Infer artist facets with AI"
       }
       disabled={!model?.available || loading}
-      loading={loading}
+      aria-busy={loading || undefined}
+      style={loading ? AI_BUSY_CONTROL_STYLE : undefined}
       onClick={onClick}
     >
-      <TagHorizontal
-        data-admin-ux="artist-infer-facets"
-        aria-hidden="true"
-        className="text-white"
-      />
+      {loading ? (
+        <AiThinkingOrb kind="facet-inference" label="Inferring facets" />
+      ) : (
+        <TagHorizontal
+          data-admin-ux="artist-infer-facets"
+          aria-hidden="true"
+          className="text-white"
+        />
+      )}
     </ActionButton>
   );
 }

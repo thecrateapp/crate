@@ -162,6 +162,35 @@ it("preserves album enrichment completion and refresh", async () => {
   expect(refreshed).toHaveBeenCalledOnce();
 });
 
+it("shows the searching orb while enrichment runs and the robot at rest", async () => {
+  let finish!: (value: Awaited<ReturnType<typeof waitForTask>>) => void;
+  vi.mocked(waitForTask).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  renderHeader(<AlbumHeader {...baseProps} canEditArtwork={false} canEnrich />);
+  const idle = screen.getByRole("button", { name: "Enrich" });
+  expect(idle.querySelector('[data-admin-ux="album-enrich"]')).not.toBeNull();
+  expect(idle.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
+
+  await userEvent.click(idle);
+  const running = await screen.findByRole("button", {
+    name: "Enriching album",
+  });
+  expect(running).toBe(idle);
+  expect(running).toBeDisabled();
+  expect(running).toHaveAttribute("aria-busy", "true");
+  expect(running.style.opacity).toBe("1");
+  expect(
+    running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+  ).toHaveAttribute("data-ai-orb-state", "searching");
+  expect(running.querySelector('[data-admin-ux="album-enrich"]')).toBeNull();
+
+  finish({ status: "completed" } as Awaited<ReturnType<typeof waitForTask>>);
+  expect(await screen.findByRole("button", { name: "Enrich" })).toBeEnabled();
+});
+
 it("uses MonoLabel for release, collection and popularity metadata", () => {
   renderHeader(<AlbumHeader {...baseProps} popularityScore={0.67} />);
   for (const label of [

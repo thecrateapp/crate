@@ -142,6 +142,7 @@ vi.mock("@/lib/system-playlist-blueprints", () => ({
 
 import { api } from "@/lib/api";
 import { waitForTask } from "@/lib/tasks";
+import { toast } from "sonner";
 
 const mockApi = vi.mocked(api);
 const mockWaitForTask = vi.mocked(waitForTask);
@@ -515,6 +516,168 @@ it("passes the loaded catalogue identity to Stats without another catalogue requ
       genreProfile: [{ name: "Rock", weight: 0.8 }],
     }),
   );
+});
+
+function mockFacetArtist() {
+  const refetch = vi.fn();
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data:
+      url === "/api/artist-slugs/artist"
+        ? {
+            id: 7,
+            entity_uid: "artist-uid",
+            slug: "artist",
+            name: "Artist",
+            albums: [],
+          }
+        : null,
+    loading: false,
+    error: null,
+    refetch,
+  }));
+  mockApi.mockImplementation(async (url: string) =>
+    url.endsWith("/facets/infer") ? { task_id: "facet-task" } : {},
+  );
+  return refetch;
+}
+
+const inferredFacets = [
+  {
+    type: "scene",
+    value: "east bay punk",
+    confidence: "high",
+    rationale: "Closely associated with the East Bay punk scene.",
+  },
+];
+
+type FacetTask = Awaited<ReturnType<typeof waitForTask>>;
+
+async function startFacetInference() {
+  renderWithAdminProviders(
+    <Routes>
+      <Route path="/artists/:artistSlug" element={<Artist />} />
+    </Routes>,
+    { route: "/artists/artist" },
+  );
+  await waitFor(() => expect(mockHero).toHaveBeenCalled());
+  const { onInferFacets } = mockHero.mock.lastCall![0] as {
+    onInferFacets: () => void;
+  };
+  act(() => onInferFacets());
+}
+
+const heroInferring = () =>
+  (mockHero.mock.lastCall![0] as { inferringFacets: boolean }).inferringFacets;
+
+describe("facet inference wait", () => {
+  it("opens the review dialog at once with the 64 px orb, then shows the proposal", async () => {
+    mockFacetArtist();
+    let finish!: (task: FacetTask) => void;
+    mockWaitForTask.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await startFacetInference();
+
+    const orb = await screen.findByRole("img", {
+      name: "Inferring facets for Artist",
+    });
+    expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
+    expect(orb).toHaveStyle({ width: "64px" });
+    expect(
+      screen.getByText("Waiting for the model. This can take up to 3 minutes."),
+    ).toBeVisible();
+    expect(heroInferring()).toBe(true);
+
+    await act(async () =>
+      finish({
+        status: "completed",
+        result: { facets: inferredFacets, summary: "" },
+      } as FacetTask),
+    );
+    expect(screen.queryByRole("img", { name: /Inferring facets/ })).toBeNull();
+    expect(screen.getByText("east bay punk")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Approve facets" }),
+    ).toBeEnabled();
+    expect(heroInferring()).toBe(false);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("shows a failed inference inside the dialog and in a toast", async () => {
+    mockFacetArtist();
+    mockWaitForTask.mockResolvedValue({
+      status: "failed",
+      error: "Provider request could not be completed",
+    } as FacetTask);
+    await startFacetInference();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Provider request could not be completed",
+    );
+    expect(toast.error).toHaveBeenCalledWith(
+      "Provider request could not be completed",
+    );
+    expect(screen.queryByRole("img", { name: /Inferring facets/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve facets" })).toBeNull();
+  });
+
+  it("does not reopen after being closed while waiting; a toast offers the review", async () => {
+    mockFacetArtist();
+    let finish!: (task: FacetTask) => void;
+    mockWaitForTask.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await startFacetInference();
+    await screen.findByRole("img", { name: "Inferring facets for Artist" });
+
+    await userEvent.click(
+      screen
+        .getAllByRole("button", { name: "Close" })
+        .find((button) => button.dataset.variant === "outline")!,
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The task keeps running; the header action keeps its orb.
+    expect(heroInferring()).toBe(true);
+
+    await act(async () =>
+      finish({
+        status: "completed",
+        result: { facets: inferredFacets, summary: "" },
+      } as FacetTask),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(heroInferring()).toBe(false);
+    expect(toast.success).toHaveBeenCalledWith(
+      "Facet proposal ready for Artist",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Review" }),
+      }),
+    );
+
+    const [, options] = vi.mocked(toast.success).mock.lastCall! as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    act(() => options.action.onClick());
+    expect(
+      await screen.findByRole("dialog", { name: "Review facets for Artist" }),
+    ).toBeVisible();
+    expect(screen.getByText("east bay punk")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/api/artists/by-entity/artist-uid/facets/approve",
+        "POST",
+        { facets: inferredFacets, task_id: "facet-task" },
+      ),
+    );
+  });
 });
 
 it("approves an inferred facet proposal with the task that produced it", async () => {

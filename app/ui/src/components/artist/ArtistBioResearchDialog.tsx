@@ -19,6 +19,7 @@ import {
 } from "@crate/ui/shadcn/dialog";
 import { Textarea } from "@crate/ui/shadcn/textarea";
 
+import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
 import { api } from "@/lib/api";
 import { artistActionApiPath, artistPhotoApiUrl } from "@/lib/library-routes";
 import { waitForTask } from "@/lib/tasks";
@@ -473,10 +474,9 @@ function ResearchDialogBody({
           aria-live="polite"
           className="flex items-center gap-3 rounded-lg border border-accent-action/20 bg-accent-action/5 p-5 text-sm text-text-secondary-strong"
         >
-          <Loader2
-            data-admin-ux="bio-research-loading"
-            className="animate-spin text-accent-action"
-            size={18}
+          <AiThinkingOrb
+            kind="biography-research"
+            label="Researching biography"
           />
           Searching MusicBrainz, Wikipedia, Last.fm and official pages, then
           consolidating evidence…
