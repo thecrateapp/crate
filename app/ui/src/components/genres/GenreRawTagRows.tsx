@@ -112,7 +112,7 @@ function GenreRawTagRow({
       <div className="min-w-0">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
-            <h3 className="m-0 truncate text-sm font-semibold text-text-primary">
+            <h3 className="m-0 truncate font-display text-sm font-semibold text-text-primary">
               {tag.name}
             </h3>
             <InfoBadge tone={TAG_STATUS_TONE[tag.status]}>

@@ -94,7 +94,7 @@ export function GenreMergeDialog({
           undone.
         </p>
         {error && (
-          <p role="alert" className="m-0 text-sm text-destructive">
+          <p role="alert" className="m-0 text-sm text-state-warning-text">
             {error}
           </p>
         )}
@@ -110,7 +110,6 @@ export function GenreMergeDialog({
         </Button>
         <Button
           type="button"
-          variant="destructive"
           disabled={!target}
           loading={saving}
           onClick={() => void merge()}

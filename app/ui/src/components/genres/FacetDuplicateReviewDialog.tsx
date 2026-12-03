@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { AdminSelect } from "@crate/ui/composites/AdminSelect";
 import { FacetPill } from "@crate/ui/domain/genres/FacetPill";
 import {
   AppModal,
   ModalBody,
   ModalFooter,
 } from "@crate/ui/primitives/AppModal";
+import { FilterChip } from "@crate/ui/primitives/FilterChip";
 import { HairlineList, HairlineRow } from "@crate/ui/primitives/HairlineList";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
@@ -144,23 +144,28 @@ export function FacetDuplicateReviewDialog({
               </span>
               <FacetPill item={keepValue} />
             </div>
-            <AdminSelect
-              ariaLabel="Canonical facet value to keep"
-              value={keepSlug}
-              onChange={setKeepSlug}
-              placeholder="Choose canonical facet"
-              options={[selected.left, selected.right].map((facet) => ({
-                value: facet.slug,
-                label: facet.name,
-              }))}
-              allowClear={false}
-            />
+            <div
+              role="group"
+              aria-label="Canonical facet value to keep"
+              className="flex flex-wrap gap-2"
+            >
+              {[selected.left, selected.right].map((facet) => (
+                <FilterChip
+                  key={facet.slug}
+                  active={keepSlug === facet.slug}
+                  disabled={saving}
+                  onClick={() => setKeepSlug(facet.slug)}
+                >
+                  {facet.name}
+                </FilterChip>
+              ))}
+            </div>
             <p className="m-0 text-sm text-text-muted">
               Artist assignments and hybrid tag mappings move to the kept value.
               Existing playlist rules using the old spelling will keep working.
             </p>
             {error ? (
-              <p role="alert" className="m-0 text-sm text-state-danger-text">
+              <p role="alert" className="m-0 text-sm text-state-warning-text">
                 {error}
               </p>
             ) : null}

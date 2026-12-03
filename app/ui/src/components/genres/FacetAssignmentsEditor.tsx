@@ -375,7 +375,7 @@ function FacetDraft({
         )}
       </div>
       {error && (
-        <p role="alert" className="m-0 text-sm text-state-danger-text">
+        <p role="alert" className="m-0 text-sm text-state-warning-text">
           {error}
         </p>
       )}
