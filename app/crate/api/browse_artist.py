@@ -33,7 +33,8 @@ from crate.api.auth import _require_auth
 from crate.api.show_location import ShowLocation, resolve_show_location
 from crate.api.browse_shared import (
     ARTIST_PHOTO_NAMES,
-    build_genre_profile,
+    build_artist_genre_profile,
+    build_genre_facet_profile,
     display_name,
     fs_artist_detail,
     fs_build_artists_list,
@@ -69,6 +70,7 @@ from crate.api.schemas.browse import (
     BrowseFiltersResponse,
 )
 from crate.artist_bio import normalize_artist_bio
+from crate.genre_taxonomy import get_genre_catalog, resolve_genre_slug
 from crate.db.cache_store import get_cache, set_cache
 from crate.db.queries.health_issues import get_open_issue_counts_for_artists
 from crate.external_artist_artwork import (
@@ -98,11 +100,10 @@ from crate.db.queries.browse_artist import (
     get_all_artist_genre_map,
     get_artist_all_tracks,
     get_artist_genres_by_name,
-    get_artist_genre_profile,
+    get_artist_genre_page_data,
     get_artist_list_genres_map,
     get_artist_refs_by_names_full,
     get_artist_setlist_tracks,
-    get_artist_top_genres,
     get_artist_track_titles_with_albums,
     get_artists_count,
     get_artists_page,
@@ -320,7 +321,7 @@ def _build_artist_page_payload(
 ) -> dict | JSONResponse:
     show_location = resolve_show_location(request, user_id)
     cache_key = (
-        f"listen:artist_page:v6:{user_id}:{artist_id}:"
+        f"listen:artist_page:v8:{user_id}:{artist_id}:"
         f"{top_tracks_count}:{shows_limit}:{stats_window}:{stats_limit}:"
         f"{json.dumps(show_location, sort_keys=True)}"
     )
@@ -2310,9 +2311,27 @@ def api_artist(request: Request, name: str):
     if album_ids:
         album_quality = get_album_quality_map(album_ids)
 
-    top_genres = get_artist_top_genres(canonical)
-    genre_rows = get_artist_genre_profile(canonical)
-    genre_profile = build_genre_profile(genre_rows, limit=8)
+    genre_data = get_artist_genre_page_data(canonical, artist.get("id"))
+    top_genres = genre_data["top_genres"]
+    genre_rows = genre_data["genre_rows"]
+    tags = _coerce_json_list(artist.get("tags_json"))
+    artist_tags = [tag for tag in tags if isinstance(tag, str)]
+    genre_catalog = get_genre_catalog()
+    genre_profile = build_artist_genre_profile(
+        genre_rows, genre_catalog, resolve_genre_slug, artist_tags=artist_tags, limit=8
+    )
+    original_tags = [
+        row["slug"]
+        for row in genre_rows
+        if row.get("slug") and row.get("source") != "manual"
+    ]
+    original_tags.extend(artist_tags)
+    facet_profile = build_genre_facet_profile(
+        genre_catalog,
+        resolve_genre_slug,
+        artist_tags=original_tags,
+        artist_facets=genre_data["facets"],
+    )
     manual_genres = [
         str(item["slug"])
         for item in genre_rows
@@ -2459,6 +2478,7 @@ def api_artist(request: Request, name: str):
         "primary_format": artist.get("primary_format"),
         "genres": top_genres,
         "genre_profile": genre_profile,
+        "facet_profile": facet_profile,
         "manual_genres": manual_genres,
         "issue_count": get_open_issue_counts_for_artists([artist.get("id")]).get(
             artist.get("id"), 0
@@ -2468,7 +2488,7 @@ def api_artist(request: Request, name: str):
         "popularity_score": artist.get("popularity_score"),
         "popularity_confidence": artist.get("popularity_confidence"),
         "bio": normalize_artist_bio(artist.get("bio")),
-        "tags_json": _coerce_json_list(artist.get("tags_json")),
+        "tags_json": tags,
         "urls_json": artist.get("urls_json")
         if isinstance(artist.get("urls_json"), dict)
         else {},

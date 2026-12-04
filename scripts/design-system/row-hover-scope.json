@@ -87,8 +87,8 @@
     "kind": "row"
   },
   {
-    "path": "app/ui/src/pages/Genres.tsx",
-    "prefix": "flex min-w-0 items-center justify-between gap-3 border-b border-border-quiet py-2 text-left",
+    "path": "app/ui/src/components/genres/GenreRawTagRows.tsx",
+    "prefix": "flex min-h-[92px] min-w-0 flex-col justify-between gap-2 border-b border-border-quiet",
     "kind": "row"
   },
   {

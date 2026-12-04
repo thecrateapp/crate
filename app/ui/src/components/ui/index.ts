@@ -32,6 +32,12 @@ export { CratePill, CrateChip } from "@crate/ui/primitives/CrateBadge";
 
 export { AdminSelect, type AdminSelectOption } from "./AdminSelect";
 export { AIButton } from "./AIButton";
+export {
+  AiThinkingOrb,
+  AI_ACTION_ORB_STATE,
+  AI_BUSY_CONTROL_STYLE,
+  type AiActionKind,
+} from "./AiThinkingOrb";
 export { CardSkeleton } from "@crate/ui/composites/CardSkeleton";
 export { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 export { ErrorState } from "@crate/ui/primitives/ErrorState";

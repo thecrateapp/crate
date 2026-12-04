@@ -15,6 +15,11 @@ from crate.api.schemas.account import (
     UserDataExportStatusResponse,
 )
 from crate.api.schemas import ai_agents as ai_agents
+from crate.api.schemas.artist_facets import (
+    ArtistFacetApproval,
+    ArtistFacetApprovalRequest,
+    ArtistFacetApprovalResponse,
+)
 from crate.api.schemas import backups as backups
 from crate.api.schemas import error_inbox as error_inbox
 from crate.api.schemas.decks import (
@@ -182,12 +187,19 @@ from crate.api.schemas.genres import (
     EqCoverageSourceResponse,
     GenreDeleteResponse,
     GenreDetailResponse,
+    GenreFacetInventoryResponse,
+    GenreFacetDuplicateSuggestionsResponse,
+    GenreFacetMergeRequest,
+    GenreFacetMergeResponse,
+    GenreFacetSourcesResponse,
     GenreGraphResponse,
     GenreSummaryResponse,
     GenreTaxonomyAliasesUpdateRequest,
     GenreTaxonomyAliasesUpdateResponse,
     GenreTaxonomyCoverUpdateResponse,
     GenreTaxonomyNodeProposalApplyRequest,
+    GenreTaxonomyMergeRequest,
+    GenreTaxonomyMergeResponse,
     GenreTaxonomyNodeProposalApplyResponse,
     GenreTaxonomyNodeProposalResponse,
     GenreTaxonomyNodeUpdateRequest,
@@ -656,6 +668,11 @@ __all__ = [
     "HealthReportResponse",
     "GenreDeleteResponse",
     "GenreDetailResponse",
+    "GenreFacetInventoryResponse",
+    "GenreFacetDuplicateSuggestionsResponse",
+    "GenreFacetMergeRequest",
+    "GenreFacetMergeResponse",
+    "GenreFacetSourcesResponse",
     "GenreGraphResponse",
     "GenrePresetInheritedFromResponse",
     "GenrePresetResponse",
@@ -665,6 +682,8 @@ __all__ = [
     "GenreTaxonomyAliasesUpdateResponse",
     "GenreTaxonomyCoverUpdateResponse",
     "GenreTaxonomyNodeProposalApplyRequest",
+    "GenreTaxonomyMergeRequest",
+    "GenreTaxonomyMergeResponse",
     "GenreTaxonomyNodeProposalApplyResponse",
     "GenreTaxonomyNodeProposalResponse",
     "GenreTaxonomyNodeUpdateRequest",
@@ -902,6 +921,9 @@ __all__ = [
     "WishlistResponse",
     "AlbumTagsUpdate",
     "ArtistAnalysisDataResponse",
+    "ArtistFacetApproval",
+    "ArtistFacetApprovalRequest",
+    "ArtistFacetApprovalResponse",
     "ArtistAnalysisTrackResponse",
     "ArtistSmartMixProfileResponse",
     "ArtistBlissReferenceResponse",

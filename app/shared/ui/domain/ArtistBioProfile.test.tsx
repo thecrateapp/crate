@@ -4,6 +4,21 @@ import { describe, expect, it, vi } from "vitest";
 import { ArtistBioProfile, mergeArtistBioMembers } from "./ArtistBioProfile";
 
 describe("ArtistBioProfile", () => {
+  it("shows the deduplicated facet row in the artist bio header", () => {
+    render(
+      <ArtistBioProfile
+        artistName="Artist"
+        genres={[{ name: "rap" }]}
+        facets={[{ dimension: "origin", slug: "france", name: "France" }]}
+        bio="Biography"
+      />,
+    );
+    const facet = screen
+      .getByTestId("artist-bio-header")
+      .querySelector('[data-slot="facet-pill"]');
+    expect(facet).not.toBeNull();
+    expect(facet).toHaveTextContent("origin: france");
+  });
   it.each([true, false])(
     "uses the shared text-aligned dot action for biography expansion: %s",
     (expanded) => {

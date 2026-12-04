@@ -11,6 +11,17 @@ export interface GenreProfileItem {
   percent?: number | null;
 }
 
+/**
+ * `quiet` is the secondary reading for genre names that are context rather
+ * than the genre itself: aliases, raw tags and existing relations.
+ */
+export type GenrePillTone = "default" | "quiet";
+
+const GENRE_PILL_TONE_CLASS: Record<GenrePillTone, string | undefined> = {
+  default: undefined,
+  quiet: "border-border-subtle bg-transparent text-text-secondary",
+};
+
 export function resolveGenrePercent(item: GenreProfileItem) {
   if (typeof item.percent === "number") {
     return item.percent;
@@ -26,12 +37,14 @@ export function GenrePill({
   onClick,
   onRemove,
   removeLabel,
+  tone = "default",
   className,
 }: {
   item: GenreProfileItem;
   onClick?: () => void;
   onRemove?: () => void;
   removeLabel?: string;
+  tone?: GenrePillTone;
   className?: string;
 }) {
   const percent = resolveGenrePercent(item);
@@ -56,8 +69,10 @@ export function GenrePill({
   if (percent != null) titleParts.push(`${percent}%`);
   if (item.source) titleParts.push(item.source);
   const title = titleParts.join(" · ");
-  const pillClassName =
-    "genre-pill inline-flex min-h-8 min-w-0 max-w-full items-center gap-2 rounded-full border px-3 py-1 font-mono text-filter-chip font-normal tracking-chip";
+  const pillClassName = cn(
+    "genre-pill inline-flex min-h-8 min-w-0 max-w-full items-center gap-2 rounded-full border px-3 py-1 font-mono text-filter-chip font-normal tracking-chip",
+    GENRE_PILL_TONE_CLASS[tone],
+  );
 
   if (onRemove) {
     return (

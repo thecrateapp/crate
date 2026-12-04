@@ -10,6 +10,10 @@ import {
   type GenreProfileItem,
 } from "@crate/ui/domain/genres/GenrePill";
 import {
+  FacetPillRow,
+  type GenreFacetProfileItem,
+} from "@crate/ui/domain/genres/FacetPill";
+import {
   ModalBody,
   ModalCloseButton,
   ModalHeader,
@@ -96,6 +100,7 @@ export interface ArtistBioProfileProps {
   photoContent?: ReactNode;
   meta?: string[];
   genres?: GenreProfileItem[];
+  facets?: GenreFacetProfileItem[];
   bio: string;
   bioExpanded?: boolean;
   onBioToggle?: () => void;
@@ -113,6 +118,7 @@ export interface ArtistBioProfileProps {
 
 const EMPTY_META: string[] = [];
 const EMPTY_GENRES: GenreProfileItem[] = [];
+const EMPTY_FACETS: GenreFacetProfileItem[] = [];
 const EMPTY_MEMBERS: ArtistBioMember[] = [];
 const EMPTY_URLS: ArtistBioExternalLink[] = [];
 const MEMBER_MONTH_FORMATTER = new Intl.DateTimeFormat("en-GB", {
@@ -418,6 +424,7 @@ export function ArtistBioProfile({
   photoContent,
   meta = EMPTY_META,
   genres = EMPTY_GENRES,
+  facets = EMPTY_FACETS,
   bio,
   bioExpanded = true,
   onBioToggle,
@@ -469,6 +476,7 @@ export function ArtistBioProfile({
                 className="mt-3"
                 onSelect={onGenreSelect}
               />
+              <FacetPillRow items={facets} max={4} className="mt-1.5" />
             </div>
           </div>
           {onClose ? (

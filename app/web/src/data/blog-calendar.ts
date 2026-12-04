@@ -182,6 +182,35 @@ export const calendar: CalendarEntry[] = [
     ],
   },
   {
+    slug: "when-one-tag-carries-a-genre-and-an-era",
+    title: "When a tag carries more than a simple genre",
+    problem:
+      "An artist tag such as `80s hardcore` mixes genre and era. Crate needed to map it to a canonical genre and an artist facet, preserve the source tag and send inferred values through review.",
+    publishOn: "2026-12-08",
+    status: "drafting",
+    sources: [
+      "app/crate/genre_taxonomy_proposals.py",
+      "app/crate/genre_facets.py",
+      "app/crate/genre_taxonomy.py",
+      "app/crate/artist_facet_inference.py",
+      "app/crate/api/artist_research.py",
+      "app/crate/worker_handlers/ai_proposals.py",
+      "app/crate/db/repositories/artist_facets.py",
+      "app/crate/db/queries/artist_facets.py",
+      "app/crate/db/schema_sections/artist_facet_assignments_v176.py",
+      "app/crate/db/queries/browse_artist_genres.py",
+      "app/crate/db/repositories/playlists_rule_engine_builder.py",
+      "app/crate/radio_engine.py",
+      "app/crate/db/repositories/playlists_rule_engine_config.py",
+      "app/crate/db/repositories/artist_facet_values.py",
+      "app/crate/db/queries/paths_endpoint_queries.py",
+      "app/crate/db/home_builder_mix_generation.py",
+      "app/tests/test_artist_facet_inference.py",
+      "app/tests/test_genre_taxonomy_proposals.py",
+      "docs/technical/ai-agents.md",
+    ],
+  },
+  {
     slug: "twenty-numbers-for-a-sound",
     title: "Twenty numbers that describe how a track sounds",
     problem:
@@ -191,6 +220,24 @@ export const calendar: CalendarEntry[] = [
     sources: [
       "docs/technical/06-audio-analysis-similarity-and-discovery.md",
       "app/crate/bliss.py",
+    ],
+  },
+  {
+    slug: "from-a-model-to-a-catalogue",
+    title: "From a small model to a precomputed music catalogue",
+    problem:
+      "Crate Brain set out to fine-tune a small model that profiles artists. Its training data showed that a model would recall names without seeing evidence, so the project moved to a catalogue merged from open dumps with a source for every facet.",
+    publishOn: "2026-12-22",
+    status: "drafting",
+    sources: [
+      "app/crate/db/schema_sections/library_catalog.py",
+      "app/crate/db/jobs/artist_bliss_centroids.py",
+      "app/crate/db/jobs/bliss_storage.py",
+      "app/crate/bliss.py",
+      "app/crate/audio_analysis.py",
+      "app/crate/audio_fingerprint.py",
+      "app/crate/artist_facet_inference.py",
+      "docs/technical/06-audio-analysis-similarity-and-discovery.md",
     ],
   },
   {

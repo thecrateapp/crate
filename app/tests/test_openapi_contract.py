@@ -95,6 +95,7 @@ def test_openapi_marks_genre_routes_as_authenticated_and_typed(test_app):
     eq_operation = data["paths"]["/api/genres/{slug}/eq-preset"]["patch"]
     invalid_operation = data["paths"]["/api/genres/taxonomy/invalid"]["get"]
     cleanup_operation = data["paths"]["/api/genres/taxonomy/cleanup-invalid"]["post"]
+    merge_operation = data["paths"]["/api/genres/taxonomy/{slug}/merge"]["post"]
     raw_tag_classification = data["paths"][
         "/api/genres/taxonomy/raw-tags/{slug}/classification"
     ]["put"]
@@ -125,6 +126,11 @@ def test_openapi_marks_genre_routes_as_authenticated_and_typed(test_app):
     assert cleanup_operation["responses"]["200"]["content"]["application/json"][
         "schema"
     ]["$ref"].endswith("/TaskEnqueueResponse")
+    assert merge_operation["tags"] == ["genres"]
+    assert merge_operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+    assert merge_operation["responses"]["200"]["content"]["application/json"]["schema"][
+        "$ref"
+    ].endswith("/GenreTaxonomyMergeResponse")
     assert raw_tag_classification["summary"] == (
         "Classify an unmapped library genre tag and assign facet values"
     )
@@ -2056,3 +2062,21 @@ def test_openapi_native_confirmation_uses_independent_hmac_security(test_app):
         data["components"]["securitySchemes"]["nativeTelegramHmac"]["name"]
         == "X-Crate-Signature"
     )
+
+
+def test_openapi_facet_inventory_routes(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    for path, response_type in (
+        ("/api/genres/taxonomy/facets", "GenreFacetInventoryResponse"),
+        ("/api/genres/taxonomy/facet-sources", "GenreFacetSourcesResponse"),
+        (
+            "/api/genres/taxonomy/facets/{dimension}/{slug}/sources",
+            "GenreFacetSourcesResponse",
+        ),
+    ):
+        operation = paths[path]["get"]
+        assert operation["tags"] == ["genres"]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{response_type}")

@@ -233,6 +233,10 @@ def test_down_removes_unused_connections_and_restores_three_providers(
 
         migration.upgrade()
         migration.upgrade()
+        # Revision 173 widens the template CHECK after 153; replay it to reach head.
+        later = import_module("crate.db.migrations.versions.173_ai_provider_templates")
+        monkeypatch.setattr(later, "op", SessionExecutor(session))
+        later.upgrade()
         assert _provider_checks(session) == before
         _moonshot(session)
 

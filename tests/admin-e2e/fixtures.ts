@@ -138,6 +138,31 @@ export const test = base.extend<AdminFixtures>({
         await route.fulfill({ json: [] });
         return;
       }
+      if (url.pathname === "/api/facets/artists") {
+        await route.fulfill({
+          json: [
+            { dimension: "era", slug: "1980s", name: "1980s", artist_count: 2 },
+            {
+              dimension: "scene",
+              slug: "dc-hardcore",
+              name: "dc hardcore",
+              artist_count: 1,
+            },
+          ],
+        });
+        return;
+      }
+      if (url.pathname === "/api/genres/taxonomy/facets") {
+        await route.fulfill({
+          json: {
+            dimensions: [],
+            items: [],
+            total_count: 0,
+            next_offset: null,
+          },
+        });
+        return;
+      }
       if (url.pathname === "/api/genres/taxonomy/invalid") {
         await route.fulfill({
           json: { invalid_count: 0, alias_count: 0, edge_count: 0, items: [] },

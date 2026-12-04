@@ -7,7 +7,14 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Provider = Literal["gemini", "deepseek", "ollama", "openai_compatible"]
-OpenAICompatibleTemplate = Literal["moonshot", "dashscope_intl", "openrouter", "custom"]
+OpenAICompatibleTemplate = Literal[
+    "moonshot",
+    "moonshot_code",
+    "nvidia_nim",
+    "dashscope_intl",
+    "openrouter",
+    "custom",
+]
 # How a model takes its native reasoning control on the wire:
 # thinking={"type": ...} (Kimi K2), enable_thinking=<bool> (Qwen on DashScope),
 # reasoning_effort=<level> (Kimi K3) or reasoning={"effort"|"enabled": ...}
@@ -145,7 +152,9 @@ class OpenAICompatibleTemplateSpec:
     requires_key: bool
 
 
-# Verified 2026-11-06 against the providers' API references:
+# Verified 2026-12-02 against the providers' API references:
+# https://www.kimi.com/code/docs/en/kimi-code/models.html
+# https://docs.api.nvidia.com/nim/reference/moonshotai-kimi-k3_1-pro-infer
 # https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model
 # https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions
 # https://openrouter.ai/docs/use-cases/reasoning-tokens
@@ -155,6 +164,18 @@ OPENAI_COMPATIBLE_TEMPLATES = MappingProxyType(
             "https://api.moonshot.ai",
             "/v1",
             frozenset({"none", "thinking", "reasoning_effort"}),
+            True,
+        ),
+        "moonshot_code": OpenAICompatibleTemplateSpec(
+            "https://api.kimi.ai",
+            "/coding/v1",
+            frozenset({"none", "reasoning_effort"}),
+            True,
+        ),
+        "nvidia_nim": OpenAICompatibleTemplateSpec(
+            "https://integrate.api.nvidia.com",
+            "/v1",
+            frozenset({"none", "reasoning_effort"}),
             True,
         ),
         "dashscope_intl": OpenAICompatibleTemplateSpec(

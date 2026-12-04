@@ -87,3 +87,10 @@ def test_ai_queue_task_registered():
     assert config.time_limit_seconds == 120
     assert "smart_mix_refine_transition" in TASK_HANDLERS
     assert "smart_mix_refine_transition" in model_calling_task_types()
+
+
+def test_artist_facet_inference_stays_out_of_enrichment():
+    from crate.task_registry import TASK_TYPES
+
+    assert TASK_POOL_CONFIG["infer_artist_facets"].queue == "ai"
+    assert TASK_TYPES["infer_artist_facets"].category == "analysis"

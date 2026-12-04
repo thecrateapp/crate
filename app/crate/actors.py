@@ -96,6 +96,8 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     # Loads one candidate (a fanart download stops within 30s + one 12s read), then one
     # artwork.hero.analyze call (≤ 90s).
     "analyze_artist_hero_candidate": TaskPoolConfig("ai", 0, 180, 0),
+    # Manually requested artist facet proposal, independent of enrichment.
+    "infer_artist_facets": TaskPoolConfig("ai", 0, 180, 0),
     # Error inbox: one ops.error.triage call (≤ 90s) plus the 30s call margin; queued
     # by the sync or a backlog.
     "triage_error_issue": TaskPoolConfig("ai", 1, 150, 0),

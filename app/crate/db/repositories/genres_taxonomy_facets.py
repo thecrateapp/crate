@@ -4,13 +4,18 @@ import json
 
 from sqlalchemy import text
 
+from crate.db.repositories.genre_facet_values import (
+    FacetAssignmentConflict,
+    require_facet_revision,
+    select_assigned_facets,
+)
 from crate.db.tx import transaction_scope
 from crate.genre_facets import normalize_genre_facets
 from crate.genre_taxonomy import invalidate_runtime_taxonomy_cache_after_commit
 
 
 def replace_genre_taxonomy_facets(
-    slug: str, facets: list[dict], *, session=None
+    slug: str, facets: list[dict], *, expected_revision: str | None = None, session=None
 ) -> list[dict]:
     """Replace a taxonomy node's non-hierarchical facet assignments."""
 
@@ -21,15 +26,21 @@ def replace_genre_taxonomy_facets(
     if session is None:
         with transaction_scope() as current:
             return replace_genre_taxonomy_facets(
-                canonical_slug, normalized, session=current
+                canonical_slug,
+                normalized,
+                expected_revision=expected_revision,
+                session=current,
             )
 
     node_id = session.execute(
-        text("SELECT id FROM genre_taxonomy_nodes WHERE slug = :slug"),
+        text("SELECT id FROM genre_taxonomy_nodes WHERE slug = :slug FOR UPDATE"),
         {"slug": canonical_slug},
     ).scalar_one_or_none()
     if node_id is None:
+        if expected_revision is not None:
+            raise FacetAssignmentConflict("Genre was removed.")
         return []
+    require_facet_revision(session, node_id, expected_revision)
 
     facets_json = json.dumps(normalized, separators=(",", ":"))
     if normalized:
@@ -40,8 +51,7 @@ def replace_genre_taxonomy_facets(
                 SELECT incoming.dimension, incoming.slug, incoming.name
                 FROM jsonb_to_recordset(CAST(:facets AS JSONB))
                     AS incoming(dimension TEXT, slug TEXT, name TEXT)
-                ON CONFLICT (dimension, slug) DO UPDATE
-                SET name = EXCLUDED.name
+                ON CONFLICT (dimension, slug) DO NOTHING
                 """
             ),
             {"facets": facets_json},
@@ -69,7 +79,7 @@ def replace_genre_taxonomy_facets(
         )
 
     invalidate_runtime_taxonomy_cache_after_commit(session)
-    return normalized
+    return select_assigned_facets(session, node_id)
 
 
 __all__ = ["replace_genre_taxonomy_facets"]

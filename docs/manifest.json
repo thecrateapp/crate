@@ -515,15 +515,19 @@
     "sourcePath": "docs/technical/crate-decks.md",
     "route": "/reference/crate-decks",
     "section": "reference",
-    "title": "Crate Decks server contract",
-    "summary": "What the server offers the Crate Decks desktop DJ client - session, capabilities, synchronised cues and the fields it relies on.",
+    "title": "Decks client and server contract",
+    "summary": "How the Decks desktop DJ client works with a Crate server - client architecture, the S1-S7 contract, operation, compatibility and releases.",
     "keywords": [
       "crate decks",
       "mixxx",
       "dj",
       "capabilities",
       "native oauth",
-      "refresh token"
+      "refresh token",
+      "decks",
+      "audio cache",
+      "update check",
+      "release"
     ],
     "order": 35
   },

@@ -32,6 +32,12 @@ def _endpoint_matches(track: dict, endpoint: dict) -> bool:
         return False
     if kind == "track":
         return value in {_track_id(track), str(track.get("entity_uid") or "")}
+    if kind == "facet":
+        dimension, separator, slug = value.partition(":")
+        return bool(
+            separator
+            and f"{dimension}:{slug}" in (track.get("artist_facet_refs") or [])
+        )
     if "resolved_track_id" in endpoint:
         return endpoint["resolved_track_id"] is not None and _track_id(track) == str(
             endpoint["resolved_track_id"]

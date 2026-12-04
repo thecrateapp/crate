@@ -232,6 +232,38 @@ describe("GenreTaxonomyTree", () => {
     expect(panel).not.toHaveClass("top-6");
   });
 
+  it("renders hybrid raw-tag decompositions without assigning facets to genres", () => {
+    renderTree({
+      taxonomyData: {
+        ...taxonomyTree,
+        nodes: taxonomyTree.nodes.map((node) =>
+          node.slug === "hardcore"
+            ? {
+                ...node,
+                raw_tags: [
+                  {
+                    slug: "french-hardcore",
+                    name: "french hardcore",
+                    classification: "hybrid" as const,
+                    facets: [
+                      { dimension: "origin", slug: "france", name: "France" },
+                    ],
+                  },
+                ],
+              }
+            : node,
+        ),
+      },
+    });
+
+    fireEvent.click(screen.getByText("Hardcore"));
+
+    expect(screen.queryByText("Facets · 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Hybrid raw tags · 1")).toBeVisible();
+    expect(screen.getByText("french hardcore")).toBeVisible();
+    expect(screen.getByText("origin · France")).toBeVisible();
+  });
+
   it("supports controlled selection as a navigation tree without details", () => {
     const onSelectionChange = vi.fn();
     renderTree({
@@ -426,6 +458,9 @@ describe("GenreTaxonomyTree", () => {
       ),
     );
     expect(enrichButton).toHaveAttribute("aria-busy", "true");
+    expect(
+      enrichButton.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toHaveAttribute("data-ai-orb-state", "connecting");
     expect(screen.getByTestId("eq-editor")).toHaveAttribute(
       "data-ai-gains",
       "",
@@ -452,6 +487,9 @@ describe("GenreTaxonomyTree", () => {
       eqGains.join(","),
     );
     expect(enrichButton).not.toHaveAttribute("aria-busy");
+    expect(
+      enrichButton.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toBeNull();
     expect(
       screen.getByText("Enrichment proposal ready to review"),
     ).toBeVisible();
@@ -849,6 +887,52 @@ describe("GenreTaxonomyTree", () => {
     await waitFor(() =>
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
+  });
+
+  it("merges an overlay into the selected canonical genre after confirmation", async () => {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    renderTree({
+      canCurate: true,
+      onChanged,
+      taxonomyData: {
+        ...taxonomyTree,
+        nodes: taxonomyTree.nodes.map((node) => ({
+          ...node,
+          origin: node.slug === "hardcore" ? "overlay" : "core",
+        })),
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /hardcore/i }));
+    await user.click(screen.getByRole("button", { name: "Merge genre" }));
+    const dialog = screen.getByRole("dialog", { name: "Merge Hardcore" });
+    const confirm = within(dialog).getByRole("button", {
+      name: "Merge genres",
+    });
+    expect(confirm).toBeDisabled();
+    await user.click(
+      within(dialog).getByRole("combobox", { name: "Destination genre" }),
+    );
+    expect(
+      screen.queryByRole("option", { name: "Hardcore" }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Punk" }));
+    expect(apiMock).not.toHaveBeenCalled();
+    await user.click(confirm);
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/genres/taxonomy/hardcore/merge",
+        "POST",
+        { target_slug: "punk" },
+      );
+      expect(onChanged).toHaveBeenCalledOnce();
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Merge genre" }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not clear a different genre selection when an earlier deletion completes", async () => {

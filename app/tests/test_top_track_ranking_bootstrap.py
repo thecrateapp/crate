@@ -88,7 +88,7 @@ def test_popularity_finalize_marks_ranking_and_invalidates_artist_surfaces(
         "listen:artist_top_tracks:v1:",
         "listen:artist_top_tracks:v2:",
         "listen:artist_top_tracks:v3:",
-        "listen:artist_page:v6:",
+        "listen:artist_page:",
     ]
     assert invalidations == [("catalog", "home")]
 

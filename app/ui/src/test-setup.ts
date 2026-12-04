@@ -90,3 +90,24 @@ if (typeof window.matchMedia !== "function") {
     }),
   });
 }
+
+// jsdom has no 2D canvas. The AI thinking orb (thinking-orbs) paints onto
+// one, so give canvases an inert 2D context: every drawing call is a no-op
+// and tests assert on the element, its state and accessible name instead.
+if (typeof HTMLCanvasElement !== "undefined") {
+  const inertContext = new Proxy(
+    {},
+    {
+      get: (_target, property) =>
+        property === "canvas" ? undefined : () => undefined,
+      set: () => true,
+    },
+  ) as CanvasRenderingContext2D;
+  Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+    configurable: true,
+    writable: true,
+    value: function getContext(kind: string) {
+      return kind === "2d" ? inertContext : null;
+    },
+  });
+}

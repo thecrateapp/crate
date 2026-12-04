@@ -20,6 +20,15 @@ export const Percentages: Story = {
     </div>
   ),
 };
+export const Tones: Story = {
+  render: () => (
+    <div className="showcase-line">
+      <GenrePill item={{ name: "Shoegaze", percent: 61 }} />
+      <GenrePill item={{ name: "Dream pop" }} tone="quiet" />
+      <GenrePill item={{ name: "Nu gaze" }} tone="quiet" />
+    </div>
+  ),
+};
 export const Editing: Story = {
   render: function Editing() {
     const [removed, setRemoved] = useState(false);

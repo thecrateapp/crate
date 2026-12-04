@@ -267,3 +267,27 @@ def test_genre_mix_summary_respects_one_track_per_artist(monkeypatch):
         "Direct Artist A",
         "Direct Artist B",
     ]
+
+
+def test_facet_mix_uses_a_registered_tracklist_profile(monkeypatch):
+    monkeypatch.setattr(
+        mix_generation,
+        "_query_facet_mix_tracks",
+        lambda _user_id, _dimension, _slug, _limit: [
+            _row(1, artist="French Artist A", album_id=10),
+            _row(2, artist="French Artist B", album_id=20),
+        ],
+    )
+
+    name, description, tracks = mix_generation._build_mix_rows(
+        7,
+        interest_artists_lower=[],
+        top_genres_lower=[],
+        mix_id="facet-origin-france",
+        limit=2,
+        facet_seeds=[{"dimension": "origin", "slug": "france", "name": "France"}],
+    )
+
+    assert name == "France mix"
+    assert description == "Artists connected by the origin facet France."
+    assert [row["track_id"] for row in tracks] == [1, 2]

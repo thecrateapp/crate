@@ -100,6 +100,27 @@ describe("ArtistBioResearchDialog", () => {
     });
   });
 
+  it("shows the composing orb while the research runs", async () => {
+    vi.mocked(waitForTask).mockReturnValueOnce(new Promise(() => undefined));
+    render(
+      <ArtistBioResearchDialog
+        open
+        onOpenChange={vi.fn()}
+        artist={artist}
+        currentBio="Old bio"
+        onApply={vi.fn()}
+      />,
+    );
+
+    const orb = await screen.findByRole("img", {
+      name: "Researching biography",
+    });
+    expect(orb).toHaveAttribute("data-ai-orb-state", "composing");
+    expect(
+      document.querySelector('[data-admin-ux="bio-research-loading"]'),
+    ).toBeNull();
+  });
+
   it("previews the Listen profile with current and former member tables", async () => {
     render(
       <ArtistBioResearchDialog

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
+  <title id="title">How an approved hybrid tag reaches an artist profile</title>
+  <desc id="desc">The raw artist tag 80s hardcore matches an approved taxonomy mapping to canonical genre hardcore punk and era facet 1980s. Crate applies both and retains the original tag. An artist tagged only hardcore punk does not receive the era facet.</desc>
+  <style>
+    .bg { fill: #0a0a0f; }
+    .panel { fill: #0d0e14; stroke: rgba(241,245,249,0.18); stroke-width: 1; }
+    .panel-active { fill: #0d0e14; stroke: #67e8f9; stroke-width: 1.5; }
+    .panel-facet { fill: #0d0e14; stroke: #fbbf24; stroke-width: 1.5; }
+    .rule { stroke: rgba(241,245,249,0.08); stroke-width: 1; }
+    .edge { stroke: #67e8f9; stroke-width: 1.5; fill: none; marker-end: url(#arrow-cyan); }
+    .edge-muted { stroke: #999ca0; stroke-width: 1.4; stroke-dasharray: 8 4; fill: none; marker-end: url(#arrow-muted); }
+    .edge-no { stroke: #fbbf24; stroke-width: 1.4; stroke-dasharray: 1 5; stroke-linecap: round; fill: none; marker-end: url(#arrow-amber); }
+    .lane { font: 400 13px "JetBrains Mono", ui-monospace, Menlo, monospace; letter-spacing: 0.16em; fill: #67e8f9; }
+    .label { font: 400 13px "JetBrains Mono", ui-monospace, Menlo, monospace; fill: #999ca0; }
+    .label-hi { font: 400 13px "JetBrains Mono", ui-monospace, Menlo, monospace; fill: #67e8f9; }
+    .label-facet { font: 400 13px "JetBrains Mono", ui-monospace, Menlo, monospace; fill: #fbbf24; }
+    .value { font: 500 18px "JetBrains Mono", ui-monospace, Menlo, monospace; fill: #f1f5f9; }
+    .value-small { font: 500 15px "JetBrains Mono", ui-monospace, Menlo, monospace; fill: #f1f5f9; }
+    .copy { font: 400 15px ui-sans-serif, system-ui, sans-serif; fill: #c4c6ca; }
+  </style>
+
+  <defs>
+    <marker id="arrow-cyan" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#67e8f9"/>
+    </marker>
+    <marker id="arrow-muted" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#999ca0"/>
+    </marker>
+    <marker id="arrow-amber" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1200" height="620"/>
+  <text class="lane" x="40" y="42">HYBRID TAG · APPROVED MAPPING</text>
+  <line class="rule" x1="40" y1="56" x2="1160" y2="56"/>
+
+  <rect class="panel" x="40" y="104" width="220" height="174" rx="8"/>
+  <text class="lane" x="60" y="135">ARTIST TAGS</text>
+  <line class="rule" x1="60" y1="148" x2="240" y2="148"/>
+  <text class="label" x="60" y="181">raw value</text>
+  <text class="value" x="60" y="213">80s hardcore</text>
+  <text class="copy" x="60" y="248">kept on the profile</text>
+
+  <path class="edge-muted" d="M260 190 H316"/>
+
+  <rect class="panel-active" x="330" y="88" width="312" height="206" rx="8"/>
+  <text class="lane" x="352" y="121">TAXONOMY RULE</text>
+  <line class="rule" x1="352" y1="136" x2="620" y2="136"/>
+  <text class="label" x="352" y="165">source tag</text>
+  <text class="value-small" x="466" y="165">80s hardcore</text>
+  <text class="label-hi" x="352" y="207">genre</text>
+  <text class="value-small" x="466" y="207">hardcore punk</text>
+  <text class="label-facet" x="352" y="249">era</text>
+  <text class="value-small" x="466" y="249">1980s</text>
+
+  <path class="edge" d="M642 190 H687"/>
+
+  <rect class="panel" x="700" y="104" width="194" height="174" rx="8"/>
+  <text class="lane" x="720" y="135">APPLY CHECK</text>
+  <line class="rule" x1="720" y1="148" x2="874" y2="148"/>
+  <text class="copy" x="720" y="182">artist tags contain</text>
+  <text class="value-small" x="720" y="211">80s hardcore?</text>
+  <text class="label-hi" x="720" y="250">yes · apply</text>
+
+  <path class="edge" d="M894 190 H946"/>
+
+  <rect class="panel-active" x="960" y="88" width="200" height="206" rx="8"/>
+  <text class="lane" x="980" y="121">PROFILE</text>
+  <line class="rule" x1="980" y1="136" x2="1140" y2="136"/>
+  <text class="label-hi" x="980" y="165">genre</text>
+  <text class="value-small" x="980" y="188">hardcore punk</text>
+  <text class="label-facet" x="980" y="221">era</text>
+  <text class="value-small" x="980" y="244">1980s</text>
+  <text class="label" x="980" y="273">raw tag retained</text>
+
+  <line class="rule" x1="40" y1="344" x2="1160" y2="344"/>
+  <text class="lane" x="40" y="382">A GENRE MATCH ALONE DOES NOT CARRY THE FACET</text>
+
+  <rect class="panel" x="40" y="410" width="280" height="118" rx="8"/>
+  <text class="lane" x="60" y="442">ANOTHER ARTIST</text>
+  <text class="label" x="60" y="475">raw tag</text>
+  <text class="value-small" x="140" y="475">hardcore punk</text>
+  <text class="copy" x="60" y="507">no 80s hardcore tag</text>
+
+  <path class="edge-no" d="M320 470 H398"/>
+  <text class="label-facet" x="350" y="452">no match</text>
+
+  <rect class="panel-facet" x="412" y="410" width="300" height="118" rx="8"/>
+  <text class="lane" x="434" y="442">MAPPING NOT APPLIED</text>
+  <text class="copy" x="434" y="476">genre stays canonical</text>
+  <text class="value-small" x="434" y="507">no era facet added</text>
+
+  <text class="label" x="760" y="448">The source tag is the evidence for the mapping.</text>
+  <text class="label" x="760" y="474">The genre does not inherit it from the taxonomy.</text>
+</svg>
