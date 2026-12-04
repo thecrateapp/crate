@@ -1,6 +1,9 @@
 /* Layout and motion shared by this site's sections, on top of app/web's tokens and base. */
 
 .section {
+  /* Above the entry's fixed layers, as cratemusic.app's sections are */
+  position: relative;
+  z-index: 5;
   max-width: 1320px;
   margin: 0 auto;
   padding: 16vh clamp(16px, 6vw, 96px);

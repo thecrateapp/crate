@@ -60,7 +60,9 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
 </script>
 
 <style>
+  /* Fixed over the whole page: even faded out it would take the clicks */
   #field {
+    pointer-events: none;
     position: fixed;
     inset: 0;
     width: 100%;
