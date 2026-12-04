@@ -126,3 +126,13 @@ test("the bar and the phone menu lead to Crate, and the tab wears the heavier ma
       .getByRole("link", { name: "Crate", exact: true }),
   ).toBeInViewport();
 });
+
+// The replica of the app's toolbar wears the mark as the app does at that
+// size: the heavier cut
+test("the replica's toolbar wears the app's mark", async ({ page }) => {
+  await stubDemoAudio(page);
+  await page.goto("/");
+  await expect(
+    page.locator(".decks-hero .tb-brand img").first(),
+  ).toHaveAttribute("src", "/icons/favicon.svg");
+});
