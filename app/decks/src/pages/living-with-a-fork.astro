@@ -57,7 +57,7 @@ const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
     <p>
       Counting from the starting point to the pinned commit with <code>git diff</code>, 155 inherited files have been
       changed (125) or removed (30): 92 under <code>src</code>, 20 under <code>res</code>, 18 of packaging, 18 of CI
-      workflows and 7 others. The changes are recorded, each with its reason, in
+      workflows and 7 others. The changes are recorded, each with its reason, in{" "}
       <a href={PATCHES}>CRATE_PATCHES.md</a>, which is where a conflict is looked up.
     </p>
 
@@ -96,7 +96,7 @@ const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
       Features are taken case by case. Each one is analyzed first: what it gives, which upstream commits make it, what
       they depend on and which patched files they touch. If the commits apply reasonably, they are cherry-picked. If
       they drag chains of changes we do not have, or collide with our patches, the feature is written again in Decks,
-      in our own directories where possible, keeping the attribution when upstream code is used. The rule is in
+      in our own directories where possible, keeping the attribution when upstream code is used. The rule is in{" "}
       <a href={POLICY}>docs/mixxx-merges.md</a>.
     </p>
     <p>

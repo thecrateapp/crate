@@ -21,6 +21,13 @@ export async function expectEngineeringPage(page: Page, path: string, headings: 
   await expect(main.locator(`a[href="https://docs.cratemusic.app/decks/${manual}"]`)).toHaveCount(1);
   await expect(main.locator('a[href="/#download"]')).toHaveCount(1);
   await expect(page.locator("#footer")).toHaveCount(1);
+  // A tag starting a line of the source keeps the space before it
+  const glued = await main.evaluate((root) =>
+    Array.from(root.querySelectorAll("p a, p code, p em, p strong, li a, li code"))
+      .filter((el) => /[A-Za-z0-9,;:.]$/.test(el.previousSibling?.textContent ?? ""))
+      .map((el) => `${el.previousSibling!.textContent!.slice(-20)}|${el.textContent}`),
+  );
+  expect(glued).toEqual([]);
   expect(errors).toEqual([]);
   return main;
 }
