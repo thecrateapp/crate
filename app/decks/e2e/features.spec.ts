@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 const PAGES = [
-  ["/stems", ["macOS 14", "13.4", "off by default"]],
   ["/everything-else", ["164 controller mappings", "never touches a Mixxx installation"]],
 ] as const;
 

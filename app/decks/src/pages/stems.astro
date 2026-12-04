@@ -1,0 +1,141 @@
+---
+// How Decks gets and plays stems. Every statement follows the code at the pinned
+// commit (data/pin.json) or the report it names.
+import DownloadCall from "../components/DownloadCall.astro";
+import Excerpt from "../components/engineering/Excerpt.astro";
+import Files from "../components/engineering/Files.astro";
+import Flow from "../components/engineering/Flow.astro";
+import pin from "../data/pin.json";
+import { shotById } from "../data/shots";
+import Site from "../layouts/Site.astro";
+import "../styles/engineering.css";
+
+const REPORT = `https://github.com/${pin.repo}/blob/${pin.commit}/docs/plans/2026-12-01-stem-g2-report.md`;
+const capture = shotById("stems");
+---
+
+<Site title="Stems · Decks" description="How Decks separates a track into drums, bass, other and vocals, keeps them, plays them and uses them to refine Smart Mix, with what was measured.">
+  <article class="note">
+    <p class="eyebrow"><b>Decks</b> engineering</p>
+    <h1 class="display">Four stems, and the same track.</h1>
+    <p class="lede">
+      Stems are only useful if the deck still sounds like the record when none is touched, and if getting them never
+      gets in the way of playing.
+    </p>
+
+    <h2>From a track to four stems</h2>
+    <Flow
+      label="A track's stems come from the server if it has them, otherwise from separation on this computer; either way they are written to a stem file beside the track, which a deck plays and Smart Mix measures."
+      caption="One file beside the track serves the deck and the planner's refinement."
+      lit={3}
+      steps={[
+        ["The track in the cache", "the original file"],
+        ["The server's stem file", "taken first, if it has one"],
+        ["Or separation here", "htdemucs on ONNX Runtime"],
+        ["Stem file", "eight channels, lossless, beside the track"],
+        ["Deck and Smart Mix", "plays it, and measures where each stem sounds"],
+      ]}
+    />
+    <p>
+      What the server already has comes first: from Crate 3.3.0 it can keep a track's stems, and Decks rebuilds its own
+      stem file from them. Otherwise Decks separates the track itself and, if the server takes them, sends back what it
+      measured.
+    </p>
+
+    <h2>Separating on your computer</h2>
+    <p>
+      The model is <code>htdemucs</code> exported to ONNX, 174 MB, run by ONNX Runtime, which the packages include.
+      The model is not in them: the first time a track needs it, Decks asks, with its size, and checks the file's
+      SHA-256. It never downloads silently. The audio is resampled to 44.1 kHz and run in segments of 7.8 s that
+      overlap by a quarter.
+    </p>
+    <p>
+      It runs on the CPU, or on the GPU where one is available: CoreML on macOS, DirectML on Windows after a question,
+      CUDA on Linux with the system's CUDA 13 and cuDNN 9. On macOS, separating needs macOS 14 on Apple silicon or 13.4
+      on Intel. Separation waits until no deck is playing, unless you allow it at the lowest priority.
+    </p>
+
+    <h2>The stem file</h2>
+    <p>
+      The stems are written as one lossless file of eight channels, drums, bass, other and vocals in stereo, at the
+      track's own sample rate. <em>Other</em> is not what the model heard: it is what is left of Decks' own decode of
+      the original after the three others, so that the four add up to the track again. A 16-bit original comes back
+      exactly.
+    </p>
+    <p>
+      A stem file only applies while the track still decodes the way it did when the stems were made. Decks keeps the
+      sample rate, the length and eight short excerpts of that decode, and a deck checks them before using it, so a
+      replaced file or a different decoder never plays stems out of step:
+    </p>
+    <Excerpt id="sidecar-matches" />
+    <p>
+      A deck whose track has a valid stem file plays it, with a volume, a mute and a level for each stem. Stem files
+      in the NI format keep their own stems.
+    </p>
+    <figure class="capture">
+      <img src={capture.src} alt={capture.alt} width="2560" height="1440" loading="lazy" />
+      <figcaption>Two decks playing from their stem files.</figcaption>
+    </figure>
+
+    <h2>Refining a plan</h2>
+    <p>
+      The server plans on its analysis of whole phrases. With stems on this computer, Decks can look at where each stem
+      actually sounds: it takes the server's menu of candidate transitions and scores them again, measuring voice over
+      voice and bass over bass on the mix as it would be played, in steps of 50 ms. It may pick another candidate or a
+      small adjustment. The result still has to keep the server's limits, and it is only offered options the director
+      can still start on time:
+    </p>
+    <Excerpt id="refine-for" />
+    <p>
+      Stem actions during a transition (muting the outgoing vocals, letting the incoming track enter on drums alone,
+      swapping the bass stems) are implemented and <strong>off by default</strong>: measured, muting the vocals deepened
+      the drop in loudness.
+    </p>
+
+    <h2>What was measured</h2>
+    <p>
+      On 32 pairs rendered through Decks' real engine, in two rounds ending on 3 December 2026
+      (<a href={REPORT}>report</a>):
+    </p>
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th>Question</th><th>Result</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Does a deck on its stem file sound like the track?</td><td>Bit for bit on 26 of 31 pairs, within −130 dBFS on the other 5.</td></tr>
+          <tr><td>Refined plans against the server's (second round, 26 clean pairs)</td><td>Voice over voice better on 7 and worse on 2; vocal stems overlapping better on 9, worse on 0; loudness dip better on 7, worse on 4.</td></tr>
+          <tr><td>Refinements starting late</td><td>None in the second round, against 11 runs in the first.</td></tr>
+          <tr><td>Stem actions against refinement without them (26 pairs)</td><td>Vocal stems overlap from 303 ms to 2 ms on average, but the voice detector heard more voice over voice (323 to 542 ms) and the loudness dip was worse on 5 pairs and better on 1.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>What this does not show</h2>
+    <ul>
+      <li>No listening. Overlaps, loudness and a voice detector are proxies for what an ear would judge.</li>
+      <li>
+        The stems for these renders were separated by a harness running Decks' model and file format on a laptop GPU,
+        not by the application, so they say nothing about how long separation takes in Decks.
+      </li>
+      <li>Most differences are small on few pairs and not statistically significant.</li>
+      <li>On macOS and Windows, separation has only been run by the build servers.</li>
+    </ul>
+
+    <h2>The files</h2>
+    <Files
+      files={[
+        ["src/crate/stems/stemseparator.h", "the model and the signal processing around it"],
+        ["src/crate/stems/appstemseparator.h", "asking, downloading and choosing CPU or GPU"],
+        ["src/crate/stems/stemsidecar.h", "the stem file"],
+        ["src/crate/stems/sidecarsource.h", "playing it in a deck"],
+        ["src/crate/stems/stemjobs.h", "what gets separated, and when"],
+        ["src/crate/stems/stemsync.h", "stems from and to the server"],
+        ["src/crate/smartmix/localrefiner.h", "scoring a plan again with stems"],
+        ["src/crate/inference/modelstore.h", "downloading and checking the model"],
+      ]}
+    />
+    <p><a href="https://docs.cratemusic.app/decks/user-manual">The manual</a></p>
+  </article>
+  <DownloadCall />
+</Site>
