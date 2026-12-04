@@ -15,8 +15,8 @@ test("the hero animates at 50 fps or better, with no long stalls", async ({
   await expect
     .poll(async () =>
       page
-        .locator(".hero-canvas")
-        .evaluate((canvas) => Number(canvas.dataset.frames)),
+        .locator("#hero")
+        .evaluate((hero: HTMLElement) => Number(hero.dataset.frames)),
     )
     .toBeGreaterThan(10);
 

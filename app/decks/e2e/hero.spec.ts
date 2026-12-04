@@ -31,26 +31,45 @@ test("the hero starts silent and Listen plays the transition", async ({
   expect(errors).toEqual([]);
 });
 
-test("the selector switches the transition and its title", async ({ page }) => {
+test("the selector switches the transition and its title", async ({
+  page,
+}) => {
   await stubDemoAudio(page);
   await page.goto("/");
-  const button = page.locator('[data-demo="fixture-handoff"]');
-  await button.click();
-  await expect(page.locator(".hero-title")).toHaveText(
-    "Fixture C into Fixture D",
-  );
-  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(0);
+  const other = page.getByRole("button", { name: "Caribou into Front 242" });
+  await other.click();
+  await expect(page.locator(".hero-title")).toHaveText("Volume → Headhunter");
+  await expect(other).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".hero-credits")).toContainText("Front 242");
   await expect
     .poll(() =>
       page
         .locator(".hero-audio")
         .evaluate((element: HTMLAudioElement) => element.src),
     )
-    .toContain("fixture-handoff");
-  await expect(page.locator('[data-demo="fixture-blend"]')).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+    .toContain("28a006aa");
+  await expect(
+    page.getByRole("button", { name: "Om Unit into Turnstile" }),
+  ).toHaveAttribute("aria-pressed", "false");
+});
+
+// The window the visitor sees is Decks': both decks, the mixer and the plan
+test("the hero shows both decks, their waveforms and the Smart Mix plan", async ({
+  page,
+}) => {
+  await stubDemoAudio(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(5);
+  const hero = page.locator(".decks-hero");
+  await expect(hero.locator(".deck")).toHaveCount(2);
+  await expect(hero.locator(".xfader")).toBeVisible();
+  await expect(hero.locator("[data-wave] canvas").first()).toBeAttached();
+  await expect(hero.locator(".plan-stage canvas").first()).toBeAttached();
+  await expect(hero.locator(".deck-title h3").first()).toHaveText("Corridor 2013");
+  // nothing is written over the window at first
+  await expect(page.locator(".nav")).toBeHidden();
 });
 
 test("the copy appears on scroll and is in the HTML from the start", async ({

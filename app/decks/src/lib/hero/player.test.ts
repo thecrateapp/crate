@@ -1,11 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import type { DemoTransition } from "../demo";
 import { createPlayer, pickSource } from "./player";
-
-function demo(durationS = 46): DemoTransition {
-  return { durationS } as DemoTransition;
-}
 
 // A minimal stand-in for the audio element: jsdom cannot play media.
 interface FakeAudio {
@@ -54,54 +49,69 @@ describe("pickSource", () => {
   });
 });
 
+// The silent loop around a transition that starts at 20 s
+const loop = { fromS: 13, toS: 39, mixStartS: 20 };
+
 describe("createPlayer", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["performance"] });
-  });
-  afterEach(() => {
-    vi.useRealTimers();
+  it("loops silently around the transition on the frame's clock", () => {
+    const player = createPlayer(fakeAudio(), loop, () => 1000);
+    expect(player.time(1000)).toBeCloseTo(13, 6);
+    expect(player.time(6000)).toBeCloseTo(18, 6);
+    expect(player.time(1000 + 27_000)).toBeCloseTo(14, 6);
   });
 
-  it("follows the audio's currentTime while playing", () => {
+  it("starts the sound where the picture is, or at the loop's start past the mix", () => {
+    let nowMs = 0;
     const audio = fakeAudio();
-    const player = createPlayer(audio, demo());
-    audio.paused = false;
-    audio.currentTime = 12.3;
-    expect(player.time()).toBeCloseTo(12.3, 6);
-    audio.currentTime = 20;
-    expect(player.time()).toBeCloseTo(20, 6);
+    const player = createPlayer(audio, loop, () => nowMs);
+    nowMs = 3000;
+    void player.play();
+    expect(audio.currentTime).toBeCloseTo(16, 6);
+    player.pause();
+    nowMs += 14_000;
+    void player.play();
+    expect(audio.currentTime).toBeCloseTo(13, 6);
   });
 
-  it("loops on the wall clock while paused", () => {
-    const player = createPlayer(fakeAudio(), demo(2));
-    expect(player.time()).toBeCloseTo(0, 6);
-    vi.advanceTimersByTime(1500);
-    expect(player.time()).toBeCloseTo(1.5, 6);
-    vi.advanceTimersByTime(1000);
-    expect(player.time()).toBeCloseTo(0.5, 6);
-  });
-
-  it("continues from the audio's time when paused, without a jump", () => {
+  // Firefox reports a media element's position in 40 ms steps
+  it("moves evenly between the audio's coarse positions", () => {
+    let nowMs = 0;
     const audio = fakeAudio();
-    const player = createPlayer(audio, demo());
-    audio.paused = false;
-    audio.currentTime = 12.3;
+    const player = createPlayer(audio, loop, () => nowMs);
+    void player.play();
+    const startedAt = audio.currentTime;
+    expect(player.time(0)).toBe(startedAt);
+    const times: number[] = [];
+    for (nowMs = 11; nowMs <= 2000; nowMs += 11) {
+      audio.currentTime = startedAt + Math.floor(nowMs / 40) * 0.04;
+      times.push(player.time(nowMs));
+    }
+    const steps = times.slice(20).map((t, i) => t - times[19 + i]);
+    expect(Math.min(...steps)).toBeGreaterThan(0.008);
+    expect(Math.max(...steps)).toBeLessThan(0.014);
+    expect(Math.abs(times[times.length - 1] - audio.currentTime)).toBeLessThan(0.05);
+  });
+
+  it("follows a seek or the audio looping at once", () => {
+    let nowMs = 0;
+    const audio = fakeAudio();
+    const player = createPlayer(audio, loop, () => nowMs);
+    void player.play();
+    audio.currentTime += 0.1;
+    player.time((nowMs = 100));
+    audio.currentTime = 2;
+    expect(player.time((nowMs = 111))).toBeCloseTo(2, 2);
+  });
+
+  it("goes on silently from where the sound stopped", () => {
+    let nowMs = 0;
+    const audio = fakeAudio();
+    const player = createPlayer(audio, loop, () => nowMs);
+    void player.play();
+    audio.currentTime = 25;
     player.pause();
     expect(audio.paused).toBe(true);
-    expect(player.time()).toBeCloseTo(12.3, 6);
-    vi.advanceTimersByTime(1000);
-    expect(player.time()).toBeCloseTo(13.3, 6);
-  });
-
-  it("starts the audio in sync with the silent picture", () => {
-    const audio = fakeAudio();
-    const player = createPlayer(audio, demo());
-    vi.advanceTimersByTime(5000);
-    player.play();
-    expect(audio.currentTime).toBeCloseTo(5, 6);
-    expect(audio.paused).toBe(false);
-    expect(audio.loop).toBe(true);
-    audio.currentTime = 5.2;
-    expect(player.time()).toBeCloseTo(5.2, 6);
+    expect(player.time(nowMs)).toBeCloseTo(25, 6);
+    expect(player.time(nowMs + 1000)).toBeCloseTo(26, 6);
   });
 });

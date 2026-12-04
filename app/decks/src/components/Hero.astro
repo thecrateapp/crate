@@ -1,472 +1,200 @@
 ---
+// The hero: Decks' main window playing a Smart Mix transition that Decks
+// rendered, with the copy under it that scrolls into view. The window of the
+// first demo is in the HTML; the page draws it and picks the others.
 import { parseDemo } from "../lib/demo";
-import "../styles/decks-tokens.css";
+import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
+import { prepareMix } from "../lib/hero/mix";
+import "../hero-skin/skin.css";
+import "../styles/hero.css";
 
-// Only the selector's and deck panels' metadata is inlined; each demo's
-// curves and waveforms are fetched from /demos/<id>.json when selected.
 const modules = import.meta.glob("../data/demos/*.json", { eager: true, import: "default" });
-const demos = Object.values(modules)
-  .map((json) => parseDemo(json))
-  .map((demo) => ({
-    id: demo.id,
-    title: demo.title,
-    credits: demo.credits,
-    outgoing: demo.outgoing,
-    incoming: demo.incoming,
-  }));
-const first = demos[0];
+const demos = Object.keys(modules)
+  .sort()
+  .map((path) => parseDemo(modules[path]));
+const choices: DemoChoice[] = demos.map((demo) => ({
+  id: demo.id,
+  title: demo.title,
+  outgoingArtist: demo.outgoing.artist,
+  incomingArtist: demo.incoming.artist,
+}));
+const markup = heroMarkup(prepareMix(demos[0]), choices);
 ---
 
-<section id="hero" class="hero" aria-label="A Smart Mix transition you can hear">
-  <div class="stage" aria-hidden="true">
-    <canvas class="hero-canvas" data-frames="0"></canvas>
-    <img class="hero-still" src="/media/shots/hero-still.webp" alt="" hidden />
-  </div>
-  <div class="deck-panels">
-    {
-      (["outgoing", "incoming"] as const).map((side, index) => (
-        <article class={`deck-panel deck-${side}`}>
-          <span class="deck-letter">{index === 0 ? "A" : "B"}</span>
-          <div class="deck-meta">
-            <h2 class="deck-title">{first?.[side].title ?? ""}</h2>
-            <p class="deck-artist">{first?.[side].artist ?? ""}</p>
-          </div>
-          <div class="deck-numbers">
-            <span class="deck-bpm">{first ? first[side].bpm.toFixed(2) : ""}</span>
-            <span class="deck-key">{first?.[side].camelot ?? ""}</span>
-          </div>
-        </article>
-      ))
-    }
-  </div>
-  <div class="hero-ui">
-    <p class="hero-caption">
-      <span class="hero-title">{first?.title ?? ""}</span>
-      <span class="hero-credits">{first?.credits ?? ""}</span>
-    </p>
-    <div class="hero-demos" role="group" aria-label="Choose a transition">
-      {
-        demos.map((demo, index) => (
-          <button
-            type="button"
-            class="hero-demo"
-            data-demo={demo.id}
-            aria-pressed={index === 0 ? "true" : "false"}
-          >
-            {demo.title}
-          </button>
-        ))
-      }
-    </div>
-    <button type="button" class="hero-listen" disabled>Listen to the transition</button>
-    <p class="hero-note" hidden>Audio is not available in this preview.</p>
+<section id="hero" class="hero-section" data-frames="0">
+  <div class="decks-hero" aria-label="A Smart Mix transition, as Decks played it">
+    <div class="hero-window" set:html={markup} />
+    <div class="hero-veil"></div>
   </div>
   <div class="hero-copy">
-    <h1 class="display">Your whole library as a DJ library</h1>
-    <p class="tagline">Smart Mix plans the transition, Decks plays it.</p>
-    <p><a class="primary" href="#download">Download</a></p>
-    <p class="needs">Needs a Crate server</p>
+    <div class="hero-copy-inner">
+      <p class="eyebrow">Decks · 1.0.0-beta</p>
+      <h1 class="display">Your whole library as a DJ library: Smart Mix plans the transition, Decks plays it.</h1>
+      <p class="hero-sub">Free, open source DJ software for Linux, macOS and Windows.</p>
+      <p><a class="primary" href="#download">Download</a></p>
+      <p class="hero-needs">Needs a <a href="https://cratemusic.app">Crate</a> server, 3.4.0 or later.</p>
+    </div>
   </div>
-  <audio class="hero-audio" hidden></audio>
-  <script is:inline type="application/json" class="hero-data" set:html={JSON.stringify(demos)}
+  <audio class="hero-audio" preload="metadata" hidden></audio>
+  <script is:inline type="application/json" class="hero-data" set:html={JSON.stringify(choices)}
   ></script>
 </section>
 
 <script>
   import { parseDemo, type DemoTransition } from "../lib/demo";
-  import { frameAt } from "../lib/hero/frame";
-  import { createPlayer, pickSource, type HeroPlayer } from "../lib/hero/player";
+  import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
+  import { prepareMix, stateAt, type HeroMix } from "../lib/hero/mix";
   import { perfGuard } from "../lib/hero/perf";
-  import { drawFrame, readTheme, type HeroSize } from "../lib/hero/render";
+  import { createPlayer, pickSource, type HeroPlayer } from "../lib/hero/player";
+  import { createStage } from "../lib/hero/stage";
+  import { icon } from "../hero-skin/widgets.js";
 
   const section = document.querySelector<HTMLElement>("#hero");
-  const canvas = section?.querySelector<HTMLCanvasElement>(".hero-canvas");
-  const audio = section?.querySelector<HTMLAudioElement>(".hero-audio");
-  if (section && canvas && audio) {
-    initHero(section, canvas, audio);
-  }
+  if (section) initHero(section);
 
-  function initHero(section: HTMLElement, canvas: HTMLCanvasElement, audio: HTMLAudioElement) {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const listen = section.querySelector<HTMLButtonElement>(".hero-listen")!;
-    const note = section.querySelector<HTMLElement>(".hero-note")!;
-    const title = section.querySelector<HTMLElement>(".hero-title")!;
-    const credits = section.querySelector<HTMLElement>(".hero-credits")!;
-    const still = section.querySelector<HTMLImageElement>(".hero-still")!;
+  function initHero(section: HTMLElement) {
+    const view = section.querySelector<HTMLElement>(".decks-hero")!;
+    const host = section.querySelector<HTMLElement>(".hero-window")!;
+    const veil = section.querySelector<HTMLElement>(".hero-veil")!;
     const copy = section.querySelector<HTMLElement>(".hero-copy")!;
-    const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>(".hero-demo"));
-    const deckPanels = {
-      outgoing: section.querySelector<HTMLElement>(".deck-outgoing")!,
-      incoming: section.querySelector<HTMLElement>(".deck-incoming")!,
-    };
-    interface DemoMeta {
-      id: string;
-      title: string;
-      credits: string;
-    }
-    const metas: DemoMeta[] = JSON.parse(
-      section.querySelector(".hero-data")!.textContent ?? "[]",
-    );
-
-    const theme = readTheme();
+    const audio = section.querySelector<HTMLAudioElement>(".hero-audio")!;
+    const choices: DemoChoice[] = JSON.parse(section.querySelector(".hero-data")!.textContent!);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    const size: HeroSize = { w: 0, h: 0, dpr: 1 };
     const cache = new Map<string, DemoTransition>();
-    let demo: DemoTransition | undefined;
+
+    let mix: HeroMix | undefined;
+    let stage: ReturnType<typeof createStage> | undefined;
     let player: HeroPlayer | undefined;
-    let running = false;
-    let rafId = 0;
+    let canPlay = false;
     let inView = true;
     let degraded = false;
+    let running = false;
+    let request = 0;
+    let frames = 0;
 
-    function draw() {
-      if (!demo || !player || canvas.hidden) return;
-      // Reduced motion: one still frame of the transition's midpoint, no loop
-      const frame = reduced.matches
-        ? frameAt(demo, demo.durationS / 2)
-        : frameAt(demo, player.time());
-      drawFrame(ctx!, frame, theme, size, demo);
-      canvas.dataset.frames = String(Number(canvas.dataset.frames ?? "0") + 1);
-    }
+    // Reduced motion and slow devices: one still frame, in the transition
+    const still = () => reduced.matches || degraded;
+    const middle = () => (mix!.demo.plan.startS + mix!.demo.plan.endS) / 2;
 
-    function syncLoop() {
-      const should = inView && !document.hidden && !reduced.matches && !degraded && !!demo;
-      if (should && !running) {
-        running = true;
-        rafId = requestAnimationFrame(tick);
-      } else if (!should && running) {
-        running = false;
-        cancelAnimationFrame(rafId);
-      }
-    }
-
-    function tick(timestamp: number) {
-      guard.frame(timestamp);
-      draw();
-      rafId = requestAnimationFrame(tick);
+    function draw(stampMs?: number) {
+      if (!mix || !stage || !player) return;
+      const at = still() && !player.playing ? middle() : player.time(stampMs);
+      stage.draw(stateAt(mix, at));
+      section.dataset.frames = String(++frames);
     }
 
     const guard = perfGuard({
       thresholdFps: 50,
       windowMs: 2000,
       onDegrade: () => {
-        // A low-end visitor gets the still image; Listen keeps working
         degraded = true;
-        syncLoop();
-        canvas.hidden = true;
-        still.hidden = false;
+        sync();
+        draw();
       },
     });
 
-    function resize() {
-      if (canvas.hidden) return;
-      const rect = canvas.getBoundingClientRect();
-      size.w = rect.width;
-      size.h = rect.height;
-      size.dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.round(size.w * size.dpr);
-      canvas.height = Math.round(size.h * size.dpr);
-      if (!running) draw();
+    function sync() {
+      const wanted = !!mix && inView && !document.hidden && (!still() || !!player?.playing);
+      if (wanted && !running) {
+        running = true;
+        request = requestAnimationFrame(tick);
+      } else if (!wanted && running) {
+        running = false;
+        cancelAnimationFrame(request);
+      }
+    }
+
+    function tick(stampMs: number) {
+      if (!degraded) guard.frame(stampMs);
+      draw(stampMs);
+      if (running) request = requestAnimationFrame(tick);
+    }
+
+    const listen = () => host.querySelector<HTMLButtonElement>(".hero-listen")!;
+
+    function label() {
+      const playing = !!player?.playing;
+      listen().innerHTML = `${icon(playing ? "pause-bold" : "play-bold")}<span>${playing ? "Pause the transition" : "Listen to the transition"}</span>`;
     }
 
     function pause() {
-      player?.pause();
-      listen.textContent = "Listen to the transition";
-    }
-
-    function showTracks(current: DemoTransition) {
-      for (const side of ["outgoing", "incoming"] as const) {
-        const panel = deckPanels[side];
-        const track = current[side];
-        panel.querySelector(".deck-title")!.textContent = track.title;
-        panel.querySelector(".deck-artist")!.textContent = track.artist;
-        panel.querySelector(".deck-bpm")!.textContent = track.bpm.toFixed(2);
-        panel.querySelector(".deck-key")!.textContent = track.camelot;
-      }
+      if (!player?.playing) return;
+      player.pause();
+      label();
+      sync();
+      draw();
     }
 
     async function select(id: string) {
-      const response = await fetch(`/demos/${id}.json`);
-      demo = cache.get(id) ?? parseDemo(await response.json());
-      cache.set(id, demo);
+      let demo = cache.get(id);
+      if (!demo) {
+        const response = await fetch(`/demos/${id}.json`);
+        demo = parseDemo(await response.json());
+        cache.set(id, demo);
+      }
       pause();
-      showTracks(demo);
+      mix = prepareMix(demo);
+      stage?.destroy();
+      host.innerHTML = heroMarkup(mix, choices);
+      stage = createStage(host, mix);
+      canPlay = false;
       audio.src = demo.audio[pickSource((mime) => audio.canPlayType(mime))];
-      const current = createPlayer(audio, demo);
+      const current = createPlayer(audio, mix.loop);
       player = current;
-      listen.disabled = true;
-      listen.textContent = "Listen to the transition";
-      note.hidden = true;
       void current.ready.then((ok) => {
         if (player !== current) return;
-        listen.disabled = !ok;
-        note.hidden = ok;
+        canPlay = ok;
+        listen().disabled = !ok;
+        host.querySelector<HTMLElement>(".hero-note")!.hidden = ok;
       });
-      const meta = metas.find((each) => each.id === id);
-      title.textContent = meta?.title ?? "";
-      credits.textContent = meta?.credits ?? "";
-      for (const button of buttons) {
-        button.setAttribute("aria-pressed", String(button.dataset.demo === id));
-      }
-      if (reduced.matches) {
-        draw();
-      } else {
-        syncLoop();
-      }
+      sync();
+      draw();
     }
 
-    listen.addEventListener("click", () => {
-      if (!player) return;
-      if (audio.paused) {
-        player.play();
-        listen.textContent = "Pause the transition";
-      } else {
-        pause();
+    host.addEventListener("click", (event) => {
+      const button = (event.target as Element).closest("button");
+      if (!button) return;
+      if (button.dataset.demo) {
+        const resume = player?.playing;
+        void select(button.dataset.demo).then(() => resume && listen().focus());
+        return;
       }
+      if (!button.classList.contains("hero-listen") || !player || !canPlay) return;
+      if (player.playing) return pause();
+      void player.play().then(
+        () => {
+          label();
+          sync();
+        },
+        () => label(),
+      );
     });
-    for (const button of buttons) {
-      button.addEventListener("click", () => void select(button.dataset.demo!));
-    }
 
-    new IntersectionObserver((entries) => {
-      inView = entries[0]?.isIntersecting ?? true;
-      if (!inView) pause(); // the audio stops when the hero leaves the viewport
-      syncLoop();
-    }).observe(section);
+    // The copy appears on scroll, but is in the HTML from the start; the
+    // sound stops with the hero
+    function scrolled() {
+      const progress = Math.min(1, window.scrollY / window.innerHeight);
+      veil.style.opacity = String(progress * 0.93);
+      copy.classList.toggle("is-in", progress > 0.35);
+      document.documentElement.classList.toggle("at-hero", progress <= 0.35);
+      inView = progress < 0.9;
+      if (!inView) pause();
+      sync();
+    }
+    addEventListener("scroll", scrolled, { passive: true });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) pause();
-      syncLoop();
+      sync();
     });
     reduced.addEventListener("change", () => {
-      syncLoop();
-      if (reduced.matches) draw();
+      sync();
+      draw();
     });
-    new ResizeObserver(resize).observe(canvas);
-    resize();
+    new ResizeObserver(() => {
+      if (!running) requestAnimationFrame(() => draw());
+    }).observe(view);
 
-    // The copy appears on scroll, but is in the HTML from the start
-    window.addEventListener(
-      "scroll",
-      () => {
-        if (window.scrollY > window.innerHeight * 0.12) copy.classList.add("is-in");
-      },
-      { passive: true },
-    );
-
-    if (metas[0]) void select(metas[0].id);
+    scrolled();
+    void document.fonts.ready.then(() => select(choices[0].id));
   }
 </script>
-
-<style>
-  .hero {
-    position: relative;
-    min-height: 100vh;
-    min-height: 100svh;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    /* the fixed site nav must not cover deck A's waveform */
-    padding-top: 68px;
-  }
-
-  .stage {
-    position: relative;
-    flex: 1;
-    min-height: 340px;
-  }
-
-  .hero-canvas {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
-  .hero-still {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .deck-panels {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    padding: 0 clamp(16px, 6vw, 96px);
-  }
-
-  .deck-panel {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 0;
-    padding: 14px 18px;
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--decks-bg-panel);
-  }
-
-  .deck-letter {
-    flex-shrink: 0;
-    padding: 2px 7px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--fg-2);
-  }
-
-  .deck-meta {
-    min-width: 0;
-  }
-
-  .deck-title {
-    margin: 0;
-    overflow: hidden;
-    font-family: var(--display);
-    font-size: clamp(16px, 1.8vw, 23px);
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .deck-artist {
-    margin: 2px 0 0;
-    overflow: hidden;
-    color: var(--fg-2);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .deck-numbers {
-    display: flex;
-    flex-direction: column;
-    flex-shrink: 0;
-    gap: 2px;
-    margin-left: auto;
-    text-align: right;
-  }
-
-  .deck-bpm {
-    font-family: var(--mono);
-    font-size: clamp(18px, 2.2vw, 28px);
-    letter-spacing: -0.05em;
-  }
-
-  .deck-key {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--fg-2);
-  }
-
-  .hero-ui {
-    position: relative;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 16px;
-    padding: 20px clamp(16px, 6vw, 96px);
-  }
-
-  .hero-caption {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--fg-2);
-  }
-
-  .hero-demos {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .hero-demo {
-    min-height: 40px;
-    padding: 8px 14px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: none;
-    color: var(--fg-2);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .hero-demo[aria-pressed="true"] {
-    border-color: var(--cyan);
-    background: var(--cyan);
-    color: var(--bg);
-  }
-
-  .hero-listen {
-    min-height: 44px;
-    padding: 0 24px;
-    border: 0;
-    border-radius: 999px;
-    background: var(--cyan);
-    color: var(--bg);
-    font-weight: 500;
-    font-size: 15px;
-    cursor: pointer;
-  }
-
-  .hero-listen:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .hero-note {
-    color: var(--fg-3);
-    font-size: 13px;
-  }
-
-  .hero-copy {
-    position: relative;
-    display: grid;
-    gap: 16px;
-    padding: 0 clamp(16px, 6vw, 96px) 10vh;
-    transition:
-      opacity 0.7s var(--ease-out),
-      transform 0.7s var(--spring-snappy);
-  }
-
-  .hero-copy .display {
-    margin: 0;
-    font-size: clamp(38px, 6.5vw, 88px);
-  }
-
-  .hero-copy .tagline {
-    margin: 0;
-    color: var(--fg-2);
-  }
-
-  .hero-copy .needs {
-    margin: 0;
-    color: var(--fg-3);
-    font-size: 14px;
-  }
-
-  /* The copy appears on scroll. Without JS, or with reduced motion, it is
-     simply there; :not(.is-in) keeps the hidden state from outranking the
-     revealed one. */
-  @media (prefers-reduced-motion: no-preference) {
-    :global(html.js) .hero-copy:not(.is-in) {
-      opacity: 0;
-      transform: translateY(22px);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .hero-copy {
-      transition: none;
-    }
-  }
-</style>

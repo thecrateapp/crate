@@ -4,12 +4,15 @@ import { drawnFrames, stubDemoAudio } from "./demo";
 
 test.use({ reducedMotion: "reduce" });
 
-test("reduced motion draws a single still frame, with no rAF loop", async ({
+test("reduced motion draws a still frame, with no rAF loop", async ({
   page,
 }) => {
   await stubDemoAudio(page);
   await page.goto("/");
-  await expect.poll(() => drawnFrames(page)).toBe(1);
-  await page.waitForTimeout(400);
-  expect(await drawnFrames(page)).toBe(1);
+  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(0);
+  await page.waitForTimeout(600);
+  const drawn = await drawnFrames(page);
+  await page.waitForTimeout(600);
+  expect(await drawnFrames(page)).toBe(drawn);
+  expect(drawn).toBeLessThan(5);
 });

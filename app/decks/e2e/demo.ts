@@ -41,8 +41,8 @@ export async function stubDemoAudio(page: Page, ok = true): Promise<void> {
   );
 }
 
-/// The canvas counts its drawn frames, so the specs can tell a running loop
+/// The hero counts its drawn frames, so the specs can tell a running loop
 /// from a still one without reading pixels.
 export async function drawnFrames(page: Page): Promise<number> {
-  return Number(await page.locator(".hero-canvas").getAttribute("data-frames"));
+  return Number(await page.locator("#hero").getAttribute("data-frames"));
 }
