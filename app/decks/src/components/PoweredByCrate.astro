@@ -1,0 +1,87 @@
+---
+const COMMAND = "curl -fsSL https://cratemusic.app/install.sh | bash";
+---
+
+<section id="crate" class="section" aria-labelledby="crate-title">
+  <div class="body" data-reveal>
+    <p class="eyebrow"><b>Powered by</b> Crate</p>
+    <h2 id="crate-title" class="display">Decks needs a Crate server.</h2>
+    <p class="lede">
+      Crate is free, open source music software that you host yourself: it keeps your library,
+      analyzes it and plays it everywhere. Without a server there is no Crate library, no Crate
+      analysis and no Smart Mix in Decks.
+    </p>
+    <p class="command"><code>{COMMAND}</code></p>
+    <dl class="versions">
+      <div>
+        <dt>Crate 3.4.0 or later</dt>
+        <dd>The library in the sidebar, the analysis in the decks and Smart Mix.</dd>
+      </div>
+      <div>
+        <dt>Crate 3.5.0 or later</dt>
+        <dd>Everything: synced cues and corrections, and what you play in your history.</dd>
+      </div>
+    </dl>
+    <p class="links">
+      <a class="primary" href="https://cratemusic.app">Discover Crate</a>
+      <a class="u-link" href="https://cratemusic.app/install">Install guide</a>
+    </p>
+  </div>
+</section>
+
+<style>
+  .body {
+    display: grid;
+    gap: 28px;
+    max-width: 880px;
+  }
+
+  .lede {
+    margin: 0;
+    max-width: 62ch;
+    color: var(--fg-2);
+    font-size: clamp(18px, 2vw, 22px);
+    line-height: 1.5;
+  }
+
+  .command {
+    margin: 0;
+    padding: 16px 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    font-family: var(--mono);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .versions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 24px;
+    margin: 0;
+  }
+
+  .versions div {
+    padding-left: 16px;
+    border-left: 2px solid var(--cyan);
+  }
+
+  .versions dt {
+    margin-bottom: 6px;
+  }
+
+  .versions dd {
+    margin: 0;
+    color: var(--fg-2);
+    line-height: 1.55;
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 24px;
+    margin: 0;
+  }
+</style>

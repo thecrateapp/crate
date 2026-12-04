@@ -1,9 +1,10 @@
 ---
-import Site from "../layouts/Site.astro";
+import BuiltOnMixxx from "../components/BuiltOnMixxx.astro";
 import Hero from "../components/Hero.astro";
-
-// The six sections of the design; the later ones are filled by later tasks.
-const SECTIONS = ["what", "mixxx", "crate", "download"] as const;
+import PoweredByCrate from "../components/PoweredByCrate.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import WhatItIs from "../components/WhatItIs.astro";
+import Site from "../layouts/Site.astro";
 ---
 
 <Site
@@ -11,6 +12,9 @@ const SECTIONS = ["what", "mixxx", "crate", "download"] as const;
   description="Decks is Crate's DJ app: Smart Mix plans the transition, Decks plays it. A free fork of Mixxx that needs a Crate server."
 >
   <Hero />
-  {SECTIONS.map((id) => <section id={id} class="section" />)}
-  <footer id="footer" slot="after" />
+  <WhatItIs />
+  <BuiltOnMixxx />
+  <PoweredByCrate />
+  <section id="download" class="section"></section>
+  <SiteFooter slot="after" />
 </Site>
