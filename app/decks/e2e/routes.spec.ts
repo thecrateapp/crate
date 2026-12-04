@@ -1,0 +1,45 @@
+import { expect, test } from "@playwright/test";
+
+import { stubDemoAudio } from "./demo";
+
+const ROUTES = ["/", "/smart-mix", "/library", "/stems", "/everything-else", "/transitions", "/controllers", "/releases"];
+
+for (const path of ROUTES) {
+  test(`${path} loads, with one heading, its address and working links`, async ({ page, request }) => {
+    await stubDemoAudio(page);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    expect((await page.goto(path))?.status()).toBe(200);
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      "href",
+      `https://decks.cratemusic.app${path === "/" ? "/" : path}`,
+    );
+    const links = await page.locator("a[href]").evaluateAll((all) => all.map((a) => a.getAttribute("href")!));
+    for (const link of new Set(links.filter((href) => href.startsWith("/")))) {
+      const [target, anchor] = link.split("#");
+      const response = await request.get(target || "/");
+      expect(response.status(), link).toBe(200);
+      if (anchor) expect(await response.text(), link).toContain(`id="${anchor}"`);
+    }
+    for (const link of links.filter((href) => href.startsWith("#") && href.length > 1)) {
+      await expect(page.locator(`[id="${link.slice(1)}"]`), link).toHaveCount(1);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test(`${path} fits a phone`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await stubDemoAudio(page);
+    await page.goto(path);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth))).toBeLessThanOrEqual(375);
+    // Every control is tall enough for a finger
+    const small = await page
+      .locator("main button:visible, main input[type=search]:visible, main .primary:visible, main .ghost:visible")
+      .evaluateAll((all) => all.filter((el) => el.getBoundingClientRect().height < 40).map((el) => el.textContent?.trim()));
+    expect(small).toEqual([]);
+    await context.close();
+  });
+}

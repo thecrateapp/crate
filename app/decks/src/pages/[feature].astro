@@ -121,6 +121,14 @@ const shots = feature.shots.map(shotById);
     transform: none;
   }
 
+  /* The showcase's controls, sized for a finger */
+  @media (max-width: 700px) {
+    :global(main .showcase .showcase-frame .controls button) {
+      width: 44px;
+      height: 44px;
+    }
+  }
+
   .blocks {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
