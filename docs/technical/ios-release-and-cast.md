@@ -63,6 +63,22 @@ xcodebuild -workspace App.xcworkspace -scheme App \
   CRATE_CAST_RECEIVER_APP_ID=ABCD1234 build
 ```
 
+## Play reporting while casting
+
+Not yet: plays on a Cast receiver are not reported from iOS. While casting,
+JS's play tracker gets no progress (the receiver plays, the local player is
+paused) and, since Android's phase CR, it posts nothing for sessions opened
+while a Cast session is active; it does end the local play, as interrupted,
+when casting starts. On Android, `CastPlayReporter` reports the receiver's
+plays natively (`docs/technical/android-auto.md`, "Plays on the default Cast
+receiver"). iOS has no equivalent: it would need the device token and profile
+(AA2, Android-only today), a durable play outbox and a reporter fed by
+`GCKRemoteMediaClient` status in Swift, because a backgrounded iOS app that is
+not playing audio is suspended and JS cannot follow the receiver. Listen web and
+desktop have the same gap; there the page stays alive, so feeding JS's tracker
+from the Cast playback state (with receiver item changes as rotations) is the
+likely route.
+
 ## CI and versioning
 
 `.github/workflows/build-ios.yml`:

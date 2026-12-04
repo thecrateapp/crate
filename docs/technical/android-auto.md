@@ -8,7 +8,8 @@ without the WebView. This is phase AA1 of
 profile it relies on are AA2, the server API is AA3. Voice requests, the
 native refill of radios and mixes and JS adopting car queues are AA4. Native
 reporting the plays of those queues is AA5. Browse artwork, containers that
-open, the voice artist rule and the Desktop Head Unit notes are AA6.
+open, the voice artist rule and the Desktop Head Unit notes are AA6. Native
+reporting the plays of the default Cast receiver, for any queue, is CR.
 
 ## Pieces
 
@@ -22,6 +23,8 @@ open, the voice artist rule and the Desktop Head Unit notes are AA6.
 | `NativePlayReporter`         | Turns the service's events of `native:*` revisions into play events, with JS's rules (AA5, see "Plays of native-owned queues").                                                          |
 | `NativePlayOutbox`           | The play events waiting on disk until the server takes them.                                                                                                                             |
 | `NativePlayReporting`        | Wires the reporter to the outbox and the device API: flush triggers, backoff, sign-out.                                                                                                  |
+| `CastPlayReporter`           | Turns the default Cast receiver's status into play events (`device_type` `cast`), for any queue revision (CR, see "Plays on the default Cast receiver").                                 |
+| `CastPlayReportingHost`      | Process-wide: follows the Cast `SessionManager`, feeds the reporter, owns its outbox, and tells the service when a Cast session is connected.                                            |
 | `CarArtwork`                 | The artwork URI of a browse or search item: a `CrateArtworkProvider` content URI for server artwork, else a bundled icon of its kind (AA6, see "Artwork in the car").                    |
 | `CrateArtworkProvider`       | Exported, read-only `ContentProvider` that fetches item artwork with the device token and serves it to media browsers.                                                                   |
 | `CarArtworkCache`            | The provider's bounded disk cache (400 files, 64 MiB, 2 MiB per image) and its memory of recent failures.                                                                                |
@@ -456,6 +459,92 @@ does on logout and account switch.
   places the queue.
 - Once JS replaces the queue, its revision is JS's again and JS reports as before.
 
+## Plays on the default Cast receiver (CR)
+
+Casting breaks D4: JS gets no progress while a Cast session is active and the
+local player is paused, so neither queue owner can report what the receiver
+plays. The rule for Cast:
+
+> While a Cast session is connected, native reports every play the receiver
+> makes of Crate's window, whatever the queue revision (`js:*` or `native:*`).
+> JS's tracker and `NativePlayReporter` report nothing in that time, and each
+> ends its local play, as interrupted, when the session starts. When the
+> session ends, ownership returns to the queue's owner (D4).
+
+Only receiver items carrying Crate's window custom data (`crateWindow`: track
+id, queue index, revision and, now, the track's `entityUid`) are reported:
+those the window path (`loadQueueWindow`) and the refill (CQ) load. A custom
+receiver's items (`crateCast`) and foreign media are not (see "Not yet").
+
+### CastPlayReporter
+
+`CastPlayReportingHost` (process-wide, like `CastQueueRefillHost`, so it keeps
+going with the WebView frozen) registers a `RemoteMediaClient` callback and a
+one-second progress listener on the connected session and hands each status
+read to `CastPlayReporter` as a sample: receiver session id, current item id,
+the window track (the service queue's copy while the item's revision is the
+queue's, else the item's own metadata and `entityUid`), player state, idle
+reason, approximate position and duration. The rules follow JS's tracker and
+AA5, adapted to a player this process does not drive and may hear from only
+now and then (the phone sleeps while the TV plays):
+
+- **Listened time** grows by each forward step of the receiver's position that
+  is no longer than the wall time since the previous sample plus 1.5 s; a
+  longer step is a seek and does not count. A paused or buffering receiver
+  does not move its position, so it adds nothing.
+- **When the receiver moves on** between two samples, the old item is credited
+  the time it kept playing until the move, at most to its end. The move
+  happened when the new item, playing from its start, says it began
+  (`now - position`), and the new play starts then.
+- **A play ends**: reaching its end (within 3 s) or the receiver's `FINISHED`
+  idle reason completes it; a move to another item before that skips it (the
+  TV remote, the Cast notification, another sender; a Next, previous, jump or
+  reload from the app marks the move that follows within 10 s as a skip); the
+  receiver going idle (stopped, replaced by another load, an error), a foreign
+  item, or the session ending interrupts it. Repeat one (the same item back
+  near its start after its end) completes the loop and opens another.
+- **Kept**: a play of at least 2 s, or a completed one; completion ratio capped
+  at 1. The payload is AA5's (`NativePlayReporter.buildPlayEvent`) with
+  `device_type` `cast` and `app_platform` `listen-android`, no play source and
+  no playback session.
+
+`cast` needs no server change: `device_type` is free text on
+`POST /api/me/play-events` and in `user_play_events`, and Listen shows unknown
+device types humanized ("Cast"), as it shows `car`.
+
+### Handoffs
+
+- **Casting starts mid-track.** `CastPlayReportingHost` marks the session
+  connected; the service's `NativePlayReporter.setRemotePlayback(true)` ends a
+  `native:*` play as interrupted and opens none while the session lasts. JS's
+  tracker (`syncCastPlayback`, on `onCastSessionChanged` and before every step)
+  posts a JS play as interrupted. The receiver's first item opens a cast play at
+  the position the cast started from, with nothing listened yet, so no second
+  counts twice.
+- **The receiver advances on its own, or is skipped** (phone, notification, TV
+  remote): one cast play ends (completed or skipped), the next starts. JS's
+  sessions while casting are flagged and never posted, whatever JS calls.
+- **Idle or finished.** `FINISHED` completes the play; idle samples open none.
+- **Casting stops mid-track.** The session's end interrupts the cast play. JS
+  drops its cast-flagged session; the local player resuming opens a fresh play
+  from where it resumes (JS's for `js:*`, the service's for `native:*`), so the
+  track can show as two plays (cast, then phone) whose seconds do not overlap.
+- **Connection loss.** A suspended session keeps the play open. If it resumes
+  on the same item, the play goes on and is credited what the receiver played
+  meanwhile (the position-versus-wall-time rule); if it ends, the play ends
+  where the connection was lost. If the item changed meanwhile, the play is
+  interrupted (how it ended is unknown).
+- **Process death while casting.** The open play (`cast_open_play.json`) is
+  saved when it starts, on each move and every 5 s. The next start (the Cast
+  plugin loading) keeps it suspended for up to 30 s: if the resumed session
+  still plays that item it is adopted and goes on; another session, a failed
+  resume or the grace period ending reports it as interrupted.
+
+Finished plays go to their own `NativePlayOutbox` (`cast_play_outbox.json`)
+through the same `NativePlayReporting` wiring as AA5: device token, backoff,
+dedup by `client_event_id`, sent on start, after each play, on network return
+and on a new profile; signing out drops them.
+
 ## Testing with the Desktop Head Unit
 
 Unit tests: `DeviceLibraryRepositoryTest` (paging, ETags, 401/403/404, queue
@@ -482,6 +571,13 @@ the event wiring in `NativeLibraryServiceTest`, and in Listen the skip in
 `use-native-playback-play-sessions.test.tsx` and the adoption flush in
 `use-native-owned-queue-adoption.test.ts`; on the server,
 `test_native_device_tokens.py` checks that a retried device play is recorded once.
+CR adds `CastPlayReporterTest` (auto-advance, skips, sleep gaps and seeks,
+pauses, finished, stop and app reload, repeat one, connection loss, session end,
+process-death adoption and expiry, foreign items), `CastPlayReportingHostTest`
+(window track resolution, receiver state mapping), the Cast handoff in
+`NativePlayReporterTest` and `NativePlayReportingTest`, `entityUid` in
+`CastQueueRefillTest`, and in Listen the Cast cases of
+`use-play-event-tracker.test.ts` and `use-player-playback-observability.test.ts`.
 AA6 adds `CrateArtworkProviderTest` (URI mapping and refused paths, allowed
 callers, the neutral fallback, the cache's single fetch, per-server copies,
 failure memory, image sniffing and LRU bound, bounded binary reads and the
@@ -609,11 +705,16 @@ AA6 gate on the DHU (watch `adb logcat -s CrateLibrary CrateArtwork`):
 
 ## Not yet (later phases)
 
-- Plays on the default Cast receiver are not reported by anyone: neither JS's
-  tracker (no progress reaches it while a Cast session is active) nor native
-  (the local player is paused). This predates AA5 and holds for JS and
-  `native:*` queues alike; the receiver refill (CQ) reuses the service queue's
-  revision and does not change it.
+- Cast plays carry no play source (album, playlist, radio) or playback
+  session, like car queues.
+- Plays on a custom Cast receiver (`crateCast` items, once a receiver is
+  registered) are reported by nobody yet: the receiver does not post them and
+  `CastPlayReporter` only follows Crate's default-receiver window. Neither are
+  receiver plays after a disconnect that leaves the receiver running.
+- iOS and Listen web/desktop do not report Cast plays: JS gets no progress while
+  casting there either and has no native reporter. Since CR, JS's tracker at
+  least ends the local play cleanly when casting starts (see
+  `docs/technical/ios-release-and-cast.md`).
 - Car queues report no play source (album, playlist, radio) yet.
 - A track found by voice plays alone; there is no track radio in the device API.
 - Folder and group titles from the API ("Home", "Mixes", "Top tracks") are

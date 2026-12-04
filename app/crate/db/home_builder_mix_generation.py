@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from sqlalchemy import text
@@ -29,6 +30,9 @@ from crate.genre_taxonomy import (
 from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 
 _COLD_START_DISCOVERY_GENRES = ["rock", "punk", "metal", "alternative", "electronic"]
+
+
+log = logging.getLogger(__name__)
 
 
 def _coerce_float(value) -> float | None:
@@ -499,6 +503,46 @@ def _profile_id_for_mix(mix_id: str) -> str:
     return "home_daily_discovery_v1"
 
 
+def _custom_mix_content(
+    user_id: int,
+    mix_id: str,
+    *,
+    interest_artists_lower: list[str],
+    top_genres_lower: list[str],
+    summary_track_limit: int,
+    recent_releases: list[dict] | None,
+    facet_seeds: list[dict],
+    precomputed_mixes: dict[str, tuple[str, str, list[dict]]] | None,
+    global_track_rows: list[dict] | None,
+) -> tuple[str, str, list[dict]]:
+    precomputed = (precomputed_mixes or {}).get(mix_id)
+    if precomputed is not None:
+        name, description, rows = precomputed
+    else:
+        name, description, rows = _build_mix_rows(
+            user_id,
+            interest_artists_lower=interest_artists_lower,
+            top_genres_lower=top_genres_lower,
+            mix_id=mix_id,
+            limit=summary_track_limit,
+            recent_releases=recent_releases,
+            facet_seeds=facet_seeds,
+        )
+    extra_rows = _global_rows_for_mix(mix_id, global_track_rows or [])
+    if extra_rows:
+        rows = _merge_track_rows(rows, extra_rows)
+        rows = _select_home_mix_tracks(
+            _prepare_mix_candidate_rows(_daily_rotate_rows(rows, user_id)),
+            limit=summary_track_limit,
+            max_per_artist=2,
+            max_per_album=2,
+            mix_id=mix_id,
+            profile_id=_profile_id_for_mix(mix_id),
+            user_id=user_id,
+        )
+    return name, description, rows
+
+
 def _build_custom_mix_summaries(
     user_id: int,
     *,
@@ -512,7 +556,14 @@ def _build_custom_mix_summaries(
     global_track_rows: list[dict] | None = None,
 ) -> list[dict]:
     custom_mix_ids = ["daily-discovery", "my-new-arrivals"]
-    facet_seeds = _facet_mix_seeds(interest_artists_lower)
+    try:
+        facet_seeds = _facet_mix_seeds(interest_artists_lower)
+    except Exception:
+        log.exception(
+            "Home facet mix seeds failed for user %s; building without facet mixes",
+            user_id,
+        )
+        facet_seeds = []
     custom_mix_ids.extend(
         f"facet-{item['dimension']}-{item['slug']}"
         for item in facet_seeds
@@ -527,31 +578,24 @@ def _build_custom_mix_summaries(
     )
     mixes: list[dict] = []
     for mix_id in dict.fromkeys(custom_mix_ids):
-        precomputed = (precomputed_mixes or {}).get(mix_id)
-        if precomputed is not None:
-            name, description, rows = precomputed
-        else:
-            name, description, rows = _build_mix_rows(
+        # One broken mix must not take the whole Home surface down with it.
+        try:
+            name, description, rows = _custom_mix_content(
                 user_id,
+                mix_id,
                 interest_artists_lower=interest_artists_lower,
                 top_genres_lower=top_genres_lower,
-                mix_id=mix_id,
-                limit=summary_track_limit,
+                summary_track_limit=summary_track_limit,
                 recent_releases=recent_releases,
                 facet_seeds=facet_seeds,
+                precomputed_mixes=precomputed_mixes,
+                global_track_rows=global_track_rows,
             )
-        extra_rows = _global_rows_for_mix(mix_id, global_track_rows or [])
-        if extra_rows:
-            rows = _merge_track_rows(rows, extra_rows)
-            rows = _select_home_mix_tracks(
-                _prepare_mix_candidate_rows(_daily_rotate_rows(rows, user_id)),
-                limit=summary_track_limit,
-                max_per_artist=2,
-                max_per_album=2,
-                mix_id=mix_id,
-                profile_id=_profile_id_for_mix(mix_id),
-                user_id=user_id,
+        except Exception:
+            log.exception(
+                "Home mix %s failed for user %s; skipping it", mix_id, user_id
             )
+            continue
         if not name or not rows:
             continue
         mixes.append(

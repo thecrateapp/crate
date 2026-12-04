@@ -108,6 +108,8 @@ final class CastQueueRefill {
         // The cover the receiver fetches with a ticket, or null for none.
         @Nullable
         final String artworkUrl;
+        // The library entity, so a receiver play is reported without the queue.
+        final String entityUid;
 
         WindowEntry(CastQueueWindowPlanner.Target target, CastTicketClient.Media media, String revision) {
             this(target, media, revision, null);
@@ -119,10 +121,21 @@ final class CastQueueRefill {
             String revision,
             @Nullable String artworkUrl
         ) {
+            this(target, media, revision, artworkUrl, "");
+        }
+
+        WindowEntry(
+            CastQueueWindowPlanner.Target target,
+            CastTicketClient.Media media,
+            String revision,
+            @Nullable String artworkUrl,
+            @Nullable String entityUid
+        ) {
             this.target = target;
             this.media = media;
             this.revision = revision;
             this.artworkUrl = artworkUrl;
+            this.entityUid = entityUid == null ? "" : entityUid;
         }
     }
 
@@ -318,7 +331,13 @@ final class CastQueueRefill {
             if (media == null) break;
             NativeTrack track = snapshot.tracks.get(target.queueIndex);
             ready.add(
-                new WindowEntry(target, media, snapshot.revision, receiverArtworkUrl(track, media, now))
+                new WindowEntry(
+                    target,
+                    media,
+                    snapshot.revision,
+                    receiverArtworkUrl(track, media, now),
+                    track.entityUid
+                )
             );
         }
         if (!ready.isEmpty()) {
@@ -500,12 +519,24 @@ final class CastQueueRefill {
 
     // The custom data that marks a receiver item as part of Crate's window.
     static JSONObject windowCustomData(String trackId, int queueIndex, String revision) {
+        return windowCustomData(trackId, queueIndex, revision, null);
+    }
+
+    // With the track's library entity, which CastPlayReporter reports the
+    // receiver's play under when the service's queue no longer has it.
+    static JSONObject windowCustomData(
+        String trackId,
+        int queueIndex,
+        String revision,
+        @Nullable String entityUid
+    ) {
         JSONObject window = new JSONObject();
         JSONObject customData = new JSONObject();
         try {
             window.put("trackId", trackId);
             window.put("queueIndex", queueIndex);
             window.put("revision", revision == null ? "" : revision);
+            if (entityUid != null && !entityUid.isEmpty()) window.put("entityUid", entityUid);
             customData.put(WINDOW_KEY, window);
         } catch (JSONException error) {
             return new JSONObject();

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timezone
 
 from crate.db.home_builders import (
@@ -37,6 +39,9 @@ from crate.db.home_personalized_collections import (
 )
 from crate.db.queries.user_library_stats_month import get_month_replay_mix
 from crate.db.releases import get_new_releases
+
+
+log = logging.getLogger(__name__)
 
 
 def _build_home_recommended_tracks(
@@ -196,6 +201,29 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
     return None
 
 
+def _precomputed_new_arrivals_mix(
+    user_id: int,
+    *,
+    interest_artists_lower: list[str],
+    top_genres_lower: list[str],
+    recent_releases: list[dict],
+) -> dict[str, tuple[str, str, list[dict]]]:
+    # Home is still useful without this mix, so a failure here only drops it.
+    try:
+        mix = _build_mix_rows(
+            user_id,
+            interest_artists_lower=interest_artists_lower,
+            top_genres_lower=top_genres_lower,
+            mix_id="my-new-arrivals",
+            limit=18,
+            recent_releases=recent_releases,
+        )
+    except Exception:
+        log.exception("Home new arrivals mix failed for user %s; skipping it", user_id)
+        return {}
+    return {"my-new-arrivals": mix} if mix[0] and mix[2] else {}
+
+
 def build_home_discovery_payload(user_id: int) -> dict:
     context = get_cached_home_context(
         user_id, top_artist_limit=28, top_album_limit=12, top_genre_limit=8
@@ -214,17 +242,12 @@ def build_home_discovery_payload(user_id: int) -> dict:
     hero = hero_bundle["hero"] if hero_bundle else None
     recent_releases = recent_releases_from_context(context)
 
-    precomputed_mixes: dict[str, tuple[str, str, list[dict]]] = {}
-    my_new_arrivals_mix = _build_mix_rows(
+    precomputed_mixes = _precomputed_new_arrivals_mix(
         user_id,
         interest_artists_lower=interest_artists_lower,
         top_genres_lower=top_genres_lower,
-        mix_id="my-new-arrivals",
-        limit=18,
         recent_releases=recent_releases,
     )
-    if my_new_arrivals_mix[0] and my_new_arrivals_mix[2]:
-        precomputed_mixes["my-new-arrivals"] = my_new_arrivals_mix
 
     suggested_albums = _build_home_suggested_albums(recent_releases, 14)
     upcoming_albums = _build_home_upcoming_albums(14)

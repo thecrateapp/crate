@@ -6,6 +6,7 @@ import {
   isPlayReportedNatively,
   shouldUseAndroidNativePlayer,
 } from "@/lib/android-native-engine";
+import { isCastSessionActive, onCastSessionChanged } from "@/lib/cast-sender";
 import {
   getEffectivePlaybackDeliveryPolicy,
   getPlaybackDeliveryPolicyPreference,
@@ -61,7 +62,16 @@ export function usePlayerPlaybackObservability({
     rotateSession: rotateTrackerSession,
     markSeekPosition,
     recordProgress,
-  } = usePlayEventTracker(getPlaybackSnapshot, isPlayReportedNatively);
+    syncCastPlayback,
+  } = usePlayEventTracker(
+    getPlaybackSnapshot,
+    isPlayReportedNatively,
+    isCastSessionActive,
+  );
+
+  // A Cast session starting ends the local play right away; its plays are
+  // not JS's (see usePlayEventTracker).
+  useEffect(() => onCastSessionChanged(syncCastPlayback), [syncCastPlayback]);
 
   const recordCurrentPlaybackQoe = useCallback(
     (
