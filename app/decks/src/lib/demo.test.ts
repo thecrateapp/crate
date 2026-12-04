@@ -152,3 +152,18 @@ describe("parseDemo", () => {
     expect(() => parseDemo(json)).toThrow(/outgoing\.camelot/);
   });
 });
+
+describe("demo facts", () => {
+  const facts = { curve: "dj-blend", lockedShare: 0.98, beatClashS: 0, voiceOnVoiceS: 0.48, levelStepLu: -2.4, dipLu: 11 };
+
+  it("keeps the measured facts, and asks for none", () => {
+    expect(parseDemo({ ...fixture(), facts }).facts).toEqual(facts);
+    expect(parseDemo(fixture()).facts).toBeUndefined();
+  });
+
+  it("names a fact out of range", () => {
+    expect(() => parseDemo({ ...fixture(), facts: { ...facts, lockedShare: 1.2 } })).toThrow(/facts\.lockedShare/);
+    expect(() => parseDemo({ ...fixture(), facts: { ...facts, curve: "other" } })).toThrow(/facts\.curve/);
+    expect(() => parseDemo({ ...fixture(), facts: { ...facts, dipLu: undefined } })).toThrow(/facts\.dipLu/);
+  });
+});

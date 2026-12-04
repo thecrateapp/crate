@@ -37,6 +37,18 @@ export interface DemoWaveform {
   inRms: number[];
 }
 
+/// What was measured on the render, added by scripts/add-demo-facts.mjs.
+export interface DemoFacts {
+  curve: "equal-power" | "dj-blend";
+  /// The share of the compared beats where both decks stay together.
+  lockedShare: number;
+  beatClashS: number;
+  voiceOnVoiceS: number;
+  /// Loudness after the mix against before it, and the deepest drop in it.
+  levelStepLu: number;
+  dipLu: number;
+}
+
 export interface DemoTransition {
   schema: "decks-demo/1";
   id: string;
@@ -51,6 +63,7 @@ export interface DemoTransition {
   title: string;
   credits: string;
   audio: { webm: string; m4a: string };
+  facts?: DemoFacts;
 }
 
 function fail(field: string, detail: string): never {
@@ -145,6 +158,22 @@ function parsePeaks(value: unknown, field: string): number[] {
   return value.map((each, index) => unitValue(each, `${field}[${index}]`));
 }
 
+function parseFacts(value: unknown): DemoFacts {
+  const facts = object(value, "facts");
+  const curve = facts.curve;
+  if (curve !== "equal-power" && curve !== "dj-blend") {
+    fail("facts.curve", `must be "equal-power" or "dj-blend", got ${JSON.stringify(curve)}`);
+  }
+  return {
+    curve,
+    lockedShare: unitValue(facts.lockedShare, "facts.lockedShare"),
+    beatClashS: finiteNumber(facts.beatClashS, "facts.beatClashS"),
+    voiceOnVoiceS: finiteNumber(facts.voiceOnVoiceS, "facts.voiceOnVoiceS"),
+    levelStepLu: finiteNumber(facts.levelStepLu, "facts.levelStepLu"),
+    dipLu: finiteNumber(facts.dipLu, "facts.dipLu"),
+  };
+}
+
 export function parseDemo(json: unknown): DemoTransition {
   const root = object(json, "demo");
   const schema = string(root.schema, "schema");
@@ -214,5 +243,6 @@ export function parseDemo(json: unknown): DemoTransition {
       webm: nonEmptyString(audio.webm, "audio.webm"),
       m4a: nonEmptyString(audio.m4a, "audio.m4a"),
     },
+    ...(root.facts === undefined ? {} : { facts: parseFacts(root.facts) }),
   };
 }
