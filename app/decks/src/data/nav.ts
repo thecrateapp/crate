@@ -9,6 +9,7 @@ export const NAV_LINKS: SiteNavLink[] = [
   { href: "/transitions", label: "Transitions" },
   { href: "/controllers", label: "Controllers" },
   { href: "/releases", label: "Releases" },
+  { href: "https://cratemusic.app", label: "Crate" },
   { href: "https://docs.cratemusic.app/decks", label: "Docs" },
   { href: "/#download", label: "Download", accent: true },
 ];

@@ -45,17 +45,31 @@ for (const path of ROUTES) {
 }
 
 // The bar carries every page: it must hold them, or fold into its menu
-for (const width of [900, 1100, 1440]) {
+for (const width of [761, 900, 1024, 1100, 1280, 1440]) {
   test(`the bar fits at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/smart-mix");
     const links = page.locator(".nav .links");
     if (await links.isVisible()) {
       const boxes = await links.locator("a").evaluateAll((all) => all.map((a) => a.getBoundingClientRect().toJSON()));
-      for (const box of boxes) expect(box.right).toBeLessThanOrEqual(width);
+      // on one row, with a side gutter and clear of the brand
+      const brand = await page.locator(".nav .brand").boundingBox();
+      for (const box of boxes) expect(box.right).toBeLessThanOrEqual(width - 20);
+      expect(boxes[0].left).toBeGreaterThanOrEqual(brand!.x + brand!.width + 12);
       expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
     } else {
       await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
     }
   });
 }
+
+test("the bar and the phone menu lead to Crate, and the tab wears the heavier mark", async ({ page }) => {
+  await stubDemoAudio(page);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/stems");
+  await expect(page.locator(".nav").getByRole("link", { name: "Crate", exact: true })).toHaveAttribute("href", "https://cratemusic.app");
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/icons/favicon.svg");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole("button", { name: "Menu" }).click();
+  await expect(page.locator("#site-menu").getByRole("link", { name: "Crate", exact: true })).toBeInViewport();
+});

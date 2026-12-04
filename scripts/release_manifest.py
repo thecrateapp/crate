@@ -166,7 +166,6 @@ IMAGE_SPECS: dict[str, ImageSpec] = {
             "app/web/public/backdrop/**",
             "app/web/public/data/**",
             "app/web/public/fonts/**",
-            "app/web/public/icons/**",
             "app/shared/web/scramble.ts",
         ),
     ),

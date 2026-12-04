@@ -2,7 +2,6 @@
 app/decks/dist
 app/decks/.astro
 app/decks/public/fonts
-app/decks/public/icons
 app/decks/public/backdrop
 app/decks/public/data
 app/decks/public/media

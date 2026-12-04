@@ -282,11 +282,18 @@ def test_ryoku_site_change_only_selects_the_ryoku_site_image() -> None:
         "app/web/src/styles/tokens.css",
         "app/web/src/scripts/motion/reveal.ts",
         "app/web/public/fonts/roboto/latin.woff2",
-        "app/web/public/icons/logo.svg",
     ],
 )
 def test_crate_web_foundation_change_rebuilds_every_site(path: str) -> None:
     assert detect_changed_images([path]) == {"site", "ryoku-site", "decks-site"}
+
+
+def test_crate_icons_do_not_rebuild_the_decks_site() -> None:
+    # decks.cratemusic.app ships Decks' own icons, in app/decks/public/icons
+    assert detect_changed_images(["app/web/public/icons/logo.svg"]) == {
+        "site",
+        "ryoku-site",
+    }
 
 
 def test_decks_site_change_only_selects_the_decks_site_image() -> None:

@@ -655,6 +655,20 @@ html.menu-open body {
   font-size: 22px;
 }
 
+/* Ten links beside the brand: set tighter before the bar folds into its menu */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .nav {
+    padding-inline: 20px;
+  }
+  .nav .links {
+    gap: 14px;
+  }
+  .nav .links a {
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+  }
+}
+
 @media (max-width: 760px) {
   .nav .links {
     display: none;

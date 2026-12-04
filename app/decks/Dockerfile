@@ -17,7 +17,6 @@ COPY app/web/src/scripts/field/ /repo/app/web/src/scripts/field/
 COPY app/web/public/backdrop/ /repo/app/web/public/backdrop/
 COPY app/web/public/data/ /repo/app/web/public/data/
 COPY app/web/public/fonts/ /repo/app/web/public/fonts/
-COPY app/web/public/icons/ /repo/app/web/public/icons/
 # The bar's hover scramble, shared with the apps.
 COPY app/shared/web/scramble.ts /repo/app/shared/web/scramble.ts
 COPY app/decks/ .
