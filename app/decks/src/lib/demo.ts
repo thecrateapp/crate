@@ -3,6 +3,8 @@
 // the title, credits and audio paths that scripts/package-demo.mjs adds.
 // Everything the hero draws and plays comes from the same render.
 
+import type { DemoGrid } from "./hero/grid.ts";
+
 export interface DemoTrack {
   title: string;
   artist: string;
@@ -30,6 +32,9 @@ export interface DemoWaveform {
   rateHz: number;
   out: number[];
   in: number[];
+  /// Each deck's energy per bin, on the same scale as its peaks.
+  outRms: number[];
+  inRms: number[];
 }
 
 export interface DemoTransition {
@@ -42,6 +47,7 @@ export interface DemoTransition {
   plan: DemoPlan;
   curves: DemoCurves;
   waveform: DemoWaveform;
+  grid: DemoGrid;
   title: string;
   credits: string;
   audio: { webm: string; m4a: string };
@@ -115,6 +121,23 @@ function parseCurve(
   return value.map((each, index) => unitValue(each, `${field}[${index}]`));
 }
 
+function parseEnergy(value: unknown, field: string, peaks: number[]): number[] {
+  const energy = parsePeaks(value, field);
+  if (energy.length !== peaks.length) {
+    fail(field, `has ${energy.length} values, expected ${peaks.length}`);
+  }
+  return energy;
+}
+
+function parseGrid(value: unknown): DemoGrid {
+  const grid = object(value, "grid");
+  const periodS = finiteNumber(grid.periodS, "grid.periodS");
+  if (periodS <= 0) {
+    fail("grid.periodS", `must be positive, got ${periodS}`);
+  }
+  return { periodS, downbeatS: finiteNumber(grid.downbeatS, "grid.downbeatS") };
+}
+
 function parsePeaks(value: unknown, field: string): number[] {
   if (!Array.isArray(value)) {
     fail(field, "must be an array");
@@ -149,6 +172,9 @@ export function parseDemo(json: unknown): DemoTransition {
     fail("waveform.rateHz", `must be 100, got ${waveformRateHz}`);
   }
 
+  const peaksOut = parsePeaks(waveform.out, "waveform.out");
+  const peaksIn = parsePeaks(waveform.in, "waveform.in");
+
   const audio = object(root.audio, "audio");
   return {
     schema: "decks-demo/1",
@@ -176,9 +202,12 @@ export function parseDemo(json: unknown): DemoTransition {
     },
     waveform: {
       rateHz: waveformRateHz,
-      out: parsePeaks(waveform.out, "waveform.out"),
-      in: parsePeaks(waveform.in, "waveform.in"),
+      out: peaksOut,
+      in: peaksIn,
+      outRms: parseEnergy(waveform.outRms, "waveform.outRms", peaksOut),
+      inRms: parseEnergy(waveform.inRms, "waveform.inRms", peaksIn),
     },
+    grid: parseGrid(root.grid),
     title: nonEmptyString(root.title, "title"),
     credits: nonEmptyString(root.credits, "credits"),
     audio: {

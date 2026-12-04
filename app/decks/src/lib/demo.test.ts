@@ -25,7 +25,10 @@ function fixture(): Record<string, unknown> {
       rateHz: 100,
       out: new Array(200).fill(0.4),
       in: new Array(200).fill(0.4),
+      outRms: new Array(200).fill(0.2),
+      inRms: new Array(200).fill(0.2),
     },
+    grid: { periodS: 60 / 124, downbeatS: 0.5 },
     title: "Spike A into Spike B",
     credits: "Artist A / Artist B",
     audio: {
@@ -51,6 +54,22 @@ describe("parseDemo", () => {
     expect(demo.credits).toBe("Artist A / Artist B");
     expect(demo.audio.webm).toBe("/media/demos/outgoing-uid-incoming-uid.webm");
     expect(demo.audio.m4a).toBe("/media/demos/outgoing-uid-incoming-uid.m4a");
+  });
+
+  it("keeps each deck's energy and the beat grid", () => {
+    const demo = parseDemo(fixture());
+    expect(demo.waveform.outRms).toHaveLength(200);
+    expect(demo.waveform.inRms[0]).toBe(0.2);
+    expect(demo.grid.downbeatS).toBe(0.5);
+  });
+
+  it("rejects energy that does not cover the waveform, and a grid without a beat", () => {
+    const short = fixture();
+    (short.waveform as Record<string, unknown>).inRms = [0.2];
+    expect(() => parseDemo(short)).toThrow(/waveform\.inRms/);
+    const flat = fixture();
+    flat.grid = { periodS: 0, downbeatS: 0 };
+    expect(() => parseDemo(flat)).toThrow(/grid\.periodS/);
   });
 
   it("accepts a transition without a bass handoff", () => {

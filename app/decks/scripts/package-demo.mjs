@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseDemo } from "../src/lib/demo.ts";
+import { estimateGrid } from "../src/lib/hero/grid.ts";
 
 function usage(detail) {
   console.error(
@@ -61,10 +62,27 @@ if (typeof bundle.id !== "string" || !/^[A-Za-z0-9._-]+$/.test(bundle.id)) {
 }
 const id = bundle.id;
 
+// Names as a listener knows them, without the test set's prefixes
+const clean = (name) =>
+  String(name ?? "")
+    .replace(/^Spike · /, "")
+    .replace(/ v1\.0$/, "")
+    .replace(/ \(Remastered \d{4}\)$/, "");
+const named = (track) => ({ ...track, title: clean(track?.title), artist: clean(track?.artist) });
+
 let demo;
 try {
   demo = parseDemo({
     ...bundle,
+    outgoing: named(bundle.outgoing),
+    incoming: named(bundle.incoming),
+    grid: estimateGrid(
+      bundle.waveform?.out ?? [],
+      bundle.waveform?.rateHz ?? 100,
+      bundle.outgoing?.bpm,
+      bundle.plan?.startS,
+      bundle.plan?.endS,
+    ),
     title: options.title,
     credits: options.credits,
     audio: { webm: `/media/demos/${id}.webm`, m4a: `/media/demos/${id}.m4a` },
