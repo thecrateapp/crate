@@ -1226,9 +1226,7 @@ def test_decks_site_rereads_the_release_on_every_build() -> None:
     stamp = dockerfile.index("ARG DECKS_BUILD_STAMP")
     assert stamp < dockerfile.index("npm run build")
     images = (ROOT / ".github/workflows/build-images.yml").read_text()
-    assert (
-        "DECKS_BUILD_STAMP=${{ github.run_id }}-${{ github.run_attempt }}" in images
-    )
+    assert "DECKS_BUILD_STAMP=${{ github.run_id }}-${{ github.run_attempt }}" in images
     project = load_compose((ROOT / "docker-compose.project.yaml").read_text())
     args = project["services"]["crate-decks-site"]["build"]["args"]
     assert "DECKS_BUILD_STAMP" in args
