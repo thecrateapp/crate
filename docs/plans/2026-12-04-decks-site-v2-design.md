@@ -33,19 +33,26 @@ path parameter in `app/web`'s hero.
 
 ## Pages
 
-| Route | What it holds | Source |
-| --- | --- | --- |
-| `/smart-mix` | Who plans and who plays; Auto DJ mode and guidance while mixing by hand; the plan view's lanes; the live mix on the decks | README, captures |
-| `/library` | The Crate library, DJ search, cache and offline sets, progressive playback (off by default), Compatibles, Radio, Music Paths, what is written back | README, captures |
-| `/stems` | Separation on your computer, the model download, GPU options, macOS 14 (Apple silicon) or 13.4 (Intel), shared stem files, stems in the decks; stem actions in transitions are off by default | README, captures |
-| `/everything-else` | Controllers, effects, sound, recording, broadcasting, vinyl control, hybrid laptops | README, manual |
-| `/transitions` | Each published demo with its player, what Smart Mix decided (entry, length, curve, keys, tempo) and the measured numbers, weak ones included | demo JSON, plus the G4 metrics added to it at packaging |
-| `/controllers` | The mappings Decks ships, searchable by maker and model, MIDI or HID. "Included", never "tested" | a committed JSON extracted from `res/controllers/` of the released tag by a script |
-| `/releases` | Every Decks release: notes, packages and checksums of the latest, links for older ones | GitHub releases at build time, extending `lib/releases.ts` |
+Amended with Diego on 2026-12-04, after he saw the first feature pages: the site moves from marketing towards
+engineering, shorter than Crate's blog. A feature page explains how the feature is built, organised around its own
+mechanism (no fixed blog template), in roughly 1,000 to 1,500 words: diagrams, a few code excerpts, what was
+measured with its caveats, limits, and the files involved. Every statement traces to code at a pinned commit of
+`crate-decks` or to a report; excerpts are generated from that commit by a script, never retyped. Engine classes
+Decks inherits are named as the code names them. At most one capture per page.
 
-Every feature page ends with Download and its manual page. The manual stays at `docs.cratemusic.app/decks`; it is
-not duplicated, and it is brought up to date (verified 2026-11-10, before stems and the live mix). No accounts,
-forum or blog of its own; posts about Decks go to cratemusic.app's blog.
+| Route | What it explains | Sources |
+| --- | --- | --- |
+| `/smart-mix` | The plan the server answers, its local checks, the director that plays it, the curves and the bass swap, what the decks show; measured against Crate's Android player | `src/crate/smartmix/`, the contract, the G4/G4b report (after-fix figures, §12; limits, §9) |
+| `/library` | The library mirror, DJ search, download by ranges and playing while downloading, the cache, the analysis import | `src/crate/library/`, `src/crate/cache/`, `src/crate/analysis/` |
+| `/stems` | Separation on the machine, the stem files, stems in the deck, refining a plan | `src/crate/inference/`, `src/crate/stems/`, the STEM-G2 report (second round) |
+| `/living-with-a-fork` | Replaces "The rest of a DJ app": own code kept apart, the patched files, the brand layer, design tokens, CI and packaging; the cherry-pick policy and how features of upstream come, case by case | `AGENTS.md`, `docs/mixxx-merges.md`, `CRATE_PATCHES.md` |
+
+`/smart-mix` is written first, as the model page, and the other three follow Diego's review of it.
+`/transitions`, `/controllers` and `/releases` stay as built. The manual stays at `docs.cratemusic.app/decks`, and
+the client-server contract is linked, not repeated. No accounts, forum or blog of its own.
+
+On the home, the four cards become an index of these pages, one line each; the bar carries them; blocks that read
+as a leaflet are trimmed. The particles, the transition and Download stay.
 
 ## Launch
 
