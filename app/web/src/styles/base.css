@@ -655,15 +655,16 @@ html.menu-open body {
   font-size: 22px;
 }
 
-/* Ten links beside the brand: set tighter before the bar folds into its menu */
+/* Ten links beside the brand: set tighter before the bar folds into its menu.
+   Only such a bar (SiteNav marks it): ryoku.cratemusic.app's keeps its measure */
 @media (min-width: 761px) and (max-width: 1100px) {
-  .nav {
+  .nav.is-crowded {
     padding-inline: 20px;
   }
-  .nav .links {
+  .nav.is-crowded .links {
     gap: 14px;
   }
-  .nav .links a {
+  .nav.is-crowded .links a {
     font-size: 10.5px;
     letter-spacing: 0.05em;
   }

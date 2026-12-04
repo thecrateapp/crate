@@ -19,7 +19,7 @@ interface Props {
 const { brand, links, menu, close } = Astro.props;
 ---
 
-<header class="nav">
+<header class:list={["nav", { "is-crowded": links.length > 9 }]}>
   <a class="brand" href={brand.href}><img src="/icons/logo.svg" alt="" width="24" height="24" />{brand.label}</a>
   <nav class="links" aria-label="Primary">
     {

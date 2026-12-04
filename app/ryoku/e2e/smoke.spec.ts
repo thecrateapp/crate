@@ -41,3 +41,12 @@ test("canonical metadata points at ryoku.cratemusic.app", async ({ page }) => {
     /^https:\/\/ryoku\.cratemusic\.app\/?$/,
   );
 });
+
+// The shared bar sets itself tighter only when it carries ten links, as
+// cratemusic.app's does: this one keeps its measure
+test("the bar keeps its own measure at 900 px", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto("/");
+  await expect(page.locator(".nav .links a").first()).toHaveCSS("font-size", "12px");
+  await expect(page.locator(".nav .links")).toHaveCSS("column-gap", "30px");
+});
