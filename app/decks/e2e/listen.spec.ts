@@ -78,10 +78,28 @@ for (const leave of ["Escape", "Close"] as const) {
 }
 
 test("the captions light up as the transition passes", async ({ page }) => {
-  test.setTimeout(40_000);
+  // The page's clock is stepped by hand: on a loaded machine the frame-rate
+  // guard would rightly settle on a still frame
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
   await openListen(page);
-  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(5);
-  await expect(page.locator("#listen [data-step].is-on")).toHaveAttribute("data-step", "entry", {
-    timeout: 20_000,
-  });
+  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(0);
+  const lit = () => page.locator("#listen [data-step].is-on").evaluateAll((all) => all.map((e) => e.getAttribute("data-step"))[0] ?? "");
+  const seen = new Set<string>();
+  // The silent loop starts seven seconds before the mix
+  for (let second = 0; second < 40; ++second) {
+    await page.clock.runFor(1000);
+    seen.add(await lit());
+  }
+  expect([...seen]).toEqual(expect.arrayContaining(["", "entry", "bass", "exit"]));
+});
+
+// Every claim has to be what the code and the measures show
+test("the captions claim no more than was measured", async ({ page }) => {
+  await page.goto("/");
+  const captions = page.locator("#listen .captions");
+  await expect(captions).toContainText("tempo matched");
+  await expect(captions).toContainText("over a few seconds");
+  await expect(captions).not.toContainText("on the beat");
+  await expect(captions).not.toContainText("at once");
 });

@@ -22,8 +22,8 @@ const choices: DemoChoice[] = DEMOS.map((demo) => ({
 }));
 const markup = heroMarkup(prepareMix(DEMOS[0]!), choices);
 const CAPTIONS = [
-  ["entry", "Entry", "The next track comes in on the beat, where Crate put it."],
-  ["bass", "Bass swap", "The lows change hands at once, so two kicks never pile up."],
+  ["entry", "Entry", "The next track comes in where Crate planned it, tempo matched."],
+  ["bass", "Bass swap", "The low end moves from one deck to the other over a few seconds, so the two basslines don't stack."],
   ["exit", "Exit", "The first track leaves and the new one keeps playing."],
 ];
 ---
@@ -72,6 +72,7 @@ const CAPTIONS = [
   function initListen(section: HTMLElement) {
     const slot = section.querySelector<HTMLElement>(".demo-slot")!;
     const view = section.querySelector<HTMLElement>(".decks-hero")!;
+    const frame = section.querySelector<HTMLElement>(".demo-frame")!;
     const host = section.querySelector<HTMLElement>(".hero-window")!;
     const audio = section.querySelector<HTMLAudioElement>(".hero-audio")!;
     const expand = section.querySelector<HTMLButtonElement>("[data-expand]")!;
@@ -91,7 +92,9 @@ const CAPTIONS = [
     let request = 0;
     let frames = 0;
     let caption = "";
-    let returnTo = 0;
+    // Where the frame was on the screen, and what the whole window put aside
+    let offset = 0;
+    let aside: HTMLElement[] = [];
 
     // Reduced motion and slow devices: one still frame, in the transition
     const still = () => reduced.matches || degraded;
@@ -120,9 +123,12 @@ const CAPTIONS = [
       },
     });
 
-    // The loop runs only while the transition is in view and the tab visible
+    // The loop runs only while the transition is in view, or over the page, and the
+    // tab visible
+    const seen = () => inView || full();
+
     function sync() {
-      const wanted = !!mix && inView && !document.hidden && (!still() || !!player?.playing);
+      const wanted = !!mix && seen() && !document.hidden && (!still() || !!player?.playing);
       if (wanted && !running) {
         running = true;
         guard.reset();
@@ -160,14 +166,22 @@ const CAPTIONS = [
       element.hidden = false;
     }
 
-    // The window for the current transition, at the frame's current size
+    // The window for the current transition, at the frame's current size. The
+    // keyboard stays on the control it was on.
     function build() {
+      const focused = host.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+      const again = focused?.dataset.demo
+        ? `[data-demo="${focused.dataset.demo}"]`
+        : focused?.classList.contains("hero-listen")
+          ? ".hero-listen"
+          : "";
       stage?.destroy();
       host.innerHTML = heroMarkup(mix!, choices);
       stage = createStage(host, mix!);
       listen().disabled = audioFailed;
       if (audioFailed) note("Audio is not available for this transition.");
       label();
+      if (again) host.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
     }
 
     async function load(id: string) {
@@ -207,20 +221,45 @@ const CAPTIONS = [
       draw();
     }
 
+    // A modal dialog: everything beside the frame, at every level, stands aside
+    function modal(on: boolean) {
+      if (!on) {
+        for (const element of aside) element.inert = false;
+        aside = [];
+        for (const name of ["role", "aria-modal", "aria-label"]) frame.removeAttribute(name);
+        return;
+      }
+      frame.setAttribute("role", "dialog");
+      frame.setAttribute("aria-modal", "true");
+      frame.setAttribute("aria-label", "Decks' whole window");
+      for (let node: HTMLElement = frame; node !== document.body; node = node.parentElement!) {
+        for (const sibling of Array.from(node.parentElement!.children) as HTMLElement[]) {
+          if (sibling === node || sibling.inert) continue;
+          sibling.inert = true;
+          aside.push(sibling);
+        }
+      }
+    }
+
     // The whole window over the page; the sound goes on through the change
     function show(whole: boolean) {
       if (whole === full() || !mix) return;
-      if (whole) returnTo = scrollY;
+      if (whole) offset = slot.getBoundingClientRect().top;
       section.classList.toggle("full", whole);
       document.documentElement.classList.toggle("listen-lock", whole);
+      modal(whole);
       build();
+      sync();
       draw();
       if (whole) {
         close.focus();
-      } else {
-        scrollTo({ top: returnTo, behavior: "instant" });
-        expand.focus({ preventScroll: true });
+        return;
       }
+      // The frame back where it was, even if the screen turned meanwhile
+      scrollTo({ top: scrollY + slot.getBoundingClientRect().top - offset, behavior: "instant" });
+      const button = expand.getBoundingClientRect();
+      if (button.top < 0 || button.bottom > innerHeight) expand.scrollIntoView({ block: "center", behavior: "instant" });
+      expand.focus({ preventScroll: true });
     }
 
     expand.addEventListener("click", () => show(true));
@@ -254,10 +293,10 @@ const CAPTIONS = [
     new IntersectionObserver(
       ([entry]) => {
         inView = entry!.isIntersecting;
-        if (!inView) pause();
+        if (!seen()) pause();
         sync();
       },
-      { threshold: 0.15 },
+      { threshold: 0 },
     ).observe(slot);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) pause();

@@ -47,7 +47,7 @@ function fill(mix: HeroMix) {
   Object.assign(DECKS.B, {
     track: 1, seed: 8, playing: false, master: false, time: "0:00", hot: [], loop: "8", sync: true,
     bpmShown: mix.matchedBpm.toFixed(2), pitch: sign + Math.abs(mix.pitchPct).toFixed(2),
-    next: ["Smart Mix", "Incoming from A", "on the beat"], nextIn: "", nextAt: 0,
+    next: ["Smart Mix", "Incoming from A", "tempo matched"], nextIn: "", nextAt: 0,
   });
 }
 

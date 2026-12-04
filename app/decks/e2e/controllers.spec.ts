@@ -11,6 +11,7 @@ test("every included mapping, searchable by name and type", async ({ page }) => 
   const main = page.locator("main");
   await expect(main).toContainText("included");
   await expect(main).toContainText(data.tag);
+  await expect(main).toContainText("all of them from Mixxx");
   const rows = page.locator("[data-mapping]:visible");
   await expect(rows).toHaveCount(data.mappings.length);
   const search = page.getByRole("searchbox", { name: "Search mappings" });

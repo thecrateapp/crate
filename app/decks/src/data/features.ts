@@ -76,7 +76,7 @@ export const FEATURES: Feature[] = [
       },
       {
         heading: "Back to Crate",
-        text: "What you play, like, rate and correct goes back to your server, also after working offline. Synced cues and corrections need Crate 3.5.0.",
+        text: "What you play, like, rate and correct goes back to your server, also after working offline. History, synced cues and corrections need Crate 3.5.0.",
       },
     ],
     shots: ["library", "compatibles"],

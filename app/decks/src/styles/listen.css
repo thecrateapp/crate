@@ -15,7 +15,7 @@
 .demo.full { z-index: 200; }
 .demo.full .demo-frame { position: fixed; inset: 0; z-index: 200; border: 0; border-radius: 0; }
 .demo.full .decks-hero { height: 100%; }
-.demo.full .demo-close { display: block; position: absolute; right: 16px; bottom: 44px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: #0a0a0f; color: var(--fg); cursor: pointer; }
+.demo.full .demo-close { display: block; position: absolute; right: 16px; bottom: 44px; min-height: 44px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: #0a0a0f; color: var(--fg); cursor: pointer; }
 html.listen-lock { overflow: hidden; }
 .captions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin: 22px 0 0; padding: 0; list-style: none; }
 .captions li { display: grid; gap: 6px; padding-top: 14px; border-top: 2px solid var(--line); color: var(--fg-3); transition: color 0.3s, border-color 0.3s; }
