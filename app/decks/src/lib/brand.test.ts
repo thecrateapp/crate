@@ -16,18 +16,31 @@ describe("the site's own brand", () => {
       expect(icon).toContain('fill-rule="evenodd"');
       expect(icon).not.toBe(read("../web/public/icons/logo.svg"));
     }
-    expect(read("public/icons/favicon.svg")).not.toBe(read("public/icons/logo.svg"));
-    for (const [name, size] of [["favicon-32", 32], ["icon-192", 192], ["icon-512", 512]] as const) {
-      expect(readFileSync(`public/icons/${name}.png`).readUInt32BE(16)).toBe(size);
+    expect(read("public/icons/favicon.svg")).not.toBe(
+      read("public/icons/logo.svg"),
+    );
+    for (const [name, size] of [
+      ["favicon-32", 32],
+      ["icon-192", 192],
+      ["icon-512", 512],
+    ] as const) {
+      expect(readFileSync(`public/icons/${name}.png`).readUInt32BE(16)).toBe(
+        size,
+      );
     }
   });
 
   it("builds its image with those icons, not Crate's", () => {
     expect(read("Dockerfile")).not.toContain("app/web/public/icons");
-    expect(read("Dockerfile.dockerignore")).not.toContain("app/decks/public/icons");
+    expect(read("Dockerfile.dockerignore")).not.toContain(
+      "app/decks/public/icons",
+    );
   });
 
   it("links Crate from the bar", () => {
-    expect(NAV_LINKS).toContainEqual({ href: "https://cratemusic.app", label: "Crate" });
+    expect(NAV_LINKS).toContainEqual({
+      href: "https://cratemusic.app",
+      label: "Crate",
+    });
   });
 });

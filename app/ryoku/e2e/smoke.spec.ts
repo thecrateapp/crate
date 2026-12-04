@@ -47,6 +47,9 @@ test("canonical metadata points at ryoku.cratemusic.app", async ({ page }) => {
 test("the bar keeps its own measure at 900 px", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await page.goto("/");
-  await expect(page.locator(".nav .links a").first()).toHaveCSS("font-size", "12px");
+  await expect(page.locator(".nav .links a").first()).toHaveCSS(
+    "font-size",
+    "12px",
+  );
   await expect(page.locator(".nav .links")).toHaveCSS("column-gap", "30px");
 });
