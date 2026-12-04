@@ -13,6 +13,8 @@ test("the library is explained from the server to the deck, with what was measur
     "bpm:120-128",
     "off by default",
     "29 November 2026",
+    "1.2 times",
+    "when you show it",
     "88 ms",
     "no sound card",
     "What you play, like, rate and correct goes back to your server, also after working offline. History, synced cues and corrections need Crate 3.5.0.",

@@ -7,6 +7,7 @@ interface Props {
 }
 ---
 
+<p class="at">Code, excerpts and counts are at commit <code>{pin.commit.slice(0, 10)}</code>, which comes after the 1.0.0-beta release.</p>
 <ul>
   {
     Astro.props.files.map(([path, what]) => (

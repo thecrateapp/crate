@@ -20,6 +20,7 @@ export async function expectEngineeringPage(page: Page, path: string, headings: 
   expect(await main.locator("img").count()).toBeLessThanOrEqual(1);
   await expect(main.locator(`a[href="https://docs.cratemusic.app/decks/${manual}"]`)).toHaveCount(1);
   await expect(main.locator('a[href="/#download"]')).toHaveCount(1);
+    await expect(main).toContainText("which comes after the 1.0.0-beta release");
   await expect(page.locator("#footer")).toHaveCount(1);
   // A tag starting a line of the source keeps the space before it
   const glued = await main.evaluate((root) =>

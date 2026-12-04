@@ -38,21 +38,17 @@ const capture = shotById("library");
     />
     <p>
       All of it goes through one asynchronous client per server, with at most four API requests in flight and identical
-      reads sharing one. Heavy answers are parsed on worker threads. The sign-in's refresh token is kept in the
-      system keychain, never in the settings, the database or the log.
+      reads sharing one. Heavy answers are parsed on worker threads. The sign-in's refresh token is kept in the system keychain, or only in memory for that run if the keychain fails, never in the settings, the database or the log.
     </p>
 
     <h2>A copy of the library</h2>
     <p>
-      Decks mirrors what the sidebar shows (the library, playlists, crates, genres, moods, recent and likes) into its
-      own tables, all prefixed <code>crateserver_</code>; the tables it inherits are left as they are. It reads the
-      tree first, then each container's tracks, 500 to a page, and replaces a container's tracks in one transaction
-      when its last page arrives, so a sync that fails halfway leaves the old list whole. Each page is asked for with
+      With Crate 3.4.0 or later, Decks mirrors what the sidebar shows (the library, playlists, crates, genres, moods, recent and likes) into its own tables, all prefixed <code>crateserver_</code>; the tables it inherits are left as they are. It reads the tree first, then a container's tracks when you show it, 500 to a page, and replaces them in one transaction when the last page arrives, so a sync that fails halfway leaves the old list whole. Each page is asked for with
       the tag it had last time, and an unchanged one costs a short answer:
     </p>
     <Excerpt id="page-etags" />
     <p>
-      The server's event stream then tells Decks which containers changed, and only those are synced again. Playlists
+      The server's event stream then tells Decks which containers changed: the one on screen is synced at once, the others when you show them. Playlists
       can be edited from Decks and are written back.
     </p>
 
@@ -81,7 +77,7 @@ const capture = shotById("library");
       deck or in the Auto DJ queue for the session, are not candidates at all:
     </p>
     <Excerpt id="eviction" />
-    <p>If everything left is pinned, the cache goes over its limit rather than remove it.</p>
+    <p>If everything left is pinned, the cache goes over its limit rather than remove it, but never into the free space: then the download fails.</p>
 
     <h2>Playing while it downloads</h2>
     <p>
@@ -91,7 +87,7 @@ const capture = shotById("library");
     </p>
     <Excerpt id="range-merge" />
     <p>
-      Play is held until 10 s ahead of the play head have arrived (5 to 30, your choice) unless you confirm. The cost
+      Play is held until 10 s ahead of the play head have arrived (5 to 30, your choice) and the download runs at 1.2 times the track's bitrate or more, unless the file is complete or you confirm. The cost
       is visible: no overview waveform until the download ends, and the file's own cover and tags come last.{" "}
       <strong>It is off by default</strong>, because Auto DJ's prefetch and the prefetch of compatible tracks usually
       have the next file ready while a deck still plays.

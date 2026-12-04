@@ -29,7 +29,7 @@ const capture = shotById("stems");
       caption="One file beside the track serves the deck and the planner's refinement."
       lit={3}
       steps={[
-        ["The track in the cache", "the original file"],
+        ["A track of a Smart Mix playlist", "downloaded to the cache"],
         ["The server's stem file", "taken first, if it has one"],
         ["Or separation here", "htdemucs on ONNX Runtime"],
         ["Stem file", "eight channels, lossless, beside the track"],
@@ -37,16 +37,13 @@ const capture = shotById("stems");
       ]}
     />
     <p>
-      What the server already has comes first: from Crate 3.3.0 it can keep a track's stems, and Decks rebuilds its own
-      stem file from them. Otherwise Decks separates the track itself and, if the server takes them, sends back what it
-      measured.
+      Decks makes stems for the tracks of playlists marked for Smart Mix, on a server that offers stems (Crate 3.3.0 or later). The server's stem file comes first, when it keeps one, and Decks rebuilds its own from it; otherwise Decks separates the track itself and, if the server takes them, sends back what it measured. Asking for the stems of any other track is built but not yet reachable from the interface.
     </p>
 
     <h2>Separating on your computer</h2>
     <p>
       The model is <code>htdemucs</code> exported to ONNX, 174 MB, run by ONNX Runtime, which the packages include.
-      The model is not in them: the first time a track needs it, Decks asks, with its size, and checks the file's
-      SHA-256. It never downloads silently. The audio is resampled to 44.1 kHz and run in segments of 7.8 s that
+      The model is not in them: the first time a track needs it, Decks asks, with its size, and checks the file's SHA-256. The model is never downloaded without asking; on Linux with CUDA 13 and cuDNN 9, ONNX Runtime's CUDA library, about 230 MB, downloads by itself. The audio is resampled to 44.1 kHz and run in segments of 7.8 s that
       overlap by a quarter.
     </p>
     <p>
@@ -82,8 +79,7 @@ const capture = shotById("stems");
       The server plans on its analysis of whole phrases. With stems on this computer, Decks can look at where each stem
       actually sounds: it takes the server's menu of candidate transitions and scores them again, measuring voice over
       voice and bass over bass on the mix as it would be played, in steps of 50 ms. It may pick another candidate or a
-      small adjustment. The result still has to keep the server's limits, and it is only offered options the director
-      can still start on time:
+      small adjustment. It needs a server that offers local refinement (Crate 3.3.0 or later) and the stem analysis of both tracks. The result still has to keep the server's limits, and it is only offered options the director can still start on time:
     </p>
     <Excerpt id="refine-for" />
     <p>
@@ -119,7 +115,11 @@ const capture = shotById("stems");
         not by the application, so they say nothing about how long separation takes in Decks.
       </li>
       <li>Most differences are small on few pairs and not statistically significant.</li>
-      <li>On macOS and Windows, separation has only been run by the build servers.</li>
+      <li>
+        The renders ran faster than real time against a development server, with each track's stem analysis fetched
+        before playback; what happens when it arrives late in a real set is untested.
+      </li>
+      <li>On macOS and Windows, separation has only been run by the build servers, on the CPU, on a few seconds of audio.</li>
     </ul>
 
     <h2>The files</h2>

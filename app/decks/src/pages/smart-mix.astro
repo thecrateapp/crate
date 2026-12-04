@@ -3,6 +3,7 @@
 // pinned commit (data/pin.json) or the report it names.
 import DownloadCall from "../components/DownloadCall.astro";
 import Excerpt from "../components/engineering/Excerpt.astro";
+import Files from "../components/engineering/Files.astro";
 import SmartMixPath from "../components/engineering/SmartMixPath.astro";
 import TransitionCurves from "../components/engineering/TransitionCurves.astro";
 import { shotById } from "../data/shots";
@@ -13,7 +14,7 @@ import "../styles/engineering.css";
 const at = (path: string) => `https://github.com/${pin.repo}/blob/${pin.commit}/${path}`;
 const capture = shotById("plan");
 const REPORT = "docs/plans/2026-11-19-decks-g4-g4b-report.md";
-const FILES = [
+const FILES: [string, string][] = [
   ["src/crate/smartmix/planclient.h", "asking the server for plans, and their cache"],
   ["src/crate/smartmix/transitionplan.h", "the plan, its limits and the choice among candidates"],
   ["src/crate/smartmix/planvalidator.h", "the checks a plan changed on this computer must pass"],
@@ -187,17 +188,7 @@ const FILES = [
     </ul>
 
     <h2>The files</h2>
-    <ul>
-      {
-        FILES.map(([path, what]) => (
-          <li>
-            <a href={at(path!)}>
-              <code>{path}</code>
-            </a>: {what}
-          </li>
-        ))
-      }
-    </ul>
+    <Files files={FILES} />
     <p><a href="https://docs.cratemusic.app/decks/mixing">Using it, in the manual</a></p>
   </article>
   <DownloadCall />

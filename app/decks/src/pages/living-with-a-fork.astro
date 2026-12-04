@@ -42,22 +42,18 @@ const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
     />
     <p>
       Our code lives in <code>src/crate/</code>, <code>src/library/crateserver/</code>, its tests, its skin and its
-      design tools, and is built behind the <code>CRATE</code> option. One exception is always compiled: the
-      application's identity, so that no build ever writes into a Mixxx settings folder. Decks' database tables carry
+      design tools, and is built behind the <code>CRATE</code> option. A few pieces are always compiled: the application's identity, so that no build ever writes into a Mixxx settings folder, the brand layer and a smoke test. Decks' database tables carry
       their own prefix, and the inherited schema is not modified.
     </p>
 
     <h2>Patching what is inherited</h2>
     <p>
-      Connecting new code to an old application means touching it. The rule is to prefer signals, slots and small
-      hooks over rewriting logic, and to keep each hook behind the build option. Registering the Crate section of the
+      Connecting new code to an old application means touching it. The rule is to prefer signals, slots and small hooks over rewriting logic. Calls into Crate's code go behind the build option; generic hooks and fixes of inherited bugs do not. Registering the Crate section of the
       library is typical:
     </p>
     <Excerpt id="feature-hook" />
     <p>
-      Counting from the starting point to the pinned commit with <code>git diff</code>, 155 inherited files have been
-      changed (125) or removed (30): 92 under <code>src</code>, 20 under <code>res</code>, 18 of packaging, 18 of CI
-      workflows and 7 others. The changes are recorded, each with its reason, in{" "}
+      Counting from the starting point to the pinned commit with <code>git diff</code>, 155 inherited files have been changed (125) or removed (30, two of them moved): 92 under <code>src</code>, 20 under <code>res</code>, 18 of packaging, 12 CI workflows, 6 other GitHub files and 7 others. At the 1.0.0-beta release the count was 150. Almost every change, 152 of the 155, is recorded with its reason in{" "}
       <a href={PATCHES}>CRATE_PATCHES.md</a>, which is where a conflict is looked up.
     </p>
 
@@ -69,8 +65,7 @@ const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
     </p>
     <Excerpt id="brand-translate" />
     <p>
-      An inventory lists every such string in the sources, 101 at the pinned commit, with how each one reads in Decks,
-      and 57 literals allowed to stay, each with its reason. A check in CI fails when a new one appears. What the
+      An inventory lists every such string in the sources, 101 at the pinned commit, with how each one reads in Decks (two, the credits in About, stay as they are), and 57 literals allowed to stay, each with its reason. Some preference dialogs and the Spanish translations were also edited in place. A check in CI fails when a new string appears. What the
       licence asks for stays: the credits, and saying that Decks is a fork of Mixxx.
     </p>
     <p>
@@ -88,8 +83,7 @@ const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
     <p>
       A fix is brought when it solves something of ours: the engine, audio, controllers, security or a bug that
       affects us. It goes in its own branch with <code>git cherry-pick -x</code>, so that every commit says where it
-      came from; conflicts in patched files are reviewed by hand, the usual checks run, and a change to audio, the
-      engine, Auto DJ or controllers is tried by a person before it is merged.
+      came from; conflicts in patched files are reviewed by hand, the usual checks run, and a change to audio, the engine, Auto DJ or controllers is tried by the maintainer on a computer before it is merged. There is no test on DJ hardware.
     </p>
     <h3>Features</h3>
     <p>
@@ -106,9 +100,7 @@ const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
 
     <h2>Checks and packages</h2>
     <p>
-      Continuous integration builds and tests Decks on Linux, runs static analysis on what changed and the tests with
-      assertions on, and builds, installs and starts the macOS and Windows packages on build servers, next to an
-      installed Mixxx whose settings must stay untouched. Releases are an AppImage, a Debian package, two macOS images
+      Continuous integration builds and tests Decks on Linux, runs static analysis on what changed and the tests with assertions on. The macOS and Windows packages are built, installed and started on build servers, next to an installed Mixxx whose settings must stay untouched: for each release tag and for pull requests that touch packaging, and Windows also for C++ changes and pushes to the main branch. Releases are an AppImage, a Debian package, two macOS images
       and a Windows installer, with their checksums.
     </p>
 
