@@ -17,6 +17,11 @@ export function perfGuard({
   let frames = 0;
   let degraded = false;
   return {
+    /// Call when the loop starts again: the time it was stopped is not slowness.
+    reset() {
+      windowStart = -1;
+      frames = 0;
+    },
     frame(timestamp: number) {
       if (degraded) return;
       if (windowStart < 0) windowStart = timestamp;

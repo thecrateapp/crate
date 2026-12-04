@@ -1032,7 +1032,7 @@ deploy-build: ## Deploy by building on the server (GHCR fallback)
 	@echo "$(YELLOW)Building services on the server...$(NC)"
 	@# Build every buildable service in the canonical project stack,
 	@# including the project overlay that defines crate-site + crate-docs.
-	@$(SSH) "cd $(SERVER_PATH) && $(REMOTE_DC) build"
+	@$(SSH) "cd $(SERVER_PATH) && DECKS_BUILD_STAMP=$$(date +%s) $(REMOTE_DC) build"
 	@echo "$(YELLOW)Pulling external images...$(NC)"
 	@$(SSH) "cd $(SERVER_PATH) && $(REMOTE_DC) pull --ignore-buildable"
 	@echo "$(YELLOW)Restarting services...$(NC)"

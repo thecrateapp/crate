@@ -35,3 +35,21 @@ test("hiding the tab pauses the audio and stops the render loop", async ({
   await page.waitForTimeout(400);
   expect(await drawnFrames(page)).toBe(stopped);
 });
+
+test("coming back after a while resumes the animation", async ({ page }) => {
+  await stubDemoAudio(page);
+  await page.goto("/");
+  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(5);
+  const hidden = (value: boolean) =>
+    page.evaluate((isHidden) => {
+      Object.defineProperty(document, "hidden", { get: () => isHidden, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  await hidden(true);
+  // Longer than the frame-rate guard's window
+  await page.waitForTimeout(2500);
+  await hidden(false);
+  await page.waitForTimeout(300);
+  const back = await drawnFrames(page);
+  await expect.poll(() => drawnFrames(page)).toBeGreaterThan(back + 20);
+});

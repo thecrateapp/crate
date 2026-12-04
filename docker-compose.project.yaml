@@ -157,6 +157,7 @@ services:
       dockerfile: app/decks/Dockerfile
       args:
         DECKS_RELEASES: ${DECKS_RELEASES:-live}
+        DECKS_BUILD_STAMP: ${DECKS_BUILD_STAMP:-}
     container_name: crate-decks-site
     restart: unless-stopped
     # Demo audio and captures stay out of the image and git; `make decks-media-sync` uploads them.

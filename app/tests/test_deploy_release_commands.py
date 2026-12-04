@@ -1219,6 +1219,22 @@ def test_decks_site_image_reads_the_published_release() -> None:
     assert "app/decks/public/media" in ignored.split()
 
 
+def test_decks_site_rereads_the_release_on_every_build() -> None:
+    # The release comes from GitHub, not from the build context: without a
+    # changing build argument a cached layer would keep the old links.
+    dockerfile = (ROOT / "app/decks/Dockerfile").read_text()
+    stamp = dockerfile.index("ARG DECKS_BUILD_STAMP")
+    assert stamp < dockerfile.index("npm run build")
+    images = (ROOT / ".github/workflows/build-images.yml").read_text()
+    assert (
+        "DECKS_BUILD_STAMP=${{ github.run_id }}-${{ github.run_attempt }}" in images
+    )
+    project = load_compose((ROOT / "docker-compose.project.yaml").read_text())
+    args = project["services"]["crate-decks-site"]["build"]["args"]
+    assert "DECKS_BUILD_STAMP" in args
+    assert "DECKS_BUILD_STAMP=" in _make_dry_run("deploy-build")
+
+
 def test_decks_site_image_is_built_manifested_and_promoted_in_ci() -> None:
     images = (ROOT / ".github/workflows/build-images.yml").read_text()
 

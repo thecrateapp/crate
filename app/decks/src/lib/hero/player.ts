@@ -26,8 +26,9 @@ export interface HeroPlayer {
   readonly playing: boolean;
   /// The demo's time to draw for the frame at `stampMs` (performance time).
   time(stampMs?: number): number;
-  /// True once the audio can play; false when it failed (a missing file).
-  ready: Promise<boolean>;
+  /// Resolves if the audio fails (a missing file). Until then it is offered:
+  /// some browsers load nothing before the visitor asks to hear it.
+  failed: Promise<void>;
 }
 
 /// A step further from the audio than this is a seek, a loop or a stall.
@@ -96,9 +97,8 @@ export function createPlayer(
     time(stampMs: number = now()) {
       return playing ? soundTime(stampMs) : silentTime(stampMs);
     },
-    ready: new Promise((resolve) => {
-      audio.addEventListener("canplay", () => resolve(true), { once: true });
-      audio.addEventListener("error", () => resolve(false), { once: true });
+    failed: new Promise((resolve) => {
+      audio.addEventListener("error", () => resolve(), { once: true });
     }),
   };
 }

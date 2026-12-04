@@ -38,4 +38,14 @@ describe("perfGuard", () => {
     guard.frame(2100);
     expect(onDegrade).not.toHaveBeenCalled();
   });
+
+  // The loop stops while the tab is hidden or the hero scrolled away
+  it("starts a new window after the loop was stopped", () => {
+    const onDegrade = vi.fn();
+    const guard = perfGuard({ thresholdFps: 50, windowMs: 2000, onDegrade });
+    feed(guard, 60, 0, 1000);
+    guard.reset();
+    feed(guard, 60, 9000, 14000);
+    expect(onDegrade).not.toHaveBeenCalled();
+  });
 });

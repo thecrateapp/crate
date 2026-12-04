@@ -63,6 +63,21 @@ describe("fetchRelease", () => {
     await expect(read(data)).rejects.toThrow(/checksum.*\.msi/);
   });
 
+  it("takes the x86_64 package when a release also ships ARM ones", async () => {
+    const data = copy();
+    const release = decks(data);
+    for (const name of ["crate-decks-1.0.0-beta-aarch64.AppImage", "crate-decks-1.0.0-beta-arm64.deb", "crate-decks-1.0.0-beta-arm64.msi"]) {
+      release.assets.unshift({ name, size: 2_000_000, browser_download_url: `https://example.invalid/${name}` });
+    }
+    expect((await read(data)).packages.map((p) => p.name)).toEqual([
+      "crate-decks-1.0.0-beta-x86_64.AppImage",
+      "crate-decks-1.0.0-beta-x86_64.deb",
+      "crate-decks-1.0.0-beta-arm64.dmg",
+      "crate-decks-1.0.0-beta-x86_64.dmg",
+      "crate-decks-1.0.0-beta-amd64.msi",
+    ]);
+  });
+
   it("fails when GitHub fails", async () => {
     const failing = async () => new Response("rate limited", { status: 403 });
     await expect(fetchRelease(failing as typeof fetch)).rejects.toThrow(/403/);

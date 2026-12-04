@@ -502,6 +502,7 @@ jobs:
           file: ./app/decks/Dockerfile
           build-args: |
             DECKS_RELEASES=live
+            DECKS_BUILD_STAMP=${{ github.run_id }}-${{ github.run_attempt }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           push: true

@@ -10,10 +10,12 @@ interface FakeAudio {
   src: string;
   play(): Promise<void>;
   pause(): void;
-  addEventListener(): void;
+  addEventListener(type: string, listener: () => void): void;
+  emit(type: string): void;
 }
 
 function fakeAudio(): FakeAudio & HTMLAudioElement {
+  const listeners = new Map<string, () => void>();
   const audio: FakeAudio = {
     currentTime: 0,
     paused: true,
@@ -26,7 +28,8 @@ function fakeAudio(): FakeAudio & HTMLAudioElement {
     pause: () => {
       audio.paused = true;
     },
-    addEventListener: () => {},
+    addEventListener: (type, listener) => void listeners.set(type, listener),
+    emit: (type) => listeners.get(type)?.(),
   };
   return audio as unknown as FakeAudio & HTMLAudioElement;
 }
@@ -113,5 +116,19 @@ describe("createPlayer", () => {
     expect(audio.paused).toBe(true);
     expect(player.time(nowMs)).toBeCloseTo(25, 6);
     expect(player.time(nowMs + 1000)).toBeCloseTo(26, 6);
+  });
+
+  // iOS loads nothing before a tap: only a failure may withdraw the sound
+  it("says when the audio failed, and nothing while it has not loaded", async () => {
+    const audio = fakeAudio();
+    const player = createPlayer(audio, loop, () => 0);
+    let failed = false;
+    void player.failed.then(() => (failed = true));
+    audio.emit("canplay");
+    await Promise.resolve();
+    expect(failed).toBe(false);
+    audio.emit("error");
+    await Promise.resolve();
+    expect(failed).toBe(true);
   });
 });

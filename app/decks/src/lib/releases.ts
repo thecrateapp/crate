@@ -41,11 +41,12 @@ export interface ReleaseFixture {
 }
 
 const KINDS: [PackageKind, string][] = [
-  ["linux-appimage", ".AppImage"],
-  ["linux-deb", ".deb"],
+  // The architecture is part of the match: a later release may add ARM builds
+  ["linux-appimage", "-x86_64.AppImage"],
+  ["linux-deb", "-x86_64.deb"],
   ["macos-arm64", "-arm64.dmg"],
   ["macos-x86_64", "-x86_64.dmg"],
-  ["windows", ".msi"],
+  ["windows", "-amd64.msi"],
 ];
 
 const api = (repo: string) => `https://api.github.com/repos/${repo}/releases?per_page=20`;

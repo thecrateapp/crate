@@ -121,6 +121,7 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       const wanted = !!mix && inView && !document.hidden && (!still() || !!player?.playing);
       if (wanted && !running) {
         running = true;
+        guard.reset();
         request = requestAnimationFrame(tick);
       } else if (!wanted && running) {
         running = false;
@@ -149,27 +150,47 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       draw();
     }
 
-    async function select(id: string) {
+    async function load(id: string) {
       let demo = cache.get(id);
       if (!demo) {
         const response = await fetch(`/demos/${id}.json`);
+        if (!response.ok) throw new Error(`${id}: HTTP ${response.status}`);
         demo = parseDemo(await response.json());
         cache.set(id, demo);
+      }
+      return demo;
+    }
+
+    function note(text: string) {
+      const element = host.querySelector<HTMLElement>(".hero-note")!;
+      element.textContent = text;
+      element.hidden = false;
+    }
+
+    async function select(id: string) {
+      let demo: DemoTransition;
+      try {
+        demo = await load(id);
+      } catch (error) {
+        console.warn(error);
+        note("That transition could not be loaded.");
+        return;
       }
       pause();
       mix = prepareMix(demo);
       stage?.destroy();
       host.innerHTML = heroMarkup(mix, choices);
       stage = createStage(host, mix);
-      canPlay = false;
+      canPlay = true;
+      listen().disabled = false;
       audio.src = demo.audio[pickSource((mime) => audio.canPlayType(mime))];
       const current = createPlayer(audio, mix.loop);
       player = current;
-      void current.ready.then((ok) => {
+      void current.failed.then(() => {
         if (player !== current) return;
-        canPlay = ok;
-        listen().disabled = !ok;
-        host.querySelector<HTMLElement>(".hero-note")!.hidden = ok;
+        canPlay = false;
+        listen().disabled = true;
+        note("Audio is not available for this transition.");
       });
       sync();
       draw();

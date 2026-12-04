@@ -20,6 +20,9 @@ COPY app/decks/ .
 # The download links, sizes and checksums are the published release's: a build
 # that cannot read them fails. The token only raises GitHub's rate limit.
 ARG DECKS_RELEASES=live
+# The release is not part of the build context: CI passes a new stamp on every
+# build, so that a cached layer never keeps an older release's links.
+ARG DECKS_BUILD_STAMP=
 RUN --mount=type=secret,id=github_token \
     GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" \
     DECKS_RELEASES="$DECKS_RELEASES" npm run build
