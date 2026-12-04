@@ -99,7 +99,8 @@ test("the captions claim no more than was measured", async ({ page }) => {
   await page.goto("/");
   const captions = page.locator("#listen .captions");
   await expect(captions).toContainText("tempo matched");
-  await expect(captions).toContainText("over a few seconds");
+  await expect(captions).toContainText("moves gradually");
+  await expect(captions).not.toContainText("a few seconds");
   await expect(captions).not.toContainText("on the beat");
   await expect(captions).not.toContainText("at once");
 });
