@@ -1,6 +1,6 @@
 ---
+// The index of the engineering pages, and where to look things up.
 import { FEATURES } from "../data/features";
-import { shotById } from "../data/shots";
 
 const REFERENCE = [
   ["/transitions", "Transitions", "Hear what Smart Mix decided, with the numbers."],
@@ -12,21 +12,22 @@ const REFERENCE = [
 
 <section id="features" class="section" aria-labelledby="features-title">
   <header class="head" data-reveal>
-    <p class="eyebrow"><b>Features</b></p>
-    <h2 id="features-title" class="display">A DJ app whose library is your server.</h2>
+    <p class="eyebrow"><b>Engineering</b></p>
+    <h2 id="features-title" class="display">How it is built.</h2>
   </header>
-  <div class="cards">
+  <ol class="index">
     {
-      FEATURES.map((feature) => (
-        <a class="card" href={`/${feature.slug}`} data-feature data-reveal>
-          <img src={shotById(feature.cardShot).srcSmall} alt="" width="1280" height="720" loading="lazy" />
-          <h3>{feature.title}</h3>
-          <p>{feature.card}</p>
-          <span>Read more</span>
-        </a>
+      FEATURES.map((feature, i) => (
+        <li data-reveal>
+          <a href={`/${feature.slug}`} data-feature>
+            <span class="n">{String(i + 1).padStart(2, "0")}</span>
+            <b>{feature.title}</b>
+            <span class="line">{feature.line}</span>
+          </a>
+        </li>
       ))
     }
-  </div>
+  </ol>
   <div class="refs">
     {
       REFERENCE.map(([href, name, text]) => (
@@ -40,57 +41,50 @@ const REFERENCE = [
 </section>
 
 <style>
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 22px;
+  .index {
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
-  .card {
+  .index a {
     display: grid;
-    gap: 8px;
-    padding: 14px 14px 20px;
-    border: 1px solid var(--line);
-    border-radius: 16px;
-    background: rgba(10, 10, 15, 0.82);
+    grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 18px;
+    align-items: baseline;
+    padding: 22px 0;
+    border-top: 1px solid var(--line);
     color: var(--fg);
     text-decoration: none;
   }
 
-  .card:hover {
-    border-color: rgba(103, 232, 249, 0.45);
+  .index a:hover {
+    border-color: var(--cyan-hi);
   }
 
-  .card img {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-    border-radius: 8px;
-    object-fit: cover;
+  .n {
+    color: var(--cyan-hi);
+    font-family: var(--mono);
+    font-size: 12px;
   }
 
-  .card h3 {
-    margin: 8px 0 0;
+  .index b {
     font-family: var(--display);
-    font-size: 22px;
+    font-size: 21px;
+    letter-spacing: -0.02em;
   }
 
-  .card p {
-    margin: 0;
+  .line {
     color: var(--fg-2);
     font-size: 14px;
-  }
-
-  .card span {
-    color: var(--cyan-hi);
-    font-size: 13px;
+    line-height: 1.55;
   }
 
   .refs {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 18px;
-    margin-top: 36px;
+    margin-top: 44px;
   }
 
   .refs a {
@@ -114,8 +108,12 @@ const REFERENCE = [
   }
 
   @media (max-width: 760px) {
-    .cards {
-      grid-template-columns: 1fr;
+    .index a {
+      grid-template-columns: 36px minmax(0, 1fr);
+    }
+
+    .line {
+      grid-column: 2;
     }
 
     .refs {

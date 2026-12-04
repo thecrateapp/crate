@@ -6,7 +6,7 @@ const credits = readdirSync(demos)
   .filter((file) => file.endsWith(".json"))
   .flatMap((file) => JSON.parse(readFileSync(new URL(file, demos), "utf8")).credits.split(", "));
 
-test("features: four pages, and where to look things up", async ({ page }) => {
+test("engineering: four pages, and where to look things up", async ({ page }) => {
   await page.goto("/");
   const features = page.locator("#features");
   const cards = features.locator("[data-feature]");
@@ -15,8 +15,9 @@ test("features: four pages, and where to look things up", async ({ page }) => {
     "/smart-mix",
     "/library",
     "/stems",
-    "/everything-else",
+    "/living-with-a-fork",
   ]);
+  await expect(features.locator("img")).toHaveCount(0);
   for (const href of ["/transitions", "/controllers", "/releases", "https://docs.cratemusic.app/decks"]) {
     await expect(features.locator(`a[href="${href}"]`)).toHaveCount(1);
   }

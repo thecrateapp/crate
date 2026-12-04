@@ -1,0 +1,138 @@
+---
+// How Decks lives as a fork. Every statement follows the repository at the
+// pinned commit (data/pin.json), its rules, or the policy at POLICY.
+import DownloadCall from "../components/DownloadCall.astro";
+import Excerpt from "../components/engineering/Excerpt.astro";
+import Files from "../components/engineering/Files.astro";
+import Flow from "../components/engineering/Flow.astro";
+import pin from "../data/pin.json";
+import Site from "../layouts/Site.astro";
+import "../styles/engineering.css";
+
+const REPO = `https://github.com/${pin.repo}`;
+// The rule on features is newer than the pinned commit
+const POLICY = `${REPO}/blob/a18a02ceb3fd80a79cf5a17c104f56d8c93d784e/docs/mixxx-merges.md`;
+const PATCHES = `${REPO}/blob/${pin.commit}/CRATE_PATCHES.md`;
+---
+
+<Site title="Living with a fork · Decks" description="How Decks keeps its own code apart from Mixxx, patches what it must, renames without editing, and brings fixes and features over.">
+  <article class="note">
+    <p class="eyebrow"><b>Decks</b> engineering</p>
+    <h1 class="display">Living with a fork.</h1>
+    <p class="lede">
+      Decks starts from Mixxx's source: a DJ engine, controller support and years of work we could not have written.
+      The price is keeping what we add from turning that code into something nobody can follow.
+    </p>
+
+    <h2>Where the line is</h2>
+    <p>
+      Decks began from Mixxx's main branch at commit <code>bc49961</code>, a 2.7 alpha. It is a hard fork: it does not
+      follow Mixxx, merge its tags or branches, or wait for its releases, and nothing is sent back; pushing to the
+      upstream remote is disabled in a clone set up for it.
+    </p>
+    <Flow
+      label="Mixxx at one commit is the starting point. Decks keeps its own code in its own directories behind a build option, patches inherited files where it must, and brings single changes over by cherry-pick or rewrites them."
+      caption="Changes travel one way, and one at a time."
+      lit={2}
+      steps={[
+        ["Mixxx at bc49961", "the starting point; read, never pushed to"],
+        ["Inherited code", "patched only where a hook is needed"],
+        ["Decks' own code", "its own directories, behind the CRATE build option"],
+      ]}
+    />
+    <p>
+      Our code lives in <code>src/crate/</code>, <code>src/library/crateserver/</code>, its tests, its skin and its
+      design tools, and is built behind the <code>CRATE</code> option. One exception is always compiled: the
+      application's identity, so that no build ever writes into a Mixxx settings folder. Decks' database tables carry
+      their own prefix, and the inherited schema is not modified.
+    </p>
+
+    <h2>Patching what is inherited</h2>
+    <p>
+      Connecting new code to an old application means touching it. The rule is to prefer signals, slots and small
+      hooks over rewriting logic, and to keep each hook behind the build option. Registering the Crate section of the
+      library is typical:
+    </p>
+    <Excerpt id="feature-hook" />
+    <p>
+      Counting from the starting point to the pinned commit with <code>git diff</code>, 155 inherited files have been
+      changed (125) or removed (30): 92 under <code>src</code>, 20 under <code>res</code>, 18 of packaging, 18 of CI
+      workflows and 7 others. The changes are recorded, each with its reason, in
+      <a href={PATCHES}>CRATE_PATCHES.md</a>, which is where a conflict is looked up.
+    </p>
+
+    <h2>Renaming without editing</h2>
+    <p>
+      A fork should not present itself as the thing it forked, and editing hundreds of translated strings in place
+      would make every later change conflict. Decks installs its own translator in front of Qt's: it answers only for
+      a string that names Mixxx, and otherwise stands aside.
+    </p>
+    <Excerpt id="brand-translate" />
+    <p>
+      An inventory lists every such string in the sources, 101 at the pinned commit, with how each one reads in Decks,
+      and 57 literals allowed to stay, each with its reason. A check in CI fails when a new one appears. What the
+      licence asks for stays: the credits, and saying that Decks is a fork of Mixxx.
+    </p>
+    <p>
+      The look is separated the same way: colours, sizes, radii and fonts come from one tokens file, and a generator
+      writes the skin's style sheets, variables and theme from it. It fails if a template uses a token that does not
+      exist or a token goes unused.
+    </p>
+
+    <h2>Bringing changes from Mixxx</h2>
+    <p>
+      Mixxx keeps being developed, and some of it we want. Two kinds of change come over, and the maintainer of Decks
+      decides each one.
+    </p>
+    <h3>Fixes</h3>
+    <p>
+      A fix is brought when it solves something of ours: the engine, audio, controllers, security or a bug that
+      affects us. It goes in its own branch with <code>git cherry-pick -x</code>, so that every commit says where it
+      came from; conflicts in patched files are reviewed by hand, the usual checks run, and a change to audio, the
+      engine, Auto DJ or controllers is tried by a person before it is merged.
+    </p>
+    <h3>Features</h3>
+    <p>
+      Features are taken case by case. Each one is analyzed first: what it gives, which upstream commits make it, what
+      they depend on and which patched files they touch. If the commits apply reasonably, they are cherry-picked. If
+      they drag chains of changes we do not have, or collide with our patches, the feature is written again in Decks,
+      in our own directories where possible, keeping the attribution when upstream code is used. The rule is in
+      <a href={POLICY}>docs/mixxx-merges.md</a>.
+    </p>
+    <p>
+      So far no change has been cherry-picked since the fork. This is the rule we will follow, not a record of having
+      followed it.
+    </p>
+
+    <h2>Checks and packages</h2>
+    <p>
+      Continuous integration builds and tests Decks on Linux, runs static analysis on what changed and the tests with
+      assertions on, and builds, installs and starts the macOS and Windows packages on build servers, next to an
+      installed Mixxx whose settings must stay untouched. Releases are an AppImage, a Debian package, two macOS images
+      and a Windows installer, with their checksums.
+    </p>
+
+    <h2>What it costs</h2>
+    <ul>
+      <li>Nothing improves on its own: a fix upstream reaches Decks only if someone notices it and brings it.</li>
+      <li>Every patched file is a place where a cherry-pick can conflict, and the starting point only grows older.</li>
+      <li>macOS and Windows have so far been verified by the build servers alone.</li>
+      <li>The brand rules need keeping: new inherited strings arrive with whatever is brought over.</li>
+    </ul>
+
+    <h2>The files</h2>
+    <Files
+      files={[
+        ["AGENTS.md", "the rules, among them isolation and patches"],
+        ["CRATE.md", "the relationship with Mixxx"],
+        ["CRATE_PATCHES.md", "the inherited files we change"],
+        ["docs/mixxx-merges.md", "bringing a change over (the rule on features is newer than this commit)"],
+        ["src/crate/brand/brandtranslator.cpp", "renaming at run time"],
+        ["res/crate-brand/mixxx-strings.json", "the inventory of names"],
+        ["tools/crate-design/generate.py", "from tokens to the skin"],
+      ]}
+    />
+    <p><a href="https://docs.cratemusic.app/decks/user-manual">The manual</a></p>
+  </article>
+  <DownloadCall />
+</Site>

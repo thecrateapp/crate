@@ -54,6 +54,18 @@
    "start": 501,
    "end": 513,
    "text": "    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(fromGroup) &&\n            m_options.deckPlaysStems(toGroup);\n    // No option the director could no longer start on time\n    const auto earliestStartMs = static_cast<qint64>(std::llround(deckPositionMs(fromGroup) +\n            SmartMixDirector::kMinRefinementLeadMs * deckRate(fromGroup)));\n    return m_options.pStemEvidence->refine(server,\n            pOutgoing,\n            deckDurationMs(fromGroup),\n            pIncoming,\n            deckDurationMs(toGroup),\n            stems,\n            earliestStartMs);\n}"
+  },
+  "feature-hook": {
+   "path": "src/library/library.cpp",
+   "start": 92,
+   "end": 95,
+   "text": "    if (m_pConfig->getValue(ConfigKey(kConfigGroup, \"ShowCrateServer\"), true)) {\n        addFeature(new crate::library::CrateServerFeature(this, m_pConfig));\n    }\n#endif"
+  },
+  "brand-translate": {
+   "path": "src/crate/brand/brandtranslator.cpp",
+   "start": 53,
+   "end": 60,
+   "text": "QString translation;\nif (!m_mixxx.isEmpty()) {\n    translation = m_mixxx.translate(context, sourceText, disambiguation, n);\n}\nif (!mentionsMixxx(sourceText) &&\n        !translation.contains(QLatin1String(\"mixxx\"), Qt::CaseInsensitive)) {\n    return QString();\n}"
   }
  }
 }

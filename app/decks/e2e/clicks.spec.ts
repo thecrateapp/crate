@@ -15,7 +15,7 @@ test("the home's cards and reference links lead where they say", async ({ page }
   await stubDemoAudio(page);
   for (const [selector, path] of [
     ['#features [data-feature][href="/smart-mix"]', "/smart-mix"],
-    ['#features [data-feature][href="/everything-else"]', "/everything-else"],
+    ['#features [data-feature][href="/living-with-a-fork"]', "/living-with-a-fork"],
     ['#features a[href="/transitions"]', "/transitions"],
     ['#features a[href="/controllers"]', "/controllers"],
     ['#features a[href="/releases"]', "/releases"],

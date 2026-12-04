@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import data from "../data/controllers.json";
-import { FEATURES } from "../data/features";
 import { searchMappings, type Mapping } from "./controllers";
 
 const mappings: Mapping[] = [
@@ -31,11 +30,9 @@ describe("searchMappings", () => {
 });
 
 describe("controllers.json", () => {
-  it("holds the released mappings, as many as the features page says", () => {
+  it("holds the released mappings", () => {
     expect(data.tag).toBe("decks-v1.0.0-beta");
     expect(data.mappings).toHaveLength(164);
     expect(data.mappings.every((m) => m.name && m.file)).toBe(true);
-    const claim = FEATURES.find((f) => f.slug === "everything-else")!.blocks[0]!.text;
-    expect(claim).toContain(`${data.mappings.length} controller mappings`);
   });
 });

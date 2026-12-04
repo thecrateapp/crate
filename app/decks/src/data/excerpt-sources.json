@@ -7,5 +7,7 @@
   {"id": "range-merge", "path": "src/crate/cache/rangemap.cpp", "from": "void RangeMap::add(qint64 start, qint64 end) {", "until": "bool RangeMap::contains(qint64 offset, qint64 length) const {"},
   {"id": "eviction", "path": "src/crate/cache/audiocache.cpp", "from": "    std::stable_sort(candidates.begin(),", "until": "    if (overLimit()) {"},
   {"id": "sidecar-matches", "path": "src/crate/stems/stemsidecar.cpp", "from": "    const int sampleRate = static_cast<int>(pSource->getSignalInfo().getSampleRate());", "until": "    const std::vector<SINT> starts = excerptStarts(frames);"},
-  {"id": "refine-for", "path": "src/crate/smartmix/autodjsmartmixadapter.cpp", "from": "    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(fromGroup) &&", "until": "void AutoDJSmartMixAdapter::onDirectorStateChanged(SmartMixDirector::State state) {"}
+  {"id": "refine-for", "path": "src/crate/smartmix/autodjsmartmixadapter.cpp", "from": "    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(fromGroup) &&", "until": "void AutoDJSmartMixAdapter::onDirectorStateChanged(SmartMixDirector::State state) {"},
+  {"id": "feature-hook", "path": "src/library/library.cpp", "from": "    if (m_pConfig->getValue(ConfigKey(kConfigGroup, \"ShowCrateServer\"), true)) {", "until": "    // TODO(rryan) -- turn this construction / adding of features into a static"},
+  {"id": "brand-translate", "path": "src/crate/brand/brandtranslator.cpp", "from": "    QString translation;", "until": "    return brandedTranslation(QString::fromUtf8(sourceText), translation, m_spanish);"}
 ]

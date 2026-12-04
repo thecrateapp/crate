@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { stubDemoAudio } from "./demo";
 
-const ROUTES = ["/", "/smart-mix", "/library", "/stems", "/everything-else", "/transitions", "/controllers", "/releases"];
+const ROUTES = ["/", "/smart-mix", "/library", "/stems", "/living-with-a-fork", "/transitions", "/controllers", "/releases"];
 
 for (const path of ROUTES) {
   test(`${path} loads, with one heading, its address and working links`, async ({ page, request }) => {
@@ -41,5 +41,21 @@ for (const path of ROUTES) {
       .evaluateAll((all) => all.filter((el) => el.getBoundingClientRect().height < 40).map((el) => el.textContent?.trim()));
     expect(small).toEqual([]);
     await context.close();
+  });
+}
+
+// The bar carries every page: it must hold them, or fold into its menu
+for (const width of [900, 1100, 1440]) {
+  test(`the bar fits at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/smart-mix");
+    const links = page.locator(".nav .links");
+    if (await links.isVisible()) {
+      const boxes = await links.locator("a").evaluateAll((all) => all.map((a) => a.getBoundingClientRect().toJSON()));
+      for (const box of boxes) expect(box.right).toBeLessThanOrEqual(width);
+      expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
+    } else {
+      await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+    }
   });
 }
