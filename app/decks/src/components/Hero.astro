@@ -2,6 +2,7 @@
 // The hero: Decks' main window playing a Smart Mix transition that Decks
 // rendered, with the copy under it that scrolls into view. The window of the
 // first demo is in the HTML; the page draws it and picks the others.
+import { loadRelease } from "../data/release";
 import { parseDemo } from "../lib/demo";
 import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
 import { prepareMix } from "../lib/hero/mix";
@@ -19,6 +20,8 @@ const choices: DemoChoice[] = demos.map((demo) => ({
   incomingArtist: demo.incoming.artist,
 }));
 const markup = heroMarkup(prepareMix(demos[0]), choices);
+const release = await loadRelease();
+const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url]));
 ---
 
 <section id="hero" class="hero-section" data-frames="0">
@@ -28,10 +31,18 @@ const markup = heroMarkup(prepareMix(demos[0]), choices);
   </div>
   <div class="hero-copy">
     <div class="hero-copy-inner">
-      <p class="eyebrow">Decks · 1.0.0-beta</p>
+      <p class="eyebrow">Decks · {release.version}</p>
       <h1 class="display">Your whole library as a DJ library: Smart Mix plans the transition, Decks plays it.</h1>
       <p class="hero-sub">Free, open source DJ software for Linux, macOS and Windows.</p>
-      <p><a class="primary" href="#download">Download</a></p>
+      <p>
+        <a
+          class="primary"
+          href="#download"
+          data-download
+          data-linux={packages["linux-appimage"]}
+          data-windows={packages.windows}>Download</a
+        >
+      </p>
       <p class="hero-needs">Needs a <a href="https://cratemusic.app">Crate</a> server, 3.4.0 or later.</p>
     </div>
   </div>
@@ -47,10 +58,23 @@ const markup = heroMarkup(prepareMix(demos[0]), choices);
   import { perfGuard } from "../lib/hero/perf";
   import { createPlayer, pickSource, type HeroPlayer } from "../lib/hero/player";
   import { createStage } from "../lib/hero/stage";
+  import { detectOS } from "../lib/releases";
   import { icon } from "../hero-skin/widgets.js";
 
   const section = document.querySelector<HTMLElement>("#hero");
-  if (section) initHero(section);
+  if (section) {
+    initDownload(section);
+    initHero(section);
+  }
+
+  // The visitor's package in one click; a Mac has two, so it picks in the section.
+  function initDownload(section: HTMLElement) {
+    const link = section.querySelector<HTMLAnchorElement>("[data-download]")!;
+    const os = detectOS(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+    if (os === "unknown") return;
+    link.textContent = `Download for ${{ linux: "Linux", macos: "macOS", windows: "Windows" }[os]}`;
+    if (os !== "macos") link.href = link.dataset[os]!;
+  }
 
   function initHero(section: HTMLElement) {
     const view = section.querySelector<HTMLElement>(".decks-hero")!;

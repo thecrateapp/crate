@@ -1,0 +1,222 @@
+---
+import { loadRelease } from "../data/release";
+import type { PackageKind } from "../lib/releases";
+
+const release = await loadRelease();
+
+const NAMES: Record<PackageKind, [string, string]> = {
+  "linux-appimage": ["Linux AppImage", "Any distribution, x86_64"],
+  "linux-deb": ["Linux .deb", "Ubuntu 24.04 and Debian-based, amd64"],
+  "macos-arm64": ["macOS, Apple silicon", "macOS 11 or later"],
+  "macos-x86_64": ["macOS, Intel", "macOS 11 or later"],
+  windows: ["Windows installer", "Windows 10 or later, x64"],
+};
+const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
+---
+
+<section id="download" class="section" aria-labelledby="download-title">
+  <header class="head" data-reveal>
+    <p class="eyebrow"><b>Download</b> {release.version}</p>
+    <h2 id="download-title" class="display">Get Decks.</h2>
+    <p class="lede">
+      Free and open source, in beta. Decks needs a <a class="u-link" href="#crate">Crate server</a>,
+      3.4.0 or later.
+    </p>
+  </header>
+
+  <ul class="packages mine" data-mine aria-label="For your system" hidden></ul>
+  <ul class="packages" data-all aria-label="All packages">
+    {
+      release.packages.map((p) => (
+        <li data-package={p.kind}>
+          <div class="what">
+            <h3>{NAMES[p.kind][0]}</h3>
+            <p>{NAMES[p.kind][1]}</p>
+          </div>
+          <a class="get" href={p.url}>
+            Download <span>{megabytes(p.size)}</span>
+          </a>
+          <p class="checksum">
+            SHA256 <code class="sha">{p.sha256}</code>
+          </p>
+        </li>
+      ))
+    }
+  </ul>
+
+  <dl class="notes" data-reveal>
+    <div>
+      <dt>macOS</dt>
+      <dd>
+        The packages are not notarized. After the first warning, open System Settings, Privacy &amp;
+        Security, and click Open Anyway next to Decks.
+      </dd>
+    </div>
+    <div>
+      <dt>Windows</dt>
+      <dd>The installer is not signed. In SmartScreen, click More info, then Run anyway.</dd>
+    </div>
+    <div>
+      <dt>Linux</dt>
+      <dd>A desktop with OpenGL. The AppImage needs PipeWire's library, libpipewire-0.3.</dd>
+    </div>
+  </dl>
+
+  <p class="links">
+    <a class="u-link" href={release.notesUrl}>Release notes</a>
+    <a class="u-link" href="https://github.com/thecrateapp/crate-decks/releases">All releases</a>
+  </p>
+</section>
+
+<script>
+  import { detectOS } from "../lib/releases";
+
+  // The visitor's packages move to the top; without a sure match all stay equal.
+  const os = detectOS(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+  const mine = document.querySelector<HTMLElement>("#download [data-mine]");
+  if (mine && os !== "unknown") {
+    const rows = document.querySelectorAll(
+      `#download [data-package="${os}"], #download [data-package^="${os}-"]`,
+    );
+    mine.append(...rows);
+    mine.hidden = rows.length === 0;
+  }
+</script>
+
+<style>
+  .lede {
+    margin: 0;
+    max-width: 62ch;
+    color: var(--fg-2);
+    font-size: clamp(18px, 2vw, 22px);
+    line-height: 1.5;
+  }
+
+  .lede .u-link {
+    font-size: inherit;
+  }
+
+  .packages {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .packages[hidden] {
+    display: none;
+  }
+
+  .packages :global(li) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px 24px;
+    align-items: center;
+    padding: 20px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .mine {
+    margin-bottom: 32px;
+    padding: 0 20px;
+    border: 1px solid rgba(103, 232, 249, 0.45);
+    border-radius: 14px;
+  }
+
+  .mine :global(li:first-child) {
+    border-top: 0;
+  }
+
+  h3 {
+    margin: 0;
+    font-family: var(--display);
+    font-size: 21px;
+    letter-spacing: -0.02em;
+  }
+
+  .what p {
+    margin: 4px 0 0;
+    color: var(--fg-2);
+    font-size: 14px;
+  }
+
+  .get {
+    display: inline-flex;
+    gap: 10px;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 20px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--fg);
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .get span {
+    color: var(--fg-3);
+  }
+
+  .get:hover {
+    border-color: var(--cyan-hi);
+  }
+
+  .mine :global(.get) {
+    border-color: var(--cyan);
+    background: var(--cyan);
+    color: var(--bg);
+  }
+
+  .mine :global(.get span) {
+    color: inherit;
+  }
+
+  .checksum {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--fg-3);
+    font-family: var(--mono);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .notes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 24px;
+    margin: 48px 0 32px;
+  }
+
+  .notes div {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .notes dt {
+    margin-bottom: 8px;
+  }
+
+  .notes dd {
+    margin: 0;
+    color: var(--fg-2);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 30px;
+    margin: 0;
+  }
+
+  @media (max-width: 560px) {
+    .packages :global(li) {
+      grid-template-columns: 1fr;
+    }
+
+    .get {
+      justify-self: start;
+    }
+  }
+</style>
