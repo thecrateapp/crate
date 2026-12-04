@@ -1,4 +1,5 @@
 dist/
+dist-test/
 .astro/
 node_modules/
 test-results/

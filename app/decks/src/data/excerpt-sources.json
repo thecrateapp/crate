@@ -1,0 +1,6 @@
+[
+  { "id": "plan-shape", "path": "src/crate/smartmix/transitionplan.h", "from": "    enum class Mode {", "until": "    /// Why the planner did not beatmatch the edge." },
+  { "id": "start-on-the-plan", "path": "src/crate/smartmix/smartmixdirector.cpp", "from": "    // The incoming deck starts at the next audio callback, which plays the", "until": "    incoming.pendingPlay = 1.0;" },
+  { "id": "bass-swap", "path": "src/crate/smartmix/curves.cpp", "from": "double swapProgress(double progress, double centreProgress) {", "until": "double fullLevelStart(bool djBlendCurve) {" },
+  { "id": "never-over-the-dj", "path": "src/crate/smartmix/controlautomation.cpp", "from": "bool ControlAutomation::commit() {", "until": "bool ControlAutomation::write(double value) {" }
+]

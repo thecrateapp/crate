@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 const PAGES = [
-  ["/smart-mix", ["Auto DJ", "bass handoff"]],
   ["/library", ["bpm:120-128", "off by default", "need Crate 3.5.0"]],
   ["/stems", ["macOS 14", "13.4", "off by default"]],
   ["/everything-else", ["164 controller mappings", "never touches a Mixxx installation"]],

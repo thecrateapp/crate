@@ -1,0 +1,77 @@
+---
+// The way of a plan, from the server to the decks.
+const STEPS = [
+  ["Crate server", "the planner answers a plan per edge"],
+  ["PlanClient", "asks, retries once, caches 256 plans"],
+  ["validate / playable", "the server's pick, or the next that fits"],
+  ["SmartMixDirector", "main thread, 60 Hz, never the audio thread"],
+  ["ControlAutomation", "one write per tick, none over yours"],
+  ["Engine controls", "play, rate, pregain, low EQ, crossfader"],
+];
+const H = 74;
+---
+
+<figure class="figure">
+  <svg viewBox={`0 0 520 ${STEPS.length * H + 66}`} role="img" aria-label="A plan goes from the Crate server through the plan client and its checks to the director, which writes the engine's controls; the decks' displays read the director's state.">
+    {
+      STEPS.map(([name, text], i) => (
+        <g transform={`translate(10 ${i * H + 8})`}>
+          <rect width="360" height="52" rx="10" class={i === 3 ? "box lit" : "box"} />
+          <text x="16" y="22" class="name">{name}</text>
+          <text x="16" y="40" class="what">{text}</text>
+          {i < STEPS.length - 1 && <path d="M180 52 V74 m-5 -7 l5 7 l5 -7" class="arrow" />}
+        </g>
+      ))
+    }
+    <g transform={`translate(10 ${STEPS.length * H + 8})`}>
+      <rect width="360" height="52" rx="10" class="box aside" />
+      <text x="16" y="22" class="name">LiveMix</text>
+      <text x="16" y="40" class="what">10 Hz: the decks' line, marks, span and phrase rule</text>
+    </g>
+    <path d={`M370 ${3 * H + 34} H444 V${STEPS.length * H + 34} H376 m7 -5 l-7 5 l7 5`} class="arrow dashed" />
+    <text x="452" y={4.6 * H} class="what">reads</text>
+  </svg>
+  <figcaption>From plan to speakers. The dashed path only reads: nothing on screen changes the mix.</figcaption>
+</figure>
+
+<style>
+  svg {
+    display: block;
+    width: 100%;
+    max-width: 560px;
+    height: auto;
+  }
+
+  .box {
+    fill: rgba(10, 10, 15, 0.82);
+    stroke: var(--line);
+  }
+
+  .box.lit {
+    stroke: var(--cyan-hi);
+  }
+
+  .box.aside {
+    stroke-dasharray: 5 4;
+  }
+
+  .name {
+    fill: var(--fg);
+    font: 600 15px var(--sans);
+  }
+
+  .what {
+    fill: var(--fg-2);
+    font: 12px var(--sans);
+  }
+
+  .arrow {
+    fill: none;
+    stroke: var(--cyan-hi);
+    stroke-width: 1.5;
+  }
+
+  .dashed {
+    stroke-dasharray: 5 4;
+  }
+</style>

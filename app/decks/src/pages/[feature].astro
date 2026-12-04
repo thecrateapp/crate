@@ -2,12 +2,16 @@
 import type { GetStaticPaths } from "astro";
 import Showcase from "@crate-web/components/showcase/Showcase.astro";
 import DownloadCall from "../components/DownloadCall.astro";
-import { FEATURES, type Feature } from "../data/features";
+import { FEATURES, OWN_PAGES, type Feature } from "../data/features";
 import { shotById } from "../data/shots";
 import Site from "../layouts/Site.astro";
 
+// A feature with a page of its own explains itself there.
 export const getStaticPaths: GetStaticPaths = () =>
-  FEATURES.map((feature) => ({ params: { feature: feature.slug }, props: { feature } }));
+  FEATURES.filter((feature) => !OWN_PAGES.includes(feature.slug)).map((feature) => ({
+    params: { feature: feature.slug },
+    props: { feature },
+  }));
 
 const { feature } = Astro.props as { feature: Feature };
 const shots = feature.shots.map(shotById);

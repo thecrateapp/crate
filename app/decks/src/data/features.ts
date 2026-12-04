@@ -15,6 +15,9 @@ export interface Feature {
 
 const MANUAL = "https://docs.cratemusic.app/decks";
 
+/// The features whose page is written on its own, in pages/.
+export const OWN_PAGES: string[] = ["smart-mix"];
+
 export const FEATURES: Feature[] = [
   {
     slug: "smart-mix",
