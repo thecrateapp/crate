@@ -1912,6 +1912,11 @@ button.genre-pill:hover,
   border-color: color-mix(in srgb, var(--accent-action-hi) 40%, transparent);
 }
 
+/* FacetPill value: the independent facet accent, never a semantic state tone. */
+.crate-facet-pill-value {
+  color: var(--state-warning);
+}
+
 .explore-genre-card {
   border: 1px solid var(--border-quiet);
   background: var(--surface-card);

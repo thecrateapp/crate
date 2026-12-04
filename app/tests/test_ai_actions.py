@@ -8,7 +8,7 @@ import pytest
 from crate.ai.actions import ACTIONS, get_action, list_actions
 from crate.ai.contracts import AIConfigurationError
 from crate.api.permissions import ALL_CAPABILITIES
-from crate.db.schema_sections.ai_action_smart_mix_refine_v151 import V151_ACTIONS_SQL
+from crate.db.schema_sections.ai_action_artist_facets_v174 import V174_ACTIONS_SQL
 
 ADMIN_APP = Path(__file__).resolve().parents[1] / "ui" / "src" / "App.tsx"
 
@@ -48,6 +48,17 @@ def test_smart_mix_refine_action_registered_with_limits():
     assert "smart_mix.transition.refine" in {item["id"] for item in list_actions()}
 
 
+def test_artist_facet_inference_action_is_registered_for_manual_review():
+    action = get_action("artists.facets.infer")
+    assert action.group == "editorial"
+    assert action.input == "text"
+    assert action.permission == "library.metadata.write"
+    assert action.location == "/browse"
+    assert action.maxima.timeout_seconds == 90
+    assert action.maxima.max_output_tokens == 4096
+    assert "artists.facets.infer" in {item["id"] for item in list_actions()}
+
+
 def test_every_action_permission_is_a_known_capability():
     assert {action.permission for action in ACTIONS.values()} <= set(ALL_CAPABILITIES)
 
@@ -59,7 +70,7 @@ def test_every_action_location_is_an_admin_route():
 
 
 def test_registry_matches_the_database_action_checks():
-    assert set(re.findall(r"'([^']+)'", V151_ACTIONS_SQL)) == set(ACTIONS)
+    assert set(re.findall(r"'([^']+)'", V174_ACTIONS_SQL)) == set(ACTIONS)
 
 
 def test_unknown_action_is_a_closed_error():

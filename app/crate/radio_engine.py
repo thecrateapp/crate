@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from crate.config import radio_rotation_enabled, transition_fit_enabled
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.observability.recommendations import note_radio_relaxation
 from crate.recommendation_policy import RECENT_PLAY_WINDOW, canonical_key
 from crate.db.queries.recommendation_history import history_for_candidates
@@ -106,6 +107,9 @@ _CONTEXTUAL_RADIO_W_GENRE_OVERLAP = 0.26
 _TRACK_RADIO_W_BLISS = 0.16
 _TRACK_RADIO_W_ARTIST_AFFINITY = 0.30
 _TRACK_RADIO_W_GENRE_OVERLAP = 0.20
+# Bonus (subtracted from the penalty score) for candidates whose artist shares
+# the seed's artist facets; scaled by the matched share of seed facets.
+_RADIO_W_FACET_AFFINITY = 0.14
 _CONTEXTUAL_RADIO_SOURCE_PENALTY = {
     "seed": 0.32,
     "similar": 0.0,
@@ -145,6 +149,7 @@ _SEEDED_CONTEXT_RADIO_TYPES = {
     "crate",
     "home-playlist",
     "genre",
+    "facet",
 }
 
 _graph_cache: (
@@ -474,7 +479,46 @@ def _resolve_seed(
     if not seed_vec:
         return None
     seed_label = resolve_endpoint_label(seed_type, seed_value, session=session)
-    return seed_vec, seed_label, _context_for_seed(seed_type, seed_value, seed_label)
+    if seed_type == "facet":
+        dimension, separator, slug = str(seed_value).partition(":")
+        if not separator or dimension not in ARTIST_FACET_DIMENSIONS:
+            return None
+        from crate.db.queries.artist_facets import (
+            get_artists_for_facet,
+            resolve_artist_facet_slug,
+        )
+
+        canonical_slug = resolve_artist_facet_slug(dimension, slug, session=session)
+        artists = get_artists_for_facet(dimension, slug, session=session)
+        if not artists:
+            return None
+        return (
+            seed_vec,
+            seed_label,
+            {
+                "seed_artists": [row["artist_name"] for row in artists],
+                "seed_genres": [],
+                "seed_track_ids": [],
+                "seed_facets": [{"dimension": dimension, "slug": canonical_slug}],
+            },
+        )
+    context = _context_for_seed(seed_type, seed_value, seed_label)
+    seed_artist_names = context.get("seed_artists") or []
+    if seed_artist_names:
+        from crate.db.queries.artist_facets import get_artist_facets_by_names
+
+        profiles = get_artist_facets_by_names(seed_artist_names, session=session)
+        context["seed_facets"] = list(
+            {
+                (str(item["dimension"]), str(item["slug"])): {
+                    "dimension": item["dimension"],
+                    "slug": item["slug"],
+                }
+                for profile in profiles.values()
+                for item in profile
+            }.values()
+        )
+    return seed_vec, seed_label, context
 
 
 def _resolve_global_seed_tracks(
@@ -835,6 +879,7 @@ def _create_radio(
         "seed_vector": seed_vec,
         "seed_artists": seed_context.get("seed_artists") or [],
         "seed_genres": seed_context.get("seed_genres") or [],
+        "seed_facets": seed_context.get("seed_facets") or [],
         "seed_track_ids": seed_context.get("seed_track_ids") or [],
         "seed_song_keys": seed_context.get("seed_song_keys") or [],
         "discovery_excluded_artist_keys": seed_context.get(
@@ -1319,7 +1364,69 @@ def _seeded_radio_genres(
     return result[:limit]
 
 
+def _apply_facet_affinity(
+    candidates: list[dict], seed_facets: list[dict] | None, *, db_session=None
+) -> list[dict]:
+    """Annotate each candidate with the share of seed facets its artist carries."""
+    if not seed_facets or not candidates:
+        return candidates
+    wanted = {
+        (str(item.get("dimension") or ""), str(item.get("slug") or ""))
+        for item in seed_facets
+    }
+    wanted.discard(("", ""))
+    if not wanted:
+        return candidates
+    from crate.db.queries.artist_facets import get_artist_facets_by_names
+
+    profiles = get_artist_facets_by_names(
+        [str(row.get("artist") or "") for row in candidates], session=db_session
+    )
+    for row in candidates:
+        profile = profiles.get(str(row.get("artist") or "").lower(), [])
+        matched = {
+            (str(item.get("dimension")), str(item.get("slug"))) for item in profile
+        } & wanted
+        row["facet_affinity"] = len(matched) / len(wanted)
+    return candidates
+
+
 def _seeded_radio_candidate_rows(
+    target: list[float],
+    used_track_ids: list[int],
+    seed_track_ids: list[int],
+    seed_artists: list[str],
+    seed_genres: list[str],
+    sim_graph: dict[str, dict[str, float]],
+    genre_map: dict[str, dict[str, float]],
+    *,
+    count: int,
+    db_session=None,
+    used_song_keys: set[str] | None = None,
+    recent_song_keys: set[tuple[str, str]] | None = None,
+    disliked_vectors: list[list[float]] | None = None,
+    exclude_entity_uids: set[str] | None = None,
+    seed_facets: list[dict] | None = None,
+) -> list[dict]:
+    rows = _seeded_radio_candidate_pool(
+        target,
+        used_track_ids,
+        seed_track_ids,
+        seed_artists,
+        seed_genres,
+        sim_graph,
+        genre_map,
+        count=count,
+        db_session=db_session,
+        used_song_keys=used_song_keys,
+        recent_song_keys=recent_song_keys,
+        disliked_vectors=disliked_vectors,
+        exclude_entity_uids=exclude_entity_uids,
+    )
+    return _apply_facet_affinity(rows, seed_facets, db_session=db_session)
+
+
+def _seeded_radio_candidate_pool(
     target: list[float],
     used_track_ids: list[int],
     seed_track_ids: list[int],
@@ -1360,6 +1467,7 @@ def _seeded_radio_candidate_rows(
         session=db_session,
         **retrieval_options,
     )
+
     if rotation:
 
         def eligible(values):
@@ -1681,6 +1789,7 @@ def _select_radio_candidate_from_rows(
             bliss_weight * (distance / max_dist)
             + affinity_weight * (1.0 - affinity)
             + genre_weight * (1.0 - overlap)
+            - _RADIO_W_FACET_AFFINITY * float(candidate.get("facet_affinity") or 0.0)
             + _audio_transition_penalty(candidate, track_context, transition_scorer)
             + _W_ERA * _era_penalty(candidate, track_context)
             + (signals["curation"] if signals else _curation_penalty(candidate))
@@ -1846,6 +1955,7 @@ def _generate_batch(
             genre_map,
             count=count,
             db_session=db_session,
+            seed_facets=session.get("seed_facets") or [],
             **(
                 {
                     "used_song_keys": used_song_keys | used_titles,

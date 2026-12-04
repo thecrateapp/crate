@@ -51,6 +51,7 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
     "analyze_artist_hero_candidate": TaskTypeInfo(
         "Artist Hero Candidate Analysis", "artwork"
     ),
+    "infer_artist_facets": TaskTypeInfo("Artist Facet Proposal", "analysis"),
     "generate_playlist_description": TaskTypeInfo(
         "Playlist Description Draft", "playlists"
     ),

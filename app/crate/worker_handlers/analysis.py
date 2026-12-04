@@ -739,7 +739,7 @@ def _popularity_finalize(parent_task_id: str | None = None) -> dict | None:
         "listen:artist_top_tracks:v1:",
         "listen:artist_top_tracks:v2:",
         "listen:artist_top_tracks:v3:",
-        "listen:artist_page:v6:",
+        "listen:artist_page:",
     ):
         delete_cache_prefix(prefix)
     broadcast_invalidation("catalog", "home")

@@ -1,5 +1,5 @@
 import { useLibrarySearch } from "@/hooks/use-library-search";
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useApi } from "@/hooks/use-api";
 import { useHealthDiagnosis } from "@/hooks/use-health-diagnosis";
@@ -11,6 +11,10 @@ import {
 import { ArtistHeroSection } from "@/components/artist/ArtistHeroSection";
 import { ArtistMetadataEditor } from "@/components/artist/ArtistMetadataEditor";
 import { ArtistBioResearchDialog } from "@/components/artist/ArtistBioResearchDialog";
+import {
+  ArtistFacetInferenceDialog,
+  type ArtistFacetProposalResult,
+} from "@/components/artist/ArtistFacetInferenceDialog";
 import { ArtistRepairDialog } from "@/components/artist/ArtistRepairDialog";
 import { ArtistDiscographySection } from "@/components/artist/ArtistDiscographySection";
 import { ArtistLoadingState } from "@/components/artist/ArtistLoadingState";
@@ -1349,6 +1353,24 @@ function useArtistPageModel() {
   };
 }
 function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
+  const [facetInferenceLoading, setFacetInferenceLoading] = useState(false);
+  const [facetProposal, setFacetProposal] =
+    useState<ArtistFacetProposalResult | null>(null);
+  const [facetProposalTaskId, setFacetProposalTaskId] = useState<string | null>(
+    null,
+  );
+  const [facetApprovalLoading, setFacetApprovalLoading] = useState(false);
+  const [facetInferenceError, setFacetInferenceError] = useState<string | null>(
+    null,
+  );
+  // The dialog opens as soon as inference is queued. If the curator closes it
+  // while the model works, the result must not reopen it on its own.
+  const [facetDialogOpen, setFacetDialogOpenState] = useState(false);
+  const facetDialogOpenRef = useRef(false);
+  const setFacetDialogOpen = (open: boolean) => {
+    facetDialogOpenRef.current = open;
+    setFacetDialogOpenState(open);
+  };
   const {
     data,
     artistName,
@@ -1436,6 +1458,71 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     ),
     onFinished: refetch,
   });
+
+  async function inferArtistFacets() {
+    if (facetInferenceLoading) return;
+    setFacetInferenceLoading(true);
+    setFacetProposal(null);
+    setFacetProposalTaskId(null);
+    setFacetInferenceError(null);
+    setFacetDialogOpen(true);
+    try {
+      const endpoint = artistActionApiPath(
+        { artistId: data.id, artistEntityUid: data.entity_uid },
+        "facets/infer",
+      );
+      if (!endpoint) throw new Error("Artist reference missing");
+      const { task_id } = await api<{ task_id: string }>(endpoint, "POST");
+      const task = await waitForTask(task_id, 180000);
+      if (task.status !== "completed") {
+        throw new Error(task.error || "Facet inference failed");
+      }
+      setFacetProposalTaskId(task_id);
+      setFacetProposal((task.result ?? {}) as ArtistFacetProposalResult);
+      if (!facetDialogOpenRef.current)
+        toast.success(`Facet proposal ready for ${artistName}`, {
+          action: {
+            label: "Review",
+            onClick: () => setFacetDialogOpen(true),
+          },
+        });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Facet inference failed";
+      setFacetInferenceError(message);
+      toast.error(message);
+    } finally {
+      setFacetInferenceLoading(false);
+    }
+  }
+
+  async function approveArtistFacets() {
+    if (!facetProposal?.facets?.length || facetApprovalLoading) return;
+    setFacetApprovalLoading(true);
+    try {
+      const endpoint = artistActionApiPath(
+        { artistId: data.id, artistEntityUid: data.entity_uid },
+        "facets/approve",
+      );
+      if (!endpoint) throw new Error("Artist reference missing");
+      // task_id lets the API record unedited values as AI-inferred, with the model.
+      await api(endpoint, "POST", {
+        facets: facetProposal.facets,
+        task_id: facetProposalTaskId,
+      });
+      await refetch();
+      setFacetProposal(null);
+      setFacetProposalTaskId(null);
+      setFacetDialogOpen(false);
+      toast.success("Artist facets approved");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not approve facets",
+      );
+    } finally {
+      setFacetApprovalLoading(false);
+    }
+  }
   return (
     <div className="min-w-0 space-y-6">
       <ArtistHeroSection
@@ -1455,6 +1542,7 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         upcomingShow={upcomingShows[0]}
         popularityScore={popularityScore}
         genreProfile={data.genre_profile}
+        facetProfile={data.facet_profile}
         tags={allTags}
         enriching={enriching}
         isAdmin={isAdmin}
@@ -1496,6 +1584,8 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onDiagnose={() => void diagnose()}
         diagnosing={diagnosing}
         onEditMetadata={() => setShowMetadataEditor(true)}
+        onInferFacets={() => void inferArtistFacets()}
+        inferringFacets={facetInferenceLoading}
         metadataAction={metadataAction}
         onSyncLyrics={() => void queueArtistMetadataAction("lyrics")}
         onWritePortableMetadata={() =>
@@ -1566,6 +1656,26 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onApplyBioResearch={applyBioResearchProposal}
         onMergeArtistChange={setShowMergeArtist}
         onMergeArtist={(artist) => void mergeArtistInto(artist)}
+      />
+      <ArtistFacetInferenceDialog
+        open={facetDialogOpen}
+        onOpenChange={(open) => {
+          if (open || facetApprovalLoading) return;
+          setFacetDialogOpen(false);
+          // Closing a finished review discards it; closing while the model
+          // works keeps the task running and its result for the toast action.
+          if (!facetInferenceLoading) {
+            setFacetProposal(null);
+            setFacetProposalTaskId(null);
+            setFacetInferenceError(null);
+          }
+        }}
+        artist={data}
+        proposal={facetProposal}
+        waiting={facetInferenceLoading}
+        error={facetInferenceError}
+        saving={facetApprovalLoading}
+        onApprove={() => void approveArtistFacets()}
       />
     </div>
   );

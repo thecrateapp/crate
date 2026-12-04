@@ -92,6 +92,17 @@ ACTIONS: dict[str, AIAction] = {
             "Consolidate an artist biography from sources and evidence.",
         ),
         _action(
+            "artists.facets.infer",
+            "Infer artist facets",
+            "editorial",
+            "text",
+            "library.metadata.write",
+            "/browse",
+            90,
+            4096,
+            "Propose reviewable scene, era, origin and iconic label facets for an artist.",
+        ),
+        _action(
             "genres.description.generate",
             "Generate genre description",
             "genres",

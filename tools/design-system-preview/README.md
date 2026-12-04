@@ -924,3 +924,19 @@ Observability checkpoint: [Collection integrity](http://127.0.0.1:5186/review-ob
 The actual System Health page has six fixture states: observed, Redis unavailable,
 empty, partial, stale and legacy. The scene is shared with Storybook and issues no
 backend requests. See `docs/technical/evidence/observability/pr1a-checkpoint-2.md`.
+
+## Admin — AI action candidates (pending Diego's choice)
+
+Open <http://127.0.0.1:5186/review-admin-ai-action.html>. Three candidate treatments for Admin AI
+triggers (A spectrum rim, B glyph backplate, C edge spectrum strip) on the actual shared
+ActionButton (`icon-lg`) and Button (`lg`) with the Solar Bot glyph, following
+`docs/plans/2026-12-03-admin-ai-action-effect-handoff.md`. Each candidate shows idle, hover/focus,
+inferring and disabled states in the artist header, a dense genre-tag row and the text AIButton,
+beside ordinary actions, plus a live context where AI actions simulate a 3 s inference. The effect
+is review-only CSS in `../crate-ui-showcase/reviews/admin-ai-action-review.css`; no production
+component changes until a direction is approved. The page has a review-local reduced-motion switch.
+D1 (glyph, then orb while inferring) and D2 (orb as the glyph) add a page-local `CrateOrb`
+prototype in `../crate-ui-showcase/reviews/AdminAiActionCrateOrb.tsx`. It drives the
+`thinking-orbs/engine` geometry (root devDependency, pinned `0.3.2`) with its own token-coloured
+cyan painter, one shared animation clock, offscreen/hidden-tab pausing and a static frame under
+reduced motion. Each action's orb state is its verb; 16 px cells are the 20 px preset scaled.

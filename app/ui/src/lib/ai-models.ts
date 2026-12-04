@@ -111,6 +111,18 @@ export const OPENAI_COMPATIBLE_TEMPLATES: Record<
     pathPrefix: "/v1",
     reasoning: ["none", "thinking", "reasoning_effort"],
   },
+  moonshot_code: {
+    label: "Kimi Code (subscription)",
+    origin: "https://api.kimi.ai",
+    pathPrefix: "/coding/v1",
+    reasoning: ["none", "reasoning_effort"],
+  },
+  nvidia_nim: {
+    label: "NVIDIA NIM",
+    origin: "https://integrate.api.nvidia.com",
+    pathPrefix: "/v1",
+    reasoning: ["none", "reasoning_effort"],
+  },
   dashscope_intl: {
     label: "DashScope international (Qwen)",
     origin: "https://dashscope-intl.aliyuncs.com",
@@ -134,6 +146,7 @@ export const OPENAI_COMPATIBLE_TEMPLATES: Record<
 /** The path prefixes a custom address may use: those of the predefined origins. */
 export const OPENAI_COMPATIBLE_PATH_PREFIXES = [
   "/v1",
+  "/coding/v1",
   "/compatible-mode/v1",
   "/api/v1",
 ] as const;

@@ -84,3 +84,11 @@ docs/superpowers/
 # MemPalace per-project files (issue #185)
 mempalace.yaml
 entities.json
+# prowl-agent: derived state
+.prowl/index.db*
+.prowl/cache/
+.prowl/logs/
+.prowl/editor/
+.prowl/setup-applies.json
+.prowl-setup.lock
+# /prowl-agent: derived state

@@ -456,9 +456,18 @@ describe("ArtistArtworkGallery queued analysis", () => {
     await analyzeFanartCandidate();
 
     expect(await screen.findByText("AI · Analyzing")).toBeVisible();
+    const running = screen.getByRole("button", {
+      name: "Analyze Fanart background",
+    });
+    expect(running).toBeDisabled();
+    expect(running).toHaveAttribute("aria-busy", "true");
+    expect(running.style.opacity).toBe("1");
     expect(
-      screen.getByRole("button", { name: "Analyze Fanart background" }),
-    ).toBeDisabled();
+      running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toHaveAttribute("data-ai-orb-state", "shaping");
+    expect(
+      running.querySelector('[data-admin-ux="artwork-ai-generate"]'),
+    ).toBeNull();
     expect(
       screen.getByRole("button", { name: "Add Fanart background to gallery" }),
     ).toBeEnabled();
@@ -472,9 +481,14 @@ describe("ArtistArtworkGallery queued analysis", () => {
     ).toBeVisible();
     expect(screen.getByText("Vision: desktop 92 · mobile 76")).toBeVisible();
     expect(screen.queryByText("AI · Analyzing")).not.toBeInTheDocument();
+    const idle = screen.getByRole("button", {
+      name: "Analyze Fanart background",
+    });
+    expect(idle).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Analyze Fanart background" }),
-    ).toBeEnabled();
+      idle.querySelector('[data-admin-ux="artwork-ai-generate"]'),
+    ).not.toBeNull();
+    expect(idle.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
   });
 
   it("reports the task error when the analysis fails", async () => {

@@ -14,10 +14,13 @@ import { DocHeading } from "../components/DocHeading";
 - Genre name with optional percentage and provenance. Missing percentage, 0 and 100 retain distinct meanings.
 - 12 px text; 32/44 px minimums. Select and remove are independent actions, without nested buttons.
 - Keep this domain component when its musical identity or actions are needed; do not replace it with InfoBadge.
+- `tone="quiet"` is the secondary reading for genre names that give context rather than the genre itself (aliases, hybrid raw tags, existing taxonomy relations): subtle border (`--border-subtle`), transparent background, secondary text. Callers pass the tone instead of overriding colours.
 
 <DocHeading as="h2">Real component</DocHeading>
 
 <Canvas of={Stories.Percentages} />
+
+<Canvas of={Stories.Tones} />
 
 <Controls />
 

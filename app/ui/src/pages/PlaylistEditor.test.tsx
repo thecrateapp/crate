@@ -529,6 +529,72 @@ describe("PlaylistEditor", () => {
     );
   });
 
+  it("loads, saves, and reloads an artist facet rule with catalog values", async () => {
+    const user = userEvent.setup();
+    const storedSurface = structuredClone(editorSurface);
+    storedSurface.playlist.smart_rules.rules = [
+      { field: "facet_scene", op: "eq", value: "east-bay" },
+    ];
+    mockUseApi.mockImplementation((url: string | null) => {
+      if (url?.includes("/editor-snapshot")) {
+        return {
+          data: storedSurface,
+          error: null,
+          loading: false,
+          refetch: vi.fn(),
+        };
+      }
+      if (url === "/api/facets/artists") {
+        return {
+          data: [
+            { dimension: "scene", slug: "east-bay", name: "East Bay" },
+            { dimension: "scene", slug: "bay-area", name: "Bay Area" },
+            { dimension: "origin", slug: "france", name: "France" },
+          ],
+          error: null,
+          loading: false,
+          refetch: vi.fn(),
+        };
+      }
+      return {
+        data: url === "/api/playlists/filter-options" ? filterOptions : null,
+        error: null,
+        loading: false,
+        refetch: vi.fn(),
+      };
+    });
+    mockApi.mockResolvedValue({});
+
+    const view = render(<PlaylistEditor />);
+    const valueSelect = await screen.findByRole("combobox", { name: "Value" });
+    expect(valueSelect).toHaveTextContent("East Bay");
+
+    await user.click(valueSelect);
+    await user.click(await screen.findByRole("option", { name: "Bay Area" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/api/admin/system-playlists/42",
+        "PUT",
+        expect.objectContaining({
+          smart_rules: expect.objectContaining({
+            rules: [{ field: "facet_scene", op: "eq", value: "bay-area" }],
+          }),
+        }),
+      ),
+    );
+
+    storedSurface.playlist.smart_rules.rules = [
+      { field: "facet_scene", op: "eq", value: "bay-area" },
+    ];
+    view.unmount();
+    render(<PlaylistEditor />);
+    expect(
+      await screen.findByRole("combobox", { name: "Value" }),
+    ).toHaveTextContent("Bay Area");
+  });
+
   it("preserves dirty editorial and rule drafts across SSE and refetched snapshots", async () => {
     const user = userEvent.setup();
     let snapshot = structuredClone(editorSurface);

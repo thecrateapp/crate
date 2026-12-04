@@ -3,6 +3,7 @@ import { albumCoverApiUrl, artistPhotoApiUrl } from "@/lib/library-routes";
 import { toTrackRowData } from "@/lib/track-row-data";
 import type { TrackRowData } from "@/components/cards/TrackRow";
 import type { GenreProfileItem } from "@crate/ui/domain/genres/GenrePill";
+import type { GenreFacetProfileItem } from "@crate/ui/domain/genres/FacetPill";
 
 import {
   artistShowToUpcomingItem,
@@ -49,6 +50,7 @@ export interface ArtistData {
   primary_format: string | null;
   genres: string[];
   genre_profile?: GenreProfileItem[];
+  facet_profile?: GenreFacetProfileItem[];
   issue_count: number;
 }
 

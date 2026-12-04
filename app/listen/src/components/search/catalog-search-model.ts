@@ -2,7 +2,7 @@ import {
   albumCoverAssetPath,
   artistPhotoAssetPath,
 } from "../../../../shared/web/library-routes";
-export type CatalogSearchKind = "track" | "album" | "artist" | "genre";
+export type CatalogSearchKind = "track" | "album" | "artist" | "genre" | "facet";
 export interface CatalogSearchItem<T = unknown> {
   key: string;
   kind: CatalogSearchKind;

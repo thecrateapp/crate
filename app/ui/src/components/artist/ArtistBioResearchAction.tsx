@@ -19,7 +19,11 @@ export function ArtistBioResearchAction({
       disabled={disabled}
       onClick={onClick}
     >
-      <Bot data-admin-ux="artist-research-bio" aria-hidden="true" />
+      <Bot
+        data-admin-ux="artist-research-bio"
+        aria-hidden="true"
+        className="text-white"
+      />
     </ActionButton>
   );
 }

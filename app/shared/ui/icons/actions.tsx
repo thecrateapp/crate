@@ -19,6 +19,7 @@ import { RefreshIcon as SolarRefresh } from "@solar-icons/react/outline/refresh"
 import { Reorder2Icon as SolarReorder2 } from "@solar-icons/react/outline/reorder-2";
 import { ShareIcon as SolarShare } from "@solar-icons/react/outline/share";
 import { TagIcon as SolarTag } from "@solar-icons/react/outline/tag";
+import { TagHorizontalIcon as SolarTagHorizontal } from "@solar-icons/react/outline/tag-horizontal";
 import { TrashBinTrashIcon as SolarTrashBinTrash } from "@solar-icons/react/outline/trash-bin-trash";
 import { TuningIcon as SolarTuning } from "@solar-icons/react/outline/tuning";
 import { UndoLeftIcon as SolarUndoLeft } from "@solar-icons/react/outline/undo-left";
@@ -52,6 +53,7 @@ export const Save = createIcon(SolarDiskette, "Save");
 export const Share2 = createIcon(SolarShare, "Share2");
 export const SlidersHorizontal = createIcon(SolarTuning, "SlidersHorizontal");
 export const Tag = createIcon(SolarTag, "Tag");
+export const TagHorizontal = createIcon(SolarTagHorizontal, "TagHorizontal");
 export const Trash2 = createIcon(SolarTrashBinTrash, "Trash2");
 export const Upload = createIcon(SolarUpload, "Upload");
 export const WandSparkles = createIcon(SolarMagicStick, "WandSparkles");

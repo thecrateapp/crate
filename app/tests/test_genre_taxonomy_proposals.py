@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def test_build_genre_taxonomy_node_proposal_filters_unknown_targets(monkeypatch):
     from crate import genre_taxonomy_proposals as proposals
@@ -205,6 +207,59 @@ def test_raw_unmapped_proposal_can_classify_a_tag_as_facet(monkeypatch):
     assert result["eq_gains"] == []
 
 
+def test_raw_unmapped_proposal_can_split_genre_and_facets(monkeypatch):
+    from crate import genre_taxonomy_proposals as proposals
+
+    monkeypatch.setattr(
+        proposals,
+        "get_genre_catalog",
+        lambda: {"rap": {"name": "Rap", "top_level": False}},
+    )
+    monkeypatch.setattr(
+        proposals,
+        "get_genre_detail",
+        lambda _slug: {
+            "name": "French rap",
+            "artist_count": 4,
+            "album_count": 6,
+            "artists": [{"artist_name": "MC Solaar"}],
+            "albums": [],
+        },
+    )
+    monkeypatch.setattr(
+        proposals, "get_genre_cooccurring_artist_slugs", lambda _slug: []
+    )
+    monkeypatch.setattr(
+        proposals, "get_genre_cooccurring_album_slugs", lambda _slug: []
+    )
+    monkeypatch.setattr(
+        "crate.llm.prompts.genre_taxonomy_node_proposal.generate_genre_taxonomy_node_proposal",
+        lambda **_kwargs: SimpleNamespace(
+            recommended_action="classify_hybrid",
+            recommended_target_slug="rap",
+            facets=[SimpleNamespace(dimension="origin", name="France")],
+            description="Should not be applied to a hybrid tag.",
+            aliases=["french rap"],
+            relations=[],
+            eq_gains=[],
+            eq_reasoning="",
+            reasoning="The tag combines rap with a geographic descriptor.",
+        ),
+    )
+
+    result = proposals.build_genre_taxonomy_node_proposal("french rap")
+
+    assert result["recommended_action"] == "classify_hybrid"
+    assert result["recommended_target_slug"] == "rap"
+    assert result["facets"] == [
+        {"dimension": "origin", "slug": "france", "name": "France"}
+    ]
+    assert result["description"] == ""
+    assert result["aliases"] == []
+    assert result["relations"] == []
+    assert result["eq_gains"] == []
+
+
 def test_canonical_node_proposal_cannot_be_classified_as_facet(monkeypatch):
     from crate import genre_taxonomy_proposals as proposals
 
@@ -335,3 +390,92 @@ def test_build_genre_taxonomy_rebuild_proposal_is_review_only(monkeypatch):
     assert result["summary"]["node_proposals"] == 1
     assert result["alias_proposals"][0]["target_slug"] == "instrumental-rock"
     assert progress_events[-1]["phase"] == "nodes"
+
+
+@pytest.mark.parametrize(
+    ("has_era", "expected_action"),
+    [(True, "classify_hybrid"), (False, "needs_review")],
+)
+def test_mark_as_facet_uses_compact_classification(
+    monkeypatch, has_era, expected_action
+):
+    from crate import genre_taxonomy_proposals as proposals
+    from crate.ai.runtime import estimated_input_tokens
+
+    monkeypatch.setattr(
+        proposals,
+        "get_genre_catalog",
+        lambda: {
+            "hardcore-punk": {"name": "Hardcore punk", "aliases": ["Hardcore"]},
+            **{f"another-genre-{n}": {"name": "Another genre"} for n in range(40)},
+        },
+    )
+    monkeypatch.setattr(
+        proposals,
+        "_raw_genre_evidence",
+        lambda _: {
+            "name": "80s hardcore",
+            "cooccurring_genres": ["hardcore-punk"],
+        },
+    )
+
+    def classify(schema, prompt, *, system, action_id, **kwargs):
+        assert action_id == "genres.taxonomy.propose"
+        assert (
+            estimated_input_tokens(prompt, system, schema.model_json_schema()) <= 4096
+        )
+        assert "hardcore-punk" in prompt
+        assert len(prompt.split("Allowed genre slugs: ")[1].split(", ")) == 24
+        assert "eq_gains" not in schema.model_fields
+        facets = [
+            {"dimension": "sound", "name": "Hardcore / Punk"},
+            {"dimension": "scene", "name": "Hardcore"},
+        ]
+        if has_era:
+            facets.append({"dimension": "era", "name": "1980s"})
+        return schema.model_validate(
+            {
+                "recommended_action": "classify_hybrid",
+                "recommended_target_slug": "hardcore-punk",
+                "facets": facets,
+            }
+        )
+
+    monkeypatch.setattr("crate.llm.ask_structured", classify)
+    result = proposals.build_genre_taxonomy_node_proposal(
+        "80s-hardcore", facet_intent=True
+    )
+
+    assert result["recommended_action"] == expected_action
+    assert result["recommended_target_slug"] == "hardcore-punk"
+    assert result["facets"] == (
+        [{"dimension": "era", "slug": "1980s", "name": "1980s"}] if has_era else []
+    )
+    assert result["eq_gains"] == []
+
+
+def test_mark_as_facet_uses_crate_dimension_for_instrumental(monkeypatch):
+    from crate import genre_taxonomy_proposals as proposals
+    from crate.llm.prompts.genre_taxonomy_node_proposal import RawTagFacetProposal
+
+    monkeypatch.setattr(proposals, "get_genre_catalog", lambda: {})
+    monkeypatch.setattr(
+        proposals, "_raw_genre_evidence", lambda _: {"name": "Instrumental"}
+    )
+    monkeypatch.setattr(
+        "crate.llm.prompts.genre_taxonomy_node_proposal.generate_raw_tag_facet_proposal",
+        lambda **_: RawTagFacetProposal.model_validate(
+            {
+                "recommended_action": "classify_facet",
+                "facets": [{"dimension": "instrumentation", "name": "Instrumental"}],
+            }
+        ),
+    )
+
+    result = proposals.build_genre_taxonomy_node_proposal(
+        "instrumental", facet_intent=True
+    )
+
+    assert result["facets"] == [
+        {"dimension": "vocals", "slug": "instrumental", "name": "Instrumental"}
+    ]

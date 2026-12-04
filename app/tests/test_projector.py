@@ -1,3 +1,27 @@
+def test_genre_merge_refreshes_catalog_genre_snapshots(monkeypatch):
+    from unittest.mock import Mock
+
+    from crate import projector
+    from crate.db.jobs import global_catalog_genres
+
+    refresh = Mock()
+    monkeypatch.setattr(
+        global_catalog_genres, "refresh_global_catalog_genre_snapshots", refresh
+    )
+    actions, skipped = projector._projection_actions(
+        {
+            "event_type": "genre.taxonomy.merged",
+            "scope": "global_catalog",
+            "payload_json": {"source_slug": "synth-pop", "target_slug": "synthpop"},
+        }
+    )
+    assert not skipped
+    action = ("global-catalog-genres", None)
+    assert action in actions
+    projector._execute_projection_action(action)
+    refresh.assert_called_once_with()
+
+
 def test_process_domain_events_refreshes_ops_and_home(monkeypatch):
     from crate import projector
 

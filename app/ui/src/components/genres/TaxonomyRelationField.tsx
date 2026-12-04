@@ -79,7 +79,7 @@ export function TaxonomyDerivedRelationField({
                   slug: relation.slug,
                   source: relation.slug,
                 }}
-                className="border-border bg-transparent text-text-secondary"
+                tone="quiet"
               />
             ))}
           </div>

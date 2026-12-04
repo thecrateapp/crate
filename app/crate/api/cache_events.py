@@ -498,6 +498,8 @@ _INVALIDATION_RULES: list[tuple[re.Pattern[str], list[str]]] = [
         ["crates", "crate:{1}", "library"],
     ),
     (re.compile(r"^/api/curation"), ["curation"]),
+    # The merge handler publishes both source and destination scopes.
+    (re.compile(r"^/api/genres/taxonomy/[^/]+/merge$"), []),
     (re.compile(r"^/api/artists/(\d+)/enrich"), ["library", "artist:{1}"]),
     (
         re.compile(r"^/api/manage/artists/(\d+)/delete"),

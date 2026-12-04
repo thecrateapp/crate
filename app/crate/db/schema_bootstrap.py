@@ -214,3 +214,38 @@ def create_schema(cur):
     )
 
     create_account_data_v168_schema(cur)
+    from crate.db.schema_sections.ai_provider_templates_v173 import (
+        create_ai_provider_templates_v173_schema,
+    )
+
+    create_ai_provider_templates_v173_schema(cur)
+
+    from crate.db.schema_sections.ai_action_artist_facets_v174 import (
+        create_ai_action_artist_facets_v174_schema,
+    )
+
+    create_ai_action_artist_facets_v174_schema(cur)
+
+    from crate.db.schema_sections.artist_facets_v175 import (
+        create_artist_facets_v175_schema,
+    )
+
+    create_artist_facets_v175_schema(cur)
+
+    from crate.db.schema_sections.artist_facet_assignments_v176 import (
+        create_artist_facet_assignments_v176_schema,
+    )
+
+    create_artist_facet_assignments_v176_schema(cur)
+
+    from crate.db.schema_sections.artist_facet_provenance_v177 import (
+        create_artist_facet_provenance_v177_schema,
+    )
+
+    create_artist_facet_provenance_v177_schema(cur)
+
+    from crate.db.schema_sections.artist_facet_value_alias_dimensions_v178 import (
+        create_artist_facet_value_alias_dimensions_v178_schema,
+    )
+
+    create_artist_facet_value_alias_dimensions_v178_schema(cur)

@@ -50,7 +50,7 @@ export interface PathDetail extends Omit<PathSummary, "track_count"> {
   tracks: PathTrack[];
 }
 
-export type EndpointType = "artist" | "genre" | "album" | "track";
+export type EndpointType = "artist" | "genre" | "album" | "track" | "facet";
 
 export interface SearchResult {
   type: EndpointType;

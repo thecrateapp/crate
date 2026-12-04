@@ -14,8 +14,8 @@ router = APIRouter()
 
 
 class PathEndpoint(BaseModel):
-    type: str = Field(description="track | album | artist | genre")
-    value: str = Field(description="ID (track/album/artist) or slug (genre)")
+    type: str = Field(description="track | album | artist | genre | facet")
+    value: str = Field(description="ID, genre slug, or dimension:facet-slug")
 
 
 class PathWaypoint(BaseModel):
