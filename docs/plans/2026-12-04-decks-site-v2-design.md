@@ -50,7 +50,7 @@ forum or blog of its own; posts about Decks go to cratemusic.app's blog.
 ## Launch
 
 The captures and the hero show the live mix on the decks (Smart Mix line, mix marks, phrase rule, "Cached"), which
-`decks-v1.0.0-beta` does not have: it merged afterwards (crate-decks#70). The site goes live with the next beta, so
+`decks-v1.0.0-beta` does not have: it comes after it (crate-decks#70). The site goes live with the next beta, so
 that what it shows is what it offers.
 
 ## Technical
