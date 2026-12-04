@@ -1,0 +1,326 @@
+---
+// The entry: cratemusic.app's hero (the library cloud condensing into the mark, and
+// bursting back on scroll) with Decks' words. The script and the particle field are
+// app/web's; its markup and styles are repeated here, as its component carries
+// cratemusic.app's own copy. The mark is Crate's until Decks has one.
+import { loadRelease } from "../data/release";
+
+const release = await loadRelease();
+const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url]));
+---
+
+<canvas id="field" aria-hidden="true"></canvas>
+<div class="mark-solid" aria-hidden="true">
+  <span class="solid-aura"></span>
+  {
+    [6, 5, 4, 3, 2, 1].map((layer) => (
+      <img class="solid-depth" src="/icons/logo.svg" alt="" width="1052" height="1120" style={`--z:${layer}`} />
+    ))
+  }
+  <img class="solid-face" src="/icons/logo.svg" alt="" width="1052" height="1120" />
+  <span class="solid-scan"></span>
+  <span class="solid-sheen"></span>
+</div>
+<div class="scrim" aria-hidden="true"></div>
+
+<section id="entry" class="hero-pin">
+  <div class="hero-sticky">
+    <img class="mark-static" src="/icons/logo.svg" alt="" width="1052" height="1120" />
+    <div class="hero-copy">
+      <h1 class="display" data-split style="--d:90ms;--step:55ms">Your whole library as a DJ library.</h1>
+      <p class="sub" data-split style="--d:300ms;--step:40ms">Smart Mix plans the transition, Decks plays it.</p>
+      <p class="hero-actions" data-enter style="--d:440ms">
+        <a class="primary" href="#download" data-download data-linux={packages["linux-appimage"]} data-windows={packages.windows}>Download</a>
+        <a class="ghost" href="#listen">Hear a transition</a>
+      </p>
+      <p class="hero-blog" data-enter style="--d:620ms">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="kicker">{release.version}</span>
+        <span class="line">Free and open source. Needs a Crate server, 3.4.0 or later.</span>
+      </p>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { initHero } from "@crate-web/scripts/hero/mark";
+  import { mountOnPage } from "@crate-web/scripts/motion/page";
+  import { detectOS } from "../lib/releases";
+
+  mountOnPage(".hero-pin", () => {
+    // The visitor's package in one click; a Mac has two, so it picks in the section.
+    const link = document.querySelector<HTMLAnchorElement>("#entry [data-download]")!;
+    const os = detectOS(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+    if (os !== "unknown") {
+      link.textContent = `Download for ${{ linux: "Linux", macos: "macOS", windows: "Windows" }[os]}`;
+      if (os !== "macos") link.href = link.dataset[os]!;
+    }
+    return initHero();
+  });
+</script>
+
+<style>
+  #field {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    opacity: 0;
+  }
+
+  .mark-solid {
+    position: fixed;
+    left: 0;
+    top: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    aspect-ratio: 1052 / 1120;
+    transform-style: preserve-3d;
+    will-change: transform;
+  }
+
+  .mark-solid > * {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .solid-depth {
+    transform: translateZ(calc(var(--z) * -3.5px));
+    filter: brightness(calc(0.62 - var(--z) * 0.06)) saturate(1.2);
+  }
+
+  .solid-face {
+    transform: translateZ(1px);
+    animation: solid-pulse 3.2s ease-in-out infinite;
+  }
+
+  .solid-scan,
+  .solid-sheen {
+    transform: translateZ(1.5px);
+    mask: url("/icons/logo.svg") center / 100% 100% no-repeat;
+  }
+
+  .solid-scan {
+    background: repeating-linear-gradient(180deg, rgba(10, 10, 15, 0.22) 0 1px, transparent 1px 4px);
+    background-size: 100% 8px;
+    animation: solid-scan 1.6s linear infinite;
+  }
+
+  .solid-sheen {
+    background: linear-gradient(
+      115deg,
+      transparent 38%,
+      rgba(236, 254, 255, 0.5) 48%,
+      rgba(103, 232, 249, 0.25) 52%,
+      transparent 62%
+    );
+    background-size: 250% 100%;
+    mix-blend-mode: screen;
+    animation: solid-sheen 3.6s ease-in-out infinite;
+  }
+
+  .solid-aura {
+    inset: -12% !important;
+    width: auto !important;
+    height: auto !important;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(6, 182, 212, 0.08), transparent 65%);
+    transform: translateZ(-30px);
+  }
+
+  @keyframes solid-pulse {
+    0%,
+    100% {
+      filter: drop-shadow(0 0 4px rgba(103, 232, 249, 0.25)) brightness(1);
+    }
+    50% {
+      filter: drop-shadow(0 0 8px rgba(103, 232, 249, 0.4)) brightness(1.08);
+    }
+  }
+
+  @keyframes solid-scan {
+    to {
+      background-position: 0 8px;
+    }
+  }
+
+  @keyframes solid-sheen {
+    0% {
+      background-position: 120% 0;
+    }
+    60%,
+    100% {
+      background-position: -20% 0;
+    }
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 120% 90% at 50% 45%, transparent 55%, rgba(10, 10, 15, 0.8) 100%);
+  }
+
+  .hero-pin {
+    position: relative;
+    height: 200vh;
+  }
+
+  .hero-sticky {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    min-height: 700px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: center;
+    padding: 55vh clamp(20px, 5vw, 72px) 0;
+  }
+
+  .mark-static {
+    position: absolute;
+    left: 50%;
+    top: 35.9vh;
+    width: 29.5vh;
+    height: auto;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :global(html.js) .mark-static {
+      opacity: 0;
+    }
+  }
+
+  .hero-copy {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 18px;
+    will-change: transform, opacity;
+  }
+
+  .hero-copy .display {
+    font-size: clamp(2.6rem, 5.4vw, 6.4rem);
+    max-width: 16ch;
+  }
+
+  .hero-copy .sub {
+    font-size: clamp(1.15rem, 1.8vw, 1.9rem);
+  }
+
+  .hero-copy :global(.cta) {
+    margin-top: 8px;
+  }
+
+  .hero-blog {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 12px;
+    margin-top: 2px;
+    padding: 8px 4px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: var(--fg-2);
+    text-decoration: none;
+    transition: color 0.3s var(--ease-snap);
+  }
+
+  .hero-blog .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--cyan-hi);
+    box-shadow: 0 0 10px rgba(103, 232, 249, 0.8);
+    animation: hero-blog-pulse 2.8s ease-in-out infinite;
+  }
+
+  .hero-blog .kicker {
+    color: var(--cyan-hi);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .hero-blog .arrow {
+    font-family: var(--sans);
+    transition: transform 0.3s var(--ease-snap);
+  }
+
+  .hero-blog:hover,
+  .hero-blog:focus-visible {
+    color: var(--fg);
+  }
+
+  .hero-blog:hover .arrow,
+  .hero-blog:focus-visible .arrow {
+    transform: translateX(4px);
+  }
+
+  .hero-blog:focus-visible {
+    outline: 2px solid var(--cyan-hi);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+
+  @keyframes hero-blog-pulse {
+    50% {
+      opacity: 0.45;
+      box-shadow: 0 0 4px rgba(103, 232, 249, 0.4);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-blog .dot {
+      animation: none;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .mark-static {
+      top: 37.7vh;
+      width: 27.2vh;
+    }
+    .hero-copy {
+      width: 100%;
+    }
+    .hero-copy .display {
+      font-size: 11vw;
+    }
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    margin: 8px 0 0;
+  }
+
+  .ghost {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 24px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(10, 10, 15, 0.6);
+    color: var(--fg);
+    font-size: 15px;
+    text-decoration: none;
+  }
+
+  .ghost:hover {
+    border-color: var(--cyan-hi);
+  }
+</style>

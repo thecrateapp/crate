@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const SECTIONS = ["hero", "what", "mixxx", "crate", "download", "footer"];
+const SECTIONS = ["entry", "listen", "what", "mixxx", "crate", "download", "footer"];
 
 test("the page loads with every section", async ({ page }) => {
   const response = await page.goto("/");

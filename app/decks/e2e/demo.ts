@@ -41,8 +41,14 @@ export async function stubDemoAudio(page: Page, ok = true): Promise<void> {
   );
 }
 
-/// The hero counts its drawn frames, so the specs can tell a running loop
+/// Loads the page with the framed transition in view, where it animates.
+export async function openListen(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.locator("#listen .demo-frame").evaluate((frame) => frame.scrollIntoView({ block: "center" }));
+}
+
+/// The transition counts its drawn frames, so the specs can tell a running loop
 /// from a still one without reading pixels.
 export async function drawnFrames(page: Page): Promise<number> {
-  return Number(await page.locator("#hero").getAttribute("data-frames"));
+  return Number(await page.locator("#listen").getAttribute("data-frames"));
 }

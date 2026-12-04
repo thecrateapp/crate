@@ -1,84 +1,82 @@
 ---
-// The hero: Decks' main window playing a Smart Mix transition that Decks
-// rendered, with the copy under it that scrolls into view. The window of the
-// first demo is in the HTML; the page draws it and picks the others.
+// A transition Decks rendered, in a frame: the two waveforms and the Smart Mix plan,
+// with captions for its three moments, and the whole window on request. The first
+// demo is in the HTML; the page draws it and picks the others.
 import { DEMOS } from "../data/demos";
-import { loadRelease } from "../data/release";
 import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
 import { prepareMix } from "../lib/hero/mix";
 import "../hero-skin/skin.css";
-import "../styles/hero.css";
+import "../styles/listen.css";
 
-const demos = DEMOS;
-const choices: DemoChoice[] = demos.map((demo) => ({
+interface Props {
+  heading: string;
+}
+
+const { heading } = Astro.props;
+// The selector names a pair by its artists, the long one by its first letters
+const choices: DemoChoice[] = DEMOS.map((demo) => ({
   id: demo.id,
   title: demo.title,
-  outgoingArtist: demo.outgoing.artist,
+  outgoingArtist: demo.outgoing.artist.replace(" Semiotics Department of Heteronyms", ""),
   incomingArtist: demo.incoming.artist,
 }));
-const markup = heroMarkup(prepareMix(demos[0]), choices);
-const release = await loadRelease();
-const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url]));
+const markup = heroMarkup(prepareMix(DEMOS[0]!), choices);
+const CAPTIONS = [
+  ["entry", "Entry", "The next track comes in on the beat, where Crate put it."],
+  ["bass", "Bass swap", "The lows change hands at once, so two kicks never pile up."],
+  ["exit", "Exit", "The first track leaves and the new one keeps playing."],
+];
 ---
 
-<section id="hero" class="hero-section" data-frames="0">
-  <div class="decks-hero" aria-label="A Smart Mix transition, as Decks played it">
-    <div class="hero-window" set:html={markup} />
-    <div class="hero-veil"></div>
-  </div>
-  <div class="hero-copy">
-    <div class="hero-copy-inner">
-      <p class="eyebrow">Decks · {release.version}</p>
-      <h1 class="display">Your whole library as a DJ library: Smart Mix plans the transition, Decks plays it.</h1>
-      <p class="hero-sub">Free, open source DJ software for Linux, macOS and Windows.</p>
-      <p>
-        <a
-          class="primary"
-          href="#download"
-          data-download
-          data-linux={packages["linux-appimage"]}
-          data-windows={packages.windows}>Download</a
-        >
-      </p>
-      <p class="hero-needs">Needs a <a href="https://cratemusic.app">Crate</a> server, 3.4.0 or later.</p>
+<section id="listen" class="demo film" data-frames="0" aria-labelledby="listen-title">
+  <header class="head" data-reveal>
+    <p class="eyebrow"><b>Hear it</b></p>
+    <h2 id="listen-title" class="display">{heading}</h2>
+  </header>
+  <div class="demo-slot">
+    <div class="demo-frame" data-lenis-prevent>
+      <div class="decks-hero">
+        <div class="hero-window" set:html={markup} />
+      </div>
+      <button type="button" class="demo-close" data-close>Close</button>
     </div>
   </div>
+  <ol class="captions">
+    {
+      CAPTIONS.map(([step, name, text]) => (
+        <li data-step={step}>
+          <b>{name}</b>
+          <span>{text}</span>
+        </li>
+      ))
+    }
+  </ol>
+  <p class="expand"><button type="button" data-expand>Show the whole window</button></p>
   <audio class="hero-audio" preload="metadata" hidden></audio>
-  <script is:inline type="application/json" class="hero-data" set:html={JSON.stringify(choices)}
-  ></script>
+  <script is:inline type="application/json" class="hero-data" set:html={JSON.stringify(choices)}></script>
 </section>
 
 <script>
   import { parseDemo, type DemoTransition } from "../lib/demo";
+  import { captionAt } from "../lib/hero/captions";
   import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
   import { prepareMix, stateAt, type HeroMix } from "../lib/hero/mix";
   import { perfGuard } from "../lib/hero/perf";
   import { createPlayer, pickSource, type HeroPlayer } from "../lib/hero/player";
   import { createStage } from "../lib/hero/stage";
-  import { detectOS } from "../lib/releases";
   import { icon } from "../hero-skin/widgets.js";
 
-  const section = document.querySelector<HTMLElement>("#hero");
-  if (section) {
-    initDownload(section);
-    initHero(section);
-  }
+  const section = document.querySelector<HTMLElement>("#listen");
+  if (section) initListen(section);
 
-  // The visitor's package in one click; a Mac has two, so it picks in the section.
-  function initDownload(section: HTMLElement) {
-    const link = section.querySelector<HTMLAnchorElement>("[data-download]")!;
-    const os = detectOS(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
-    if (os === "unknown") return;
-    link.textContent = `Download for ${{ linux: "Linux", macos: "macOS", windows: "Windows" }[os]}`;
-    if (os !== "macos") link.href = link.dataset[os]!;
-  }
-
-  function initHero(section: HTMLElement) {
+  function initListen(section: HTMLElement) {
+    const slot = section.querySelector<HTMLElement>(".demo-slot")!;
     const view = section.querySelector<HTMLElement>(".decks-hero")!;
     const host = section.querySelector<HTMLElement>(".hero-window")!;
-    const veil = section.querySelector<HTMLElement>(".hero-veil")!;
-    const copy = section.querySelector<HTMLElement>(".hero-copy")!;
     const audio = section.querySelector<HTMLAudioElement>(".hero-audio")!;
+    const expand = section.querySelector<HTMLButtonElement>("[data-expand]")!;
+    const close = section.querySelector<HTMLButtonElement>("[data-close]")!;
+    const captions = Array.from(section.querySelectorAll<HTMLElement>("[data-step]"));
     const choices: DemoChoice[] = JSON.parse(section.querySelector(".hero-data")!.textContent!);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const cache = new Map<string, DemoTransition>();
@@ -86,21 +84,29 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
     let mix: HeroMix | undefined;
     let stage: ReturnType<typeof createStage> | undefined;
     let player: HeroPlayer | undefined;
-    let canPlay = false;
-    let inView = true;
+    let audioFailed = false;
+    let inView = false;
     let degraded = false;
     let running = false;
     let request = 0;
     let frames = 0;
+    let caption = "";
+    let returnTo = 0;
 
     // Reduced motion and slow devices: one still frame, in the transition
     const still = () => reduced.matches || degraded;
     const middle = () => (mix!.demo.plan.startS + mix!.demo.plan.endS) / 2;
+    const full = () => section.classList.contains("full");
 
     function draw(stampMs?: number) {
       if (!mix || !stage || !player) return;
       const at = still() && !player.playing ? middle() : player.time(stampMs);
       stage.draw(stateAt(mix, at));
+      const next = captionAt(mix.demo.plan, at) ?? "";
+      if (next !== caption) {
+        caption = next;
+        for (const item of captions) item.classList.toggle("is-on", item.dataset.step === next);
+      }
       section.dataset.frames = String(++frames);
     }
 
@@ -114,6 +120,7 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       },
     });
 
+    // The loop runs only while the transition is in view and the tab visible
     function sync() {
       const wanted = !!mix && inView && !document.hidden && (!still() || !!player?.playing);
       if (wanted && !running) {
@@ -147,6 +154,22 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       draw();
     }
 
+    function note(text: string) {
+      const element = host.querySelector<HTMLElement>(".hero-note")!;
+      element.textContent = text;
+      element.hidden = false;
+    }
+
+    // The window for the current transition, at the frame's current size
+    function build() {
+      stage?.destroy();
+      host.innerHTML = heroMarkup(mix!, choices);
+      stage = createStage(host, mix!);
+      listen().disabled = audioFailed;
+      if (audioFailed) note("Audio is not available for this transition.");
+      label();
+    }
+
     async function load(id: string) {
       let demo = cache.get(id);
       if (!demo) {
@@ -158,12 +181,6 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       return demo;
     }
 
-    function note(text: string) {
-      const element = host.querySelector<HTMLElement>(".hero-note")!;
-      element.textContent = text;
-      element.hidden = false;
-    }
-
     async function select(id: string) {
       let demo: DemoTransition;
       try {
@@ -173,19 +190,16 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
         note("That transition could not be loaded.");
         return;
       }
-      pause();
+      player?.pause();
       mix = prepareMix(demo);
-      stage?.destroy();
-      host.innerHTML = heroMarkup(mix, choices);
-      stage = createStage(host, mix);
-      canPlay = true;
-      listen().disabled = false;
+      audioFailed = false;
       audio.src = demo.audio[pickSource((mime) => audio.canPlayType(mime))];
       const current = createPlayer(audio, mix.loop);
       player = current;
+      build();
       void current.failed.then(() => {
         if (player !== current) return;
-        canPlay = false;
+        audioFailed = true;
         listen().disabled = true;
         note("Audio is not available for this transition.");
       });
@@ -193,15 +207,36 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       draw();
     }
 
+    // The whole window over the page; the sound goes on through the change
+    function show(whole: boolean) {
+      if (whole === full() || !mix) return;
+      if (whole) returnTo = scrollY;
+      section.classList.toggle("full", whole);
+      document.documentElement.classList.toggle("listen-lock", whole);
+      build();
+      draw();
+      if (whole) {
+        close.focus();
+      } else {
+        scrollTo({ top: returnTo, behavior: "instant" });
+        expand.focus({ preventScroll: true });
+      }
+    }
+
+    expand.addEventListener("click", () => show(true));
+    close.addEventListener("click", () => show(false));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") show(false);
+    });
+
     host.addEventListener("click", (event) => {
       const button = (event.target as Element).closest("button");
       if (!button) return;
       if (button.dataset.demo) {
-        const resume = player?.playing;
-        void select(button.dataset.demo).then(() => resume && listen().focus());
+        void select(button.dataset.demo);
         return;
       }
-      if (!button.classList.contains("hero-listen") || !player || !canPlay) return;
+      if (!button.classList.contains("hero-listen") || !player || audioFailed) return;
       if (player.playing) return pause();
       void player.play().then(
         () => {
@@ -212,18 +247,18 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       );
     });
 
-    // The copy appears on scroll, but is in the HTML from the start; the
-    // sound stops with the hero
-    function scrolled() {
-      const progress = Math.min(1, window.scrollY / window.innerHeight);
-      veil.style.opacity = String(progress * 0.93);
-      copy.classList.toggle("is-in", progress > 0.35);
-      document.documentElement.classList.toggle("at-hero", progress <= 0.35);
-      inView = progress < 0.9;
-      if (!inView) pause();
-      sync();
-    }
-    addEventListener("scroll", scrolled, { passive: true });
+    section.addEventListener("listen:select", (event) => {
+      void select((event as CustomEvent<string>).detail);
+    });
+
+    new IntersectionObserver(
+      ([entry]) => {
+        inView = entry!.isIntersecting;
+        if (!inView) pause();
+        sync();
+      },
+      { threshold: 0.15 },
+    ).observe(slot);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) pause();
       sync();
@@ -236,7 +271,6 @@ const packages = Object.fromEntries(release.packages.map((p) => [p.kind, p.url])
       if (!running) requestAnimationFrame(() => draw());
     }).observe(view);
 
-    scrolled();
-    void document.fonts.ready.then(() => select(choices[0].id));
+    void document.fonts.ready.then(() => select(choices[0]!.id));
   }
 </script>

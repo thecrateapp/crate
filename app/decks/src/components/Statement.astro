@@ -1,0 +1,17 @@
+---
+// What Decks is, formed by the entry's particles as it scrolls into view.
+const ROWS = [
+  'Decks is free, open source DJ software built on Mixxx. <span class="hl">Your Crate server is its library and its brain.</span>',
+  "Load any track with its analysis already on it, and let Smart Mix plan the way into the next one.",
+];
+---
+
+<section class="statement">
+  {
+    ROWS.map((text) => (
+      <div class="row" data-reveal>
+        <p data-split style="--step:14ms" set:html={text} />
+      </div>
+    ))
+  }
+</section>

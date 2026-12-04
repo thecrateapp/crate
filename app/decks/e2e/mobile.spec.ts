@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { stubDemoAudio } from "./demo";
+import { openListen, stubDemoAudio } from "./demo";
 
 test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
 
@@ -17,8 +17,8 @@ test("a phone shows the whole page without scrolling sideways", async ({ page })
 
 test("a tap on the selector switches the transition", async ({ page }) => {
   await stubDemoAudio(page);
-  await page.goto("/");
-  const buttons = page.locator("#hero [data-demo]");
+  await openListen(page);
+  const buttons = page.locator("#listen [data-demo]");
   await expect(buttons).toHaveCount(3);
   await buttons.nth(1).tap();
   await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");

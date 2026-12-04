@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-import { drawnFrames, stubDemoAudio } from "./demo";
+import { drawnFrames, openListen, stubDemoAudio } from "./demo";
 
 test("hiding the tab pauses the audio and stops the render loop", async ({
   page,
 }) => {
   await stubDemoAudio(page);
-  await page.goto("/");
+  await openListen(page);
   await page.getByRole("button", { name: "Listen to the transition" }).click();
-  const audio = page.locator(".hero-audio");
+  const audio = page.locator("#listen audio");
   await expect
     .poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused))
     .toBe(false);
@@ -38,7 +38,7 @@ test("hiding the tab pauses the audio and stops the render loop", async ({
 
 test("coming back after a while resumes the animation", async ({ page }) => {
   await stubDemoAudio(page);
-  await page.goto("/");
+  await openListen(page);
   await expect.poll(() => drawnFrames(page)).toBeGreaterThan(5);
   const hidden = (value: boolean) =>
     page.evaluate((isHidden) => {
@@ -52,4 +52,18 @@ test("coming back after a while resumes the animation", async ({ page }) => {
   await page.waitForTimeout(300);
   const back = await drawnFrames(page);
   await expect.poll(() => drawnFrames(page)).toBeGreaterThan(back + 20);
+});
+
+test("scrolling it out of view pauses the audio and stops the loop", async ({ page }) => {
+  await stubDemoAudio(page);
+  await openListen(page);
+  await page.getByRole("button", { name: "Listen to the transition" }).click();
+  const audio = page.locator("#listen audio");
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(false);
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true);
+  await page.waitForTimeout(300);
+  const stopped = await drawnFrames(page);
+  await page.waitForTimeout(400);
+  expect(await drawnFrames(page)).toBe(stopped);
 });

@@ -38,7 +38,7 @@ test.describe("a Windows visitor", () => {
     await expect(mine).toHaveCount(1);
     await expect(mine.locator("a")).toHaveAttribute("href", url(".msi"));
     await expect(page.locator("#download [data-all] [data-package]")).toHaveCount(4);
-    const hero = page.locator("#hero [data-download]");
+    const hero = page.locator("#entry [data-download]");
     await expect(hero).toHaveText("Download for Windows");
     await expect(hero).toHaveAttribute("href", url(".msi"));
   });
@@ -50,7 +50,7 @@ test.describe("a Mac visitor", () => {
   test("chooses between the two Mac packages", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("#download [data-mine] [data-package]")).toHaveCount(2);
-    const hero = page.locator("#hero [data-download]");
+    const hero = page.locator("#entry [data-download]");
     await expect(hero).toHaveText("Download for macOS");
     await expect(hero).toHaveAttribute("href", "#download");
   });
@@ -63,7 +63,7 @@ test.describe("an unknown system", () => {
     await page.goto("/");
     await expect(page.locator("#download [data-mine]")).toBeHidden();
     await expect(page.locator("#download [data-all] [data-package]")).toHaveCount(5);
-    const hero = page.locator("#hero [data-download]");
+    const hero = page.locator("#entry [data-download]");
     await expect(hero).toHaveText("Download");
     await expect(hero).toHaveAttribute("href", "#download");
   });

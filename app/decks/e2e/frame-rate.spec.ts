@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { stubDemoAudio } from "./demo";
+import { openListen, stubDemoAudio } from "./demo";
 
 // The design's acceptance criterion: the hero's animation must be smooth on
 // an ordinary laptop. 1280x800, 10 s of the running loop, measured on the
@@ -11,11 +11,11 @@ test("the hero animates at 50 fps or better, with no long stalls", async ({
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   await stubDemoAudio(page);
-  await page.goto("/");
+  await openListen(page);
   await expect
     .poll(async () =>
       page
-        .locator("#hero")
+        .locator("#listen")
         .evaluate((hero: HTMLElement) => Number(hero.dataset.frames)),
     )
     .toBeGreaterThan(10);

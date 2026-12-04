@@ -1,9 +1,11 @@
 ---
 import BuiltOnMixxx from "../components/BuiltOnMixxx.astro";
 import Download from "../components/Download.astro";
-import Hero from "../components/Hero.astro";
+import Entry from "../components/Entry.astro";
+import Listen from "../components/Listen.astro";
 import PoweredByCrate from "../components/PoweredByCrate.astro";
 import SiteFooter from "../components/SiteFooter.astro";
+import Statement from "../components/Statement.astro";
 import WhatItIs from "../components/WhatItIs.astro";
 import Site from "../layouts/Site.astro";
 ---
@@ -11,8 +13,11 @@ import Site from "../layouts/Site.astro";
 <Site
   title="Decks: your whole library as a DJ library"
   description="Decks is Crate's DJ app: Smart Mix plans the transition, Decks plays it. A free fork of Mixxx that needs a Crate server."
+  backdrop="full"
 >
-  <Hero />
+  <Entry />
+  <Statement />
+  <Listen heading="A transition, as Decks played it." />
   <WhatItIs />
   <BuiltOnMixxx />
   <PoweredByCrate />

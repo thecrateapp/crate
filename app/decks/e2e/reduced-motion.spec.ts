@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { drawnFrames, stubDemoAudio } from "./demo";
+import { drawnFrames, openListen, stubDemoAudio } from "./demo";
 
 test.use({ reducedMotion: "reduce" });
 
@@ -8,7 +8,7 @@ test("reduced motion draws a still frame, with no rAF loop", async ({
   page,
 }) => {
   await stubDemoAudio(page);
-  await page.goto("/");
+  await openListen(page);
   await expect.poll(() => drawnFrames(page)).toBeGreaterThan(0);
   await page.waitForTimeout(600);
   const drawn = await drawnFrames(page);

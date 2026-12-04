@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const web = fileURLToPath(new URL("../../web/public/", import.meta.url));
 const here = fileURLToPath(new URL("../public/", import.meta.url));
 
-for (const dir of ["fonts", "icons"]) {
+for (const dir of ["fonts", "icons", "backdrop", "data"]) {
   const from = `${web}${dir}`;
   if (!existsSync(from))
     throw new Error(`missing ${from}: app/web/public is required`);

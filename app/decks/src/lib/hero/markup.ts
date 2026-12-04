@@ -79,12 +79,12 @@ export function heroMarkup(mix: HeroMix, choices: DemoChoice[]): string {
         <span class="grow"></span>
         <div class="pick" role="group" aria-label="Choose a transition">${buttons}</div>
         <button type="button" class="crate-button hero-listen" disabled>${icon("play-bold")}<span>Listen to the transition</span></button>
-        <p class="hero-note" hidden>Audio is not available in this preview.</p>
+        <p class="hero-note" hidden></p>
       </div>
       <div class="plan-stage"></div>
       <div class="mix-foot">
         ${key("9 4", "Gain")}${key("3 4", "Low EQ · bass swap")}${key(null, "Crossfader")}${key("1 7", "Transition window")}
-        <span class="grow"></span><span class="hero-credits">Music: ${escape(demo.credits)}</span><span>Rendered by Decks' engine: what you see is what you hear</span><span class="scroll">Scroll ↓</span>
+        <span class="grow"></span><span class="hero-credits">Music: ${escape(demo.credits)}</span><span class="hero-engine">Rendered by Decks' engine: what you see is what you hear</span>
       </div>
     </section>
   </div>`;

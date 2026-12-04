@@ -1,0 +1,41 @@
+/* The transition's frame: the Decks window reduced to its waveforms and plan, and
+   the whole of it over the page on request. */
+.demo { position: relative; z-index: 5; max-width: 1240px; margin: 0 auto; padding: 10vh clamp(16px, 3vw, 40px) 12vh; }
+.demo .head { display: grid; gap: 14px; margin-bottom: 34px; }
+.demo h2.display { font-size: clamp(32px, 4.6vw, 64px); }
+.demo-slot { min-height: 522px; }
+.demo-frame { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #0a0a0f; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55); }
+.demo .decks-hero { position: relative; height: 520px; overflow: hidden; background: #0a0a0f; }
+.demo .decks-hero .hero-window, .demo .decks-hero .app { height: 100%; width: 100%; }
+.demo:not(.full) .decks-hero .app { grid-template-rows: auto minmax(0, 1fr); }
+.demo:not(.full) .decks-hero .app > :first-child, .demo:not(.full) .decks-hero .app > .decks { display: none; }
+.demo:not(.full) .decks-hero .hero-engine { display: none; }
+.demo .decks-hero .mix-head .crate-button { min-width: 140px; }
+.demo-close { display: none; }
+.demo.full { z-index: 200; }
+.demo.full .demo-frame { position: fixed; inset: 0; z-index: 200; border: 0; border-radius: 0; }
+.demo.full .decks-hero { height: 100%; }
+.demo.full .demo-close { display: block; position: absolute; right: 16px; bottom: 44px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: #0a0a0f; color: var(--fg); cursor: pointer; }
+html.listen-lock { overflow: hidden; }
+.captions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin: 22px 0 0; padding: 0; list-style: none; }
+.captions li { display: grid; gap: 6px; padding-top: 14px; border-top: 2px solid var(--line); color: var(--fg-3); transition: color 0.3s, border-color 0.3s; }
+.captions li b { font-family: var(--display); font-size: 18px; }
+.captions li span { font-size: 14px; line-height: 1.5; }
+.captions li.is-on { border-color: var(--cyan-hi); color: var(--fg); }
+.expand { margin: 26px 0 0; text-align: center; }
+.expand button { min-height: 44px; padding: 0 24px; border: 1px solid var(--line); border-radius: 999px; background: rgba(10, 10, 15, 0.6); color: var(--fg); font: 500 15px var(--sans); cursor: pointer; }
+.expand button:hover { border-color: var(--cyan-hi); }
+@media (max-width: 760px) {
+  .demo-slot { min-height: 562px; }
+  .demo .decks-hero { height: 560px; }
+  .captions { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .captions li { transition: none; }
+}
+/* The stage's own rules */
+.decks-hero .hero-listen:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+.decks-hero .hero-note { margin: 0; font-size: 12px; color: var(--text-muted); }
+.decks-hero [data-fader], .decks-hero .vu { position: relative; }
+.decks-hero [data-fader] > svg { position: absolute; inset: 0; }
+.decks-hero .strip { grid-template-rows: 28px minmax(0, 1fr); }

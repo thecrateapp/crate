@@ -12,6 +12,10 @@ COPY app/web/src/scripts/motion/ /repo/app/web/src/scripts/motion/
 COPY app/web/src/components/showcase/ /repo/app/web/src/components/showcase/
 COPY app/web/src/components/nav/ /repo/app/web/src/components/nav/
 COPY app/web/src/scripts/gallery/ /repo/app/web/src/scripts/gallery/
+COPY app/web/src/scripts/hero/ /repo/app/web/src/scripts/hero/
+COPY app/web/src/scripts/field/ /repo/app/web/src/scripts/field/
+COPY app/web/public/backdrop/ /repo/app/web/public/backdrop/
+COPY app/web/public/data/ /repo/app/web/public/data/
 COPY app/web/public/fonts/ /repo/app/web/public/fonts/
 COPY app/web/public/icons/ /repo/app/web/public/icons/
 # The bar's hover scramble, shared with the apps.
