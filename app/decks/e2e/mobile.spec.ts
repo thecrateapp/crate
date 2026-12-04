@@ -19,7 +19,7 @@ test("a tap on the selector switches the transition", async ({ page }) => {
   await stubDemoAudio(page);
   await page.goto("/");
   const buttons = page.locator("#hero [data-demo]");
-  await expect(buttons).toHaveCount(2);
+  await expect(buttons).toHaveCount(3);
   await buttons.nth(1).tap();
   await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");
   await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "false");

@@ -1,15 +1,8 @@
 ---
-import { parseDemo } from "../lib/demo";
+import { DEMOS } from "../data/demos";
 
-const modules = import.meta.glob("../data/demos/*.json", { eager: true, import: "default" });
 // Every artist heard in a demo or seen on the captured decks, once each.
-const artists = [
-  ...new Set(
-    Object.keys(modules)
-      .sort()
-      .flatMap((path) => parseDemo(modules[path]).credits.split(", ")),
-  ),
-];
+const artists = [...new Set(DEMOS.flatMap((demo) => demo.credits.split(", ")))];
 ---
 
 <footer id="footer" class="footer">

@@ -2,17 +2,14 @@
 // The hero: Decks' main window playing a Smart Mix transition that Decks
 // rendered, with the copy under it that scrolls into view. The window of the
 // first demo is in the HTML; the page draws it and picks the others.
+import { DEMOS } from "../data/demos";
 import { loadRelease } from "../data/release";
-import { parseDemo } from "../lib/demo";
 import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
 import { prepareMix } from "../lib/hero/mix";
 import "../hero-skin/skin.css";
 import "../styles/hero.css";
 
-const modules = import.meta.glob("../data/demos/*.json", { eager: true, import: "default" });
-const demos = Object.keys(modules)
-  .sort()
-  .map((path) => parseDemo(modules[path]));
+const demos = DEMOS;
 const choices: DemoChoice[] = demos.map((demo) => ({
   id: demo.id,
   title: demo.title,
