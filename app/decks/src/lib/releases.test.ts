@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../data/release.fixture.json";
-import { detectOS, fetchRelease, fixtureFetch, orderPackages } from "./releases";
+import { detectOS, fetchRelease, fetchReleases, fixtureFetch, orderPackages } from "./releases";
 
 type Fixture = typeof fixture;
 const copy = (): Fixture => structuredClone(fixture) as Fixture;
@@ -113,5 +113,21 @@ describe("orderPackages", () => {
     expect(kinds("macos")).toEqual([["macos-arm64", "macos-x86_64"], 3]);
     expect(kinds("windows")).toEqual([["windows"], 4]);
     expect(kinds("unknown")).toEqual([[], 5]);
+  });
+});
+
+describe("fetchReleases", () => {
+  it("lists every Decks release, newest first, without drafts or other tags", async () => {
+    const data = copy();
+    const older = structuredClone(decks(data));
+    Object.assign(older, { tag_name: "decks-v0.9.0", published_at: "2020-01-01T00:00:00Z", body: null });
+    const draft = structuredClone(decks(data));
+    Object.assign(draft, { tag_name: "decks-v9.0.0", draft: true });
+    data.releases.unshift(older, draft);
+    const releases = await fetchReleases(fixtureFetch(data));
+    expect(releases.map((r) => r.tag)).toEqual(["decks-v1.0.0-beta", "decks-v0.9.0"]);
+    expect(releases[0]).toMatchObject({ version: "1.0.0-beta", prerelease: true, date: "2026-12-03T18:34:03Z" });
+    expect(releases[0]!.notes).toContain("## Downloads");
+    expect(releases[1]!.notes).toBe("");
   });
 });

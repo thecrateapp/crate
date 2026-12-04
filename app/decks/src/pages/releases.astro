@@ -1,0 +1,150 @@
+---
+// Every Decks release, read from GitHub when the site is built: the latest with its
+// notes and packages, the older ones linked.
+import { loadRelease, loadReleases } from "../data/release";
+import Site from "../layouts/Site.astro";
+import { renderNotes } from "../lib/notes";
+
+const [release, releases] = await Promise.all([loadRelease(), loadReleases()]);
+const [latest, ...older] = releases;
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const ALL = "https://github.com/thecrateapp/crate-decks/releases";
+---
+
+<Site title="Releases · Decks" description="Every release of Decks, with its notes and downloads.">
+  <section class="section page-head">
+    <p class="eyebrow"><b>Decks</b> releases</p>
+    <h1 class="display">Releases.</h1>
+  </section>
+  <section class="section latest" data-latest>
+    <header>
+      <h2>Decks {latest!.version}</h2>
+      <p class="when">{day(latest!.date)}{latest!.prerelease && ", pre-release"}</p>
+    </header>
+    <ul class="packages">
+      {
+        release.packages.map((p) => (
+          <li>
+            <a class="u-link" href={p.url} data-package-link>
+              {p.name}
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="hint"><a class="u-link" href="/#download">Sizes, checksums and first-start notes</a></p>
+    <div class="notes" set:html={renderNotes(latest!.notes, latest!.tag)} />
+  </section>
+  <section class="section">
+    {
+      older.length > 0 && (
+        <ul class="older">
+          {older.map((r) => (
+            <li>
+              <a class="u-link" href={r.url}>
+                Decks {r.version}
+              </a>
+              <span>{day(r.date)}</span>
+            </li>
+          ))}
+        </ul>
+      )
+    }
+    <p><a class="u-link" href={ALL}>All releases on GitHub</a></p>
+  </section>
+</Site>
+
+<style>
+  .page-head {
+    display: grid;
+    gap: 22px;
+    padding-bottom: 0;
+  }
+
+  .page-head h1 {
+    font-size: clamp(40px, 7vw, 96px);
+  }
+
+  .latest {
+    display: grid;
+    gap: 20px;
+    max-width: 920px;
+    padding-bottom: 4vh;
+  }
+
+  h2 {
+    margin: 0;
+    font-family: var(--display);
+    font-size: 32px;
+  }
+
+  .when,
+  .hint {
+    margin: 4px 0 0;
+    color: var(--fg-3);
+    font-size: 14px;
+  }
+
+  .packages,
+  .older {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  .older li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    color: var(--fg-3);
+  }
+
+  .notes {
+    min-width: 0;
+    color: var(--fg-2);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  .notes :global(h3) {
+    margin: 32px 0 10px;
+    color: var(--fg);
+    font-family: var(--display);
+    font-size: 22px;
+  }
+
+  .notes :global(a) {
+    color: var(--cyan-hi);
+  }
+
+  .notes :global(code) {
+    font-family: var(--mono);
+    font-size: 0.9em;
+  }
+
+  .notes :global(table) {
+    display: block;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+
+  .notes :global(th),
+  .notes :global(td) {
+    padding: 8px 14px 8px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .notes :global(pre) {
+    overflow-x: auto;
+    padding: 12px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+</style>

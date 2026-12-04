@@ -27,9 +27,21 @@ interface Asset {
   browser_download_url: string;
 }
 
+export interface ReleaseNote {
+  tag: string;
+  version: string;
+  date: string;
+  url: string;
+  prerelease: boolean;
+  /// The notes in markdown; empty if the release has none.
+  notes: string;
+}
+
 interface ApiRelease {
   tag_name: string;
   draft: boolean;
+  prerelease: boolean;
+  body: string | null;
   html_url: string;
   published_at: string;
   assets: Asset[];
@@ -57,17 +69,42 @@ async function ok(fetchFn: typeof fetch, url: string, init?: RequestInit): Promi
   return response;
 }
 
-export async function fetchRelease(
-  fetchFn: typeof fetch,
-  { repo = "thecrateapp/crate-decks", tagPrefix = "decks-v", token = "" } = {},
-): Promise<Release> {
+const DEFAULTS = { repo: "thecrateapp/crate-decks", tagPrefix: "decks-v", token: "" };
+
+/// The published Decks releases, newest first.
+async function published(fetchFn: typeof fetch, options: Partial<typeof DEFAULTS>): Promise<ApiRelease[]> {
+  const { repo, tagPrefix, token } = { ...DEFAULTS, ...options };
   const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   const releases = (await (await ok(fetchFn, api(repo), { headers })).json()) as ApiRelease[];
-  const newest = releases
+  const mine = releases
     .filter((r) => !r.draft && r.tag_name.startsWith(tagPrefix))
-    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))[0];
-  if (!newest) throw new Error(`${repo}: no published ${tagPrefix} release`);
+    .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  if (mine.length === 0) throw new Error(`${repo}: no published ${tagPrefix} release`);
+  return mine;
+}
+
+export async function fetchReleases(
+  fetchFn: typeof fetch,
+  options: Partial<typeof DEFAULTS> = {},
+): Promise<ReleaseNote[]> {
+  const prefix = options.tagPrefix ?? DEFAULTS.tagPrefix;
+  return (await published(fetchFn, options)).map((r) => ({
+    tag: r.tag_name,
+    version: r.tag_name.slice(prefix.length),
+    date: r.published_at,
+    url: r.html_url,
+    prerelease: r.prerelease,
+    notes: r.body ?? "",
+  }));
+}
+
+export async function fetchRelease(
+  fetchFn: typeof fetch,
+  options: Partial<typeof DEFAULTS> = {},
+): Promise<Release> {
+  const tagPrefix = options.tagPrefix ?? DEFAULTS.tagPrefix;
+  const newest = (await published(fetchFn, options))[0]!;
 
   const checksums = new Map<string, string>();
   for (const asset of newest.assets.filter((a) => /^SHA256SUMS.*\.txt$/.test(a.name))) {
