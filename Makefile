@@ -1005,6 +1005,13 @@ ryoku-media-sync: ## Upload ryoku.cratemusic.app media: shots/ screenshots, clip
 	@$(SSH) "mkdir -p $(SERVER_PATH)/media/ryoku"
 	rsync -av --chmod=D755,F644 "$(patsubst %/,%,$(SRC))/" $(SERVER_USER)@$(SERVER_HOST):$(SERVER_PATH)/media/ryoku/
 
+.PHONY: decks-media-sync
+decks-media-sync: ## Upload decks.cratemusic.app media: demos/ audio and shots/ captures (SRC=<dir>); never deletes server files
+	@test -n "$(strip $(SRC))" || { echo "$(RED)SRC=<dir with demos/ and shots/> is required$(NC)"; exit 1; }
+	@test -d "$(SRC)" || { echo "$(RED)$(SRC) is not a directory$(NC)"; exit 1; }
+	@$(SSH) "mkdir -p $(SERVER_PATH)/media/decks"
+	rsync -av --chmod=D755,F644 "$(patsubst %/,%,$(SRC))/" $(SERVER_USER)@$(SERVER_HOST):$(SERVER_PATH)/media/decks/
+
 .PHONY: deploy-build
 deploy-build: ## Deploy by building on the server (GHCR fallback)
 	@echo "$(YELLOW)Syncing files...$(NC)"

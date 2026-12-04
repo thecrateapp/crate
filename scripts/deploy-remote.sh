@@ -64,9 +64,9 @@ select_running_operator_overlay() {
   exit 1
 }
 select_running_operator_overlay
-PROJECT_SERVICES=(crate-api crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site)
+PROJECT_SERVICES=(crate-api crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site crate-decks-site)
 HEALTHY_SERVICES=(crate-redis crate-postgres crate-api crate-cast-receiver)
-RUNNING_SERVICES=(crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site)
+RUNNING_SERVICES=(crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site crate-decks-site)
 QUIESCE_SERVICES=(crate-api crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker)
 RELEASE_ENV_KEYS=(
   CRATE_RELEASE_SHA
@@ -82,6 +82,7 @@ RELEASE_ENV_KEYS=(
   CRATE_SITE_IMAGE
   CRATE_DOCS_IMAGE
   CRATE_RYOKU_SITE_IMAGE
+  CRATE_DECKS_SITE_IMAGE
 )
 SENTRY_RELEASE_ENV_KEYS=(
   CRATE_API_SENTRY_RELEASE
@@ -113,6 +114,7 @@ declare -A SERVICE_IMAGE_REPOS=(
   [crate-site]="${IMAGE_PREFIX}/crate-site"
   [crate-docs]="${IMAGE_PREFIX}/crate-docs"
   [crate-ryoku-site]="${IMAGE_PREFIX}/crate-ryoku-site"
+  [crate-decks-site]="${IMAGE_PREFIX}/crate-decks-site"
 )
 declare -A RELEASE_ENV_REPOS=(
   [CRATE_API_IMAGE]="${IMAGE_PREFIX}/crate-api"
@@ -127,6 +129,7 @@ declare -A RELEASE_ENV_REPOS=(
   [CRATE_SITE_IMAGE]="${IMAGE_PREFIX}/crate-site"
   [CRATE_DOCS_IMAGE]="${IMAGE_PREFIX}/crate-docs"
   [CRATE_RYOKU_SITE_IMAGE]="${IMAGE_PREFIX}/crate-ryoku-site"
+  [CRATE_DECKS_SITE_IMAGE]="${IMAGE_PREFIX}/crate-decks-site"
 )
 declare -A RELEASE_ENV_SERVICES=(
   [CRATE_API_IMAGE]="crate-docker-proxy crate-api"
@@ -141,6 +144,7 @@ declare -A RELEASE_ENV_SERVICES=(
   [CRATE_SITE_IMAGE]="crate-site"
   [CRATE_DOCS_IMAGE]="crate-docs"
   [CRATE_RYOKU_SITE_IMAGE]="crate-ryoku-site"
+  [CRATE_DECKS_SITE_IMAGE]="crate-decks-site"
 )
 
 log() {
