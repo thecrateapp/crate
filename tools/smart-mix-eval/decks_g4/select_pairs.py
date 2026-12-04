@@ -23,8 +23,13 @@ pairs:
 Within a rule, edges with ``full`` profiles on both sides come first, then ties go by
 the edge's uids.
 
+``--best N`` instead ranks every edge for the demos of decks.cratemusic.app
+(its plan, task 9): beatmatch with bass handoff first, then compatible Camelot
+keys, then the plan's confidence, full profiles before partial ones, no track
+twice. The G4 metrics need the renders, so they judge the top N afterwards.
+
 usage:
-    select_pairs.py --survey survey.json --output pairs.json
+    select_pairs.py --survey survey.json --output pairs.json [--best 8]
 """
 
 from __future__ import annotations
@@ -114,6 +119,59 @@ RULES: list[Rule] = [
 ]
 
 
+def camelot_compatible(first: str | None, second: str | None) -> bool:
+    """The same Camelot key, a neighbour on the wheel or the relative key."""
+    if not first or not second:
+        return False
+    number, letter = int(first[:-1]), first[-1]
+    other_number, other_letter = int(second[:-1]), second[-1]
+    if letter != other_letter:
+        return number == other_number
+    return (number - other_number) % 12 in (0, 1, 11)
+
+
+def _pair(edge: dict[str, Any], pair_id: str, category: str) -> dict[str, Any]:
+    earliest = min(
+        edge["autoDj"]["handoverS"] * 1000.0,
+        edge["outgoingOutroStartMs"] or edge["autoDj"]["handoverS"] * 1000.0,
+        *(plan["directorStartMs"] for plan in edge["plans"].values()),
+    )
+    return {
+        "id": pair_id,
+        "category": category,
+        "renderStartMs": max(0.0, earliest - LEAD_IN_MS),
+        **edge,
+    }
+
+
+def best(edges: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+    """Up to ``count`` edges that should make the best demos, best first."""
+    ranked = sorted(
+        edges,
+        key=lambda edge: (
+            edge["plans"][V3]["mode"] != "beatmatch",
+            edge["plans"][V3]["bassHandoff"] != "balanced",
+            not camelot_compatible(
+                edge.get("outgoingCamelot"), edge.get("incomingCamelot")
+            ),
+            (edge["outgoingQuality"], edge["incomingQuality"]) != ("full", "full"),
+            -(edge["plans"][V3].get("confidence") or 0.0),
+            edge["outgoing"],
+            edge["incoming"],
+        ),
+    )
+    chosen: list[dict[str, Any]] = []
+    used: set[str] = set()
+    for edge in ranked:
+        if len(chosen) == count:
+            break
+        if edge["outgoing"] in used or edge["incoming"] in used:
+            continue
+        chosen.append(_pair(edge, f"d{len(chosen) + 1:02d}", "demo"))
+        used.update((edge["outgoing"], edge["incoming"]))
+    return chosen
+
+
 def select(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
     usable = list(edges)
     chosen: list[dict[str, Any]] = []
@@ -134,19 +192,7 @@ def select(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 break
             if edge["outgoing"] in used or edge["incoming"] in used:
                 continue
-            earliest = min(
-                edge["autoDj"]["handoverS"] * 1000.0,
-                edge["outgoingOutroStartMs"] or edge["autoDj"]["handoverS"] * 1000.0,
-                *(plan["directorStartMs"] for plan in edge["plans"].values()),
-            )
-            chosen.append(
-                {
-                    "id": f"p{len(chosen) + 1:02d}",
-                    "category": name,
-                    "renderStartMs": max(0.0, earliest - LEAD_IN_MS),
-                    **edge,
-                }
-            )
+            chosen.append(_pair(edge, f"p{len(chosen) + 1:02d}", name))
             used.update((edge["outgoing"], edge["incoming"]))
             taken += 1
         if taken < count:
@@ -158,9 +204,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--survey", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--best", type=int, help="rank the demo pairs and keep N")
     args = parser.parse_args(argv)
     survey = json.loads(args.survey.read_text())
-    pairs = select(survey["edges"])
+    pairs = best(survey["edges"], args.best) if args.best else select(survey["edges"])
     args.output.write_text(
         json.dumps({"context": survey["context"], "pairs": pairs}, indent=1)
     )
