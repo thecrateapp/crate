@@ -24,6 +24,24 @@
    "start": 18,
    "end": 39,
    "text": "bool ControlAutomation::commit() {\n    if (!m_pending) {\n        return false;\n    }\n    const double target = *m_pending;\n    m_pending.reset();\n    // Never write over a change made since the last write.\n    if (checkOverride() || !isValid()) {\n        return false;\n    }\n    const double current = m_proxy.get();\n    if (std::abs(current - target) <= kTolerance) {\n        // Already there; from now on this value is the director's.\n        m_lastWritten = current;\n        return false;\n    }\n    m_proxy.set(target);\n    // What the control kept, should it round or clamp the value.\n    m_lastWritten = m_proxy.get();\n    ++m_writeCount;\n    return true;\n}"
+  },
+  "page-etags": {
+   "path": "src/crate/library/cratelibrarysync.cpp",
+   "start": 263,
+   "end": 271,
+   "text": "// The page the last sync got with this same cursor, if any.\nconst qsizetype index = pJob->pages.size();\nconst QList<PageState>& stored = pJob->container.pages;\nconst bool conditional = pJob->conditional && !pJob->container.fetchedAt.isEmpty() &&\n        index < stored.size() && stored[index].cursor == pJob->cursor &&\n        !stored[index].etag.isEmpty();\nif (conditional) {\n    options.headers.append({QByteArrayLiteral(\"If-None-Match\"), stored[index].etag.toUtf8()});\n}"
+  },
+  "range-merge": {
+   "path": "src/crate/cache/rangemap.cpp",
+   "start": 27,
+   "end": 47,
+   "text": "void RangeMap::add(qint64 start, qint64 end) {\n    start = std::max<qint64>(0, start);\n    if (end <= start) {\n        return;\n    }\n    // The first range that ends at or after `start`: it touches or follows\n    // the new one\n    auto first = std::lower_bound(m_ranges.begin(),\n            m_ranges.end(),\n            start,\n            [](const ByteRange& range, qint64 position) { return range.end < position; });\n    auto last = first;\n    while (last != m_ranges.end() && last->start <= end) {\n        start = std::min(start, last->start);\n        end = std::max(end, last->end);\n        ++last;\n    }\n    const auto index = std::distance(m_ranges.begin(), first);\n    m_ranges.erase(first, last);\n    m_ranges.insert(index, ByteRange{start, end});\n}"
+  },
+  "eviction": {
+   "path": "src/crate/cache/audiocache.cpp",
+   "start": 1838,
+   "end": 1849,
+   "text": "std::stable_sort(candidates.begin(),\n        candidates.end(),\n        [](const Candidate& a, const Candidate& b) {\n            return a.lastUsedAtMs < b.lastUsedAtMs;\n        });\nfor (const Candidate& candidate : candidates) {\n    if (!overLimit() && !shortOfSpace()) {\n        break;\n    }\n    evict(candidate.key);\n    freedBytes += candidate.bytes;\n}"
   }
  }
 }

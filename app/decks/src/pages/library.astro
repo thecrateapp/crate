@@ -1,0 +1,166 @@
+---
+// How a Crate library works inside Decks. Every statement follows the code at
+// the pinned commit (data/pin.json), the contract or the report it names.
+import DownloadCall from "../components/DownloadCall.astro";
+import Excerpt from "../components/engineering/Excerpt.astro";
+import Files from "../components/engineering/Files.astro";
+import Flow from "../components/engineering/Flow.astro";
+import pin from "../data/pin.json";
+import { shotById } from "../data/shots";
+import Site from "../layouts/Site.astro";
+import "../styles/engineering.css";
+
+const PLAN = `https://github.com/${pin.repo}/blob/${pin.commit}/docs/plans/2026-11-02-crate-decks-implementation-plan.md`;
+const capture = shotById("library");
+---
+
+<Site title="The library · Decks" description="How Decks mirrors a Crate library, caches its audio, plays a track while it downloads and applies Crate's analysis.">
+  <article class="note">
+    <p class="eyebrow"><b>Decks</b> engineering</p>
+    <h1 class="display">A library that lives on a server.</h1>
+    <p class="lede">
+      A DJ library has to answer at once and load a track before the one playing runs out. Crate's lives on a server,
+      with far more tracks than a laptop wants to copy.
+    </p>
+
+    <h2>From server to deck</h2>
+    <Flow
+      label="The server's containers are mirrored into local tables; a load goes through the audio cache and the analysis importer to a deck."
+      caption="Browsing reads the local copy; loading fetches the audio itself."
+      lit={2}
+      steps={[
+        ["Crate server", "containers, pages, search, streams, profiles"],
+        ["Local tables", "crateserver_*: what the sidebar and tables show"],
+        ["Audio cache", "the original file of every track a deck plays"],
+        ["Analysis importer", "cues, and optionally key and loudness"],
+        ["Deck", "plays a local file"],
+      ]}
+    />
+    <p>
+      All of it goes through one asynchronous client per server, with at most four API requests in flight and identical
+      reads sharing one. Heavy answers are parsed on worker threads. The sign-in's refresh token is kept in the
+      system keychain, never in the settings, the database or the log.
+    </p>
+
+    <h2>A copy of the library</h2>
+    <p>
+      Decks mirrors what the sidebar shows (the library, playlists, crates, genres, moods, recent and likes) into its
+      own tables, all prefixed <code>crateserver_</code>; the tables it inherits are left as they are. It reads the
+      tree first, then each container's tracks, 500 to a page, and replaces a container's tracks in one transaction
+      when its last page arrives, so a sync that fails halfway leaves the old list whole. Each page is asked for with
+      the tag it had last time, and an unchanged one costs a short answer:
+    </p>
+    <Excerpt id="page-etags" />
+    <p>
+      The server's event stream then tells Decks which containers changed, and only those are synced again. Playlists
+      can be edited from Decks and are written back.
+    </p>
+
+    <h2>Searching</h2>
+    <p>
+      Search does not use the mirror: what you type goes to the server as it is, once you stop typing for 250 ms, so
+      its filters work: <code>bpm:120-128 key:8A energy:0.6-0.8 artist:…</code>. Each new query cancels the one in
+      flight. The server returns at most 50 results, and a query under two characters is not sent. Compatible tracks,
+      Radio and Music Paths are also the server's answers, shown and loaded like any other.
+    </p>
+    <figure class="capture">
+      <img src={capture.src} alt={capture.alt} width="2560" height="1440" loading="lazy" />
+      <figcaption>A Crate library under two decks, with BPM, Camelot key and energy on every row.</figcaption>
+    </figure>
+
+    <h2>Loading a track</h2>
+    <p>
+      A deck never plays over the network blindly: Decks keeps a local copy of every track it plays. Downloads wait in
+      a queue ordered by who needs them: a deck being loaded first, then the next tracks of Auto DJ, then prefetching,
+      then offline sets, with at most two streams per server. A stopped download resumes where it was, if the server's
+      file is still the same, and a file is checked against its expected length before it takes its place.
+    </p>
+    <p>
+      The cache is limited to 20 GiB by default and leaves 2 GiB free on the disk, counting what the downloads under
+      way will still write. When room is needed, the files used longest ago go first. Offline sets, and what is in a
+      deck or in the Auto DJ queue for the session, are not candidates at all:
+    </p>
+    <Excerpt id="eviction" />
+    <p>If everything left is pinned, the cache goes over its limit rather than remove it.</p>
+
+    <h2>Playing while it downloads</h2>
+    <p>
+      Decks can load a FLAC, AAC, ALAC or Opus track once its first seconds are there, filling the file in the order
+      the decoder asks for it. It keeps a map of the byte ranges that have arrived, merged as they come, which is also
+      how a later session resumes:
+    </p>
+    <Excerpt id="range-merge" />
+    <p>
+      Play is held until 10 s ahead of the play head have arrived (5 to 30, your choice) unless you confirm. The cost
+      is visible: no overview waveform until the download ends, and the file's own cover and tags come last.
+      <strong>It is off by default</strong>, because Auto DJ's prefetch and the prefetch of compatible tracks usually
+      have the next file ready while a deck still plays.
+    </p>
+
+    <h2>Crate's analysis in the deck</h2>
+    <p>
+      Before a track loads, Decks applies its Crate mix profile, if the profile is complete. Intro and outro cues come
+      from it when the track has none, or when they are ones Decks set from an older version; cues you set or moved
+      stay. Crate's key, and a ReplayGain taken from its loudness, are preferences and off by default.
+    </p>
+    <p>
+      Beat grids come from Decks' own analysis. An importer for Crate's grid exists, with a quality check (a whole or
+      half BPM, at least 16 beats, none more than 10 ms from a constant grid and at most 5 ms of drift), but no setting
+      turns it on: an early test measured Crate's grid 30 to 350 ms away from the local one.
+    </p>
+
+    <h2>Back to the server</h2>
+    <p>
+      What you play, like, rate and correct goes back to your server, also after working offline. History, synced cues
+      and corrections need Crate 3.5.0. Writes wait in a local outbox until the server takes them.
+    </p>
+
+    <h2>What was measured</h2>
+    <p>
+      On 29 November 2026, against a development server holding 136,512 tracks, through a proxy limiting the link, with
+      playing while downloading <em>turned on</em> (<a href={PLAN}>implementation plan</a>, phase F4b):
+    </p>
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th>Median / worst</th><th>300 Mbit/s</th><th>20 Mbit/s</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>FLAC, click to playable (20 files)</td><td>88 ms / 158 ms</td><td>956 ms / 1,463 ms</td></tr>
+          <tr><td>FLAC, click to first sound</td><td>123 ms / 330 ms</td><td>1,011 ms / 1,485 ms</td></tr>
+          <tr><td>MP3, downloaded whole first</td><td>278 ms / 410 ms</td><td>3,553 ms / 5,570 ms</td></tr>
+          <tr><td>Jump to a hot cue that has not arrived, until playable (15)</td><td>80 ms / 197 ms</td><td>1,263 ms / 2,293 ms</td></tr>
+          <tr><td>Longest stall of the main thread (budget 16 ms)</td><td>10.6 ms</td><td>9.0 ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      With the setting off, as shipped, the same FLAC files took a median of 1,070 ms, at worst 1,657 ms, from click to
+      loaded on the local network, and a 40 MB file needs about 16 s at 20 Mbit/s.
+    </p>
+
+    <h2>What this does not show</h2>
+    <ul>
+      <li>No real wide-area network: the proxy limits bandwidth, not loss or jitter. And no sound card.</li>
+      <li>MP3 does not play while downloading, and the hot cue figures at 300 Mbit/s include two already downloaded.</li>
+      <li>The proxy once saw up to four stream requests from one Decks against the limit of two, from a cancelled request still ending there and background downloads at the same moment.</li>
+      <li>A development server, not a busy one, and not your library.</li>
+    </ul>
+
+    <h2>The files</h2>
+    <Files
+      files={[
+        ["src/crate/client/crateclient.h", "the one way to a server"],
+        ["src/crate/library/cratelibrarysync.h", "the mirror"],
+        ["src/crate/library/cratesearch.h", "the DJ search"],
+        ["src/crate/cache/audiocache.h", "the audio cache and its queue"],
+        ["src/crate/cache/rangemap.h", "which bytes have arrived"],
+        ["src/crate/playback/progressiveplayback.h", "playing while it downloads"],
+        ["src/crate/analysis/analysisimporter.h", "applying Crate's profile"],
+        ["src/crate/writeback/outbox.h", "writes that wait for the server"],
+      ]}
+    />
+    <p><a href="https://docs.cratemusic.app/decks/library">Using it, in the manual</a></p>
+  </article>
+  <DownloadCall />
+</Site>

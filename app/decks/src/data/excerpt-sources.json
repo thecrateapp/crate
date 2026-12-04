@@ -1,6 +1,9 @@
 [
-  { "id": "plan-shape", "path": "src/crate/smartmix/transitionplan.h", "from": "    enum class Mode {", "until": "    /// Why the planner did not beatmatch the edge." },
-  { "id": "start-on-the-plan", "path": "src/crate/smartmix/smartmixdirector.cpp", "from": "    // The incoming deck starts at the next audio callback, which plays the", "until": "    incoming.pendingPlay = 1.0;" },
-  { "id": "bass-swap", "path": "src/crate/smartmix/curves.cpp", "from": "double swapProgress(double progress, double centreProgress) {", "until": "double fullLevelStart(bool djBlendCurve) {" },
-  { "id": "never-over-the-dj", "path": "src/crate/smartmix/controlautomation.cpp", "from": "bool ControlAutomation::commit() {", "until": "bool ControlAutomation::write(double value) {" }
+  {"id": "plan-shape", "path": "src/crate/smartmix/transitionplan.h", "from": "    enum class Mode {", "until": "    /// Why the planner did not beatmatch the edge."},
+  {"id": "start-on-the-plan", "path": "src/crate/smartmix/smartmixdirector.cpp", "from": "    // The incoming deck starts at the next audio callback, which plays the", "until": "    incoming.pendingPlay = 1.0;"},
+  {"id": "bass-swap", "path": "src/crate/smartmix/curves.cpp", "from": "double swapProgress(double progress, double centreProgress) {", "until": "double fullLevelStart(bool djBlendCurve) {"},
+  {"id": "never-over-the-dj", "path": "src/crate/smartmix/controlautomation.cpp", "from": "bool ControlAutomation::commit() {", "until": "bool ControlAutomation::write(double value) {"},
+  {"id": "page-etags", "path": "src/crate/library/cratelibrarysync.cpp", "from": "    // The page the last sync got with this same cursor, if any.", "until": "    Reply* pReply = m_pClient->get("},
+  {"id": "range-merge", "path": "src/crate/cache/rangemap.cpp", "from": "void RangeMap::add(qint64 start, qint64 end) {", "until": "bool RangeMap::contains(qint64 offset, qint64 length) const {"},
+  {"id": "eviction", "path": "src/crate/cache/audiocache.cpp", "from": "    std::stable_sort(candidates.begin(),", "until": "    if (overLimit()) {"}
 ]

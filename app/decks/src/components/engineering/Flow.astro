@@ -1,0 +1,62 @@
+---
+// A pipeline as boxes from top to bottom, one of them lit.
+interface Props {
+  steps: [name: string, what: string][];
+  lit?: number;
+  label: string;
+  caption: string;
+}
+
+const { steps, lit = -1, label, caption } = Astro.props;
+const H = 74;
+---
+
+<figure class="figure flow">
+  <svg viewBox={`0 0 460 ${steps.length * H - 6}`} role="img" aria-label={label}>
+    {
+      steps.map(([name, what], i) => (
+        <g transform={`translate(10 ${i * H + 8})`}>
+          <rect width="440" height="52" rx="10" class={i === lit ? "box lit" : "box"} />
+          <text x="16" y="22" class="name">{name}</text>
+          <text x="16" y="40" class="what">{what}</text>
+          {i < steps.length - 1 && <path d="M220 52 V74 m-5 -7 l5 7 l5 -7" class="arrow" />}
+        </g>
+      ))
+    }
+  </svg>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  svg {
+    display: block;
+    width: 100%;
+    max-width: 520px;
+    height: auto;
+  }
+
+  .box {
+    fill: rgba(10, 10, 15, 0.82);
+    stroke: var(--line);
+  }
+
+  .box.lit {
+    stroke: var(--cyan-hi);
+  }
+
+  .name {
+    fill: var(--fg);
+    font: 600 15px var(--sans);
+  }
+
+  .what {
+    fill: var(--fg-2);
+    font: 12px var(--sans);
+  }
+
+  .arrow {
+    fill: none;
+    stroke: var(--cyan-hi);
+    stroke-width: 1.5;
+  }
+</style>
