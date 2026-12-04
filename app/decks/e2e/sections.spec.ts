@@ -6,17 +6,20 @@ const credits = readdirSync(demos)
   .filter((file) => file.endsWith(".json"))
   .flatMap((file) => JSON.parse(readFileSync(new URL(file, demos), "utf8")).credits.split(", "));
 
-test("what it is: three pillars and the real captures", async ({ page }) => {
+test("features: four pages, and where to look things up", async ({ page }) => {
   await page.goto("/");
-  const what = page.locator("#what");
-  await expect(what.getByRole("heading", { level: 3 })).toHaveText([
-    "Smart Mix in the decks",
-    "Your whole library",
-    "Stems and the rest of a DJ app",
+  const features = page.locator("#features");
+  const cards = features.locator("[data-feature]");
+  await expect(cards).toHaveCount(4);
+  expect(await cards.evaluateAll((links) => links.map((l) => l.getAttribute("href")))).toEqual([
+    "/smart-mix",
+    "/library",
+    "/stems",
+    "/everything-else",
   ]);
-  const slides = what.locator("[data-slide]");
-  await expect(slides).toHaveCount(5);
-  await expect(slides.first().locator("img")).toHaveAttribute("srcset", /\/media\/shots\/smart-mix/);
+  for (const href of ["/transitions", "/controllers", "/releases", "https://docs.cratemusic.app/decks"]) {
+    await expect(features.locator(`a[href="${href}"]`)).toHaveCount(1);
+  }
 });
 
 test("built on Mixxx: both repositories and the licence", async ({ page }) => {

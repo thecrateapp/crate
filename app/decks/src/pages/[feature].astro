@@ -1,0 +1,157 @@
+---
+import type { GetStaticPaths } from "astro";
+import Showcase from "@crate-web/components/showcase/Showcase.astro";
+import DownloadCall from "../components/DownloadCall.astro";
+import { FEATURES, type Feature } from "../data/features";
+import { shotById } from "../data/shots";
+import Site from "../layouts/Site.astro";
+
+export const getStaticPaths: GetStaticPaths = () =>
+  FEATURES.map((feature) => ({ params: { feature: feature.slug }, props: { feature } }));
+
+const { feature } = Astro.props as { feature: Feature };
+const shots = feature.shots.map(shotById);
+---
+
+<Site title={`${feature.title} · Decks`} description={feature.lede}>
+  <section class="section page-head">
+    <p class="eyebrow"><b>Decks</b> features</p>
+    <h1 class="display">{feature.title}.</h1>
+    <p class="lede">{feature.lede}</p>
+  </section>
+  {
+    shots.length > 1 && (
+      <Showcase
+        shots={shots}
+        label={`Captures of ${feature.title}`}
+        position="{index} / {count}"
+        previous="Previous capture"
+        next="Next capture"
+        pause="Pause the captures"
+        play="Play the captures"
+      />
+    )
+  }
+  {
+    shots.length === 1 && (
+      <figure class="single">
+        <picture>
+          <source media="(max-width: 700px)" srcset={shots[0]!.portraitSmall} />
+          <img src={shots[0]!.src} alt={shots[0]!.alt} width="2560" height="1440" />
+        </picture>
+        <figcaption>{shots[0]!.caption}</figcaption>
+      </figure>
+    )
+  }
+  <section class="section">
+    <ul class="blocks">
+      {
+        feature.blocks.map((block) => (
+          <li data-reveal>
+            <h2>{block.heading}</h2>
+            <p>{block.text}</p>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="more">
+      {feature.slug === "everything-else" && <a class="u-link" href="/controllers">Controller list</a>}
+      <a class="u-link" href={feature.manual}>In the manual</a>
+    </p>
+  </section>
+  <DownloadCall />
+</Site>
+
+<style>
+  .page-head {
+    display: grid;
+    gap: 22px;
+    padding-bottom: 6vh;
+  }
+
+  .page-head h1 {
+    font-size: clamp(40px, 7vw, 96px);
+  }
+
+  .lede {
+    margin: 0;
+    max-width: 58ch;
+    color: var(--fg-2);
+    font-size: clamp(18px, 2vw, 22px);
+    line-height: 1.5;
+  }
+
+  .single {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 clamp(16px, 3vw, 40px);
+  }
+
+  .single img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  .single figcaption {
+    margin-top: 14px;
+    color: var(--fg-2);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  /* A desktop window, whole and framed, with its caption under it */
+  :global(.showcase .slide) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  :global(.showcase .slide img) {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  :global(.showcase .card) {
+    position: static;
+    width: auto;
+    max-width: 620px;
+    margin: 18px auto 0;
+    transform: none;
+  }
+
+  .blocks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 32px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .blocks li {
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+  }
+
+  .blocks h2 {
+    margin: 0 0 10px;
+    font-family: var(--display);
+    font-size: 22px;
+    letter-spacing: -0.02em;
+  }
+
+  .blocks p {
+    margin: 0;
+    color: var(--fg-2);
+    line-height: 1.55;
+  }
+
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 30px;
+    margin: 40px 0 0;
+  }
+</style>

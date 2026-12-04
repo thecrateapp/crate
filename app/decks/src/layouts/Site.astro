@@ -3,6 +3,7 @@ import "@crate-web/styles/tokens.css";
 import "@crate-web/styles/base.css";
 import "../styles/site.css";
 import SiteNav from "@crate-web/components/nav/SiteNav.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import { NAV_LINKS } from "../data/nav";
 
 interface Props {
@@ -66,7 +67,7 @@ const url = new URL(path, Astro.site).href;
     <a class="skip" href="#main">Skip to content</a>
     <SiteNav brand={{ href: "/", label: "Decks" }} links={NAV_LINKS} menu="Menu" close="Close" />
     <main id="main"><slot /></main>
-    <slot name="after" />
+    <SiteFooter />
   </body>
 </html>
 

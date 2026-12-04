@@ -1,10 +1,11 @@
 import type { SiteNavLink } from "@crate-web/components/nav/SiteNav.astro";
 
-// The bar's anchors, in page order, the same shape as cratemusic.app's bar.
+// The bar's links, on every page: anchors name the home, so they work from any.
 export const NAV_LINKS: SiteNavLink[] = [
-  { href: "#what", label: "What it is" },
-  { href: "#mixxx", label: "Built on Mixxx" },
-  { href: "#crate", label: "Crate" },
-  { href: "#download", label: "Download", accent: true },
-  { href: "https://github.com/thecrateapp/crate-decks", label: "GitHub" },
+  { href: "/#features", label: "Features" },
+  { href: "/transitions", label: "Transitions" },
+  { href: "/controllers", label: "Controllers" },
+  { href: "/releases", label: "Releases" },
+  { href: "https://docs.cratemusic.app/decks", label: "Docs" },
+  { href: "/#download", label: "Download", accent: true },
 ];

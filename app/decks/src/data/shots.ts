@@ -54,3 +54,9 @@ export const SHOTS: ShowcaseShot[] = [
     "Two decks with a volume and mute control for each of four stems",
   ),
 ];
+
+export function shotById(id: string): ShowcaseShot {
+  const found = SHOTS.find((shot) => shot.src.includes(`/${id}.webp`));
+  if (!found) throw new Error(`no capture ${id}`);
+  return found;
+}
