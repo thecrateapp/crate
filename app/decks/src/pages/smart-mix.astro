@@ -86,14 +86,13 @@ const FILES = [
         At the start it uses the outgoing deck's beat clock if the next beat falls within 15 ms of the cue.
       </li>
       <li>
-        Running, progress follows the wall clock at the outgoing deck's tempo. A transition that would not fit in
-        what is left of the track is shortened to end 50 ms before it, and is not played if less than a second is left.
+        Running, progress follows the wall clock at the outgoing deck's tempo. A plan cued too late for its length is started earlier, so that it ends 50 ms before the track does; a late start is shortened to fit, and nothing plays if less than a second is left.
       </li>
     </ul>
     <h3>Starting on the plan, whatever the buffer</h3>
     <p>
       The incoming deck begins at the next audio callback, and by then the outgoing deck is rarely exactly on the cue.
-      Early measurements found starts off by a median of 14 ms. The director now reads where the engine is going to
+      Early measurements found starts off by a median of 14 ms at the default 1024-frame buffer. The director now reads where the engine is going to
       play the outgoing deck from, and moves the incoming one by the same amount, early or late.
     </p>
     <Excerpt id="start-on-the-plan" />
@@ -102,21 +101,16 @@ const FILES = [
     <p>
       Gains are an equal-power crossfade, the same shapes Crate's Android player uses, so both play a plan alike. A
       long blend bends the crossfade: it eases to the middle over the first 30 %, holds both tracks at full blend, and
-      eases out over the last 30 %. The director places the crossfader where your crossfader curve gives that balance,
-      and uses each deck's pregain for the level the curve misses.
+      eases out over the last 30 %. While the two decks sit on opposite sides of the crossfader and you leave it alone, the director places it where your crossfader curve gives that balance and uses each deck's pregain for the level the curve misses; otherwise the pregains carry the fade, or only the plan's gains if the crossfader is yours.
     </p>
     <TransitionCurves />
     <p>
-      The basses do not cross for the whole transition. They swap within an eighth of it, along half a cosine, centred
-      where the plan puts the handoff: the incoming deck starts with its lows 24 dB down and the outgoing one ends
-      there.
+      Only a beatmatch can carry a bass handoff, and Decks asks for one when the server offers it and, in Auto DJ, the default mixing equalizer is on. The basses then do not cross for the whole transition. They swap within an eighth of it, along half a cosine, centred where the plan puts the handoff: the incoming deck starts with its lows 24 dB down and the outgoing one ends there.
     </p>
     <Excerpt id="bass-swap" />
     <p>
       The plan's gains only ever turn a track down. The outgoing deck reaches its gain by the middle of the
-      transition; the incoming deck starts at its own and is back to unity by the end. With ReplayGain on and data for
-      both tracks, the incoming deck takes only what ReplayGain has not already done. After a beatmatch it returns to
-      its own tempo over 4 s.
+      transition; the incoming deck starts at its own and is back to unity by the end. With ReplayGain on and data for both tracks, the incoming deck takes only what ReplayGain has not already done (this is Decks only). After a beatmatch it returns to its own tempo over 4 s, unless you moved it or sync lock was on.
     </p>
 
     <h2>Your hands win</h2>
@@ -127,8 +121,7 @@ const FILES = [
     <Excerpt id="never-over-the-dj" />
     <p>
       Bigger interventions end the transition: a deck that stops or loads another track, an incoming deck someone else
-      starts, or an outgoing deck that jumps back more than 250 ms. The director then restores the EQs, pregains and
-      stem volumes it had moved, and leaves everything else as it is.
+      starts, or an outgoing deck that jumps back more than 250 ms. The director then restores the EQs, pregains, stem volumes, quantize and sync lock it had changed, and the tempo if the transition never started; the rest stays as it is.
     </p>
 
     <h2>Auto DJ's handover</h2>
@@ -165,8 +158,8 @@ const FILES = [
         <tbody>
           <tr><td>Incoming deck within 1 ms of the plan at the start</td><td>19 of 20 runs at 1024 and at 2048 frames, 20 of 20 at 256. The exception, 3.2 ms, is a cue too close to the start of its track.</td></tr>
           <tr><td>Starts later than planned under Auto DJ</td><td>None in the 20 runs. Before the fix, 1.6 to 130 s late on six of them.</td></tr>
-          <tr><td>Against the Android renderer, same plan, ReplayGain off</td><td>Loudness step and bass overlap alike on 10 of 10 pairs, loudness dip on 9, voice over voice on 8; beat clashes better on 3 and worse on 2.</td></tr>
-          <tr><td>Against the Android renderer, ReplayGain on</td><td>Even: better on 4 pairs, worse on 4, alike on 2. ReplayGain levels whole tracks, so it moves the loudness step either way.</td></tr>
+          <tr><td>Against the Android renderer, same plan, ReplayGain off (not the app's default)</td><td>Loudness step and bass overlap alike on 10 of 10 pairs, loudness dip on 9, voice over voice on 8; beat clashes better on 3 and worse on 2.</td></tr>
+          <tr><td>Against the Android renderer, ReplayGain on (the app's default)</td><td>Even: better on 4 pairs, worse on 4, alike on 2. ReplayGain levels whole tracks, so it moves the loudness step either way.</td></tr>
         </tbody>
       </table>
     </div>
@@ -181,6 +174,10 @@ const FILES = [
         Android is a renderer here, and its start is sample-accurate. If a phone drifts, its figures are optimistic.
       </li>
       <li>Ten pairs. Only large effects stand out, and most comparisons are not significant either way.</li>
+      <li>Only Auto DJ was rendered, not the assistant.</li>
+      <li>The development server had Decks' beatmatch and bass swap switched on; four of the ten pairs beatmatched with a bass swap, two of them as long blends.</li>
+      <li>Keylock's own delay is in the audio but not in the start offsets, and keylock is on by default.</li>
+      <li>Smart Mix is only offered by a server that has it switched on, which Crate does not do by default.</li>
       <li>No listening. These are proxies; whether a mix sounds right is still for an ear to say.</li>
       <li>
         Auto DJ's own fade as a fallback was never rendered, the figures predate stems and the displays above, and
