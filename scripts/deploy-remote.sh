@@ -616,6 +616,11 @@ cmd_preflight() {
   mkdir -p media/downloads/soulseek/incomplete media/downloads/tidal/incomplete
   chown -R "${puid:-1000}:${pgid:-1000}" media/downloads 2>/dev/null || true
 
+  # The public sites' media, uploaded with make ryoku-media-sync and
+  # decks-media-sync: created before compose does, as the deploy user. Docker
+  # creates a missing mount source as root, and the sync could not write there.
+  mkdir -p media/ryoku media/decks
+
   mkdir -p data/crate/stream-cache data/crate/playlist-covers
   chown -R "${puid:-1000}:${pgid:-1000}" \
     data/crate/stream-cache \

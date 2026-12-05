@@ -1156,6 +1156,33 @@ def test_ryoku_site_image_is_built_manifested_and_promoted_in_ci() -> None:
     )
 
 
+def test_preflight_creates_the_host_media_folders_the_sites_mount(tmp_path) -> None:
+    # Docker creates a missing bind-mount source as root, and the media sync,
+    # which runs as the deploy user, could then not write into it
+    project = load_compose((ROOT / "docker-compose.project.yaml").read_text())
+    mounted = {
+        volume.split(":")[0].removeprefix("./")
+        for service in project["services"].values()
+        for volume in service.get("volumes", [])
+        if isinstance(volume, str) and volume.startswith("./media/")
+    }
+    assert {"media/ryoku", "media/decks"} <= mounted
+    for name in ("docker-compose.yaml", "docker-compose.project.yaml", ".env"):
+        (tmp_path / name).write_text("")
+    shell = (
+        "set -euo pipefail\n"
+        "log() { :; }\ndocker() { :; }\ndc() { :; }\n"
+        "env_value() { [[ $1 == REDIS_PASSWORD ]] && echo secret || true; }\n"
+        "assert_compose_redis_auth() { :; }\nassert_music_mount_ready() { :; }\n"
+        f"BACKUP_ROOT={tmp_path}/backups\n"
+        + _shell_function("cmd_preflight")
+        + "\ncmd_preflight\n"
+    )
+    subprocess.run(["bash", "-c", shell], cwd=tmp_path, check=True)
+
+    assert sorted(path for path in mounted if not (tmp_path / path).is_dir()) == []
+
+
 def test_ryoku_media_sync_never_deletes_server_files() -> None:
     output = _make_dry_run("ryoku-media-sync", "SRC=/tmp/cuts")
 
