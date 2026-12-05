@@ -15,9 +15,25 @@ test("the entry says what Decks is, over the particle hero", async ({ page }) =>
   await expect(entry.locator('a[href="#listen"]')).toHaveCount(1);
   await expect(page.locator("#field")).toHaveCount(1);
   await expect.poll(() => [...loaded]).toContain("/data/library-cloud.bin");
-  expect([...loaded].some((path) => /^\/backdrop\/shop-\d+\.jpg$/.test(path))).toBe(true);
+  expect([...loaded].some((path) => /^\/backdrop\/mixer-\d+\.jpg$/.test(path))).toBe(true);
   await expect(page.locator(".statement")).toContainText("built on Mixxx");
   expect(errors).toEqual([]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("loads the upright crop of the mixer, and nothing else behind the page", async ({ page }) => {
+    const photos: string[] = [];
+    page.on("request", (r) => {
+      const path = new URL(r.url()).pathname;
+      if (path.startsWith("/backdrop/")) photos.push(path);
+    });
+    await page.goto("/");
+    await expect(page.locator(".backdrop img")).toHaveJSProperty("complete", true);
+    expect(photos).toHaveLength(1);
+    expect(photos[0]).toMatch(/^\/backdrop\/mixer-portrait-\d+\.jpg$/);
+  });
 });
 
 test("the headline is in the HTML from the start", async ({ request }) => {
