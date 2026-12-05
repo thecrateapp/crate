@@ -941,6 +941,7 @@ def test_deploy_builds_candidate_from_the_remote_production_environment() -> Non
         ("docker-compose.project.yaml", "crate-site", "CRATE_SITE_IMAGE"),
         ("docker-compose.project.yaml", "crate-docs", "CRATE_DOCS_IMAGE"),
         ("docker-compose.project.yaml", "crate-ryoku-site", "CRATE_RYOKU_SITE_IMAGE"),
+        ("docker-compose.project.yaml", "crate-decks-site", "CRATE_DECKS_SITE_IMAGE"),
         (
             "docker-compose.home.yaml",
             "crate-media-worker",
@@ -1161,6 +1162,99 @@ def test_ryoku_media_sync_never_deletes_server_files() -> None:
     assert "rsync" in output
     assert "/tmp/cuts/" in output
     assert "/home/crate/crate/media/ryoku/" in output
+    assert "--delete" not in output
+
+
+def test_decks_site_is_part_of_release_and_rollback_contracts() -> None:
+    script = (ROOT / "scripts/deploy-remote.sh").read_text()
+
+    for array_name in ("PROJECT_SERVICES", "RUNNING_SERVICES"):
+        assignment = next(
+            line for line in script.splitlines() if line.startswith(f"{array_name}=(")
+        )
+        assert "crate-decks-site" in assignment
+    release_keys = script[
+        script.index("RELEASE_ENV_KEYS=(") : script.index("SENTRY_RELEASE_ENV_KEYS=(")
+    ]
+    assert "CRATE_DECKS_SITE_IMAGE" in release_keys
+    assert '[crate-decks-site]="${IMAGE_PREFIX}/crate-decks-site"' in script
+    assert '[CRATE_DECKS_SITE_IMAGE]="${IMAGE_PREFIX}/crate-decks-site"' in script
+    assert '[CRATE_DECKS_SITE_IMAGE]="crate-decks-site"' in script
+
+
+def test_decks_site_serves_its_media_with_ranges_for_the_audio() -> None:
+    # The /media/ location replaces nginx's MIME table; the demos are WebM and
+    # M4A, which a player asks for in ranges (nginx serves them for static files).
+    conf = (ROOT / "app/decks/nginx.conf").read_text()
+    media = conf[conf.index("location /media/") :]
+    types = media[media.index("types {") : media.index("}")]
+    for line in ("image/webp webp;", "audio/webm webm;", "audio/mp4 m4a;"):
+        assert line in " ".join(types.split()), line
+    assert "max_ranges 0" not in conf
+
+
+def test_decks_site_routes_its_host_and_serves_host_media_read_only() -> None:
+    project = load_compose((ROOT / "docker-compose.project.yaml").read_text())
+    service = project["services"]["crate-decks-site"]
+
+    assert service["build"]["dockerfile"] == "app/decks/Dockerfile"
+    assert (
+        service["labels"]["traefik.http.routers.decks.rule"]
+        == "Host(`decks.cratemusic.app`)"
+    )
+    assert (
+        service["labels"]["traefik.http.routers.decks.tls.certresolver"]
+        == "letsencrypt"
+    )
+    assert "./media/decks:/usr/share/nginx/media:ro" in service["volumes"]
+    assert service["healthcheck"]["test"]
+
+
+def test_decks_site_image_reads_the_published_release() -> None:
+    dockerfile = (ROOT / "app/decks/Dockerfile").read_text()
+    ignored = (ROOT / "app/decks/Dockerfile.dockerignore").read_text()
+
+    assert "ARG DECKS_RELEASES=live" in dockerfile
+    # Demo audio and captures are served from the host, never baked in.
+    assert "app/decks/public/media" in ignored.split()
+
+
+def test_decks_site_rereads_the_release_on_every_build() -> None:
+    # The release comes from GitHub, not from the build context: without a
+    # changing build argument a cached layer would keep the old links.
+    dockerfile = (ROOT / "app/decks/Dockerfile").read_text()
+    stamp = dockerfile.index("ARG DECKS_BUILD_STAMP")
+    assert stamp < dockerfile.index("npm run build")
+    images = (ROOT / ".github/workflows/build-images.yml").read_text()
+    assert "DECKS_BUILD_STAMP=${{ github.run_id }}-${{ github.run_attempt }}" in images
+    project = load_compose((ROOT / "docker-compose.project.yaml").read_text())
+    args = project["services"]["crate-decks-site"]["build"]["args"]
+    assert "DECKS_BUILD_STAMP" in args
+    assert "DECKS_BUILD_STAMP=" in _make_dry_run("deploy-build")
+
+
+def test_decks_site_image_is_built_manifested_and_promoted_in_ci() -> None:
+    images = (ROOT / ".github/workflows/build-images.yml").read_text()
+
+    assert "build-decks-site:" in images
+    assert "file: ./app/decks/Dockerfile" in images
+    assert "decks_site: ${{ steps.filter.outputs.decks_site }}" in images
+    assert (
+        'check_result decks-site "$CHANGED_DECKS_SITE" "$RESULT_DECKS_SITE"' in images
+    )
+    assert '--digest "decks-site=$DIGEST_DECKS_SITE"' in images
+    assert (
+        'promote_latest "$CHANGED_DECKS_SITE" crate-decks-site "$DIGEST_DECKS_SITE"'
+        in images
+    )
+
+
+def test_decks_media_sync_never_deletes_server_files() -> None:
+    output = _make_dry_run("decks-media-sync", "SRC=/tmp/media")
+
+    assert "rsync" in output
+    assert "/tmp/media/" in output
+    assert "/home/crate/crate/media/decks/" in output
     assert "--delete" not in output
 
 

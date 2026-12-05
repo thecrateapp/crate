@@ -1,0 +1,315 @@
+---
+// A transition Decks rendered, in a frame: the two waveforms and the Smart Mix plan,
+// with captions for its three moments, and the whole window on request. The first
+// demo is in the HTML; the page draws it and picks the others.
+import { DEMOS } from "../data/demos";
+import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
+import { prepareMix } from "../lib/hero/mix";
+import "../hero-skin/skin.css";
+import "../styles/listen.css";
+
+interface Props {
+  heading: string;
+}
+
+const { heading } = Astro.props;
+// The selector names a pair by its artists, the long one by its first letters
+const choices: DemoChoice[] = DEMOS.map((demo) => ({
+  id: demo.id,
+  title: demo.title,
+  outgoingArtist: demo.outgoing.artist.replace(" Semiotics Department of Heteronyms", ""),
+  incomingArtist: demo.incoming.artist,
+}));
+const markup = heroMarkup(prepareMix(DEMOS[0]!), choices);
+const CAPTIONS = [
+  ["entry", "Entry", "The next track comes in where Crate planned it, tempo matched."],
+  ["bass", "Bass swap", "The low end moves gradually from one deck to the other, so the two basslines don't stack."],
+  ["exit", "Exit", "The first track leaves and the new one keeps playing."],
+];
+---
+
+<section id="listen" class="demo film" data-frames="0" aria-labelledby="listen-title">
+  <header class="head" data-reveal>
+    <p class="eyebrow"><b>Hear it</b></p>
+    <h2 id="listen-title" class="display">{heading}</h2>
+  </header>
+  <div class="demo-slot">
+    <div class="demo-frame" data-lenis-prevent>
+      <div class="decks-hero">
+        <div class="hero-window" set:html={markup} />
+      </div>
+      <button type="button" class="demo-close" data-close>Close</button>
+    </div>
+  </div>
+  <ol class="captions">
+    {
+      CAPTIONS.map(([step, name, text]) => (
+        <li data-step={step}>
+          <b>{name}</b>
+          <span>{text}</span>
+        </li>
+      ))
+    }
+  </ol>
+  <p class="expand"><button type="button" data-expand>Show the whole window</button></p>
+  <audio class="hero-audio" preload="metadata" hidden></audio>
+  <script is:inline type="application/json" class="hero-data" set:html={JSON.stringify(choices)}></script>
+</section>
+
+<script>
+  import { parseDemo, type DemoTransition } from "../lib/demo";
+  import { captionAt } from "../lib/hero/captions";
+  import { heroMarkup, type DemoChoice } from "../lib/hero/markup";
+  import { prepareMix, stateAt, type HeroMix } from "../lib/hero/mix";
+  import { perfGuard } from "../lib/hero/perf";
+  import { createPlayer, pickSource, type HeroPlayer } from "../lib/hero/player";
+  import { createStage } from "../lib/hero/stage";
+  import { icon } from "../hero-skin/widgets.js";
+
+  const section = document.querySelector<HTMLElement>("#listen");
+  if (section) initListen(section);
+
+  function initListen(section: HTMLElement) {
+    const slot = section.querySelector<HTMLElement>(".demo-slot")!;
+    const view = section.querySelector<HTMLElement>(".decks-hero")!;
+    const frame = section.querySelector<HTMLElement>(".demo-frame")!;
+    const host = section.querySelector<HTMLElement>(".hero-window")!;
+    const audio = section.querySelector<HTMLAudioElement>(".hero-audio")!;
+    const expand = section.querySelector<HTMLButtonElement>("[data-expand]")!;
+    const close = section.querySelector<HTMLButtonElement>("[data-close]")!;
+    const captions = Array.from(section.querySelectorAll<HTMLElement>("[data-step]"));
+    const choices: DemoChoice[] = JSON.parse(section.querySelector(".hero-data")!.textContent!);
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const cache = new Map<string, DemoTransition>();
+
+    let mix: HeroMix | undefined;
+    let stage: ReturnType<typeof createStage> | undefined;
+    let player: HeroPlayer | undefined;
+    let audioFailed = false;
+    let inView = false;
+    let degraded = false;
+    let running = false;
+    let request = 0;
+    let frames = 0;
+    let caption = "";
+    // Where the frame was on the screen, and what the whole window put aside
+    let offset = 0;
+    let aside: HTMLElement[] = [];
+
+    // Reduced motion and slow devices: one still frame, in the transition
+    const still = () => reduced.matches || degraded;
+    const middle = () => (mix!.demo.plan.startS + mix!.demo.plan.endS) / 2;
+    const full = () => section.classList.contains("full");
+
+    function draw(stampMs?: number) {
+      if (!mix || !stage || !player) return;
+      const at = still() && !player.playing ? middle() : player.time(stampMs);
+      stage.draw(stateAt(mix, at));
+      const next = captionAt(mix.demo.plan, at) ?? "";
+      if (next !== caption) {
+        caption = next;
+        for (const item of captions) item.classList.toggle("is-on", item.dataset.step === next);
+      }
+      section.dataset.frames = String(++frames);
+    }
+
+    const guard = perfGuard({
+      thresholdFps: 50,
+      windowMs: 2000,
+      onDegrade: () => {
+        degraded = true;
+        sync();
+        draw();
+      },
+    });
+
+    // The loop runs only while the transition is in view, or over the page, and the
+    // tab visible
+    const seen = () => inView || full();
+
+    function sync() {
+      const wanted = !!mix && seen() && !document.hidden && (!still() || !!player?.playing);
+      if (wanted && !running) {
+        running = true;
+        guard.reset();
+        request = requestAnimationFrame(tick);
+      } else if (!wanted && running) {
+        running = false;
+        cancelAnimationFrame(request);
+      }
+    }
+
+    function tick(stampMs: number) {
+      if (!degraded) guard.frame(stampMs);
+      draw(stampMs);
+      if (running) request = requestAnimationFrame(tick);
+    }
+
+    const listen = () => host.querySelector<HTMLButtonElement>(".hero-listen")!;
+
+    function label() {
+      const playing = !!player?.playing;
+      listen().innerHTML = `${icon(playing ? "pause-bold" : "play-bold")}<span>${playing ? "Pause the transition" : "Listen to the transition"}</span>`;
+    }
+
+    function pause() {
+      if (!player?.playing) return;
+      player.pause();
+      label();
+      sync();
+      draw();
+    }
+
+    function note(text: string) {
+      const element = host.querySelector<HTMLElement>(".hero-note")!;
+      element.textContent = text;
+      element.hidden = false;
+    }
+
+    // The window for the current transition, at the frame's current size. The
+    // keyboard stays on the control it was on.
+    function build() {
+      const focused = host.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+      const again = focused?.dataset.demo
+        ? `[data-demo="${focused.dataset.demo}"]`
+        : focused?.classList.contains("hero-listen")
+          ? ".hero-listen"
+          : "";
+      stage?.destroy();
+      host.innerHTML = heroMarkup(mix!, choices);
+      stage = createStage(host, mix!);
+      listen().disabled = audioFailed;
+      if (audioFailed) note("Audio is not available for this transition.");
+      label();
+      if (again) host.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
+    }
+
+    async function load(id: string) {
+      let demo = cache.get(id);
+      if (!demo) {
+        const response = await fetch(`/demos/${id}.json`);
+        if (!response.ok) throw new Error(`${id}: HTTP ${response.status}`);
+        demo = parseDemo(await response.json());
+        cache.set(id, demo);
+      }
+      return demo;
+    }
+
+    async function select(id: string) {
+      let demo: DemoTransition;
+      try {
+        demo = await load(id);
+      } catch (error) {
+        console.warn(error);
+        note("That transition could not be loaded.");
+        return;
+      }
+      player?.pause();
+      mix = prepareMix(demo);
+      audioFailed = false;
+      audio.src = demo.audio[pickSource((mime) => audio.canPlayType(mime))];
+      const current = createPlayer(audio, mix.loop);
+      player = current;
+      build();
+      void current.failed.then(() => {
+        if (player !== current) return;
+        audioFailed = true;
+        listen().disabled = true;
+        note("Audio is not available for this transition.");
+      });
+      sync();
+      draw();
+    }
+
+    // A modal dialog: everything beside the frame, at every level, stands aside
+    function modal(on: boolean) {
+      if (!on) {
+        for (const element of aside) element.inert = false;
+        aside = [];
+        for (const name of ["role", "aria-modal", "aria-label"]) frame.removeAttribute(name);
+        return;
+      }
+      frame.setAttribute("role", "dialog");
+      frame.setAttribute("aria-modal", "true");
+      frame.setAttribute("aria-label", "Decks' whole window");
+      for (let node: HTMLElement = frame; node !== document.body; node = node.parentElement!) {
+        for (const sibling of Array.from(node.parentElement!.children) as HTMLElement[]) {
+          if (sibling === node || sibling.inert) continue;
+          sibling.inert = true;
+          aside.push(sibling);
+        }
+      }
+    }
+
+    // The whole window over the page; the sound goes on through the change
+    function show(whole: boolean) {
+      if (whole === full() || !mix) return;
+      if (whole) offset = slot.getBoundingClientRect().top;
+      section.classList.toggle("full", whole);
+      document.documentElement.classList.toggle("listen-lock", whole);
+      modal(whole);
+      build();
+      sync();
+      draw();
+      if (whole) {
+        close.focus();
+        return;
+      }
+      // The frame back where it was, even if the screen turned meanwhile
+      scrollTo({ top: scrollY + slot.getBoundingClientRect().top - offset, behavior: "instant" });
+      const button = expand.getBoundingClientRect();
+      if (button.top < 0 || button.bottom > innerHeight) expand.scrollIntoView({ block: "center", behavior: "instant" });
+      expand.focus({ preventScroll: true });
+    }
+
+    expand.addEventListener("click", () => show(true));
+    close.addEventListener("click", () => show(false));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") show(false);
+    });
+
+    host.addEventListener("click", (event) => {
+      const button = (event.target as Element).closest("button");
+      if (!button) return;
+      if (button.dataset.demo) {
+        void select(button.dataset.demo);
+        return;
+      }
+      if (!button.classList.contains("hero-listen") || !player || audioFailed) return;
+      if (player.playing) return pause();
+      void player.play().then(
+        () => {
+          label();
+          sync();
+        },
+        () => label(),
+      );
+    });
+
+    section.addEventListener("listen:select", (event) => {
+      void select((event as CustomEvent<string>).detail);
+    });
+
+    new IntersectionObserver(
+      ([entry]) => {
+        inView = entry!.isIntersecting;
+        if (!seen()) pause();
+        sync();
+      },
+      { threshold: 0 },
+    ).observe(slot);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause();
+      sync();
+    });
+    reduced.addEventListener("change", () => {
+      sync();
+      draw();
+    });
+    new ResizeObserver(() => {
+      if (!running) requestAnimationFrame(() => draw());
+    }).observe(view);
+
+    void document.fonts.ready.then(() => select(choices[0]!.id));
+  }
+</script>

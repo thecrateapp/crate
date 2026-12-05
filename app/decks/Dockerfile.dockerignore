@@ -1,0 +1,10 @@
+**/node_modules
+app/decks/dist
+app/decks/.astro
+app/decks/public/fonts
+app/decks/public/backdrop
+app/decks/public/data
+app/decks/public/media
+app/decks/test-results
+app/web/dist
+app/web/prototypes

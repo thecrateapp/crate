@@ -1,0 +1,123 @@
+---
+// The index of the engineering pages, and where to look things up.
+import { FEATURES } from "../data/features";
+
+const REFERENCE = [
+  ["/transitions", "Transitions", "Hear what Smart Mix decided, with the numbers."],
+  ["/controllers", "Controllers", "Search the mappings Decks ships with."],
+  ["/releases", "Releases", "Notes and downloads for every version."],
+  ["https://docs.cratemusic.app/decks", "Manual", "How to use it, on docs.cratemusic.app."],
+];
+---
+
+<section id="features" class="section" aria-labelledby="features-title">
+  <header class="head" data-reveal>
+    <p class="eyebrow"><b>Engineering</b></p>
+    <h2 id="features-title" class="display">How it is built.</h2>
+  </header>
+  <ol class="index">
+    {
+      FEATURES.map((feature, i) => (
+        <li data-reveal>
+          <a href={`/${feature.slug}`} data-feature>
+            <span class="n">{String(i + 1).padStart(2, "0")}</span>
+            <b>{feature.title}</b>
+            <span class="line">{feature.line}</span>
+          </a>
+        </li>
+      ))
+    }
+  </ol>
+  <div class="refs">
+    {
+      REFERENCE.map(([href, name, text]) => (
+        <a href={href} data-reveal>
+          <b>{name}</b>
+          <span>{text}</span>
+        </a>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .index {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .index a {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 18px;
+    align-items: baseline;
+    padding: 22px 0;
+    border-top: 1px solid var(--line);
+    color: var(--fg);
+    text-decoration: none;
+  }
+
+  .index a:hover {
+    border-color: var(--cyan-hi);
+  }
+
+  .n {
+    color: var(--cyan-hi);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .index b {
+    font-family: var(--display);
+    font-size: 21px;
+    letter-spacing: -0.02em;
+  }
+
+  .line {
+    color: var(--fg-2);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .refs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 18px;
+    margin-top: 44px;
+  }
+
+  .refs a {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: var(--fg);
+    text-decoration: none;
+  }
+
+  .refs a:hover {
+    border-color: var(--cyan-hi);
+  }
+
+  .refs span {
+    color: var(--fg-2);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 760px) {
+    .index a {
+      grid-template-columns: 36px minmax(0, 1fr);
+    }
+
+    .line {
+      grid-column: 2;
+    }
+
+    .refs {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+</style>

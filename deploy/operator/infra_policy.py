@@ -23,6 +23,7 @@ SERVICES = frozenset(
         "crate-site",
         "crate-docs",
         "crate-ryoku-site",
+        "crate-decks-site",
     }
 )
 OPERATIONS = frozenset({"restart", "backup", "deploy", "restore"})

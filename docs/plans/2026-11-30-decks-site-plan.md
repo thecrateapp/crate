@@ -106,6 +106,26 @@
   - `frame-rate`: Chromium, 1280×800, 10 s; average ≥ 50 fps, no frame gap > 100 ms.
 - [ ] **Step 5:** Commit `feat(decks-site): the hero, a transition you can hear`.
 
+### Hero rebuild after the approved mockup (2026-12-04)
+
+Replaces the renderer of Tasks 4 and 5. The first hero did not show Decks; Diego approved an HTML mockup
+(`site-hero.html`: the main window with the Smart Mix plan where the library is) as the spec, and confirmed it
+smooth on their machine (Firefox, 3840 x 2400 at 90 Hz) only once nothing was painted per frame.
+
+- Kept: the `decks-demo/1` pipeline (Tasks 2 and 3), `perf.ts`, `pickSource()`, and the Review Focus specs.
+- Removed: `render.ts`, `frame.ts` and the fixture transitions in the selector.
+- **H1. Demo data:** `waveform.outRms`/`inRms`, and `grid { periodS, downbeatS }`, which `package-demo.mjs`
+  estimates from the overlap's onsets (the export has no beats yet). Unit tests.
+- **H2. Clock:** the picture runs on the frame's timestamp; with sound it is steered to the audio, which Firefox
+  reports in 40 ms steps. Unit tests.
+- **H3. Mix state:** a pure function from a demo and a time to what every part shows (texts, lanes, meters,
+  knobs, bar and beat). Unit tests.
+- **H4. Skin and stage:** the mockup's markup, widgets and styles, scoped to the hero. Per frame only transforms,
+  opacities and changed text: waveform strips are canvas tiles painted once, SVG widgets at most 20 times a second.
+- **H5. Hero:** Listen, selector, copy on scroll, the fallbacks and the e2e specs.
+- Acceptance: the specs, the 50 fps measure, and a measure in Diego's own Firefox at its real size (headless
+  figures hid the stutter twice).
+
 ### Task 6: Review gate, then the other sections
 
 - [ ] **Step 1: Review gate.** Package one existing G4 pair (Tasks 2–3) and serve the site locally (`npm run --prefix app/decks dev`). Diego approves the hero against the Decks look (the approved mockup is the spec) before anything else is built; iterate Tasks 4–5 until he does.

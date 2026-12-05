@@ -37,11 +37,39 @@ import {
 
 const SITE = "https://cratemusic.app";
 const GITHUB = "https://github.com/thecrateapp/crate";
+const DECKS = "https://decks.cratemusic.app";
+
+// The Decks section wears Decks' brand: the bar's mark and name, the tab's
+// icons and its title. Everything else is Crate's.
+const CRATE_BRAND = {
+  name: "Crate",
+  href: SITE,
+  docs: "/",
+  mark: "/icons/logo.svg",
+  icon: "/icons/logo.svg",
+  png: "/icons/favicon-32.png",
+  title: "Crate Docs",
+};
+const DECKS_BRAND = {
+  name: "Decks",
+  href: DECKS,
+  docs: "/decks",
+  mark: "/icons/decks-logo.svg",
+  icon: "/icons/decks-favicon.svg",
+  png: "/icons/decks-favicon-32.png",
+  title: "Decks Docs",
+};
+
+function useBrand() {
+  const { pathname } = useLocation();
+  return /^\/decks(\/|$)/.test(pathname) ? DECKS_BRAND : CRATE_BRAND;
+}
 
 const siteLinks = [
   { href: `${SITE}/why`, label: "Manifesto" },
   { href: `${SITE}/listen`, label: "Listen" },
   { href: `${SITE}/admin`, label: "Admin" },
+  { href: DECKS, label: "Decks" },
   { href: `${SITE}/architecture`, label: "Architecture" },
   { href: `${SITE}/developers`, label: "Developers" },
   { href: `${SITE}/install`, label: "Install", accent: true },
@@ -103,13 +131,14 @@ function Backdrop() {
 }
 
 function Brand() {
+  const brand = useBrand();
   return (
     <div className="brand-group">
-      <a className="brand" href={SITE}>
-        <img src="/icons/logo.svg" alt="" width={24} height={24} />
-        Crate
+      <a className="brand" href={brand.href}>
+        <img src={brand.mark} alt="" width={24} height={24} />
+        {brand.name}
       </a>
-      <Link to="/" className="brand-chip">
+      <Link to={brand.docs} className="brand-chip">
         Docs
       </Link>
     </div>
@@ -630,6 +659,19 @@ function AppShell() {
     setMenuOpen(false);
     if (restoreFocus) toggleRef.current?.focus();
   }).current;
+
+  const brand = useBrand();
+  useLayoutEffect(() => {
+    document.title = brand.title;
+    for (const [type, href] of [
+      ["image/svg+xml", brand.icon],
+      ["image/png", brand.png],
+    ]) {
+      document.head
+        .querySelector(`link[rel="icon"][type="${type}"]`)
+        ?.setAttribute("href", href!);
+    }
+  }, [brand]);
 
   const previousPath = useRef(location.pathname);
   useLayoutEffect(() => {

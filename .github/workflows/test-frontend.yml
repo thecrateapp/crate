@@ -18,6 +18,7 @@ on:
       - "app/docs/**"
       - "app/web/**"
       - "app/ryoku/**"
+      - "app/decks/**"
       - "app/crate/api/browse_media.py"
       - "app/crate/actors.py"
       - "app/crate/audio_analysis.py"
@@ -56,6 +57,7 @@ on:
       - "app/docs/**"
       - "app/web/**"
       - "app/ryoku/**"
+      - "app/decks/**"
       - "app/crate/api/browse_media.py"
       - "app/crate/actors.py"
       - "app/crate/audio_analysis.py"
@@ -126,6 +128,7 @@ jobs:
           npm ci --prefix app/docs
           npm ci --prefix app/web
           npm ci --prefix app/ryoku
+          npm ci --prefix app/decks
 
       - name: Test and build marketing site
         run: |
@@ -142,6 +145,14 @@ jobs:
           npm run budget --prefix app/ryoku
           (cd app/ryoku && npx playwright install --with-deps chromium)
           npm run test:e2e --prefix app/ryoku
+
+      - name: Test and build the Decks site
+        run: |
+          npm test --prefix app/decks
+          npm run build --prefix app/decks
+          npm run budget --prefix app/decks
+          (cd app/decks && npx playwright install --with-deps chromium)
+          npm run test:e2e --prefix app/decks
 
       - name: Test and build docs site
         env:

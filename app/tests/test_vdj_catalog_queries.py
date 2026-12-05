@@ -228,6 +228,9 @@ def _library(tmp_path: Path, *, count: int, albums: int = 1) -> _Library:
     suffix = uuid.uuid4().hex
     artist = f"VDJ Catalog {suffix}"
     with transaction_scope() as session:
+        # Seeding thousands of tracks can outlast the API's statement timeout on a
+        # loaded runner: that limit is for the app's queries, not for the fixture
+        session.execute(text("SET LOCAL statement_timeout = '120s'"))
         session.execute(
             text(
                 "INSERT INTO library_artists (name, entity_uid) "
