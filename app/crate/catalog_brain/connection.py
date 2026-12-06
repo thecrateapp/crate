@@ -7,10 +7,16 @@ asks it anything (SSRF). The exposure is bounded on purpose:
 - only http(s) is accepted, and Crate only ever sends `GET <url>/v1/health`
   from a request, without redirects, proxies from the environment or the
   token (unless it is the configured URL), and never echoes the answer;
-- link-local (169.254.0.0/16, fe80::/10, cloud metadata), multicast and
-  unspecified IP literals and the well-known metadata host names are refused.
-  Host names are not resolved here, and loopback, private and docker names
-  are allowed: they are the normal place for the catalog.
+- link-local (169.254.0.0/16, fe80::/10, cloud metadata), multicast,
+  unspecified and 0.0.0.0/8 IP literals and the well-known metadata host names
+  are refused. Literals are read the way the resolver reads them (the
+  inet_aton forms such as `2852039166` or `0xa9fea9fe`), and an IPv4 address
+  carried in IPv6 (mapped, NAT64, 6to4, compatible) is checked as IPv4;
+- a URL httpx cannot build a client from is refused, so workers never get one.
+
+Host names are not resolved here, so a name that resolves to a refused
+address is not caught; loopback, private and docker names are allowed: they
+are the normal place for the catalog.
 
 Validation messages never repeat the value.
 """
@@ -19,7 +25,10 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import socket
 from urllib.parse import urlsplit, urlunsplit
+
+import httpx
 
 from crate.catalog_brain.client import TIMEOUT_SETTING, URL_SETTING
 from crate.db.cache_settings import set_setting
@@ -42,14 +51,55 @@ class InvalidConnection(ValueError):
     """A URL or timeout Crate will not store or test; the message is safe to show."""
 
 
-def _refuse_address(hostname: str) -> None:
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _host_address(
+    hostname: str,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The IP address a host literal names, by parsing alone (no lookup).
+
+    Besides dotted quads and IPv6, the resolver also takes the inet_aton forms
+    (`2852039166`, `0xa9fea9fe`, `169.254.43518`, octal parts), so those are
+    parsed the same way."""
     try:
-        address = ipaddress.ip_address(hostname)
+        return ipaddress.ip_address(hostname)
     except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(hostname))
+    except (OSError, ValueError):
+        return None
+
+
+def _embedded_ipv4(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The IPv4 address an IPv6 one carries (mapped, NAT64, 6to4, compatible)."""
+    if not isinstance(address, ipaddress.IPv6Address):
+        return address
+    if address.ipv4_mapped:
+        return address.ipv4_mapped
+    if address.sixtofour:
+        return address.sixtofour
+    if address in _NAT64 or (address in _IPV4_COMPATIBLE and int(address) > 1):
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return address
+
+
+def _refuse_address(hostname: str) -> None:
+    address = _host_address(hostname)
+    if address is None:
         return
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    if address.is_link_local or address.is_multicast or address.is_unspecified:
+    address = _embedded_ipv4(address)
+    if (
+        address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+        or address in _THIS_NETWORK
+    ):
         raise InvalidConnection(
             "This address is not allowed: link-local, multicast and unspecified "
             "addresses (such as cloud metadata) are refused"
@@ -81,6 +131,12 @@ def validate_url(raw: str) -> str:
     if hostname.lower() in _METADATA_HOSTS:
         raise InvalidConnection("Cloud metadata host names are refused")
     _refuse_address(hostname)
+    try:
+        # What the client will be built from: a URL httpx refuses (bad IDNA,
+        # octal parts, invisible characters) would break the workers.
+        httpx.URL(value)
+    except (httpx.InvalidURL, ValueError):
+        raise InvalidConnection("The URL's host name is not valid") from None
     return urlunsplit(
         (parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), "", "")
     )

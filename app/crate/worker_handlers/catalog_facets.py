@@ -38,6 +38,8 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
+import httpx
+
 from crate.catalog_brain.client import (
     MAX_BATCH_ITEMS,
     BrainClient,
@@ -100,9 +102,19 @@ def version_sorts_lower(new: str, old: str) -> bool:
     return _version_key(new) < _version_key(old)
 
 
+def _usable_client() -> BrainClient | None:
+    """The configured client, or None when no URL is set or the client cannot
+    be built from it (a malformed setting counts as not configured)."""
+    try:
+        return brain_client()
+    except (httpx.InvalidURL, ValueError) as error:
+        log.warning("Catalog URL cannot be used (%s)", type(error).__name__)
+        return None
+
+
 def catalog_configured() -> bool:
-    """Whether a catalog URL is configured."""
-    client = brain_client()
+    """Whether a usable catalog URL is configured."""
+    client = _usable_client()
     if client is None:
         return False
     client.close()
@@ -315,7 +327,7 @@ def _handle_sync_catalog_artist_facets(
         return {"status": "cancelled"}
     if _older_sweep_running(task_id):
         return _waiting()
-    client = brain_client()
+    client = _usable_client()
     if client is None:
         return {"status": "skipped", "reason": "not_configured"}
     with client:
@@ -358,7 +370,7 @@ def _handle_refresh_catalog_facets(task_id: str, params: dict, config: dict) -> 
         return {"status": "cancelled"}
     if _older_sweep_running(task_id):
         return _waiting()
-    client = brain_client()
+    client = _usable_client()
     if client is None:
         return {"status": "skipped", "reason": "not_configured"}
     with client:

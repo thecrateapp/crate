@@ -7,7 +7,6 @@
 import { api } from "@/lib/api";
 
 export const CRATE_BRAIN_API = "/api/admin/brain";
-export const CRATE_BRAIN_CAPABILITY = "library.metadata.write";
 export const CRATE_BRAIN_CONNECTION_CAPABILITY = "settings.manage";
 export const CRATE_BRAIN_PATH = "/brain";
 

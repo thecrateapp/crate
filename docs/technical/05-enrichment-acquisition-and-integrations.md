@@ -67,7 +67,8 @@ scene and label of an artist by MBID. Its values live in
 `library_artist_catalog_facets`, apart from the facets a person approved, and
 are written in batches that can be previewed and undone from Admin. Lookups
 run in background tasks; the admin Crate Brain page only makes one short
-health probe (3 s), and another when an admin presses "Test connection".
+health probe, and another when an admin presses "Test connection" (each at
+most 3 s, see below).
 
 Settings, with no default value (the compose files pass an empty value, which
 counts as unset):
@@ -102,12 +103,28 @@ The environment wins over the settings. With `CRATE_BRAIN_URL` empty, an
 admin with `settings.manage` can save the URL (`catalog_brain_url`) and the
 timeout (`catalog_brain_timeout_seconds`, 1 to 60 s) on that page; the workers
 read the same settings. The URL must be http or https with a host, without a
-user name, password, query or fragment; link-local and cloud metadata
-addresses are refused, private and docker host names are allowed. A save is
-recorded in the audit log. "Test connection" makes one `GET /v1/health` with a
-3 s timeout, without following redirects, and sends the token only to the
-configured URL. The token is only ever read from the environment and is never
-shown.
+user name, password, query or fragment, and httpx must accept it. Link-local,
+multicast, unspecified and `0.0.0.0/8` address literals are refused, also in
+the other spellings the resolver reads (`2852039166`, `0xa9fea9fe`,
+`169.254.43518`) and when carried in IPv6 (mapped, NAT64, 6to4); so are the
+cloud metadata host names. Host names are not resolved, so private and docker
+names are allowed. A save is recorded in the audit log. A worker that finds a
+stored URL it cannot build a client from treats the catalog as not configured.
+
+The status probe and "Test connection" each make one `GET /v1/health` without
+following redirects, with the configured timeout capped at 3 s. That cap
+applies per phase (connect, each read) and also as a total deadline, checked
+when the headers arrive and after each chunk of the body, so a catalog that
+drips its body is cut at about the deadline plus at most one read; headers
+dripped before that are bounded only per read. The answer is read up to
+64 KiB. "Test connection" sends the token only to the configured URL. The
+token is only ever read from the environment and is never shown.
+
+The settings URL takes the same trust as the environment one: with
+`CRATE_BRAIN_URL` empty, the workers send their `CRATE_BRAIN_TOKEN` as a
+bearer token to the URL saved on the page, as with the other integrations an
+admin configures. Whoever can save that URL can therefore direct the token;
+that is the reason it needs `settings.manage`.
 
 "Infer facets" on an artist page shows the catalog's (or the model's)
 proposal next to the facets the artist already has, ticked. Approving saves the

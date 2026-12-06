@@ -10,13 +10,16 @@ Never call the batch API from an HTTP request handler: only background tasks
 do (the maintenance sweeps, and the `infer_artist_facets` task on the `ai`
 queue for one artist). The request-time calls are `GET /v1/health` with a
 short timeout: the Crate Brain status page, and the admin's explicit
-"Test connection" (ruling P12).
+"Test connection" (ruling P12). A health call reads at most 64 KiB and has a
+total deadline equal to the client's timeout (checked once headers arrive and
+after each chunk), besides httpx's per-phase timeouts.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NamedTuple, Self
 
@@ -35,6 +38,8 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 MAX_BATCH_ITEMS = 200
 # 200 artist profiles with their facet values stay far below this.
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+# `GET /v1/health` answers a version and four counts.
+MAX_HEALTH_BYTES = 64 * 1024
 FACET_DIMENSIONS = frozenset({"origin", "era", "scene", "label", "version"})
 CONFIDENCES = frozenset({"high", "medium", "low"})
 
@@ -211,10 +216,29 @@ class BrainClient:
     def close(self) -> None:
         self._client.close()
 
-    def _call(self, method: str, path: str, *, body: Any = None) -> dict[str, Any]:
-        """One request; the answer's JSON object. Never retried."""
+    def _call(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Any = None,
+        max_bytes: int | None = None,
+        deadline: float | None = None,
+    ) -> dict[str, Any]:
+        """One request; the answer's JSON object. Never retried.
+
+        httpx's timeout is per phase (connect, each read), so a catalog that
+        drips its answer never trips it. With `deadline` the whole call, from
+        sending to the last chunk, is cut after that many seconds; the check
+        runs once headers arrive and after each chunk, so one slow read can
+        overrun it by at most the per-read timeout. Headers dripped before
+        that point are bounded only per read (httpcore caps them at 100 KiB)."""
+        limit = MAX_RESPONSE_BYTES if max_bytes is None else max_bytes
+        ends = None if deadline is None else time.monotonic() + deadline
         try:
             with self._client.stream(method, path, json=body) as response:
+                if ends is not None and time.monotonic() > ends:
+                    raise BrainError("timeout", "The catalog did not answer in time")
                 status = response.status_code
                 if not 200 <= status < 300:
                     # The body is never read from an error answer.
@@ -227,9 +251,13 @@ class BrainClient:
                 size = 0
                 for chunk in response.iter_bytes():
                     size += len(chunk)
-                    if size > MAX_RESPONSE_BYTES:
+                    if size > limit:
                         raise BrainError(
                             "too_large", "The catalog sent more than Crate reads"
+                        )
+                    if ends is not None and time.monotonic() > ends:
+                        raise BrainError(
+                            "timeout", "The catalog did not answer in time"
                         )
                     chunks.append(chunk)
         except BrainError:
@@ -251,8 +279,13 @@ class BrainClient:
         return self.health_info().catalog_version
 
     def health_info(self) -> CatalogHealth:
-        """`GET /v1/health`: the catalog version and what the catalog counts."""
-        answer = self._call("GET", "/v1/health")
+        """`GET /v1/health`: the catalog version and what the catalog counts.
+
+        A small answer (at most `MAX_HEALTH_BYTES`) within the client's timeout
+        as a total deadline, not only per phase."""
+        answer = self._call(
+            "GET", "/v1/health", max_bytes=MAX_HEALTH_BYTES, deadline=self.timeout
+        )
         version = answer.get("catalog_version")
         if not isinstance(version, str):
             raise _bad_response()
@@ -357,6 +390,7 @@ def brain_client(*, timeout: float | None = None) -> BrainClient | None:
 
 __all__ = [
     "MAX_BATCH_ITEMS",
+    "MAX_HEALTH_BYTES",
     "MAX_RESPONSE_BYTES",
     "ArtistResult",
     "BatchResult",

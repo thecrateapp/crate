@@ -6,8 +6,11 @@ artist facets section lives under `/api/admin/brain/artist-facets`
 (`catalog_facets.py`).
 
 Request-time catalog calls (rulings P7 and P12) are only `GET /v1/health`,
-bounded to a few seconds and never raising: the status probe, and the explicit
-"Test connection" admin action. See `crate.catalog_brain.connection` for the
+never raising: the status probe, and the explicit "Test connection" admin
+action. Each uses the configured timeout capped at `PROBE_TIMEOUT_SECONDS`,
+per phase and as a total deadline checked when headers arrive and after each
+chunk (a dripping body overruns it by at most one read; dripped headers are
+bounded only per read), and reads at most 64 KiB (`BrainClient.health_info`). See `crate.catalog_brain.connection` for the
 URL validation and the SSRF bounds.
 """
 

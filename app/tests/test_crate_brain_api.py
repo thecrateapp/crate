@@ -6,6 +6,8 @@ service is an `httpx.MockTransport`; nothing leaves the process.
 
 from __future__ import annotations
 
+import json
+import time
 from typing import Any
 
 import httpx
@@ -288,6 +290,11 @@ def test_connection_masks_credentials_found_in_a_stored_url(api):
 
 
 def test_save_validates_normalises_and_audits(api):
+    from crate.db.cache_settings import set_setting
+
+    # A URL stored before validation existed; the audit only shows it masked.
+    set_setting("catalog_brain_url", "http://user:secret@old.test:8077/x?token=abc")
+
     response = api.put(
         f"{BASE}/connection",
         json={"url": " http://Crate-Brain:8077/ ", "timeout_seconds": 7.5},
@@ -305,6 +312,17 @@ def test_save_validates_normalises_and_audits(api):
     assert float(_setting("catalog_brain_timeout_seconds") or 0) == 7.5
     rows = _audit_rows()
     assert [row["action"] for row in rows] == ["catalog_brain_connection_updated"]
+    assert rows[0]["target_type"] == "setting"
+    assert rows[0]["target_name"] == "catalog_brain"
+    details = rows[0]["details_json"]
+    if isinstance(details, str):
+        details = json.loads(details)
+    assert details == {
+        "url": {"before": "http://old.test:8077/x", "after": "http://crate-brain:8077"},
+        "timeout": {"before": None, "after": 7.5},
+    }
+    assert "secret" not in json.dumps(details)
+    assert "abc" not in json.dumps(details)
 
 
 def test_save_changes_only_the_given_fields(api):
@@ -486,6 +504,10 @@ def test_testing_never_follows_a_redirect(api, catalog, status):
         "http://user:secret@crate-brain",
         "http://169.254.169.254",
         "http://metadata.google.internal",
+        "http://2852039166",
+        "http://0xa9fea9fe",
+        "http://[64:ff9b::a9fe:a9fe]",
+        "http://0251.0376.0251.0376",
     ],
 )
 def test_testing_an_invalid_url_asks_nothing(api, monkeypatch, url):
@@ -512,6 +534,52 @@ def test_testing_uses_a_short_timeout(api, catalog, monkeypatch):
     api.post(f"{BASE}/connection/test", json={"url": "http://other-brain.test"})
 
     assert seen and 0 < seen[0] <= 5
+
+
+class _Drip(httpx.SyncByteStream):
+    """A health answer sent one byte at a time, each within the read timeout."""
+
+    def __iter__(self):
+        yield b'{"catalog_version": "2026-12-05", "pad": "'
+        for _ in range(100):
+            time.sleep(0.1)
+            yield b"x"
+        yield b'"}'
+
+
+def test_probes_cut_a_dripping_answer_at_the_deadline(api, catalog):
+    from crate.db.cache_settings import set_setting
+
+    set_setting("catalog_brain_url", "http://brain.test")
+    set_setting("catalog_brain_timeout_seconds", "1")
+    catalog.handler = lambda request: httpx.Response(200, stream=_Drip())
+
+    for method, path in (("POST", "/connection/test"), ("GET", "/status")):
+        started = time.monotonic()
+        response = api.request(
+            method, f"{BASE}{path}", json={} if method == "POST" else None
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["reachable"] is False
+        # Ten seconds of drip, cut at the one-second deadline.
+        assert time.monotonic() - started < 2.5
+    assert response.json()["catalog_version"] is None
+
+
+def test_probes_refuse_an_oversized_health_answer(api, catalog):
+    from crate.db.cache_settings import set_setting
+
+    set_setting("catalog_brain_url", "http://brain.test")
+    catalog.health["pad"] = "x" * (64 * 1024)
+
+    tested = api.post(f"{BASE}/connection/test", json={})
+    status = api.get(f"{BASE}/status")
+
+    assert tested.json()["reachable"] is False
+    assert tested.json()["error_code"] == "too_large"
+    assert status.json()["reachable"] is False
+    assert status.json()["coverage"] is None
 
 
 # --- permissions ---------------------------------------------------------------

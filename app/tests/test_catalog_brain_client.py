@@ -6,6 +6,7 @@ No database and no network: the service is a bare `httpx.MockTransport`.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 
 import httpx
@@ -249,6 +250,66 @@ def test_health_info_without_a_version_is_a_bad_response() -> None:
         client.health_info()
 
     assert caught.value.code == "bad_response"
+
+
+class _Drip(httpx.SyncByteStream):
+    """A body that sends one byte at a time, each within any per-read timeout."""
+
+    def __init__(self, delay: float, chunks: int) -> None:
+        self.delay = delay
+        self.chunks = chunks
+
+    def __iter__(self):
+        yield b'{"catalog_version": "2026-12-05", "pad": "'
+        for _ in range(self.chunks):
+            time.sleep(self.delay)
+            yield b"x"
+        yield b'"}'
+
+
+def test_health_has_a_total_deadline_for_a_dripping_answer() -> None:
+    client = _client(
+        lambda request: httpx.Response(200, stream=_Drip(0.1, 100)), timeout=1.0
+    )
+
+    started = time.monotonic()
+    with pytest.raises(BrainError) as caught:
+        client.health_info()
+
+    assert caught.value.code == "timeout"
+    # Ten seconds of drip, cut at the one-second deadline (plus one chunk).
+    assert time.monotonic() - started < 1.5
+
+
+def test_health_answer_is_capped_at_64_kib() -> None:
+    padding = "x" * (brain_module.MAX_HEALTH_BYTES + 1)
+    client = _client(
+        lambda request: httpx.Response(
+            200, json={"catalog_version": "2026-12-05", "pad": padding}
+        )
+    )
+
+    with pytest.raises(BrainError) as caught:
+        client.health_info()
+
+    assert caught.value.code == "too_large"
+    assert brain_module.MAX_HEALTH_BYTES == 64 * 1024
+
+
+def test_batch_answer_is_not_held_to_the_health_cap() -> None:
+    padding = "x" * (64 * 1024 + 1)
+    client = _client(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "catalog_version": "2026-12-05",
+                "results": [_found(MBID_A, [_facet()])],
+                "pad": padding,
+            },
+        )
+    )
+
+    assert client.artists_batch([(MBID_A, "A")]).catalog_version == "2026-12-05"
 
 
 def _settings(values: dict[str, str]):

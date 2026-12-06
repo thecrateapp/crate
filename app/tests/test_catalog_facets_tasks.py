@@ -282,6 +282,39 @@ def test_refresh_skips_without_a_catalog(monkeypatch) -> None:
     }
 
 
+def _unusable_url(*_args: object, **_kwargs: object) -> None:
+    # What `httpx.Client(base_url=...)` raises for a URL it cannot use.
+    raise httpx.InvalidURL("Invalid IDNA hostname")
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        lambda: tasks._handle_refresh_catalog_facets("task-1", {}, {}),
+        lambda: tasks._handle_sync_catalog_artist_facets(
+            "task-1", {"mode": "apply"}, {}
+        ),
+        lambda: tasks._handle_sync_catalog_artist_facets(
+            "task-1", {"mode": "preview", "artist_ids": [7]}, {}
+        ),
+    ],
+)
+def test_a_url_the_client_refuses_counts_as_not_configured(monkeypatch, run) -> None:
+    monkeypatch.setattr(tasks, "brain_client", _unusable_url)
+    monkeypatch.setattr(tasks, "is_cancelled", lambda _task_id: False)
+    monkeypatch.setattr(tasks, "_older_sweep_running", lambda _task_id: False)
+
+    assert run() == {"status": "skipped", "reason": "not_configured"}
+
+
+def test_catalog_configured_is_false_for_a_url_the_client_refuses(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(tasks, "brain_client", _unusable_url)
+
+    assert tasks.catalog_configured() is False
+
+
 # --- sync -------------------------------------------------------------------
 
 
