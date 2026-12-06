@@ -5535,6 +5535,10 @@
     "sourceHash": "sha256:7df09d8c2a04bc2ad63696eec07793fc426683072fe81e365c297c4a5ddbd566",
     "reviewedAt": "2026-10-20T21:22:28.745Z"
   },
+  "search.findingFacets": {
+    "sourceHash": "sha256:cd270ebc3ae74bc08c2cd7029186fcc56f97915e079c0d15a10f5fb4273d0778",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
   "search.findingGenres": {
     "sourceHash": "sha256:b788569b8bb2d7ddf5911f90a61869823cc0bb671c7a5df14453ed5dcbf7de19",
     "reviewedAt": "2026-10-20T21:22:28.745Z"
@@ -5626,6 +5630,10 @@
   "search.resultType.artist": {
     "sourceHash": "sha256:b96bfc36de17d163a86d06b438ce20231e40636f8c3485929d2aa8b556b9a662",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
+  },
+  "search.resultType.facet": {
+    "sourceHash": "sha256:815696c95f30caac36f0e406325975ca9cabcc9a092a11042d7c7926355e2162",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
   },
   "search.resultType.playlist": {
     "sourceHash": "sha256:7975bf6b020c8f5b7613774cee3e20e3bdc02443b0b5d5804fc94b6e9dd9cac1",
@@ -7190,6 +7198,66 @@
   "settings.title": {
     "sourceHash": "sha256:650289c1707cbd4ed70eff3f559fe0672d37e3e10c9d774cdb1d17fba6d78001",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
+  },
+  "settings.updates.available": {
+    "sourceHash": "sha256:b8c452ff32df42f631587f33a9c2c06c7d85cc0131e8947b5a209a01da10de3c",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.availableManual": {
+    "sourceHash": "sha256:8f978107cc696ce12e7c8f8e9e0d626ce7caa834d87831ec7affce166a81dbf4",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.check": {
+    "sourceHash": "sha256:e67e0c72aba9c9bfbeced43aa56b653141d819355556f52551bc55315f12edae",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.checking": {
+    "sourceHash": "sha256:53a4976ce83767b1370bef320b138256612fda60660626391c8de2d0bb63d9db",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.description": {
+    "sourceHash": "sha256:acc039c38573510390984252976fcfb5de65a3136e68c1400243358d3ed91958",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.downloading": {
+    "sourceHash": "sha256:c30d4c17217cbae078704d68f574df5c8ca36b5044d40e7e37e87667df84ed65",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.downloadingProgress": {
+    "sourceHash": "sha256:82d31272429dd5e8beb774e71b896967b876abe0bf8cc8d02d6e806fea83f582",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.error": {
+    "sourceHash": "sha256:0238c29417aa384be5d78a7d960dcea067fc367d4e4cce012ce1014550387af4",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.install": {
+    "sourceHash": "sha256:0e6588768dbd436de69a98d4b1563a5313e3a9af3306b728cc4ae46f2e59acc7",
+    "reviewedAt": "2026-12-06T12:18:40.631Z"
+  },
+  "settings.updates.installed": {
+    "sourceHash": "sha256:1abf0da232e84abda9bc4f8733c0ff66bcb0a4fb8e56a0e68baa4cbc1dd07961",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.notice": {
+    "sourceHash": "sha256:107097ab85305acefd7354bba6b735279f71593a0ad814c78894f01af5b2a0cb",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.openReleases": {
+    "sourceHash": "sha256:2b5e39c4ad96eb41e6fb16bb8a12e5c9d979ccbddc57d5bffb3e9334a1efc2b1",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.permission": {
+    "sourceHash": "sha256:b95abe3b1bb1bd5252d1807abd380ff90fca933829b4a58cb1fae9513f62fbc1",
+    "reviewedAt": "2026-12-06T12:18:40.631Z"
+  },
+  "settings.updates.title": {
+    "sourceHash": "sha256:d13773a70af151bbce4a16b13508dfd4fe5bb1d8b349f3a737162d39d1b6ad5d",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
+  },
+  "settings.updates.upToDate": {
+    "sourceHash": "sha256:ef3f251d92f2e5b83bf47b1370902224db4e1c65777e85200e965cf29555d86c",
+    "reviewedAt": "2026-12-06T12:00:36.214Z"
   },
   "share.card.albumBy": {
     "sourceHash": "sha256:14d489efc495f4694b0f62cb4f0e90132c5a1cf1caeeb320ca186616ccb3c5a7",
