@@ -279,7 +279,15 @@ describe("CatalogFacets", () => {
         .getAllByRole("cell")
         .map((cell) => cell.textContent),
     ).toEqual(["0", "0", "2"]);
-    expect(within(detail).getByText("Negu Gorriak")).toBeVisible();
+    const rows = within(detail).getByRole("table", {
+      name: "Changes by artist",
+    });
+    const added = within(rows).getByRole("row", { name: /Negu Gorriak/ });
+    expect(
+      within(added)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["Negu Gorriak", "Scene", "basque rock", "add"]);
     expect(
       within(detail).queryByRole("button", { name: "Undo batch 7" }),
     ).toBeNull();
@@ -432,20 +440,37 @@ describe("CatalogFacets", () => {
     renderPage();
     const panel = await screen.findByRole("region", { name: "Policy" });
     expect(
-      await within(panel).findByRole("combobox", {
-        name: "Mode for Daily refresh",
+      await within(panel).findByRole("switch", {
+        name: "Apply Daily refresh automatically",
       }),
-    ).toBeVisible();
+    ).toBeChecked();
     expect(
-      within(panel).getByRole("combobox", {
-        name: "Mode for Artist enrichment",
+      within(panel).getByRole("switch", {
+        name: "Apply Artist enrichment automatically",
       }),
-    ).toBeVisible();
+    ).toBeChecked();
     // The sweep button always previews: a sweep mode would do nothing.
     expect(
-      within(panel).queryByRole("combobox", { name: "Mode for Library sweep" }),
+      within(panel).queryByRole("switch", {
+        name: "Apply Library sweep automatically",
+      }),
     ).toBeNull();
     expect(within(panel).queryByText("Library sweep")).toBeNull();
+  });
+
+  it("saves a trigger turned to review as its mode alone", async () => {
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Policy" });
+    await userEvent.click(
+      await within(panel).findByRole("switch", {
+        name: "Apply Daily refresh automatically",
+      }),
+    );
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(`${API}/policy`, "PUT", {
+        modes: { refresh: "review" },
+      }),
+    );
   });
 
   it("saves one policy change as a partial update", async () => {
