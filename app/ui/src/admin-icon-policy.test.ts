@@ -1106,7 +1106,7 @@ const approvedLibraryControls = new Map<string, number>([
   ],
   [
     "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/primitives/Checkbox:Checkbox",
-    2,
+    3,
   ],
   [
     "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@/components/ui/AdminSelect:AdminSelect",
