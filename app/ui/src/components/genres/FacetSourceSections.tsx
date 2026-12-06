@@ -10,16 +10,22 @@ const SOURCE_SECTIONS = [
   { kind: "hybrid", title: "Hybrid tags" },
 ] as const;
 
-/** Artist and hybrid-tag sources of the selected facet value, one section each. */
+/**
+ * Artist and hybrid-tag sources of the selected facet value, one section each.
+ * Artist rows (curated, hybrid-tag and catalog values) are read-only here; only
+ * hybrid tags open the assignment editor.
+ */
 export function FacetSourceSections({
   sources,
   selectedKey,
   canCurate,
+  canManageCatalog = false,
   onEdit,
 }: {
   sources: FacetSource[];
   selectedKey: string;
   canCurate: boolean;
+  canManageCatalog?: boolean;
   onEdit: (source: FacetSource) => void;
 }) {
   return (
@@ -43,6 +49,7 @@ export function FacetSourceSections({
                         facets={source.facets.filter(
                           (facet) => facetKey(facet) === selectedKey,
                         )}
+                        canManageCatalog={canManageCatalog}
                       />
                     </li>
                   ) : (

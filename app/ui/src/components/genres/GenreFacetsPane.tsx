@@ -7,6 +7,7 @@ import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { SearchInput } from "@crate/ui/primitives/SearchInput";
 import { Button } from "@crate/ui/shadcn/button";
 import { OpsPanel, OpsRefreshNotice } from "@/components/admin/ops-surfaces";
+import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
 import { FacetAssignmentsEditor } from "./FacetAssignmentsEditor";
 import { FacetDuplicateReviewDialog } from "./FacetDuplicateReviewDialog";
@@ -21,6 +22,13 @@ import {
   type SourcePage,
 } from "./facet-types";
 
+const PROVENANCE_OPTIONS = [
+  { value: "all", label: "All sources" },
+  { value: "curated", label: "Curated" },
+  { value: "hybrid", label: "Hybrid tags" },
+  { value: "catalog", label: "Catalog" },
+];
+
 export function GenreFacetsPane({
   canCurate,
   onInventoryChanged,
@@ -32,6 +40,8 @@ export function GenreFacetsPane({
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [dimension, setDimension] = useState("all");
+  const [provenance, setProvenance] = useState("all");
+  const canManageCatalog = useAuth().hasCapability("library.metadata.write");
   const [offset, setOffset] = useState(0);
   const [detailOffset, setDetailOffset] = useState(0);
   const [editor, setEditor] = useState<FacetSource | "add" | null>(null);
@@ -48,6 +58,7 @@ export function GenreFacetsPane({
     offset: String(offset),
   });
   if (dimension !== "all") filters.set("dimension", dimension);
+  if (provenance !== "all") filters.set("provenance", provenance);
   const inventory = useApi<InventoryPage>(`${FACET_INVENTORY}?${filters}`);
   const detail = useApi<SourcePage>(
     selection
@@ -79,6 +90,7 @@ export function GenreFacetsPane({
       setSearchText("");
       setQuery("");
       setDimension("all");
+      setProvenance("all");
       setOffset(0);
     }
     selectFacet(facet);
@@ -99,7 +111,7 @@ export function GenreFacetsPane({
   return (
     <OpsPanel
       title="Facets"
-      description="Review approved artist facets and manage hybrid tags that add a canonical genre and facet when the original tag is present."
+      description="Review approved and catalog artist facets and manage hybrid tags that add a canonical genre and facet when the original tag is present."
       action={
         canCurate && (
           <div className="flex flex-wrap gap-2">
@@ -115,8 +127,10 @@ export function GenreFacetsPane({
     >
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.15fr)]">
         <section aria-label="Facet values" className="min-w-0">
-          <div className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          {/* Search gets its own row: the column is narrow beside the assignments. */}
+          <div className="mb-4 grid gap-2 sm:grid-cols-2">
             <SearchInput
+              containerClassName="sm:col-span-2"
               label="Search facets"
               placeholder="Search facets…"
               maxLength={128}
@@ -143,7 +157,19 @@ export function GenreFacetsPane({
               ]}
               placeholder="All dimensions"
               allowClear={false}
-              triggerClassName="w-full sm:w-auto"
+              triggerClassName="w-full"
+            />
+            <AdminSelect
+              ariaLabel="Filter by source"
+              value={provenance}
+              onChange={(value) => {
+                setProvenance(value);
+                setOffset(0);
+              }}
+              options={PROVENANCE_OPTIONS}
+              placeholder="All sources"
+              allowClear={false}
+              triggerClassName="w-full"
             />
           </div>
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -181,7 +207,7 @@ export function GenreFacetsPane({
                 role="status"
                 className="border-t border-border-quiet py-5 text-sm text-text-muted"
               >
-                {query || dimension !== "all"
+                {query || dimension !== "all" || provenance !== "all"
                   ? "No facets match these filters."
                   : "No facets assigned yet."}
               </p>
@@ -243,6 +269,7 @@ export function GenreFacetsPane({
                 sources={sources}
                 selectedKey={selectedKey}
                 canCurate={canCurate}
+                canManageCatalog={canManageCatalog}
                 onEdit={setEditor}
               />
               <FacetPageControls

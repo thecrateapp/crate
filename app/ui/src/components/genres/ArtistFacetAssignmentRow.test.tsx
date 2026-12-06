@@ -29,13 +29,20 @@ const hybridFacet = assignment({
   source_reference: "80s-hardcore",
 });
 
-function renderRow(facets: FacetAssignment[]) {
+const catalogFacet = assignment({
+  provenance: "catalog",
+  confidence: "medium",
+  rationale: "catalog:2026-12-05",
+});
+
+function renderRow(facets: FacetAssignment[], canManageCatalog = false) {
   return render(
     <MemoryRouter>
       <ArtistFacetAssignmentRow
         name="Basildon Band"
         artistSlug="basildon-band"
         facets={facets}
+        canManageCatalog={canManageCatalog}
       />
     </MemoryRouter>,
   );
@@ -84,5 +91,42 @@ describe("ArtistFacetAssignmentRow", () => {
     expect(details).toHaveTextContent(
       "Derived from the artist’s original hybrid tag",
     );
+  });
+
+  it("shows catalog values with their own badge, confidence and a read-only note", () => {
+    renderRow([hybridFacet, catalogFacet], true);
+    expect(screen.getByText("Catalog")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /remove|edit/i }),
+    ).not.toBeInTheDocument();
+
+    const [, catalogToggle] = screen.getAllByRole("button", {
+      name: "Show provenance details for Basildon Band",
+    });
+    if (!catalogToggle) throw new Error("Missing catalog toggle");
+    fireEvent.click(catalogToggle);
+    const details = document.getElementById(
+      catalogToggle.getAttribute("aria-controls") ?? "",
+    );
+    expect(details).toHaveTextContent("Derived from the music catalog");
+    expect(details).toHaveTextContent("medium");
+    expect(details).toHaveTextContent("catalog:2026-12-05");
+    expect(details).toHaveTextContent("Read-only here");
+    expect(
+      screen.getByRole("link", { name: "Catalog facets" }),
+    ).toHaveAttribute("href", "/catalog-facets");
+  });
+
+  it("omits the Catalog facets link without catalog access", () => {
+    renderRow([catalogFacet]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show provenance details for Basildon Band",
+      }),
+    );
+    expect(screen.getByText(/Read-only here/)).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Catalog facets" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -25,6 +25,7 @@ from crate.api.schemas.genres import (
     GenreFacetInventoryResponse,
     GenreFacetMergeRequest,
     GenreFacetMergeResponse,
+    GenreFacetProvenanceFilter,
     GenreFacetSourceKind,
     GenreFacetSourcesResponse,
     GenreGraphResponse,
@@ -382,12 +383,17 @@ def facet_inventory(
     request: Request,
     q: str = Query("", max_length=128),
     dimension: GenreFacetDimension | None = None,
+    provenance: GenreFacetProvenanceFilter | None = None,
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
     require_permission(request, "library.view")
     rows = list_facet_inventory(
-        query=q, dimension=dimension, limit=limit + 1, offset=offset
+        query=q,
+        dimension=dimension,
+        provenance=provenance,
+        limit=limit + 1,
+        offset=offset,
     )
     return {
         "dimensions": sorted(GENRE_FACET_DIMENSIONS),
@@ -454,7 +460,11 @@ def facet_duplicate_suggestions(
     dimension: GenreFacetDimension | None = None,
 ):
     require_permission(request, "library.view")
-    values = list_facet_inventory(query="", dimension=dimension, limit=5000, offset=0)
+    # Merges rewrite curated rows only; a value the catalog alone carries
+    # cannot be merged, so it is not offered.
+    values = list_facet_inventory(
+        query="", dimension=dimension, limit=5000, offset=0, include_catalog=False
+    )
     return {"items": _facet_duplicate_suggestions(values)}
 
 

@@ -253,7 +253,7 @@ class GenreFacetInventoryResponse(BaseModel):
 
 class GenreFacetAssignmentProvenance(GenreTaxonomyFacetValue):
     provenance: Literal[
-        "legacy", "manual", "ai_inference", "hybrid_tag", "hybrid_mapping"
+        "legacy", "manual", "ai_inference", "hybrid_tag", "hybrid_mapping", "catalog"
     ]
     provenance_model: str | None = None
     confidence: str | None = None
@@ -286,6 +286,8 @@ class GenreFacetMergeResponse(BaseModel):
 
 
 GenreFacetSourceKind = Literal["artist", "hybrid"]
+# Inventory filter groups: curated (legacy, manual, AI), hybrid tags, catalog.
+GenreFacetProvenanceFilter = Literal["curated", "hybrid", "catalog"]
 
 
 class GenreFacetSourceResponse(BaseModel):
