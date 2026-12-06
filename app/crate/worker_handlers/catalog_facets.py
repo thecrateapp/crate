@@ -2,9 +2,10 @@
 
 `sync_catalog_artist_facets` sweeps the whole library, or the artists in
 `artist_ids`, once: `preview` leaves a batch for review and `apply` applies it.
-`refresh_catalog_facets` runs daily while a catalog URL is configured and sweeps
-the library only when the catalog changed version or some lookups are still
-`pending` or `error`. Enrichment queues a one-artist sync, never inline.
+`refresh_catalog_facets` runs daily while a catalog URL is configured. It sweeps
+the whole library when the catalog changed version, only the artists whose
+lookups are still `pending` or `error` when the version is the same, and nothing
+otherwise. Enrichment queues a one-artist sync, never inline.
 
 `catalog_facets:last_version` is the catalog version the whole library was last
 swept against. It advances to the sweep's version only when all of these hold:
@@ -20,7 +21,9 @@ swept against. It advances to the sweep's version only when all of these hold:
 A catalog whose version sorts lower than `last_version` is never applied
 automatically: an artist found without facets loses its catalog rows, so a
 rolled-back catalog would otherwise empty them all. The sweep then runs in
-`review` mode and `last_version` stays where it was.
+`review` mode and `last_version` stays where it was. While a batch of that older
+version is still waiting for review, a full sweep against it is held: it would
+only preview the same changes again.
 """
 
 from __future__ import annotations
@@ -42,6 +45,8 @@ from crate.db.cache_settings import get_setting, set_setting
 from crate.db.queries.catalog_facets import (
     artists_by_ids,
     artists_for_sweep,
+    previewed_batch_exists,
+    states,
     status_counts,
 )
 from crate.db.queries.tasks import get_task, list_tasks
@@ -64,6 +69,10 @@ SYNC_KINDS: tuple[str, ...] = ("sweep", "enrichment")
 # How long a sweep waits for an older one to finish before trying again.
 WAIT_SECONDS = 60.0
 _ARTIST_PAGE = 1000
+# Lookup states the refresh retries.
+_OUTSTANDING_STATES = ("pending", "error")
+# A sync queued by enrichment is a follow-up (AGENTS.md priorities).
+ENRICHMENT_SYNC_PRIORITY = 1
 _SWEEP_TASKS = (SYNC_TASK, REFRESH_TASK)
 _TRANSIENT_CODES = frozenset({"timeout", "connection"})
 
@@ -108,6 +117,7 @@ def queue_artist_sync(artist_id: int) -> str | None:
         SYNC_TASK,
         {"mode": mode, "artist_ids": [artist_id], "kind": "enrichment"},
         dedup_key=f"catalog-facets:{artist_id}",
+        priority=ENRICHMENT_SYNC_PRIORITY,
     )
 
 
@@ -154,6 +164,20 @@ def _library_artists() -> list[dict[str, Any]]:
         after_id = int(page[-1]["id"])
 
 
+def _outstanding_artists() -> list[dict[str, Any]]:
+    """The artists whose last lookup is `pending` or `error`, read in pages."""
+    ids: list[int] = []
+    for status in _OUTSTANDING_STATES:
+        offset = 0
+        while True:
+            page = states(status, _ARTIST_PAGE, offset)
+            ids.extend(int(row["artist_id"]) for row in page)
+            if len(page) < _ARTIST_PAGE:
+                break
+            offset += _ARTIST_PAGE
+    return artists_by_ids(ids)
+
+
 def _is_transient(error: BrainError) -> bool:
     if error.code in _TRANSIENT_CODES:
         return True
@@ -171,11 +195,26 @@ def _sweep(
     kind: str,
     mode: str,
     may_advance: bool,
+    full_library: bool,
 ) -> dict[str, Any]:
     """One `run_sweep` over `artists`, guarded against a rolled-back catalog,
-    then the `last_version` bookkeeping described in the module docstring."""
+    then the `last_version` bookkeeping described in the module docstring.
+
+    A full-library sweep against an older catalog is held (no call) while a
+    batch of that version is still waiting for review."""
     last_version = get_setting(LAST_VERSION_KEY)
     older = bool(last_version) and version_sorts_lower(version, str(last_version))
+    if older and full_library and previewed_batch_exists(version):
+        log.info(
+            "Catalog version %s is older than %s and already awaits review; held",
+            version,
+            last_version,
+        )
+        return {
+            "status": "held",
+            "catalog_version": version,
+            "last_version": last_version,
+        }
     downgraded = older and mode == "auto"
     if downgraded:
         log.warning(
@@ -287,12 +326,14 @@ def _handle_sync_catalog_artist_facets(
             kind=kind,
             mode=SYNC_MODES[requested],
             may_advance=ids is None and requested == "apply",
+            full_library=ids is None,
         )
 
 
 def _handle_refresh_catalog_facets(task_id: str, params: dict, config: dict) -> dict:
-    """Sweep the library when the catalog changed version or lookups are left
-    `pending` or `error`, with the mode of the `refresh` policy."""
+    """With the mode of the `refresh` policy: sweep the library when the catalog
+    changed version, or only the artists left `pending` or `error` when it did
+    not. Such a partial sweep never moves `last_version`."""
     del params, config
     if is_cancelled(task_id):
         return {"status": "cancelled"}
@@ -307,18 +348,30 @@ def _handle_refresh_catalog_facets(task_id: str, params: dict, config: dict) -> 
         except BrainError as error:
             log.warning("Catalog unavailable for the facet refresh (%s)", error.code)
             return {"status": "unavailable", "reason": error.code}
-        states = status_counts()["states"]
-        outstanding = states["pending"] + states["error"]
-        if version == get_setting(LAST_VERSION_KEY) and not outstanding:
+        mode = load_policy().modes["refresh"]
+        if version != get_setting(LAST_VERSION_KEY):
+            return _sweep(
+                task_id,
+                client,
+                _library_artists(),
+                version=version,
+                kind="refresh",
+                mode=mode,
+                may_advance=True,
+                full_library=True,
+            )
+        counts = status_counts()["states"]
+        if not any(counts[status] for status in _OUTSTANDING_STATES):
             return {"status": "unchanged", "catalog_version": version}
         return _sweep(
             task_id,
             client,
-            _library_artists(),
+            _outstanding_artists(),
             version=version,
             kind="refresh",
-            mode=load_policy().modes["refresh"],
-            may_advance=True,
+            mode=mode,
+            may_advance=False,
+            full_library=False,
         )
 
 

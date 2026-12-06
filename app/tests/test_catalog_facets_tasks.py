@@ -41,6 +41,8 @@ class FakeService:
         self.version = version
         self.health_status = health_status
         self.versions = versions or {}
+        # Batch call index -> HTTP status of a failed answer.
+        self.fail_status: dict[int, int] = {}
         self.health_calls = 0
         self.batches: list[list[dict[str, str]]] = []
 
@@ -54,6 +56,8 @@ class FakeService:
         items = json.loads(request.content)["items"]
         call = len(self.batches)
         self.batches.append(items)
+        if call in self.fail_status:
+            return httpx.Response(self.fail_status[call], text="synthetic failure")
         return httpx.Response(
             200,
             json={
@@ -437,6 +441,129 @@ def test_review_refresh_of_an_older_catalog_keeps_last_version(
 
 
 @pg_only
+def test_held_rollback_is_previewed_once(pg_db, service: FakeService) -> None:
+    artist = _artists(1)[0]
+    service.version = "2026-12-05-2"
+    service.facets = {artist["mbid"]: [_facet("origin", "Irun")]}
+    tasks._handle_sync_catalog_artist_facets("task-0", {"mode": "apply"}, {})
+    # Rolled back to a catalog without the artist's facets.
+    service.version = "2026-12-04"
+    service.facets = {}
+
+    first = tasks._handle_refresh_catalog_facets("task-1", {}, {})
+    asked = len(service.batches)
+    second = tasks._handle_refresh_catalog_facets("task-2", {}, {})
+
+    assert first["status"] == "completed"
+    assert first["downgraded"] is True
+    assert second == {
+        "status": "held",
+        "catalog_version": "2026-12-04",
+        "last_version": "2026-12-05-2",
+    }
+    assert len(service.batches) == asked
+    previewed = [b for b in _batches() if b["status"] == "previewed"]
+    assert [b["catalog_version"] for b in previewed] == ["2026-12-04"]
+    assert _rows(artist["id"]) == [("origin", "irun")]
+
+    # A newer catalog is swept and applied as usual.
+    service.version = "2026-12-06"
+    service.facets = {artist["mbid"]: [_facet("origin", "Hondarribia")]}
+
+    third = tasks._handle_refresh_catalog_facets("task-3", {}, {})
+
+    assert third["status"] == "completed"
+    assert third["advanced_version"] == "2026-12-06"
+    assert _rows(artist["id"]) == [("origin", "hondarribia")]
+    assert _last_version() == "2026-12-06"
+
+
+@pg_only
+def test_previewed_batch_exists_reads_only_previewed_batches(pg_db) -> None:
+    from crate.db.queries.catalog_facets import previewed_batch_exists
+    from crate.db.repositories.catalog_facets import create_batch
+
+    assert previewed_batch_exists("2026-12-04") is False
+    create_batch("refresh", "review", "2026-12-04")
+    with transaction_scope() as session:
+        session.execute(
+            text("""
+                INSERT INTO catalog_facet_batches (kind, mode, status, catalog_version)
+                VALUES ('sweep', 'auto', 'applied', '2026-12-03')
+            """)
+        )
+
+    assert previewed_batch_exists("2026-12-04") is True
+    assert previewed_batch_exists("2026-12-03") is False
+
+
+@pg_only
+def test_refresh_sweeps_only_outstanding_artists_when_version_is_unchanged(
+    pg_db, service: FakeService
+) -> None:
+    from crate.db.repositories.catalog_facets import set_state
+
+    artists = _artists(5)
+    for artist, status in ((artists[1], "pending"), (artists[3], "error")):
+        set_state(
+            artist["id"], status, catalog_version=None, name_match=None, error_code="x"
+        )
+    _set_last_version(VERSION)
+    _set_mode("refresh", "review")
+    service.facets = {
+        artist["mbid"]: [_facet("origin", "Irun")]
+        for artist in (artists[0], artists[3])
+    }
+
+    result = tasks._handle_refresh_catalog_facets("task-1", {}, {})
+
+    assert result["status"] == "completed"
+    assert result["advanced_version"] is None
+    assert sorted(_asked(service)) == sorted(artists[i]["mbid"] for i in (1, 3))
+    # Only the outstanding artist's value is previewed, nothing for artists[0].
+    assert len(_batches()) == 1
+    assert _last_version() == VERSION
+
+    service.batches.clear()
+    assert tasks._handle_refresh_catalog_facets("task-2", {}, {}) == {
+        "status": "unchanged",
+        "catalog_version": VERSION,
+    }
+    assert service.batches == []
+
+    service.version = "2026-12-06"
+    tasks._handle_refresh_catalog_facets("task-3", {}, {})
+
+    assert sorted(_asked(service)) == sorted(a["mbid"] for a in artists)
+
+
+@pg_only
+def test_failed_block_still_advances_and_the_refresh_retries_it(
+    pg_db, service: FakeService
+) -> None:
+    from crate.db.queries.catalog_facets import states
+
+    artists = _artists(201)
+    service.fail_status = {1: 503}
+
+    result = tasks._handle_sync_catalog_artist_facets("task-1", {"mode": "apply"}, {})
+
+    assert result["status"] == "completed"
+    assert result["sweep"]["pending"] == 1
+    assert _last_version() == VERSION
+    pending = [row["artist_id"] for row in states("pending", 10, 0)]
+    assert pending == [artists[200]["id"]]
+
+    service.fail_status = {}
+    service.batches.clear()
+    retry = tasks._handle_refresh_catalog_facets("task-2", {}, {})
+
+    assert retry["status"] == "completed"
+    assert _asked(service) == [artists[200]["mbid"]]
+    assert states("pending", 10, 0) == []
+
+
+@pg_only
 def test_targeted_sync_marks_pending_when_health_fails(
     pg_db, service: FakeService
 ) -> None:
@@ -555,8 +682,10 @@ def _enrichment_step(
 
     queued: list[tuple] = []
 
-    def create_task_dedup(task_type: str, params: dict, dedup_key: str = "", **_kw):
-        queued.append((task_type, params, dedup_key))
+    def create_task_dedup(
+        task_type: str, params: dict, dedup_key: str = "", *, priority=None, **_kw
+    ):
+        queued.append((task_type, params, dedup_key, priority))
         return "child-1"
 
     monkeypatch.setattr(enrichment, "get_library_artist", lambda _name: artist)
@@ -591,6 +720,8 @@ def test_enrichment_step_enqueues_deduplicated_task(
             "sync_catalog_artist_facets",
             {"mode": mode, "artist_ids": [42], "kind": "enrichment"},
             "catalog-facets:42",
+            # A follow-up of the enrichment pipeline.
+            1,
         )
     ]
     assert result["steps"]["catalog_facets"] == "queued"

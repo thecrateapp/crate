@@ -169,6 +169,31 @@ def states(
         return _impl(current)
 
 
+def previewed_batch_exists(
+    catalog_version: str, *, session: Session | None = None
+) -> bool:
+    """Whether a batch of ``catalog_version`` is still waiting for review."""
+
+    def _impl(current: Session) -> bool:
+        return bool(
+            current.execute(
+                text("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM catalog_facet_batches
+                        WHERE status = 'previewed'
+                          AND catalog_version = :catalog_version
+                    )
+                """),
+                {"catalog_version": catalog_version},
+            ).scalar_one()
+        )
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
 def batch(batch_id: int, *, session: Session | None = None) -> dict:
     """Return one batch, or ``{}`` when it does not exist."""
 
@@ -292,6 +317,7 @@ __all__ = [
     "batches",
     "catalog_rows",
     "curated_values",
+    "previewed_batch_exists",
     "rejected_values",
     "states",
     "status_counts",
