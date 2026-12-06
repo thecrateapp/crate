@@ -50,7 +50,7 @@ export const apps = {
       id: "ios",
       title: "iPhone and iPad",
       summary:
-        "Installed with SideStore, which signs the app with your own Apple ID. It is free, and it takes a little upkeep.",
+        "Installed with SideStore, which signs the app with your own Apple ID. It needs iOS 16.4 or later, it is free, and it takes a little upkeep.",
       steps: [
         "Install SideStore on your iPhone by following its own guide at sidestore.io. You need a computer once, to set it up.",
         "In SideStore, add the Crate source with the address below.",
