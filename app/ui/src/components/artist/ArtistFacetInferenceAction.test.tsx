@@ -252,15 +252,17 @@ describe("catalog review", () => {
     renderReview(refinedProposal);
     const origin = row("irun");
     expect(within(origin).getByText("Catalog")).toBeVisible();
-    expect(within(origin).getByText("high confidence")).toBeVisible();
-    expect(within(origin).getByText("discogs · mb")).toBeVisible();
+    expect(
+      within(origin).getByText("high confidence · discogs · mb"),
+    ).toBeVisible();
     expect(within(origin).queryByText(/Low confidence/)).toBeNull();
 
     const era = row("1990s");
     expect(within(era).getByText("Catalog")).toBeVisible();
+    expect(within(era).getByText("Low confidence")).toBeVisible();
     expect(
       within(era).getByText(
-        "Low confidence: it does not cover era. Left unticked it stays a hidden catalog value and may be offered again; ticked it becomes a visible curated facet.",
+        "Stays a hidden catalog value unless you turn it on.",
       ),
     ).toBeVisible();
 
@@ -282,12 +284,12 @@ describe("catalog review", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Unticking a catalog value of medium or high confidence rejects it: the catalog will not offer it again for this artist.",
+        "Turning off a medium or high catalog value rejects it for this artist. Low values start off and stay hidden.",
       ),
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Approval saves the ticked values as this artist's facets, up to 12. Facets it already has are listed and kept unless you untick them.",
+        "Saving replaces this artist's facets with the values turned on, up to 12.",
       ),
     ).toBeVisible();
   });
@@ -328,14 +330,14 @@ describe("catalog review", () => {
     expect(props.onRefine).toHaveBeenCalledWith(["scene", "era"]);
   });
 
-  it("starts low-confidence catalog values unticked and sends them only when ticked", async () => {
+  it("starts low-confidence catalog values off and sends them only when turned on", async () => {
     const { props } = renderReview(catalogProposal);
-    const low = within(row("1990s")).getByRole("checkbox", {
+    const low = within(row("1990s")).getByRole("switch", {
       name: "Keep era 1990s",
     });
     expect(low).not.toBeChecked();
     expect(
-      within(row("irun")).getByRole("checkbox", { name: "Keep origin irun" }),
+      within(row("irun")).getByRole("switch", { name: "Keep origin irun" }),
     ).toBeChecked();
 
     await userEvent.click(
@@ -374,19 +376,19 @@ describe("catalog review", () => {
     ]);
   });
 
-  it("warns that an unticked catalog value will be rejected", async () => {
+  it("warns that a catalog value turned off will be rejected", async () => {
     renderReview(catalogProposal);
     expect(within(row("irun")).queryByText(/Will be rejected/)).toBeNull();
     await userEvent.click(
-      within(row("irun")).getByRole("checkbox", { name: "Keep origin irun" }),
+      within(row("irun")).getByRole("switch", { name: "Keep origin irun" }),
     );
     expect(
       within(row("irun")).getByText(
         "Will be rejected: the catalog will not offer it again.",
       ),
     ).toBeVisible();
-    // A low value left unticked is not rejected, ticked or not.
-    const low = within(row("1990s")).getByRole("checkbox", {
+    // A low value left off is not rejected, turned on or not.
+    const low = within(row("1990s")).getByRole("switch", {
       name: "Keep era 1990s",
     });
     expect(low).not.toBeChecked();
@@ -396,19 +398,19 @@ describe("catalog review", () => {
     expect(within(row("1990s")).queryByText(/Will be rejected/)).toBeNull();
   });
 
-  it("keeps the curator's ticks and added values across a refinement", async () => {
+  it("keeps the curator's choices and added values across a refinement", async () => {
     const { props, rerender } = renderReview(catalogProposal);
-    // Untick a catalog value, tick the low one, add a value of one's own.
+    // Turn a catalog value off, the low one on, add a value of one's own.
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Keep origin irun" }),
+      screen.getByRole("switch", { name: "Keep origin irun" }),
     );
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Keep era 1990s" }),
+      screen.getByRole("switch", { name: "Keep era 1990s" }),
     );
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "scene" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Scene" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
       "punk",
@@ -419,13 +421,13 @@ describe("catalog review", () => {
       <ArtistFacetInferenceDialog {...props} proposal={refinedProposal} />,
     );
     expect(
-      screen.getByRole("checkbox", { name: "Keep origin irun" }),
+      screen.getByRole("switch", { name: "Keep origin irun" }),
     ).not.toBeChecked();
     expect(
-      screen.getByRole("checkbox", { name: "Keep era 1990s" }),
+      screen.getByRole("switch", { name: "Keep era 1990s" }),
     ).toBeChecked();
     expect(
-      screen.getByRole("checkbox", { name: "Keep scene basque rock" }),
+      screen.getByRole("switch", { name: "Keep scene basque rock" }),
     ).toBeChecked();
     expect(within(row("punk")).getByText("Manual")).toBeVisible();
 
@@ -471,18 +473,18 @@ describe("catalog review", () => {
       />,
     );
     expect(
-      screen.getByRole("checkbox", { name: "Keep origin irun" }),
+      screen.getByRole("switch", { name: "Keep origin irun" }),
     ).toBeChecked();
     expect(screen.queryByRole("listitem", { name: "scene punk" })).toBeNull();
   });
 
-  it("approves the ticked values with their exact origin", async () => {
+  it("approves the values turned on with their exact origin", async () => {
     const { props } = renderReview(refinedProposal);
     expect(
-      within(row("1990s")).getByRole("checkbox", { name: "Keep era 1990s" }),
+      within(row("1990s")).getByRole("switch", { name: "Keep era 1990s" }),
     ).not.toBeChecked();
     await userEvent.click(
-      within(row("oihuka")).getByRole("checkbox", {
+      within(row("oihuka")).getByRole("switch", {
         name: "Keep label oihuka",
       }),
     );
@@ -515,7 +517,7 @@ describe("catalog review", () => {
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "scene" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Scene" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
       "Basque Rock",
@@ -570,14 +572,15 @@ describe("catalog review", () => {
     });
     const approve = screen.getByRole("button", { name: "Approve facets" });
     expect(approve).toBeDisabled();
+    expect(screen.getByText("13 of 12 selected")).toBeVisible();
     expect(
-      screen.getByText("An artist holds at most 12 facets: 13 ticked."),
+      screen.getByText("An artist holds at most 12: turn off 1."),
     ).toBeVisible();
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Keep scene scene 13" }),
+      screen.getByRole("switch", { name: "Keep scene scene 13" }),
     );
     expect(approve).toBeEnabled();
-    expect(screen.getByText("12 of 12 ticked")).toBeVisible();
+    expect(screen.getByText("12 of 12 selected")).toBeVisible();
   });
 
   it("shows an approval error inside the dialog", () => {
@@ -626,26 +629,35 @@ describe("catalog review", () => {
     ],
   };
 
-  it("shows the curated facets ticked and keeps them as manual values", async () => {
+  it("shows the curated facets on, in their own group, and keeps them as manual values", async () => {
     const { props } = renderReview(curatedProposal);
     expect(
       screen.getByText(
-        "Approval saves the ticked values as this artist's facets, up to 12. Facets it already has are listed and kept unless you untick them.",
+        "Saving replaces this artist's facets with the values turned on, up to 12.",
       ),
     ).toBeVisible();
     for (const value of ["sst", "c86"]) {
       expect(within(row(value)).getByText("Curated")).toBeVisible();
-      expect(within(row(value)).getByRole("checkbox")).toBeChecked();
+      expect(within(row(value)).getByRole("switch")).toBeChecked();
     }
     expect(screen.getAllByRole("listitem", { name: "era 1990s" })).toHaveLength(
       1,
     );
-    // A curated value the catalog offers as low starts ticked: it is kept.
+    // A curated value the catalog offers as low starts on: it is kept.
     expect(
-      within(row("1990s")).getByRole("checkbox", { name: "Keep era 1990s" }),
+      within(row("1990s")).getByRole("switch", { name: "Keep era 1990s" }),
     ).toBeChecked();
-    expect(within(row("1990s")).getByText("Curated")).toBeVisible();
-    expect(screen.getByText("4 of 12 ticked")).toBeVisible();
+    const onArtist = screen.getByRole("region", {
+      name: "Already on this artist",
+    });
+    for (const value of ["sst", "c86", "1990s"])
+      expect(
+        within(onArtist).getByRole("listitem", { name: new RegExp(value) }),
+      ).toBeVisible();
+    // The curated row the catalog proposes keeps its catalog origin.
+    expect(within(row("1990s")).getByText("Catalog")).toBeVisible();
+    expect(within(row("irun")).queryByText("Curated")).toBeNull();
+    expect(screen.getByText("4 of 12 selected")).toBeVisible();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Approve facets" }),
@@ -682,9 +694,9 @@ describe("catalog review", () => {
     ]);
   });
 
-  it("removes an unticked curated facet from the approval and can tick it again", async () => {
+  it("removes a curated facet turned off from the approval and can turn it on again", async () => {
     const { props } = renderReview(curatedProposal);
-    const sst = within(row("sst")).getByRole("checkbox", {
+    const sst = within(row("sst")).getByRole("switch", {
       name: "Keep label sst",
     });
     await userEvent.click(sst);
@@ -721,13 +733,11 @@ describe("catalog review", () => {
       })),
     });
     // 10 proposed + 3 curated.
-    expect(
-      screen.getByText("An artist holds at most 12 facets: 13 ticked."),
-    ).toBeVisible();
+    expect(screen.getByText("13 of 12 selected")).toBeVisible();
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "label" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Label" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
       "SST",
@@ -737,13 +747,71 @@ describe("catalog review", () => {
       1,
     );
     await userEvent.click(
-      screen.getByRole("checkbox", { name: "Keep era 1990s" }),
+      screen.getByRole("switch", { name: "Keep era 1990s" }),
     );
-    expect(screen.getByText("12 of 12 ticked")).toBeVisible();
+    expect(screen.getByText("12 of 12 selected")).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: "Approve facets" }),
     );
     expect(props.onApprove).toHaveBeenCalledOnce();
+  });
+
+  it("groups the proposed values by dimension", () => {
+    renderReview(refinedProposal);
+    const groups = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(groups).toEqual(["Origin", "Scene", "Label", "Era", "Add a facet"]);
+    const era = screen.getByRole("region", { name: "Era" });
+    expect(within(era).getByText("0 of 1 on")).toBeVisible();
+    expect(
+      within(era).getByRole("switch", { name: "Keep era 1990s" }),
+    ).toHaveAccessibleDescription(
+      "Stays a hidden catalog value unless you turn it on.",
+    );
+    expect(screen.queryByRole("region", { name: "Already on this artist" }))
+      .toBeNull();
+  });
+
+  it("removes an added value with its Remove action", async () => {
+    const { props } = renderReview(catalogProposal);
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "New facet dimension" }),
+    );
+    await userEvent.click(await screen.findByRole("option", { name: "Scene" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "New facet value" }),
+      "punk{Enter}",
+    );
+    expect(within(row("punk")).getByText("Manual")).toBeVisible();
+    expect(screen.getByText("2 of 12 selected")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove scene punk" }),
+    );
+    expect(screen.queryByRole("listitem", { name: "scene punk" })).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(
+      vi.mocked(props.onApprove).mock.lastCall![0].map((facet) => facet.value),
+    ).toEqual(["irun"]);
+  });
+
+  it("locks every control while the approval is saving", () => {
+    const { props } = renderReview(catalogProposal, { saving: true });
+    for (const toggle of screen.getAllByRole("switch"))
+      expect(toggle).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Refine with AI" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: "New facet value" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Approve facets" })).toBeDisabled();
+    expect(
+      screen
+        .getAllByRole("button", { name: "Close" })
+        .find((button) => button.dataset.variant === "outline"),
+    ).toBeDisabled();
+    expect(props.onApprove).not.toHaveBeenCalled();
   });
 
   it("waits for the model while a refinement runs", () => {

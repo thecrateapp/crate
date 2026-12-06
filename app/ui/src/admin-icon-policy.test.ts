@@ -32,6 +32,7 @@ const libraryScope = [
   "app/ui/src/components/artist/ArtistBioResearchDialog.tsx",
   "app/ui/src/components/artist/ArtistFacetInferenceAction.tsx",
   "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx",
+  "app/ui/src/components/artist/ArtistFacetReviewList.tsx",
   "app/ui/src/components/artist/ArtistCard.tsx",
   "app/ui/src/components/artist/ArtistDiscographySection.tsx",
   "app/ui/src/components/artist/ArtistGenreSelector.tsx",
@@ -1098,18 +1099,24 @@ const approvedLibraryControls = new Map<string, number>([
     1,
   ],
   // Catalog review (catalog facets T9): Close, Approve, Refine with AI and
-  // Add facet are text buttons; each value has a Keep checkbox (proposed and
-  // added rows) and the added value's dimension is the shared Select.
+  // Add facet are text buttons; the added value's dimension is the shared
+  // Select. The reviewed values are the grouped list below.
   [
     "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/button:Button",
     4,
   ],
   [
-    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/primitives/Checkbox:Checkbox",
-    3,
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@/components/ui/AdminSelect:AdminSelect",
+    1,
   ],
   [
-    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@/components/ui/AdminSelect:AdminSelect",
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:./ArtistFacetReviewList:ArtistFacetReviewList",
+    1,
+  ],
+  // Each proposed or curated value has a Keep switch (no glyph); a value the
+  // curator added has a text Remove button instead.
+  [
+    "app/ui/src/components/artist/ArtistFacetReviewList.tsx:@crate/ui/shadcn/button:Button",
     1,
   ],
   [
