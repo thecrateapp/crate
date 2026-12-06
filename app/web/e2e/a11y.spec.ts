@@ -9,6 +9,8 @@ const PAGES = [
   "/install",
   "/apps",
   "/why",
+  "/privacy",
+  "/support",
   "/blog",
   "/blog/reads-from-snapshots",
   "/blog/smart-mix-planned-on-the-server",

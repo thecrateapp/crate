@@ -116,7 +116,11 @@ export const en = {
   "footer.manifesto": "Read the manifesto",
   "footer.license": "AGPL-3.0",
   "footer.apps": "Apps",
+  "footer.privacy": "Privacy",
+  "footer.support": "Support",
   "page.back": "Back to home",
+  "legal.eyebrow": "Legal",
+  "legal.updated": "Last updated",
   "blog.eyebrow": "Engineering",
   "blog.title": "How Crate is built",
   "blog.lede":

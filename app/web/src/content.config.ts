@@ -6,6 +6,15 @@ const manifesto = defineCollection({
   schema: z.object({ title: z.string(), description: z.string() }),
 });
 
+const legal = defineCollection({
+  loader: glob({ pattern: "*.md", base: "./src/content/legal" }),
+  schema: z.object({
+    title: z.string().min(1).max(90),
+    description: z.string().max(160),
+    updated: z.coerce.date(),
+  }),
+});
+
 const blog = defineCollection({
   loader: glob({ pattern: "*.md", base: "./src/content/blog" }),
   schema: z.object({
@@ -28,4 +37,4 @@ const blog = defineCollection({
   }),
 });
 
-export const collections = { manifesto, blog };
+export const collections = { manifesto, blog, legal };

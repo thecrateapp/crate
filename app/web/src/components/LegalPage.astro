@@ -1,0 +1,159 @@
+---
+import { t } from "../i18n";
+import Base from "../layouts/Base.astro";
+
+interface Props {
+  title: string;
+  description: string;
+  updated: Date;
+}
+
+const { title, description, updated } = Astro.props;
+const updatedLabel = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "long",
+  timeZone: "UTC",
+}).format(updated);
+---
+
+<Base title={`${title} · Crate`} description={description}>
+  <article class="legal">
+    <header class="legal-head">
+      <a class="u-link back" href="/">&larr; {t("page.back")}</a>
+      <p class="eyebrow">{t("legal.eyebrow")}</p>
+      <h1 class="display">{title}</h1>
+      <p class="updated">
+        {t("legal.updated")}
+        <time datetime={updated.toISOString().slice(0, 10)}>{updatedLabel}</time>
+      </p>
+    </header>
+    <div class="prose">
+      <slot />
+    </div>
+  </article>
+</Base>
+
+<style>
+  .legal {
+    position: relative;
+    z-index: 5;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 18vh clamp(20px, 6vw, 96px) 12vh;
+  }
+
+  .legal-head {
+    display: grid;
+    gap: 22px;
+    margin-bottom: 8vh;
+  }
+
+  .back {
+    justify-self: start;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+
+  .legal-head .display {
+    margin: 0;
+    font-size: clamp(2.6rem, 7vw, 6rem);
+    max-width: 14ch;
+  }
+
+  .updated {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--fg-3);
+  }
+
+  .prose {
+    max-width: 72ch;
+    font-size: 1.0625rem;
+    line-height: 1.7;
+    color: var(--fg-2);
+  }
+
+  .prose :global(h2) {
+    margin: 2.6em 0 0.7em;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: clamp(1.4rem, 2.2vw, 1.9rem);
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .prose :global(h3) {
+    margin: 1.8em 0 0.5em;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 1.15rem;
+    color: var(--fg);
+  }
+
+  .prose :global(p),
+  .prose :global(ul),
+  .prose :global(ol) {
+    margin: 0 0 1.2em;
+  }
+
+  .prose :global(ul),
+  .prose :global(ol) {
+    padding-left: 1.3em;
+  }
+
+  .prose :global(li) {
+    margin: 0 0 0.45em;
+    padding-left: 0.2em;
+  }
+
+  .prose :global(strong) {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .prose :global(a) {
+    color: var(--cyan-hi);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+
+  .prose :global(code) {
+    font-family: var(--mono);
+    font-size: 0.9em;
+    color: var(--fg);
+  }
+
+  .prose :global(table) {
+    width: 100%;
+    margin: 0 0 1.6em;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+  }
+
+  .prose :global(th),
+  .prose :global(td) {
+    padding: 0.7em 0.9em 0.7em 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .prose :global(th) {
+    font-family: var(--mono);
+    font-weight: 400;
+    font-size: 11.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--fg-3);
+  }
+
+  @media (max-width: 760px) {
+    .legal {
+      padding-top: 14vh;
+    }
+  }
+</style>
