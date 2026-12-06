@@ -361,6 +361,28 @@ def _handle_sync_catalog_artist_facets(
         )
 
 
+def _queue_registry_sync(version: str) -> None:
+    """Queue the registry mirror sync when the mirror is not at `version`.
+
+    Deduplicated, and never a reason for the refresh to fail: the mirror feeds
+    the Scenes and Labels tabs, nothing else.
+    """
+    try:
+        from crate.db.queries.catalog_registry import current_version
+        from crate.db.repositories.tasks import create_task_dedup
+        from crate.task_dedup_keys import CATALOG_REGISTRY_SYNC_DEDUP_KEY
+
+        if current_version() == version:
+            return
+        create_task_dedup(
+            "sync_catalog_registry",
+            {},
+            dedup_key=CATALOG_REGISTRY_SYNC_DEDUP_KEY,
+        )
+    except Exception as error:  # noqa: BLE001 - best effort, see above
+        log.warning("Could not queue the registry sync (%s)", type(error).__name__)
+
+
 def _handle_refresh_catalog_facets(task_id: str, params: dict, config: dict) -> dict:
     """With the mode of the `refresh` policy: sweep the library when the catalog
     changed version, or only the artists left `pending` or `error` when it did
@@ -380,6 +402,7 @@ def _handle_refresh_catalog_facets(task_id: str, params: dict, config: dict) -> 
             log.warning("Catalog unavailable for the facet refresh (%s)", error.code)
             return {"status": "unavailable", "reason": error.code}
         mode = load_policy().modes["refresh"]
+        _queue_registry_sync(version)
         if version != get_setting(LAST_VERSION_KEY):
             return _sweep(
                 task_id,

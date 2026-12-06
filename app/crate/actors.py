@@ -168,6 +168,9 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     # No retries: failed blocks stay pending/error and the refresh retries them.
     "sync_catalog_artist_facets": TaskPoolConfig("maintenance", 2, 3600, 0),
     "refresh_catalog_facets": TaskPoolConfig("maintenance", 2, 3600, 0),
+    # Mirrors the featured labels and scenes: a few hundred small reads. Not
+    # retried: the next refresh or the admin's "Sync now" runs it again.
+    "sync_catalog_registry": TaskPoolConfig("maintenance", 2, 1800, 0),
     "reset_enrichment": TaskPoolConfig("fast", 1, 120, 0),
     "refresh_user_listening_stats": TaskPoolConfig("fast", 1, 300, 0),
     "refresh_dirty_listening_stats": TaskPoolConfig("fast", 1, 120, 0),

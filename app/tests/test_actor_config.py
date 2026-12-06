@@ -100,7 +100,11 @@ def test_actor_config_and_routing_cover_new_tasks():
     from crate.task_registry import TASK_TYPES
     from crate.worker import TASK_HANDLERS
 
-    for task_type in ("sync_catalog_artist_facets", "refresh_catalog_facets"):
+    for task_type in (
+        "sync_catalog_artist_facets",
+        "refresh_catalog_facets",
+        "sync_catalog_registry",
+    ):
         config = TASK_POOL_CONFIG[task_type]
         # Deferrable batch work against the catalog service; never an AI lane.
         assert config.queue == "maintenance"
