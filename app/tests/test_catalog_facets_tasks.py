@@ -430,6 +430,35 @@ def test_older_catalog_is_swept_in_review_mode(pg_db, service: FakeService) -> N
 
 
 @pg_only
+def test_older_catalog_preview_does_not_supersede_the_newer_one(
+    pg_db, service: FakeService
+) -> None:
+    """A rolled-back catalog's preview is quarantined: it must not close the
+    preview of the newer catalog, or that plan would be lost once the catalog
+    comes back (same version: only outstanding artists are swept)."""
+    artist = _artists(1)[0]
+    _set_mode("refresh", "review")
+    service.version = "2026-12-05-2"
+    service.facets = {artist["mbid"]: [_facet("origin", "Irun")]}
+    newer = tasks._handle_refresh_catalog_facets("task-1", {}, {})
+    assert newer["advanced_version"] == "2026-12-05-2"
+    service.version = "2026-12-04"
+    service.facets = {artist["mbid"]: [_facet("scene", "C86")]}
+
+    older = tasks._handle_refresh_catalog_facets("task-2", {}, {})
+
+    assert older["sweep"]["batch_status"] == "previewed"
+    statuses = {b["catalog_version"]: b["status"] for b in _batches()}
+    assert statuses == {"2026-12-05-2": "previewed", "2026-12-04": "previewed"}
+    from crate.db.queries.catalog_facets import batch_changes
+
+    assert [
+        (row["dimension"], row["slug"])
+        for row in batch_changes(newer["sweep"]["batch_id"], 10, 0)
+    ] == [("origin", "irun")]
+
+
+@pg_only
 def test_review_refresh_of_an_older_catalog_keeps_last_version(
     pg_db, service: FakeService
 ) -> None:

@@ -25,7 +25,8 @@ swept against. It advances to the sweep's version only when all of these hold:
 A catalog whose version sorts lower than `last_version` is never applied
 automatically: an artist found without facets loses its catalog rows, so a
 rolled-back catalog would otherwise empty them all. The sweep then runs in
-`review` mode and `last_version` stays where it was. While a batch of that older
+`review` mode and `last_version` stays where it was; its preview never
+supersedes previews of newer catalogs. While a batch of that older
 version is still waiting for review, a full sweep against it is held: it would
 only preview the same changes again.
 """
@@ -244,7 +245,15 @@ def _sweep(
         blocks_started += 1
         return is_cancelled(task_id)
 
-    summary = run_sweep(artists, client, kind=kind, mode=mode, should_stop=should_stop)
+    # A rolled-back catalog's preview must not close the newer one's.
+    summary = run_sweep(
+        artists,
+        client,
+        kind=kind,
+        mode=mode,
+        should_stop=should_stop,
+        supersede=not older,
+    )
     versions = summary["catalog_versions"]
     advanced: str | None = None
     if (

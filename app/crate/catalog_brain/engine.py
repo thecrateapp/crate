@@ -204,6 +204,7 @@ def run_sweep(
     kind: str,
     mode: str,
     should_stop: Callable[[], bool] | None = None,
+    supersede: bool = True,
 ) -> dict[str, Any]:
     """Ask the catalog about `artists` (`id`, `name`, `mbid`) and batch the changes.
 
@@ -221,6 +222,9 @@ def run_sweep(
     Either way the artists planned here (found under their name, with facet
     data) leave the older previewed batches (`supersede_previewed`): their new
     plan replaces the old one, and an older preview left empty is closed.
+    `supersede=False` skips that, for a sweep against a catalog older than the
+    last one swept: its preview is quarantined and must not close the newer
+    catalog's.
 
     The batch carries the version of the last block answered. Should the catalog
     change version during the sweep, `catalog_versions` lists every version seen
@@ -337,12 +341,12 @@ def run_sweep(
     batch_status: str | None = None
     if changes and catalog_version:
         batch_id = create_batch(kind, mode, catalog_version)
-        record_changes(batch_id, changes, supersede=planned)
+        record_changes(batch_id, changes, supersede=planned if supersede else None)
         batch_status = "previewed"
         if mode == "auto":
             apply_batch(batch_id, active_by_dimension=allowed(load_policy()))
             batch_status = "applied"
-    elif planned:
+    elif planned and supersede:
         supersede_previewed(planned)
 
     by_action = dict.fromkeys(_ACTIONS, 0)
