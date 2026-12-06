@@ -20,6 +20,23 @@ describe("apps page content", () => {
     }
   });
 
+  it("gives every platform a device for the row, with a drawing the shared frame knows", () => {
+    const known = new Set(["android", "iphone", "desktop", "terminal"]);
+    for (const platform of apps.platforms) {
+      expect(known.has(platform.device.kind)).toBe(true);
+      expect(platform.device.label.length).toBeGreaterThan(0);
+      expect(platform.device.sub.length).toBeGreaterThan(0);
+    }
+    expect(new Set(apps.platforms.map((p) => p.device.label)).size).toBe(
+      apps.platforms.length,
+    );
+  });
+
+  it("keeps the row and pending copy in the content, not in the page", () => {
+    expect(apps.row.title.length).toBeGreaterThan(0);
+    expect(apps.pending).toMatch(/next release/i);
+  });
+
   it("takes download links from the release assets, not hand-written URLs", () => {
     const android = apps.platforms.find((p) => p.id === "android");
     expect(android?.links.map((link) => link.url)).toEqual([

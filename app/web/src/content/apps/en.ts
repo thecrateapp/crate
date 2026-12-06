@@ -7,6 +7,12 @@ export interface AppStep {
 export interface AppPlatform {
   id: string;
   title: string;
+  /** The wireframe that stands for this platform in the device row. */
+  device: {
+    kind: "android" | "iphone" | "desktop" | "terminal";
+    label: string;
+    sub: string;
+  };
   summary: string;
   steps: string[];
   note?: string;
@@ -32,10 +38,20 @@ export const apps = {
     linkLabel: "Install Crate on your own machine",
     href: "/install",
   },
+  row: {
+    label:
+      "Crate on Android, iPhone, Mac, Windows and Linux. Each device links to its install steps.",
+    title: "Install",
+    text: "pick your device",
+    aside: "Android · iPhone · Mac · Windows · Linux",
+  },
+  pending:
+    "This build arrives with the next release. The source address will be listed here.",
   platforms: [
     {
       id: "android",
       title: "Android",
+      device: { kind: "android", label: "Android", sub: "signed APK" },
       summary:
         "A signed APK from GitHub. Crate updates itself from Settings after the first install.",
       steps: [
@@ -49,6 +65,7 @@ export const apps = {
     {
       id: "ios",
       title: "iPhone and iPad",
+      device: { kind: "iphone", label: "iPhone", sub: "SideStore" },
       summary:
         "Installed with SideStore, which signs the app with your own Apple ID. It needs iOS 16.4 or later, it is free, and it takes a little upkeep.",
       steps: [
@@ -63,6 +80,7 @@ export const apps = {
     {
       id: "macos",
       title: "Mac",
+      device: { kind: "desktop", label: "Mac", sub: "zip from GitHub" },
       summary:
         "A zipped app from GitHub. It is not notarized yet, so macOS asks you to confirm it the first time.",
       steps: [
@@ -76,6 +94,7 @@ export const apps = {
     {
       id: "windows",
       title: "Windows",
+      device: { kind: "desktop", label: "Windows", sub: "installer" },
       summary:
         "An installer from GitHub for now. It is not signed with a Microsoft certificate, so SmartScreen warns you.",
       steps: [
@@ -88,6 +107,7 @@ export const apps = {
     {
       id: "linux",
       title: "Linux",
+      device: { kind: "terminal", label: "Linux", sub: "AppImage, deb, rpm" },
       summary: "An AppImage, or a package for Debian and Fedora families.",
       steps: [
         "AppImage: download it, mark it executable with chmod +x, and run it.",
