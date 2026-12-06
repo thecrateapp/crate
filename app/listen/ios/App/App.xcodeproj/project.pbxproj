@@ -231,7 +231,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"${CONFIGURATION}\" = \"Release\" ]; then\n  if [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"\" ] || [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"CC1AD845\" ]; then\n    echo \"error: Release build requires a registered CRATE_CAST_RECEIVER_APP_ID\" >&2\n    exit 1\n  fi\n  if ! printf '%s' \"${CRATE_CAST_RECEIVER_APP_ID}\" | grep -Eq '^[A-Za-z0-9]{8}$'; then\n    echo \"error: CRATE_CAST_RECEIVER_APP_ID must contain exactly 8 alphanumeric characters\" >&2\n    exit 1\n  fi\nfi\n";
+			shellScript = "if [ \"${CONFIGURATION}\" = \"Release\" ] && [ \"${CRATE_ALLOW_DEFAULT_CAST_RECEIVER}\" != \"YES\" ]; then\n  if [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"\" ] || [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"CC1AD845\" ]; then\n    echo \"error: Release build requires a registered CRATE_CAST_RECEIVER_APP_ID\" >&2\n    exit 1\n  fi\n  if ! printf '%s' \"${CRATE_CAST_RECEIVER_APP_ID}\" | grep -Eq '^[A-Za-z0-9]{8}$'; then\n    echo \"error: CRATE_CAST_RECEIVER_APP_ID must contain exactly 8 alphanumeric characters\" >&2\n    exit 1\n  fi\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 		9C4D66EF56B4F830693B7F64 /* [CP] Copy Pods Resources */ = {

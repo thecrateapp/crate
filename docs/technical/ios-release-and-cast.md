@@ -110,6 +110,11 @@ ID. The `sidestore-ipa` job in `build-ios.yml` produces them.
   whose bundle id, version, build or size differ from the IPA. `downloadURL` points
   at the versioned release asset, never `latest/download`. The generator lists both
   the `versions` array and the legacy flat keys.
+- Release builds normally refuse the Default Media Receiver ID. The SideStore job
+  passes `CRATE_ALLOW_DEFAULT_CAST_RECEIVER=YES` because the registered receivers are
+  still unpublished and would only work on registered test devices; the Android APK
+  ships with the default receiver for the same reason. Remove the flag when the custom
+  receiver goes live.
 - The job runs on pull requests that touch the workflow and uploads the IPA as an
   artifact; it attaches to the release only on `v*` tags, and passes `files:` with no
   `body` so it does not overwrite the Android job's release notes.
