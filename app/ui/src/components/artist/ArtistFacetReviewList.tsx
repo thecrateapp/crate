@@ -23,30 +23,43 @@ function originLabel(row: FacetReviewRow): string {
   return row.kind === "curated" ? "Curated" : ORIGIN_LABEL[row.origin];
 }
 
-/** One short line about what saving does to this value, if anything. */
-function rowNote(
-  row: FacetReviewRow,
-): { text: string; tone: "warning" | "muted" } | null {
+interface RowNote {
+  text: string;
+  tone: "warning" | "muted";
+}
+
+/**
+ * Short lines about what saving does to this value, if anything. A value
+ * the artist has that the catalog offers at medium or high confidence is,
+ * when turned off, both removed and rejected: both lines show.
+ */
+function rowNotes(row: FacetReviewRow): RowNote[] {
+  const notes: RowNote[] = [];
+  if (row.onArtist && !row.kept)
+    notes.push({ text: "Will be removed from this artist.", tone: "warning" });
   if (row.origin === "catalog" && !row.low && !row.kept)
-    return {
+    notes.push({
       text: "Will be rejected: the catalog will not offer it again.",
       tone: "warning",
-    };
-  if (row.onArtist && !row.kept)
-    return { text: "Will be removed from this artist.", tone: "warning" };
+    });
+  if (notes.length) return notes;
   if (row.low && !row.onArtist)
-    return row.kept
-      ? { text: "Will become a visible facet.", tone: "muted" }
-      : {
-          text: "Stays a hidden catalog value unless you turn it on.",
-          tone: "muted",
-        };
+    return [
+      row.kept
+        ? { text: "Will become a visible facet.", tone: "muted" }
+        : {
+            text: "Stays in the catalog, shown only if the policy accepts low confidence.",
+            tone: "muted",
+          },
+    ];
   if (row.unsupported)
-    return {
-      text: `The catalog does not back this ${row.type}.`,
-      tone: "warning",
-    };
-  return null;
+    return [
+      {
+        text: `The catalog does not back this ${row.type}.`,
+        tone: "warning",
+      },
+    ];
+  return [];
 }
 
 function FacetRow({
@@ -63,7 +76,7 @@ function FacetRow({
   onRemove: (row: FacetReviewRow) => void;
 }) {
   const noteId = useId();
-  const note = rowNote(row);
+  const notes = rowNotes(row);
   const meta = [
     showDimension ? DIMENSION_LABEL[row.type] : null,
     row.confidence && !row.low ? `${row.confidence} confidence` : null,
@@ -104,17 +117,21 @@ function FacetRow({
             {row.rationale}
           </p>
         ) : null}
-        {note ? (
-          <p
-            id={noteId}
-            className={
-              note.tone === "warning"
-                ? "m-0 text-xs text-state-warning-text"
-                : "m-0 text-xs text-text-muted"
-            }
-          >
-            {note.text}
-          </p>
+        {notes.length ? (
+          <div id={noteId} className="space-y-0.5">
+            {notes.map((note) => (
+              <p
+                key={note.text}
+                className={
+                  note.tone === "warning"
+                    ? "m-0 text-xs text-state-warning-text"
+                    : "m-0 text-xs text-text-muted"
+                }
+              >
+                {note.text}
+              </p>
+            ))}
+          </div>
         ) : null}
       </div>
       {row.kind === "added" ? (
@@ -132,7 +149,7 @@ function FacetRow({
       ) : (
         <Switch
           aria-label={`Keep ${row.type} ${row.value}`}
-          aria-describedby={note ? noteId : undefined}
+          aria-describedby={notes.length ? noteId : undefined}
           checked={row.kept}
           disabled={disabled}
           onCheckedChange={(checked) => onKeep(row, checked)}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DIMENSION_LABEL } from "@/components/catalog-facets/shared";
 import {
   FACET_DIMENSIONS,
   type FacetConfidence,
@@ -103,7 +104,10 @@ export interface FacetReviewRow {
   sources: string[];
   /** The AI's reason, shown for AI values only. */
   rationale: string | null;
-  /** A catalog value below the policy minimum: it starts off. */
+  /**
+   * A catalog value of low confidence. It starts off unless the artist has
+   * it already.
+   */
   low: boolean;
   unsupported: boolean;
   /** The artist has this value today. */
@@ -117,12 +121,7 @@ export interface FacetReviewGroup {
   rows: FacetReviewRow[];
 }
 
-export const DIMENSION_LABEL: Record<FacetDimension, string> = {
-  origin: "Origin",
-  scene: "Scene",
-  label: "Label",
-  era: "Era",
-};
+export { DIMENSION_LABEL };
 
 export function normalizeFacetValue(value: string): string {
   return value.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
@@ -178,7 +177,8 @@ export function useArtistFacetReview(
   // The curator's choices, by value. A value without a choice starts on,
   // except a low-confidence catalog value: one click on Approve must not
   // promote it past the policy into a visible curated facet. Left off, a
-  // low value is not rejected: it stays a hidden catalog value. A value the
+  // low value is not rejected: it stays in the catalog, shown only if the
+  // policy accepts low confidence. A value the
   // artist already has always starts on: approving must not drop it.
   const [reviewed, setReviewed] = useState(proposal);
   const [choices, setChoices] = useState<Record<string, boolean>>({});

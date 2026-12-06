@@ -262,7 +262,7 @@ describe("catalog review", () => {
     expect(within(era).getByText("Low confidence")).toBeVisible();
     expect(
       within(era).getByText(
-        "Stays a hidden catalog value unless you turn it on.",
+        "Stays in the catalog, shown only if the policy accepts low confidence.",
       ),
     ).toBeVisible();
 
@@ -284,7 +284,7 @@ describe("catalog review", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Turning off a medium or high catalog value rejects it for this artist. Low values start off and stay hidden.",
+        "Turning off a medium or high catalog value rejects it for this artist. New low-confidence catalog values start off.",
       ),
     ).toBeVisible();
     expect(
@@ -355,6 +355,9 @@ describe("catalog review", () => {
 
     await userEvent.click(low);
     expect(low).toBeChecked();
+    expect(
+      within(row("1990s")).getByText("Will become a visible facet."),
+    ).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: "Approve facets" }),
     );
@@ -720,6 +723,48 @@ describe("catalog review", () => {
     ).toEqual(["irun", "1990s", "sst", "c86"]);
   });
 
+  it("says a curated catalog value turned off is both removed and rejected", async () => {
+    const { props } = renderReview({
+      ...catalogProposal,
+      curated: [
+        {
+          type: "origin",
+          value: "irun",
+          slug: "irun",
+          confidence: "high",
+          rationale: "",
+          provenance: "manual",
+          provenance_model: null,
+        },
+      ],
+    });
+    const irun = within(row("irun")).getByRole("switch", {
+      name: "Keep origin irun",
+    });
+    expect(within(row("irun")).queryByText(/Will be/)).toBeNull();
+    await userEvent.click(irun);
+    expect(
+      within(row("irun")).getByText("Will be removed from this artist."),
+    ).toBeVisible();
+    expect(
+      within(row("irun")).getByText(
+        "Will be rejected: the catalog will not offer it again.",
+      ),
+    ).toBeVisible();
+    expect(irun).toHaveAccessibleDescription(
+      "Will be removed from this artist. Will be rejected: the catalog will not offer it again.",
+    );
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Keep era 1990s" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(
+      vi.mocked(props.onApprove).mock.lastCall![0].map((facet) => facet.value),
+    ).toEqual(["1990s"]);
+  });
+
   it("does not add a curated value twice and counts it against the cap", async () => {
     const { props } = renderReview({
       ...curatedProposal,
@@ -734,6 +779,9 @@ describe("catalog review", () => {
     });
     // 10 proposed + 3 curated.
     expect(screen.getByText("13 of 12 selected")).toBeVisible();
+    expect(
+      screen.getByText("An artist holds at most 12: turn off 1."),
+    ).toBeVisible();
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
@@ -767,7 +815,7 @@ describe("catalog review", () => {
     expect(
       within(era).getByRole("switch", { name: "Keep era 1990s" }),
     ).toHaveAccessibleDescription(
-      "Stays a hidden catalog value unless you turn it on.",
+      "Stays in the catalog, shown only if the policy accepts low confidence.",
     );
     expect(screen.queryByRole("region", { name: "Already on this artist" }))
       .toBeNull();
@@ -789,6 +837,10 @@ describe("catalog review", () => {
       screen.getByRole("button", { name: "Remove scene punk" }),
     );
     expect(screen.queryByRole("listitem", { name: "scene punk" })).toBeNull();
+    // Focus does not fall out of the dialog with the removed row.
+    expect(
+      screen.getByRole("textbox", { name: "New facet value" }),
+    ).toHaveFocus();
     await userEvent.click(
       screen.getByRole("button", { name: "Approve facets" }),
     );

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Loader2 } from "@crate/ui/icons";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { Button } from "@crate/ui/shadcn/button";
@@ -50,9 +50,11 @@ const NOTICE_CLASS =
 function AddFacetForm({
   disabled,
   onAdd,
+  valueInput,
 }: {
   disabled: boolean;
   onAdd: (type: FacetDimension, value: string) => void;
+  valueInput: RefObject<HTMLInputElement | null>;
 }) {
   const headingId = useId();
   const [dimension, setDimension] = useState("");
@@ -87,6 +89,7 @@ function AddFacetForm({
           triggerClassName="w-full max-w-none"
         />
         <Input
+          ref={valueInput}
           aria-label="New facet value"
           placeholder="Value"
           maxLength={100}
@@ -155,6 +158,7 @@ export function ArtistFacetInferenceDialog({
 }) {
   const model = useActionLLMStatus("artists.facets.infer");
   const review = useArtistFacetReview(proposal);
+  const valueInput = useRef<HTMLInputElement>(null);
   const catalog = proposal?.catalog;
   const reviewing = !waiting && !error && proposal !== null;
   const missing = catalog?.available ? catalog.missing : [];
@@ -246,7 +250,7 @@ export function ArtistFacetInferenceDialog({
                 {review.hasCatalogValues ? (
                   <p className="m-0 text-xs text-text-muted">
                     Turning off a medium or high catalog value rejects it for
-                    this artist. Low values start off and stay hidden.
+                    this artist. New low-confidence catalog values start off.
                   </p>
                 ) : null}
               </div>
@@ -254,9 +258,18 @@ export function ArtistFacetInferenceDialog({
                 groups={review.groups}
                 disabled={saving}
                 onKeep={review.setKept}
-                onRemove={review.removeAdded}
+                onRemove={(row) => {
+                  review.removeAdded(row);
+                  // The Remove button leaves with its row: keep focus in
+                  // the dialog, where the next value would be typed.
+                  valueInput.current?.focus();
+                }}
               />
-              <AddFacetForm disabled={saving} onAdd={review.addFacet} />
+              <AddFacetForm
+                disabled={saving}
+                onAdd={review.addFacet}
+                valueInput={valueInput}
+              />
             </div>
           ) : null}
         </div>
