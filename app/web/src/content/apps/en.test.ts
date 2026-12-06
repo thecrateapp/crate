@@ -53,8 +53,12 @@ describe("apps page content", () => {
     );
   });
 
-  it("keeps the iOS section pending until a release has published the IPA", () => {
-    expect(IOS_SOURCE_PUBLISHED).toBe(false);
+  it("offers the SideStore source now that a release publishes the IPA", () => {
+    expect(IOS_SOURCE_PUBLISHED).toBe(true);
+    const ios = apps.platforms.find((p) => p.id === "ios");
+    expect(ios?.links).toEqual([
+      { label: "Source address", url: SIDESTORE_SOURCE_URL },
+    ]);
   });
 
   it("tells Mac users the Open Anyway steps, not the old right-click trick", () => {

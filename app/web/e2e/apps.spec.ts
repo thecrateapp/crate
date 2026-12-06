@@ -31,8 +31,12 @@ test.describe("apps page", () => {
       const pending = await chapter.locator("p.pending").count();
       expect(downloads > 0 || pending === 1, id).toBe(true);
     }
-    // The iOS source is not published until a release attaches the IPA.
-    await expect(page.locator("#ios p.pending")).toHaveCount(1);
+    // The first release that carries the IPA is out, so iOS lists its source address.
+    await expect(page.locator("#ios p.pending")).toHaveCount(0);
+    await expect(page.locator("#ios ul.downloads a.dl")).toHaveAttribute(
+      "href",
+      "https://github.com/thecrateapp/crate/releases/latest/download/source.json",
+    );
   });
 
   test("scene drawings are hidden from assistive tech and the page does not scroll sideways", async ({
