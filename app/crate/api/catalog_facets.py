@@ -76,10 +76,12 @@ MAX_PAGE = 200
 _METADATA = "library.metadata.write"
 _SETTINGS = "settings.manage"
 
+_BATCH_NOT_FOUND = {404: error_response("The batch does not exist.")}
+_BATCH_READ_RESPONSES = merge_responses(AUTH_ERROR_RESPONSES, _BATCH_NOT_FOUND)
 _BATCH_RESPONSES = merge_responses(
     AUTH_ERROR_RESPONSES,
     {
-        404: error_response("The batch does not exist."),
+        **_BATCH_NOT_FOUND,
         409: error_response("The batch is not in a state that allows this."),
     },
 )
@@ -112,11 +114,14 @@ def _invalidate_artists() -> None:
 
 
 def _catalog_health() -> tuple[bool, bool, str | None]:
-    """(configured, reachable, version). Never raises; no call without a URL."""
-    client = brain_client(timeout=STATUS_TIMEOUT_SECONDS)
-    if client is None:
-        return False, False, None
+    """(configured, reachable, version). Never raises; no call without a URL.
+
+    A URL the client refuses (a malformed setting) counts as configured but
+    unreachable."""
     try:
+        client = brain_client(timeout=STATUS_TIMEOUT_SECONDS)
+        if client is None:
+            return False, False, None
         with client:
             return True, True, client.health()
     except Exception as error:  # noqa: BLE001 - a status page reports, never fails
@@ -193,25 +198,33 @@ def update_catalog_facets_policy(
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
+    changed = {
+        part: {"before": dict(before), "after": dict(after)}
+        for part, before, after in (
+            ("min_confidence", current.min_confidence, updated.min_confidence),
+            ("modes", current.modes, updated.modes),
+        )
+        if dict(before) != dict(after)
+    }
     change = None
-    if dict(updated.min_confidence) != dict(current.min_confidence):
+    if changed:
         recorded = record_policy_change(
             allowed(updated),
             catalog_version=str(get_setting(LAST_VERSION_KEY) or ""),
-            summary={
-                "min_confidence": {
-                    "before": dict(current.min_confidence),
-                    "after": dict(updated.min_confidence),
-                }
-            },
+            summary=changed,
         )
         change = {
             "batch_id": recorded["batch_id"],
             "turned_active": recorded["turned_active"],
             "turned_inactive": recorded["turned_inactive"],
         }
-        if recorded["turned_active"] or recorded["turned_inactive"]:
-            _invalidate_artists()
+        turned = recorded["turned_active"] + recorded["turned_inactive"]
+    else:
+        # Nothing to record, but the rows may still lag a policy saved by a
+        # change that failed half-way: reevaluating is idempotent and repairs it.
+        turned = reevaluate_active(allowed(updated))
+    if turned:
+        _invalidate_artists()
     return {**_policy_body(updated), "change": change}
 
 
@@ -219,7 +232,12 @@ def update_catalog_facets_policy(
 
 
 def _catalog_configured() -> bool:
-    client = brain_client()
+    """Whether a usable catalog URL is configured; a malformed one is not."""
+    try:
+        client = brain_client()
+    except Exception as error:  # noqa: BLE001 - a bad setting is "not configured"
+        log.info("Catalog URL refused (%s)", type(error).__name__)
+        return False
     if client is None:
         return False
     client.close()
@@ -296,7 +314,7 @@ def _existing_batch(batch_id: int) -> dict:
 @router.get(
     "/batches/{batch_id}",
     response_model=CatalogFacetBatchDetail,
-    responses=_BATCH_RESPONSES,
+    responses=_BATCH_READ_RESPONSES,
     summary="Get a catalog facet batch and its changes",
 )
 def get_catalog_facet_batch(
@@ -359,12 +377,12 @@ def undo_catalog_facet_batch(request: Request, batch_id: int):
             status_code=409, detail="Only an applied batch can be undone"
         )
     try:
-        result = undo_batch(batch_id)
+        # Undo restores each row's old `active` flag and the policy may have
+        # changed since: reevaluated in the same transaction, so a failure
+        # leaves the batch applied and a retry starts over.
+        result = undo_batch(batch_id, active_by_dimension=allowed(load_policy()))
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    # Undo restores each row's old `active` flag; the policy may have changed
-    # since. A second transaction, and idempotent: a retry fixes a failure.
-    reevaluate_active(allowed(load_policy()))
     _invalidate_artists()
     return result
 

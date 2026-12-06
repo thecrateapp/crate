@@ -223,6 +223,18 @@ def test_status_asks_for_a_short_timeout(api, monkeypatch):
     assert 0 < asked["timeout"] <= 5
 
 
+def test_a_malformed_catalog_url_is_reported_not_raised(api, monkeypatch):
+    monkeypatch.setenv("CRATE_BRAIN_URL", "http://x:abc")
+
+    status = api.get(f"{BASE}/status")
+    sweep = api.post(f"{BASE}/sweeps", json={"mode": "apply"})
+
+    assert status.status_code == 200, status.text
+    assert status.json()["configured"] is True
+    assert status.json()["reachable"] is False
+    assert sweep.status_code == 409
+
+
 # --- permissions ---------------------------------------------------------------
 
 METADATA_ROUTES = [
@@ -316,14 +328,97 @@ def test_policy_change_reevaluates_active(api, service):
     assert newest["status"] == "applied"
     assert newest["summary"]["turned_inactive"] == 1
 
-    # The same values again, or only a mode: nothing to reevaluate, no batch.
+    # The same values again: nothing changed, no batch.
     again = api.put(f"{BASE}/policy", json={"min_confidence": {"scene": "high"}})
     assert again.json()["change"] is None
+    assert api.get(f"{BASE}/batches").json()["items"][0]["id"] == change["batch_id"]
+
+    # Only a mode: a policy batch too, with nothing turned.
     modes = api.put(f"{BASE}/policy", json={"modes": {"refresh": "review"}})
-    assert modes.json()["change"] is None
     assert modes.json()["modes"]["refresh"] == "review"
     assert modes.json()["min_confidence"]["scene"] == "high"
-    assert api.get(f"{BASE}/batches").json()["items"][0]["id"] == change["batch_id"]
+    mode_change = modes.json()["change"]
+    assert mode_change["turned_active"] == mode_change["turned_inactive"] == 0
+    newest = api.get(f"{BASE}/batches").json()["items"][0]
+    assert newest["id"] == mode_change["batch_id"]
+    assert newest["kind"] == "policy"
+    assert newest["summary"]["modes"] == {
+        "before": {"sweep": "auto", "refresh": "auto", "enrichment": "auto"},
+        "after": {"sweep": "auto", "refresh": "review", "enrichment": "auto"},
+    }
+    assert "min_confidence" not in newest["summary"]
+
+
+def _active_flags(artist_id: int) -> dict[str, bool]:
+    from crate.db.queries.catalog_facets import catalog_rows
+
+    rows = catalog_rows([artist_id]).get(artist_id, [])
+    return {row["slug"]: row["active"] for row in rows}
+
+
+def test_retrying_a_failed_policy_change_repairs_the_rows(api, service, monkeypatch):
+    from crate.api import catalog_facets as module
+
+    artist = _artist()
+    service.facets[artist["mbid"]] = [_facet("scene", "C86", "medium")]
+    _sweep(artist, service, mode="auto")
+    real = module.record_policy_change
+    calls = {"n": 0}
+
+    def fails_once(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("synthetic failure")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "record_policy_change", fails_once)
+    body = {"min_confidence": {"scene": "high"}}
+
+    with pytest.raises(RuntimeError):
+        api.put(f"{BASE}/policy", json=body)
+    # The policy was saved but the rows were not reevaluated.
+    assert _active_flags(artist["id"]) == {"c86": True}
+
+    retry = api.put(f"{BASE}/policy", json=body)
+
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["change"] is None
+    assert _active_flags(artist["id"]) == {"c86": False}
+    assert _assigned(artist["id"]) == set()
+
+
+def test_a_failed_undo_rolls_back_and_can_be_retried(api, service, monkeypatch):
+    from crate.db.cache_settings import set_setting
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories import catalog_facets as repo
+
+    artist = _artist()
+    service.facets[artist["mbid"]] = [_facet("scene", "C86", "medium")]
+    _sweep(artist, service, mode="auto")
+    set_setting("catalog_facets.min_confidence.scene", "high")
+    service.facets[artist["mbid"]] = [_facet("origin", "Irun")]
+    second = _sweep(artist, service, mode="auto")["batch_id"]
+    real = repo.reevaluate_active
+    calls = {"n": 0}
+
+    def fails_once(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("synthetic failure")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "reevaluate_active", fails_once)
+
+    with pytest.raises(RuntimeError):
+        api.post(f"{BASE}/batches/{second}/undo")
+    # Nothing of the undo stayed: the batch is still applied, the rows as they were.
+    assert batch(second)["status"] == "applied"
+    assert _active_flags(artist["id"]) == {"irun": True}
+
+    retry = api.post(f"{BASE}/batches/{second}/undo")
+
+    assert retry.status_code == 200, retry.text
+    assert _active_flags(artist["id"]) == {"c86": False}
 
 
 @pytest.mark.parametrize(
@@ -464,7 +559,6 @@ def test_undo_batch_restores_assignments(api, service):
     assert body["deleted"] == 1
     assert body["restored"] == 1
     assert body["skipped"] == 0
-    assert body["not_applied"] == 0
     # ...so the restored medium scene row stays hidden under the current policy.
     assert _assigned(artist["id"]) == set()
     assert api.post(f"{BASE}/batches/{second['batch_id']}/undo").status_code == 409

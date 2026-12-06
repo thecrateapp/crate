@@ -2106,6 +2106,8 @@ def test_openapi_types_catalog_facet_admin_routes(test_app):
             "CatalogFacetRejectionClearResponse",
         ),
     }
+    assert "409" not in paths[f"{base}/batches/{{batch_id}}"]["get"]["responses"]
+    assert "409" in paths[f"{base}/batches/{{batch_id}}/apply"]["post"]["responses"]
     for (path, method), (status, model) in expected.items():
         operation = paths[path][method]
         assert operation["tags"] == ["enrichment"]

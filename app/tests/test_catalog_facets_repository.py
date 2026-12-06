@@ -738,8 +738,73 @@ def test_undo_leaves_alone_the_changes_apply_dropped(pg_db):
 
     # The old batch removed nothing, so its undo must not bring the row back.
     assert undone["restored"] == 0
-    assert undone["not_applied"] == 1
     assert _rows(artist_id) == []
+
+
+@pg_only
+def test_apply_keeps_only_written_changes_and_a_bounded_dropped_sample(pg_db):
+    from crate.db.queries.catalog_facets import batch, batch_changes
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    slugs = [f"scene-{index}" for index in range(60)]
+    repo.reject(artist_id, [("scene", slug) for slug in slugs])
+    batch_id = repo.create_batch("sweep", "review", VERSION)
+    repo.record_changes(
+        batch_id,
+        [
+            *(
+                _change(artist_id, "scene", slug, "add", after=_value(slug))
+                for slug in slugs
+            ),
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s")),
+        ],
+    )
+
+    summary = repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    assert summary["rejected"] == 60
+    assert summary["dropped_count"] == 60
+    assert len(summary["dropped"]) == 50
+    assert summary["dropped"][0] == {
+        "artist_id": artist_id,
+        "dimension": "scene",
+        "slug": "scene-0",
+        "reason": "rejected",
+    }
+    assert batch(batch_id)["summary"] == summary
+    # The batch keeps the changes it wrote; the dropped ones are only counted.
+    assert [row["slug"] for row in batch_changes(batch_id, 100, 0)] == ["1990s"]
+
+
+@pg_only
+def test_undo_reevaluates_active_in_its_own_transaction(pg_db, monkeypatch):
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("scene", "c86", "medium")])
+    remover = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(remover, [_change(artist_id, "scene", "c86", "remove")])
+    repo.apply_batch(remover, active_by_dimension=ACTIVE)
+    stricter = {**ACTIVE, "scene": {"high"}}
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("synthetic failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "reevaluate_active", broken)
+        with pytest.raises(RuntimeError):
+            repo.undo_batch(remover, active_by_dimension=stricter)
+    assert batch(remover)["status"] == "applied"
+    assert _rows(artist_id) == []
+
+    result = repo.undo_batch(remover, active_by_dimension=stricter)
+
+    assert result["restored"] == 1
+    assert [(row["slug"], row["active"]) for row in _rows(artist_id)] == [
+        ("c86", False)
+    ]
 
 
 @pg_only

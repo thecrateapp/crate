@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from crate.db.tx import optional_scope
 
 _ACTIONS = frozenset({"add", "update", "remove"})
+# How many dropped changes a batch summary lists (all of them are counted).
+DROPPED_SAMPLE = 50
 _STATES = frozenset({"found", "not_found", "mismatch", "pending", "error"})
 _SNAPSHOT_KEYS = (
     "name",
@@ -218,9 +220,10 @@ def apply_batch(
     rejected (``rejected``) or approved (``curated``) since then; and changes
     whose row another batch wrote since then (``stale``: an ``add`` whose row
     now exists, an ``update`` or ``remove`` whose row is gone or was last written
-    by another batch than the one in ``before``). The keys of every dropped
-    change are listed under ``dropped`` so that an undo leaves them alone.
-    Returns the summary, which is also saved on the batch; ``summary`` adds
+    by another batch than the one in ``before``). Dropped changes are deleted
+    from the batch, so that it keeps only what it wrote and an undo leaves them
+    alone; the summary counts them (``dropped_count``) and lists the first
+    ``DROPPED_SAMPLE`` with their reason (``dropped``). Returns the summary, which is also saved on the batch; ``summary`` adds
     caller keys to it (a policy batch has no changes to count).
     """
     with optional_scope(session) as current:
@@ -274,8 +277,9 @@ def apply_batch(
         deletes: list[dict] = []
         active_count = inactive_count = 0
         dropped_counts = dict.fromkeys(("skipped", "rejected", "curated", "stale"), 0)
-        # Keys of the changes not written, so an undo leaves them alone too.
-        dropped: list[list] = []
+        # The changes not written: deleted from the batch so that an undo
+        # leaves them alone too, and sampled in the summary.
+        dropped: list[dict] = []
         for change in changes:
             ident = (int(change["artist_id"]), change["dimension"], change["slug"])
             reason = None
@@ -289,7 +293,14 @@ def apply_batch(
                 reason = "stale"
             if reason is not None:
                 dropped_counts[reason] += 1
-                dropped.append(list(ident))
+                dropped.append(
+                    {
+                        "artist_id": ident[0],
+                        "dimension": ident[1],
+                        "slug": ident[2],
+                        "reason": reason,
+                    }
+                )
                 continue
             counts = by_dimension.setdefault(change["dimension"], {})
             counts[change["action"]] = counts.get(change["action"], 0) + 1
@@ -328,10 +339,28 @@ def apply_batch(
             "active": active_count,
             "inactive": inactive_count,
             **dropped_counts,
-            "dropped": dropped,
+            "dropped_count": len(dropped),
+            "dropped": dropped[:DROPPED_SAMPLE],
         }
         # A savepoint keeps the batch atomic even inside a caller's transaction.
         with current.begin_nested():
+            if dropped:
+                current.execute(
+                    text("""
+                        DELETE FROM catalog_facet_batch_changes
+                        WHERE batch_id = :batch_id AND artist_id = :artist_id
+                          AND dimension = :dimension AND slug = :slug
+                    """),
+                    [
+                        {
+                            "batch_id": batch_id,
+                            "artist_id": key["artist_id"],
+                            "dimension": key["dimension"],
+                            "slug": key["slug"],
+                        }
+                        for key in dropped
+                    ],
+                )
             if deletes:
                 current.execute(
                     text("""
@@ -376,26 +405,32 @@ def apply_batch(
         return result
 
 
-def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
+def undo_batch(
+    batch_id: int,
+    *,
+    active_by_dimension: Mapping[str, set[str]] | None = None,
+    session: Session | None = None,
+) -> dict:
     """Put back what an applied batch replaced, then mark it ``undone``.
 
     Only rows the batch still owns are touched: a row is deleted or restored
     when its current ``batch_id`` is this batch (for a ``remove`` the row must
     be absent). Anything a later batch rewrote is left alone and counted as
     ``superseded``; a value a person rejected is never put back (``rejected``);
-    a restore for a deleted artist counts as ``missing_artist``; a change the
-    apply dropped (``dropped`` in its summary) wrote nothing and is left alone
-    (``not_applied``). Rows the batch added are deleted; rows it updated or removed return to the ``before``
-    snapshot, including its old ``active`` flag, so the caller should run
-    ``reevaluate_active`` afterwards when the policy has changed since.
-    Policy batches carry no per-row changes and cannot be undone. Returns the
-    counts, which are also saved under ``undo`` in the batch summary.
+    a restore for a deleted artist counts as ``missing_artist``. Rows the batch
+    added are deleted; rows it updated or removed return to the ``before``
+    snapshot, including its old ``active`` flag. With ``active_by_dimension``
+    every row's ``active`` is then recomputed for that policy in the same
+    transaction (``reevaluate_active``); without it the caller should do so
+    when the policy has changed since. Policy batches carry no per-row changes
+    and cannot be undone. Returns the counts, which are also saved under
+    ``undo`` in the batch summary.
     """
     with optional_scope(session) as current:
         batch = (
             current.execute(
                 text("""
-                    SELECT kind, status, catalog_version, summary
+                    SELECT kind, status, catalog_version
                     FROM catalog_facet_batches
                     WHERE id = :id
                     FOR UPDATE
@@ -411,10 +446,6 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
             raise ValueError("A policy batch cannot be undone")
         if batch["status"] != "applied":
             raise ValueError("Only an applied batch can be undone")
-        not_written = {
-            (int(artist), str(dimension), str(slug))
-            for artist, dimension, slug in (batch["summary"] or {}).get("dropped") or []
-        }
 
         changes = (
             current.execute(
@@ -455,7 +486,7 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
 
         deletes: list[dict] = []
         restores: list[dict] = []
-        superseded = rejected_count = missing_artist = not_applied = 0
+        superseded = rejected_count = missing_artist = 0
         for change in changes:
             key = {
                 "artist_id": change["artist_id"],
@@ -464,9 +495,6 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
             }
             ident = (int(change["artist_id"]), change["dimension"], change["slug"])
             before = change["before"]
-            if ident in not_written:
-                not_applied += 1
-                continue
             if ident in rejected:
                 rejected_count += 1
                 continue
@@ -512,11 +540,10 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
         result = {
             "deleted": len(deletes),
             "restored": len(restores),
-            "skipped": superseded + rejected_count + missing_artist + not_applied,
+            "skipped": superseded + rejected_count + missing_artist,
             "superseded": superseded,
             "rejected": rejected_count,
             "missing_artist": missing_artist,
-            "not_applied": not_applied,
         }
         with current.begin_nested():
             if deletes:
@@ -564,6 +591,8 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
                 """),
                 {"id": batch_id, "undo": json.dumps(result)},
             )
+            if active_by_dimension is not None:
+                reevaluate_active(active_by_dimension, session=current)
         return result
 
 

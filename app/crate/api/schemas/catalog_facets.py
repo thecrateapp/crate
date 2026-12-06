@@ -66,9 +66,10 @@ class CatalogFacetPolicyChange(BaseModel):
 
 class CatalogFacetPolicyUpdateResponse(CatalogFacetPolicyResponse):
     change: CatalogFacetPolicyChange | None = Field(
-        description="Present when a minimum confidence changed: the stored facets "
-        "were reevaluated and one policy batch recorded. Policy batches cannot be "
-        "undone; set the policy back instead."
+        description="Present when the policy changed: the stored facets were "
+        "reevaluated and one policy batch recorded. Null when nothing changed "
+        "(the facets are still reevaluated, which repairs an earlier failed "
+        "change). Policy batches cannot be undone; set the policy back instead."
     )
 
 
@@ -139,20 +140,19 @@ class CatalogFacetApplyResponse(BaseModel):
     rejected: int = Field(description="Dropped: a person rejected the value since.")
     curated: int = Field(description="Dropped: a person approved the value since.")
     stale: int = Field(description="Dropped: another batch wrote the row since.")
+    dropped_count: int = Field(
+        description="All dropped changes. They are removed from the batch; its "
+        "summary lists the first 50 with their reason."
+    )
 
 
 class CatalogFacetUndoResponse(BaseModel):
     deleted: int
     restored: int
-    skipped: int = Field(
-        description="superseded + rejected + missing_artist + not_applied."
-    )
+    skipped: int = Field(description="superseded + rejected + missing_artist.")
     superseded: int = Field(description="Left alone: a later batch rewrote the row.")
     rejected: int = Field(description="Not put back: a person rejected the value.")
     missing_artist: int = Field(description="Not put back: the artist was deleted.")
-    not_applied: int = Field(
-        description="Left alone: applying the batch had dropped the change."
-    )
 
 
 class CatalogFacetReviewItem(BaseModel):
