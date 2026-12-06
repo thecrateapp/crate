@@ -428,6 +428,26 @@ describe("CatalogFacets", () => {
     expect(calls("GET", `${API}/policy`)).toHaveLength(0);
   });
 
+  it("offers modes only for the triggers that read them", async () => {
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Policy" });
+    expect(
+      await within(panel).findByRole("combobox", {
+        name: "Mode for Daily refresh",
+      }),
+    ).toBeVisible();
+    expect(
+      within(panel).getByRole("combobox", {
+        name: "Mode for Artist enrichment",
+      }),
+    ).toBeVisible();
+    // The sweep button always previews: a sweep mode would do nothing.
+    expect(
+      within(panel).queryByRole("combobox", { name: "Mode for Library sweep" }),
+    ).toBeNull();
+    expect(within(panel).queryByText("Library sweep")).toBeNull();
+  });
+
   it("saves one policy change as a partial update", async () => {
     renderPage();
     const panel = await screen.findByRole("region", { name: "Policy" });

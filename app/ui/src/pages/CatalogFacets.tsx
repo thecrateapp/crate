@@ -80,6 +80,11 @@ const TRIGGER_LABEL: Record<CatalogFacetTrigger, string> = {
   refresh: "Daily refresh",
   enrichment: "Artist enrichment",
 };
+// The policy keeps a `sweep` mode, but nothing reads it: the sweep button
+// always previews. Only the triggers whose mode is used are offered.
+const MODE_TRIGGERS = CATALOG_FACET_TRIGGERS.filter(
+  (trigger) => trigger !== "sweep",
+);
 const CONFIDENCE_OPTIONS = FACET_CONFIDENCES.map((value) => ({
   value,
   label: value,
@@ -336,7 +341,7 @@ function PolicyPanel({ onSaved }: { onSaved: () => void }) {
           </div>
           <div className="space-y-3">
             <MonoLabel as="h3">Mode by trigger</MonoLabel>
-            {CATALOG_FACET_TRIGGERS.map((trigger) => (
+            {MODE_TRIGGERS.map((trigger) => (
               <div
                 key={trigger}
                 className="flex items-center justify-between gap-3"

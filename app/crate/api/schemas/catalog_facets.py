@@ -45,7 +45,9 @@ class CatalogFacetPolicyResponse(BaseModel):
     )
     modes: dict[CatalogFacetTrigger, CatalogFacetPolicyMode] = Field(
         description="Per trigger, whether changes are applied at once (auto) or "
-        "left as a previewed batch (review)."
+        "left as a previewed batch (review). Only `refresh` and `enrichment` "
+        "are read; `sweep` is kept for compatibility but unused: a manual "
+        "sweep's mode is the one it is queued with (preview or apply)."
     )
 
 
