@@ -116,6 +116,14 @@ function originOf(facet: ArtistFacetProposal): "catalog" | "ai" {
   return facet.origin === "catalog" ? "catalog" : "ai";
 }
 
+function facetKey(type: FacetDimension, value: string): string {
+  return `${type}:${normalizeValue(value)}`;
+}
+
+function isLowCatalog(facet: ArtistFacetProposal): boolean {
+  return originOf(facet) === "catalog" && !!facet.low_confidence;
+}
+
 function catalogLine(catalog: ArtistFacetCatalogBlock): string {
   if (!catalog.available)
     return "The catalog had no answer for this artist; these values come from AI.";
@@ -163,22 +171,49 @@ export function ArtistFacetInferenceDialog({
   const catalog = proposal?.catalog;
   const reviewing = !waiting && !error && proposal !== null;
 
-  // The review restarts whenever a new proposal (inference or refinement)
-  // arrives: every proposed value starts ticked.
+  // The curator's ticks, by value. A value without a choice starts ticked,
+  // except a low-confidence catalog value: one click on Approve must not
+  // promote it past the policy into a visible curated facet.
   const [reviewed, setReviewed] = useState(proposal);
-  const [kept, setKept] = useState<boolean[]>(() => facets.map(() => true));
+  const [choices, setChoices] = useState<Record<string, boolean>>({});
   const [added, setAdded] = useState<ManualFacet[]>([]);
   const [newDimension, setNewDimension] = useState("");
   const [newValue, setNewValue] = useState("");
   if (reviewed !== proposal) {
     setReviewed(proposal);
-    setKept(facets.map(() => true));
-    setAdded([]);
+    if (proposal?.refine?.length) {
+      // A refinement extends the same review: ticks carry over by value and
+      // an added value the AI now proposes becomes that proposed row.
+      const proposed = new Set(
+        facets.map((facet) => facetKey(facet.type, facet.value)),
+      );
+      const merged = { ...choices };
+      for (const facet of added) {
+        const key = facetKey(facet.type, facet.value);
+        if (proposed.has(key)) merged[key] = true;
+      }
+      setChoices(merged);
+      setAdded(
+        added.filter(
+          (facet) => !proposed.has(facetKey(facet.type, facet.value)),
+        ),
+      );
+    } else {
+      setChoices({});
+      setAdded([]);
+    }
   }
+  const isKept = (facet: ArtistFacetProposal) =>
+    choices[facetKey(facet.type, facet.value)] ?? !isLowCatalog(facet);
+  const choose = (facet: ArtistFacetProposal, keep: boolean) =>
+    setChoices((current) => ({
+      ...current,
+      [facetKey(facet.type, facet.value)]: keep,
+    }));
 
   const selection: ArtistFacetApprovalItem[] = [
     ...facets
-      .filter((_, index) => kept[index] ?? true)
+      .filter((facet) => isKept(facet))
       .map((facet) => ({
         type: facet.type,
         value: facet.value,
@@ -209,16 +244,12 @@ export function ArtistFacetInferenceDialog({
     const value = normalizeValue(newValue);
     const type = FACET_DIMENSIONS.find((item) => item === newDimension);
     if (!type || !value) return;
-    const existing = facets.findIndex(
-      (facet) => facet.type === type && normalizeValue(facet.value) === value,
+    const existing = facets.find(
+      (facet) => facetKey(facet.type, facet.value) === facetKey(type, value),
     );
-    if (existing >= 0) {
+    if (existing) {
       // Proposed already: keep it, with the origin the proposal gave it.
-      setKept((current) =>
-        facets.map((_, index) =>
-          index === existing ? true : current[index] ?? true,
-        ),
-      );
+      choose(existing, true);
     } else if (
       !added.some((facet) => facet.type === type && facet.value === value)
     ) {
@@ -312,9 +343,10 @@ export function ArtistFacetInferenceDialog({
             ) : null}
             {facets.length || added.length ? (
               <ul className="divide-y divide-border-quiet">
-                {facets.map((facet, index) => {
+                {facets.map((facet) => {
                   const origin = originOf(facet);
-                  const isKept = kept[index] ?? true;
+                  const kept = isKept(facet);
+                  const low = isLowCatalog(facet);
                   return (
                     <li
                       key={`${facet.type}:${facet.value}`}
@@ -323,16 +355,10 @@ export function ArtistFacetInferenceDialog({
                     >
                       <Checkbox
                         aria-label={`Keep ${facet.type} ${facet.value}`}
-                        checked={isKept}
+                        checked={kept}
                         disabled={saving}
                         onCheckedChange={(checked) =>
-                          setKept((current) =>
-                            facets.map((_, item) =>
-                              item === index
-                                ? checked === true
-                                : current[item] ?? true,
-                            ),
-                          )
+                          choose(facet, checked === true)
                         }
                         className="mt-0.5 shrink-0"
                       />
@@ -357,9 +383,11 @@ export function ArtistFacetInferenceDialog({
                             </span>
                           ) : null}
                         </div>
-                        {facet.low_confidence ? (
+                        {low ? (
                           <p className="m-0 text-xs text-state-warning-text">
-                            Low confidence: it does not cover {facet.type}.
+                            Low confidence: it does not cover {facet.type}. Left
+                            unticked it is rejected for good; ticked it becomes
+                            a visible curated facet.
                           </p>
                         ) : null}
                         {facet.unsupported ? (
@@ -372,7 +400,7 @@ export function ArtistFacetInferenceDialog({
                             {facet.rationale}
                           </p>
                         ) : null}
-                        {origin === "catalog" && !isKept ? (
+                        {origin === "catalog" && !kept && !low ? (
                           <p className="m-0 text-xs text-state-warning-text">
                             Will be rejected: the catalog will not offer it
                             again.

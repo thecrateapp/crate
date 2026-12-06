@@ -546,10 +546,21 @@ function BatchDetailPanel({
   const state = useApi<CatalogFacetBatchDetail>(
     catalogFacetsUrls.batch(batchId, offset),
   );
+  // After a successful apply or undo the actions stay disabled until the
+  // batch is read again: the stale status would otherwise offer a second
+  // click on an action that no longer applies.
+  const [staleData, setStaleData] = useState<CatalogFacetBatchDetail | null>(
+    null,
+  );
+  if (staleData && (state.data !== staleData || state.error)) {
+    setStaleData(null);
+    setBusy(false);
+  }
 
   async function run(action: "apply" | "undo") {
     setBusy(true);
     setMessage(null);
+    let refreshing = false;
     try {
       if (action === "apply") {
         const result = await applyCatalogBatch(batchId);
@@ -565,6 +576,10 @@ function BatchDetailPanel({
           `Batch ${batchId} undone: ${result.restored} restored, ${result.deleted} removed, ${result.skipped} left alone`,
         );
       }
+      if (state.data) {
+        refreshing = true;
+        setStaleData(state.data);
+      }
       state.refetch();
       onChanged();
     } catch (error) {
@@ -577,7 +592,7 @@ function BatchDetailPanel({
       setMessage(text);
       toast.error(text);
     } finally {
-      setBusy(false);
+      if (!refreshing) setBusy(false);
     }
   }
 

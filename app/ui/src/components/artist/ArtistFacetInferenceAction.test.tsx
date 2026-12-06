@@ -259,7 +259,9 @@ describe("catalog review", () => {
     const era = row("1990s");
     expect(within(era).getByText("Catalog")).toBeVisible();
     expect(
-      within(era).getByText("Low confidence: it does not cover era."),
+      within(era).getByText(
+        "Low confidence: it does not cover era. Left unticked it is rejected for good; ticked it becomes a visible curated facet.",
+      ),
     ).toBeVisible();
 
     const scene = row("basque rock");
@@ -326,16 +328,150 @@ describe("catalog review", () => {
     expect(props.onRefine).toHaveBeenCalledWith(["scene", "era"]);
   });
 
-  it("approves the ticked values with their exact origin", async () => {
-    const { props } = renderReview(refinedProposal);
+  it("starts low-confidence catalog values unticked and sends them only when ticked", async () => {
+    const { props } = renderReview(catalogProposal);
+    const low = within(row("1990s")).getByRole("checkbox", {
+      name: "Keep era 1990s",
+    });
+    expect(low).not.toBeChecked();
+    expect(
+      within(row("irun")).getByRole("checkbox", { name: "Keep origin irun" }),
+    ).toBeChecked();
+
     await userEvent.click(
-      within(row("1990s")).getByRole("checkbox", { name: "Keep era 1990s" }),
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(props.onApprove).toHaveBeenLastCalledWith([
+      {
+        type: "origin",
+        value: "irun",
+        confidence: "high",
+        rationale: "catalog:2026-12-05",
+        origin: "catalog",
+      },
+    ]);
+
+    await userEvent.click(low);
+    expect(low).toBeChecked();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(props.onApprove).toHaveBeenLastCalledWith([
+      {
+        type: "origin",
+        value: "irun",
+        confidence: "high",
+        rationale: "catalog:2026-12-05",
+        origin: "catalog",
+      },
+      {
+        type: "era",
+        value: "1990s",
+        confidence: "low",
+        rationale: "catalog:2026-12-05",
+        origin: "catalog",
+      },
+    ]);
+  });
+
+  it("warns that an unticked catalog value will be rejected", async () => {
+    renderReview(catalogProposal);
+    expect(within(row("irun")).queryByText(/Will be rejected/)).toBeNull();
+    await userEvent.click(
+      within(row("irun")).getByRole("checkbox", { name: "Keep origin irun" }),
     );
     expect(
-      within(row("1990s")).getByText(
+      within(row("irun")).getByText(
         "Will be rejected: the catalog will not offer it again.",
       ),
     ).toBeVisible();
+  });
+
+  it("keeps the curator's ticks and added values across a refinement", async () => {
+    const { props, rerender } = renderReview(catalogProposal);
+    // Untick a catalog value, tick the low one, add a value of one's own.
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Keep origin irun" }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Keep era 1990s" }),
+    );
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "New facet dimension" }),
+    );
+    await userEvent.click(await screen.findByRole("option", { name: "scene" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "New facet value" }),
+      "punk",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add facet" }));
+
+    rerender(
+      <ArtistFacetInferenceDialog {...props} proposal={refinedProposal} />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Keep origin irun" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Keep era 1990s" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Keep scene basque rock" }),
+    ).toBeChecked();
+    expect(within(row("punk")).getByText("Manual")).toBeVisible();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(props.onApprove).toHaveBeenLastCalledWith([
+      {
+        type: "era",
+        value: "1990s",
+        confidence: "low",
+        rationale: "catalog:2026-12-05",
+        origin: "catalog",
+      },
+      {
+        type: "scene",
+        value: "basque rock",
+        confidence: "medium",
+        rationale: "Part of the Basque radical rock movement.",
+        origin: "ai",
+      },
+      {
+        type: "label",
+        value: "oihuka",
+        confidence: "medium",
+        rationale: "Released records on Oihuka.",
+        origin: "ai",
+      },
+      {
+        type: "scene",
+        value: "punk",
+        confidence: "high",
+        rationale: "",
+        origin: "manual",
+      },
+    ]);
+
+    // A new inference (not a refinement) starts a fresh review.
+    rerender(
+      <ArtistFacetInferenceDialog
+        {...props}
+        proposal={{ ...catalogProposal }}
+      />,
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Keep origin irun" }),
+    ).toBeChecked();
+    expect(screen.queryByRole("listitem", { name: "scene punk" })).toBeNull();
+  });
+
+  it("approves the ticked values with their exact origin", async () => {
+    const { props } = renderReview(refinedProposal);
+    expect(
+      within(row("1990s")).getByRole("checkbox", { name: "Keep era 1990s" }),
+    ).not.toBeChecked();
     await userEvent.click(
       within(row("oihuka")).getByRole("checkbox", {
         name: "Keep label oihuka",

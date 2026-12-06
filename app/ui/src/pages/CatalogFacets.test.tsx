@@ -294,6 +294,47 @@ describe("CatalogFacets", () => {
     expect(toast.success).toHaveBeenCalledWith("Batch 7 applied: 6 changes");
   });
 
+  it("keeps apply disabled until the batch is read again", async () => {
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Open batch 7" }),
+    );
+    const detail = await screen.findByRole("region", { name: "Batch 7" });
+    const apply = within(detail).getByRole("button", {
+      name: "Apply batch 7",
+    });
+    // The refetch after apply hangs until the test releases it.
+    let release!: () => void;
+    routes[`GET ${API}/batches/7?limit=50&offset=0`] = () =>
+      new Promise((resolve) => {
+        release = () =>
+          resolve({
+            batch: { ...previewed, status: "applied" },
+            changes: page([change]),
+          });
+      });
+    await userEvent.click(apply);
+    await waitFor(() =>
+      expect(calls("POST", `${API}/batches/7/apply`)).toHaveLength(1),
+    );
+    await waitFor(() =>
+      expect(calls("GET", `${API}/batches/7?limit=50&offset=0`)).toHaveLength(
+        2,
+      ),
+    );
+    expect(apply).toBeDisabled();
+    await userEvent.click(apply);
+    expect(calls("POST", `${API}/batches/7/apply`)).toHaveLength(1);
+
+    release();
+    expect(
+      await within(detail).findByRole("button", { name: "Undo batch 7" }),
+    ).toBeEnabled();
+    expect(
+      within(detail).queryByRole("button", { name: "Apply batch 7" }),
+    ).toBeNull();
+  });
+
   it("undo button restores previous batch", async () => {
     renderPage();
     await userEvent.click(
