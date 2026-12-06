@@ -41,6 +41,7 @@ DEFAULT_SCHEDULES = {
     "backup_policies_tick": 300,  # 5min — start due backup policies, verify, drill (BK3)
     "backup_alerts": 300,  # 5min — push backup alerts and refresh backup metrics (BK6)
     "cleanup_user_data_exports": 3600,  # 1h — expire account data exports
+    "erase_deleted_users": 3600,  # 1h — erase deleted accounts past their retention window
 }
 
 SCHEDULED_TASKS = [

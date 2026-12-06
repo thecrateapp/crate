@@ -282,6 +282,7 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
     "crate_download": TaskTypeInfo("Crate Download", "playback"),
     "export_user_data": TaskTypeInfo("Account Data Export", "library"),
     "cleanup_user_data_exports": TaskTypeInfo("Clean Account Data Exports", "library"),
+    "erase_deleted_users": TaskTypeInfo("Erase Deleted Accounts", "library"),
     "generate_cast_spectrum": TaskTypeInfo("Cast Spectrum", "playback"),
     "prime_jam_auto_dj": TaskTypeInfo("Jam Room Auto DJ", "playback"),
     "generate_system_playlist": TaskTypeInfo("Playlist Generation", "playlists"),

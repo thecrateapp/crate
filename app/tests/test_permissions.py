@@ -2811,3 +2811,33 @@ def test_artist_enrichment_rejects_anonymous_request():
         get_artist_enrichment(request, "High Vis")  # type: ignore[arg-type]
 
     assert exc.value.status_code == 401
+
+
+def test_admin_purge_user_queues_erasure_only_for_deleted_accounts(monkeypatch):
+    from fastapi import HTTPException
+
+    from crate.api.auth import admin_purge_user
+
+    users = {
+        2: {"id": 2, "email": "gone@test.com", "status": "deleted"},
+        3: {"id": 3, "email": "here@test.com", "status": "active"},
+    }
+    queued = MagicMock()
+    monkeypatch.setattr("crate.api.auth.get_user_by_id", lambda uid: users.get(uid))
+    monkeypatch.setattr("crate.api.auth.create_task_dedup", queued)
+    monkeypatch.setattr("crate.api.auth.log_audit", MagicMock())
+
+    assert _run(admin_purge_user(_request_for("admin", user_id=1), 2)) == {"ok": True}  # type: ignore[arg-type]
+    queued.assert_called_once_with(
+        "erase_deleted_users",
+        {"user_id": 2},
+        dedup_key="erase_deleted_users:2",
+    )
+
+    with pytest.raises(HTTPException) as active:
+        _run(admin_purge_user(_request_for("admin", user_id=1), 3))  # type: ignore[arg-type]
+    assert active.value.status_code == 409
+
+    with pytest.raises(HTTPException) as missing:
+        _run(admin_purge_user(_request_for("admin", user_id=1), 99))  # type: ignore[arg-type]
+    assert missing.value.status_code == 404
