@@ -25,6 +25,11 @@ from typing import Any, Literal, NamedTuple, Self
 
 import httpx
 
+from crate.catalog_brain.registry import (
+    check_confidence,
+    check_role,
+    check_slug,
+)
 from crate.db.cache_settings import get_setting
 
 URL_ENV = "CRATE_BRAIN_URL"
@@ -100,6 +105,9 @@ class CatalogHealth(NamedTuple):
     catalog_version: str
     # None when the answer carries none of the counts.
     coverage: Coverage | None
+    # The fingerprint of the registry the catalog was built from; None for a
+    # catalog that does not publish one.
+    registry_hash: str | None = None
 
 
 class ConnectionConfig(NamedTuple):
@@ -125,6 +133,13 @@ def _count(value: Any) -> int | None:
 
 def _optional_text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _limit(value: int) -> int:
+    """A page size the service accepts (1 to 200)."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 200:
+        raise ValueError("A page holds between 1 and 200 entries")
+    return value
 
 
 def _facet_value(raw: Any) -> FacetValue | None:
@@ -222,6 +237,7 @@ class BrainClient:
         path: str,
         *,
         body: Any = None,
+        params: Mapping[str, str | int] | None = None,
         max_bytes: int | None = None,
         deadline: float | None = None,
     ) -> dict[str, Any]:
@@ -236,7 +252,9 @@ class BrainClient:
         limit = MAX_RESPONSE_BYTES if max_bytes is None else max_bytes
         ends = None if deadline is None else time.monotonic() + deadline
         try:
-            with self._client.stream(method, path, json=body) as response:
+            with self._client.stream(
+                method, path, json=body, params=params
+            ) as response:
                 if ends is not None and time.monotonic() > ends:
                     raise BrainError("timeout", "The catalog did not answer in time")
                 status = response.status_code
@@ -291,7 +309,97 @@ class BrainClient:
             raise _bad_response()
         counts = Coverage(*(_count(answer.get(field)) for field in Coverage._fields))
         covered = any(count is not None for count in counts)
-        return CatalogHealth(version, counts if covered else None)
+        return CatalogHealth(
+            version,
+            counts if covered else None,
+            _optional_text(answer.get("registry_hash")),
+        )
+
+    def _get(
+        self, path: str, params: Mapping[str, str | int] | None = None
+    ) -> dict[str, Any] | None:
+        """One read-only `GET` (same cap and errors as `_call`); None on a 404,
+        which is also what a catalog without the registry tables answers."""
+        try:
+            return self._call("GET", path, params=params)
+        except BrainError as error:
+            if error.code == "http_status" and error.status == 404:
+                return None
+            raise
+
+    def _list(self, path: str, key: str) -> list[dict[str, Any]]:
+        answer = self._get(path)
+        if answer is None:
+            return []
+        entries = answer.get(key)
+        if not isinstance(entries, list):
+            raise _bad_response()
+        return [entry for entry in entries if isinstance(entry, dict)]
+
+    def _detail(self, path: str, key: str) -> dict[str, Any] | None:
+        answer = self._get(path)
+        if answer is None:
+            return None
+        entry = answer.get(key)
+        if not isinstance(entry, dict):
+            raise _bad_response()
+        return entry
+
+    def labels(self) -> list[dict[str, Any]]:
+        """`GET /v1/labels`: the published featured labels (none for a catalog
+        that has no label tables)."""
+        return self._list("/v1/labels", "labels")
+
+    def label(self, slug: str) -> dict[str, Any] | None:
+        """`GET /v1/labels/{slug}`: one label with its MBIDs and Discogs ids."""
+        return self._detail(f"/v1/labels/{check_slug(slug)}", "label")
+
+    def label_artists(
+        self, slug: str, *, limit: int = 10, min_confidence: str = "low"
+    ) -> dict[str, Any] | None:
+        """`GET /v1/labels/{slug}/artists`: a page of the artists with original
+        discs on the label, the one with most first."""
+        return self._get(
+            f"/v1/labels/{check_slug(slug)}/artists",
+            {
+                "limit": _limit(limit),
+                "min_confidence": check_confidence(min_confidence),
+            },
+        )
+
+    def label_album_total(
+        self, slug: str, *, role: str = "original", min_confidence: str = "low"
+    ) -> int | None:
+        """How many albums the label has in `role` at `min_confidence` or
+        better (`GET /v1/labels/{slug}/albums?limit=1`, read as its `total`)."""
+        answer = self._get(
+            f"/v1/labels/{check_slug(slug)}/albums",
+            {
+                "limit": 1,
+                "role": check_role(role),
+                "min_confidence": check_confidence(min_confidence),
+            },
+        )
+        if answer is None:
+            return None
+        total = _count(answer.get("total"))
+        if total is None:
+            raise _bad_response()
+        return total
+
+    def scenes(self) -> list[dict[str, Any]]:
+        """`GET /v1/scenes`: the published scenes."""
+        return self._list("/v1/scenes", "scenes")
+
+    def scene(self, slug: str) -> dict[str, Any] | None:
+        """`GET /v1/scenes/{slug}`: one scene with its years and artist count."""
+        return self._detail(f"/v1/scenes/{check_slug(slug)}", "scene")
+
+    def scene_artists(self, slug: str, *, limit: int = 10) -> dict[str, Any] | None:
+        """`GET /v1/scenes/{slug}/artists`: a page of the scene's artists."""
+        return self._get(
+            f"/v1/scenes/{check_slug(slug)}/artists", {"limit": _limit(limit)}
+        )
 
     def artists_batch(self, items: Sequence[tuple[str, str]]) -> BatchResult:
         """`POST /v1/artists/batch` for `(id, name)` pairs, at most 200.
