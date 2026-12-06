@@ -1,11 +1,12 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import type { PlaySource, Track } from "@/contexts/player-types";
 import { getTrackCacheKey } from "@/contexts/player-utils";
+import { registerExitFlusher } from "@/lib/exit-flush";
 import { getListenAppPlatform, getListenDeviceType } from "@/lib/listen-device";
 import { postWithRetry } from "@/lib/play-event-queue";
 import { toTrackReferencePayload } from "@/lib/track-reference";
-import { getPlaybackSession } from "@/lib/playback-provenance";
+import { getReportablePlaybackSession } from "@/lib/playback-provenance";
 
 interface PlayEventSession {
   trackKey: string;
@@ -66,15 +67,24 @@ function buildSession(
   };
 }
 
-function dispatchPlayEvent(session: PlayEventSession, reason: FlushReason) {
-  if (session.track.offlineOnly) return;
+// The API rejects started_at > ended_at; a wall clock that stepped back
+// (sleep, NTP) mid-play would otherwise lose the whole event.
+function endedAtIso(startedAt: string): string {
+  return new Date(Math.max(Date.now(), Date.parse(startedAt))).toISOString();
+}
+
+function dispatchPlayEvent(
+  session: PlayEventSession,
+  reason: FlushReason,
+): Promise<void> {
+  if (session.track.offlineOnly) return Promise.resolve();
 
   const trackDurationSeconds = session.trackDurationSeconds;
   const playedSeconds = Math.max(0, session.listenedSeconds);
   const ref = toTrackReferencePayload(session.track);
 
   if (playedSeconds < PLAY_EVENT_MIN_SECONDS && reason !== "completed") {
-    return;
+    return Promise.resolve();
   }
 
   const completionRatio =
@@ -84,7 +94,7 @@ function dispatchPlayEvent(session: PlayEventSession, reason: FlushReason) {
   const wasCompleted = reason === "completed";
   const wasSkipped = reason === "skipped";
 
-  void postWithRetry("/api/me/play-events", {
+  return postWithRetry("/api/me/play-events", {
     client_event_id: generateClientEventId(),
     track_id: ref.track_id ?? null,
     global_track_uid: ref.global_track_uid ?? null,
@@ -94,7 +104,7 @@ function dispatchPlayEvent(session: PlayEventSession, reason: FlushReason) {
     artist: session.track.artist,
     album: session.track.album || "",
     started_at: session.startedAt,
-    ended_at: nowIso(),
+    ended_at: endedAtIso(session.startedAt),
     played_seconds: playedSeconds,
     track_duration_seconds: trackDurationSeconds,
     completion_ratio: completionRatio,
@@ -113,7 +123,10 @@ function dispatchPlayEvent(session: PlayEventSession, reason: FlushReason) {
         : null,
     device_type: getListenDeviceType(),
     app_platform: getListenAppPlatform(),
-    playback_session: getPlaybackSession(session.track),
+    playback_session: getReportablePlaybackSession(
+      session.track,
+      session.startedAt,
+    ),
   });
 }
 
@@ -158,13 +171,13 @@ export function usePlayEventTracker(
   // of JS's queue (started before the native load assigns its revision)
   // counts as JS's.
   const dispatch = useCallback(
-    (session: PlayEventSession, reason: FlushReason) => {
+    (session: PlayEventSession, reason: FlushReason): Promise<void> => {
       // Plays on a Cast receiver are never JS's: on Android native reports
       // them from the receiver's status (CastPlayReporter); elsewhere no
       // progress reaches JS while it casts.
-      if (session.cast) return;
-      if (isReportedNatively()) return;
-      dispatchPlayEvent(session, reason);
+      if (session.cast) return Promise.resolve();
+      if (isReportedNatively()) return Promise.resolve();
+      return dispatchPlayEvent(session, reason);
     },
     [isReportedNatively],
   );
@@ -187,7 +200,7 @@ export function usePlayEventTracker(
     const session = sessionRef.current;
     if (!session || session.cast === isCastPlayback()) return;
     sessionRef.current = null;
-    dispatch(session, "interrupted");
+    void dispatch(session, "interrupted");
   }, [dispatch, isCastPlayback]);
 
   const startSession = useCallback(
@@ -223,9 +236,24 @@ export function usePlayEventTracker(
         if (session.trackKey !== expectedKey) return;
       }
       sessionRef.current = null;
-      dispatch(session, reason);
+      void dispatch(session, reason);
     },
     [dispatch, syncCastPlayback],
+  );
+
+  // The app is about to quit: the open play lives only in this ref, so close
+  // it now and let the caller wait for the POST.
+  const flushOpenPlayForExit = useCallback((): Promise<void> => {
+    syncCastPlayback();
+    const session = sessionRef.current;
+    if (!session) return Promise.resolve();
+    sessionRef.current = null;
+    return dispatch(session, "interrupted");
+  }, [dispatch, syncCastPlayback]);
+
+  useEffect(
+    () => registerExitFlusher(flushOpenPlayForExit),
+    [flushOpenPlayForExit],
   );
 
   const rotateSession = useCallback(
@@ -248,7 +276,7 @@ export function usePlayEventTracker(
 
       const nextSession = nextTrack ? newSession(nextTrack, nextSource) : null;
       sessionRef.current = nextSession;
-      dispatch(session, reason);
+      void dispatch(session, reason);
     },
     [dispatch, newSession, syncCastPlayback],
   );
