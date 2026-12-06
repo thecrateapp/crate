@@ -116,3 +116,128 @@ jobs:
           CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
           build
         working-directory: app/listen/ios/App
+
+  # Unsigned device build for SideStore and AltStore Classic. They re-sign the
+  # IPA on the device with the person's own Apple ID, so it carries no
+  # entitlements: a personal team cannot hold Associated Domains.
+  sidestore-ipa:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    runs-on: macos-15
+    permissions:
+      contents: write # attach the IPA and source.json to the release
+    env:
+      CRATE_MOBILE_RELEASE: "true"
+      CRATE_REQUIRE_CUSTOM_CAST_RECEIVER: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+      CRATE_CAST_RECEIVER_APP_ID: ${{ vars.CAST_RECEIVER_APP_ID || 'CC1AD845' }}
+      VITE_CAST_CUSTOM_RECEIVER_ENABLED: ${{ vars.CAST_CUSTOM_RECEIVER_ENABLED || 'false' }}
+      VITE_CAST_RECEIVER_APP_ID: ${{ vars.CAST_RECEIVER_APP_ID || 'CC1AD845' }}
+      VITE_CRATE_CONNECT_FEATURE_ENABLED: ${{ vars.CRATE_CONNECT_FEATURE_ENABLED || 'false' }}
+      VITE_SENTRY_DSN: ${{ vars.SENTRY_LISTEN_DSN }}
+      VITE_SENTRY_ENVIRONMENT: production
+      VITE_SENTRY_RELEASE: crate-${{ github.sha }}
+      VITE_SENTRY_TRACES_SAMPLE_RATE: ${{ vars.SENTRY_LISTEN_TRACES_SAMPLE_RATE || '0.1' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Listen dependencies
+        run: npm ci
+
+      - name: Test the SideStore source generator
+        run: node --test scripts/sidestore-source.test.mjs
+        working-directory: app/listen
+
+      - name: Validate secure release configuration
+        run: node scripts/assert-release-mobile-config.mjs
+        working-directory: app/listen
+
+      - name: Build and sync Capacitor bundle
+        run: npm run build:cap
+        working-directory: app/listen
+
+      - name: Install CocoaPods
+        run: command -v pod >/dev/null || brew install cocoapods
+
+      - name: Install locked iOS dependencies
+        run: pod install --deployment
+        working-directory: app/listen/ios/App
+
+      - name: Resolve version and file names
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            IOS_MARKETING_VERSION=$(printf '%s' "$GITHUB_REF_NAME" \
+              | sed -E 's/^v//' | sed -E 's/-.*$//')
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          else
+            IOS_MARKETING_VERSION="0.0.0"
+            RELEASE_TAG="v0.0.0"
+          fi
+          echo "IOS_MARKETING_VERSION=$IOS_MARKETING_VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "IPA_NAME=crate-${RELEASE_TAG}.ipa" >> "$GITHUB_ENV"
+
+      - name: Archive an unsigned device build
+        run: >-
+          xcodebuild archive
+          -workspace App.xcworkspace
+          -scheme App
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -archivePath "$RUNNER_TEMP/Crate.xcarchive"
+          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGN_IDENTITY=""
+          CODE_SIGN_ENTITLEMENTS=""
+          CRATE_CAST_RECEIVER_APP_ID="$CRATE_CAST_RECEIVER_APP_ID"
+          MARKETING_VERSION="$IOS_MARKETING_VERSION"
+          CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+        working-directory: app/listen/ios/App
+
+      - name: Package the IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Crate.xcarchive/Products/Applications/App.app"
+          test -d "$app"
+          package="$RUNNER_TEMP/ipa"
+          mkdir -p "$package/Payload"
+          cp -R "$app" "$package/Payload/"
+          (cd "$package" && zip -qry "$GITHUB_WORKSPACE/$IPA_NAME" Payload)
+
+      - name: Describe the IPA as a SideStore source
+        shell: bash
+        run: |
+          set -euo pipefail
+          plutil -convert json -o "$RUNNER_TEMP/Info.json" \
+            "$RUNNER_TEMP/ipa/Payload/App.app/Info.plist"
+          node app/listen/scripts/sidestore-source.mjs \
+            "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$IPA_NAME" \
+            "$RUNNER_TEMP/Info.json" source.json
+
+      - name: Upload the IPA and source
+        uses: actions/upload-artifact@v7
+        with:
+          name: crate-sidestore-${{ env.RELEASE_TAG }}
+          path: |
+            ${{ env.IPA_NAME }}
+            source.json
+          if-no-files-found: error
+          retention-days: 30
+
+      # Only files, no body: the Android job writes the release notes.
+      - name: Attach the IPA and source to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            ${{ env.IPA_NAME }}
+            source.json
+          fail_on_unmatched_files: true

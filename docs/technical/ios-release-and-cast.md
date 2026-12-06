@@ -95,3 +95,27 @@ likely route.
 Distribution archive/signing stays in the protected release environment and
 must use Apple credentials stored as GitHub secrets. No Apple credential or
 provisioning profile belongs in the repository.
+
+## SideStore build (unsigned IPA)
+
+Tagged releases also attach `crate-<tag>.ipa` and `source.json` for SideStore and
+AltStore Classic, which re-sign the app on the device with the person's own Apple
+ID. The `sidestore-ipa` job in `build-ios.yml` produces them.
+
+- The archive is built with `CODE_SIGNING_ALLOWED=NO` and an empty
+  `CODE_SIGN_ENTITLEMENTS`. A free personal team cannot hold Associated Domains, so
+  universal links to `listen.lespedants.org` do not work in this build.
+- `app/listen/scripts/sidestore-source.mjs` writes `source.json` from the built
+  app's `Info.plist` and the IPA's byte size, because AltStore refuses a source
+  whose bundle id, version, build or size differ from the IPA. `downloadURL` points
+  at the versioned release asset, never `latest/download`. The generator lists both
+  the `versions` array and the legacy flat keys.
+- The job runs on pull requests that touch the workflow and uploads the IPA as an
+  artifact; it attaches to the release only on `v*` tags, and passes `files:` with no
+  `body` so it does not overwrite the Android job's release notes.
+- `IOS_SOURCE_PUBLISHED` in `app/web/src/lib/downloads.ts` keeps the iOS section on
+  `/apps` in a "next release" state. Flip it once a tag has published the IPA.
+
+TEST_GAP: installing the IPA through SideStore needs a physical iPhone and an Apple
+ID, so CI only proves that the archive builds and the source matches it. Sideload one
+build by hand before announcing the channel.
