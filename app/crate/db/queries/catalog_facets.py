@@ -38,6 +38,35 @@ def artists_for_sweep(
         return _impl(current)
 
 
+def artists_by_ids(
+    artist_ids: Sequence[int], *, session: Session | None = None
+) -> list[dict]:
+    """Return the given artists (``id``, ``name``, ``mbid``), by id.
+
+    Unknown ids are left out and repeated ids are returned once.
+    """
+    ids = list(dict.fromkeys(int(artist_id) for artist_id in artist_ids))
+    if not ids:
+        return []
+
+    def _impl(current: Session) -> list[dict]:
+        rows = current.execute(
+            text("""
+                SELECT id, name, mbid
+                FROM library_artists
+                WHERE id = ANY(:artist_ids)
+                ORDER BY id
+            """),
+            {"artist_ids": ids},
+        ).mappings()
+        return [dict(row) for row in rows]
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
 def catalog_rows(
     artist_ids: Sequence[int], *, session: Session | None = None
 ) -> dict[int, list[dict]]:
@@ -256,6 +285,7 @@ def status_counts(*, session: Session | None = None) -> dict:
 
 
 __all__ = [
+    "artists_by_ids",
     "artists_for_sweep",
     "batch",
     "batch_changes",

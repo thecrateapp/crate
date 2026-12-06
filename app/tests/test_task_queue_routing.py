@@ -24,6 +24,8 @@ def test_long_running_background_tasks_do_not_use_fast_queue():
         "enrich_artists",
         "compute_popularity",
         "bandcamp_radar_refresh",
+        "sync_catalog_artist_facets",
+        "refresh_catalog_facets",
     ):
         assert TASK_POOL_CONFIG[task_type].queue != "fast"
 
