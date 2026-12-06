@@ -261,3 +261,9 @@ def create_schema(cur):
     )
 
     create_artist_facet_assignments_v180_schema(cur)
+
+    from crate.db.schema_sections.catalog_registry_v181 import (
+        create_catalog_registry_v181_schema,
+    )
+
+    create_catalog_registry_v181_schema(cur)
