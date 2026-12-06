@@ -3,7 +3,9 @@ import { expect, test } from "@playwright/test";
 const PLATFORMS = ["android", "ios", "macos", "windows", "linux"];
 
 test.describe("apps page", () => {
-  test("the device row links to the platform chapters, in order", async ({ page }) => {
+  test("the device row links to the platform chapters, in order", async ({
+    page,
+  }) => {
     await page.goto("/apps");
 
     const hrefs = await page
@@ -57,8 +59,13 @@ test.describe("apps page", () => {
     { name: "desktop", width: 1509, height: 812 },
     { name: "mobile", width: 390, height: 844 },
   ]) {
-    test(`device outlines are fully drawn at every size (${viewport.name})`, async ({ page }) => {
-      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    test(`device outlines are fully drawn at every size (${viewport.name})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
       await page.goto("/apps");
 
       const drawings = page.locator(".dframe");
@@ -73,7 +80,8 @@ test.describe("apps page", () => {
           .poll(() =>
             drawing.evaluate((svg) =>
               [...svg.querySelectorAll(".o")].every(
-                (outline) => getComputedStyle(outline).strokeDashoffset === "0px",
+                (outline) =>
+                  getComputedStyle(outline).strokeDashoffset === "0px",
               ),
             ),
           )
@@ -82,10 +90,14 @@ test.describe("apps page", () => {
 
         const short = await drawing.evaluate((svg) => {
           const box = svg.getBoundingClientRect();
-          const scale = box.height / svg.viewBox.baseVal.height;
+          const scale =
+            box.height /
+            (svg as unknown as SVGSVGElement).viewBox.baseVal.height;
           // A dash of N path lengths covers the outline up to N times its natural size.
           return [...svg.querySelectorAll(".o")]
-            .map((outline) => parseFloat(getComputedStyle(outline).strokeDasharray))
+            .map((outline) =>
+              parseFloat(getComputedStyle(outline).strokeDasharray),
+            )
             .filter((dash) => !(dash >= scale));
         });
         expect(short, `drawing ${index}`).toEqual([]);
@@ -123,7 +135,8 @@ test.describe("apps page", () => {
             ?.getAnimations({ subtree: true })
             .filter(
               (animation) =>
-                animation instanceof CSSAnimation && animation.playState === "running",
+                animation instanceof CSSAnimation &&
+                animation.playState === "running",
             ).length,
         id,
       );
