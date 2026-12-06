@@ -1,0 +1,297 @@
+"""Turn catalog answers into batches of catalog facet changes.
+
+`plan_changes` is pure: from what is stored for an artist and what the catalog
+says now, it plans the `add`, `update` and `remove` changes of its catalog rows.
+`run_sweep` asks the catalog for a list of artists in blocks, records each
+artist's lookup state and writes one batch with every planned change, applied
+on the spot (`auto`) or left for review (`review`).
+
+Only catalog rows are ever planned: values a person approved
+(`library_artist_facets`) are read to make room and avoid duplicates, never
+written. Whether a row is shown (`active`) is decided by `apply_batch` from the
+policy, not here. Run it from a maintenance task, never an HTTP handler.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from crate.catalog_brain.client import (
+    MAX_BATCH_ITEMS,
+    ArtistResult,
+    BatchResult,
+    BrainClient,
+    BrainError,
+)
+from crate.catalog_brain.mapping import artist_facets
+from crate.catalog_brain.policy import MODES, allowed, load_policy
+from crate.db.queries.catalog_facets import (
+    catalog_rows,
+    curated_values,
+    rejected_values,
+)
+from crate.db.repositories.catalog_facets import (
+    apply_batch,
+    create_batch,
+    record_changes,
+    set_state,
+)
+
+# At most this many facets per artist, approved values included.
+MAX_FACETS_PER_ARTIST = 12
+# The service refuses a whole batch (422) when one item exceeds these.
+MAX_ID_LENGTH = 200
+MAX_NAME_LENGTH = 2000
+BATCH_KINDS: tuple[str, ...] = ("sweep", "refresh", "enrichment")
+# Which values fill the room an artist has left: by dimension, then confidence.
+DIMENSION_PREFERENCE: tuple[str, ...] = ("origin", "scene", "label", "era")
+CONFIDENCE_PREFERENCE: tuple[str, ...] = ("high", "medium", "low")
+
+# What a change's `after` carries and what makes a stored row differ.
+_VALUE_KEYS = ("name", "confidence", "sources", "role", "label_mbid")
+# What a change's `before` keeps of the stored row, so an undo can restore it.
+_BEFORE_KEYS = (*_VALUE_KEYS, "active", "batch_id", "catalog_version", "updated_at")
+_ACTIONS = ("add", "update", "remove")
+_TRANSIENT_CODES = frozenset({"timeout", "connection"})
+
+
+def _value(facet: Mapping[str, Any]) -> dict[str, Any]:
+    value = {key: facet.get(key) for key in _VALUE_KEYS}
+    value["sources"] = list(facet.get("sources") or [])
+    return value
+
+
+def _preference(facet: Mapping[str, Any]) -> tuple[int, int, str, str]:
+    return (
+        DIMENSION_PREFERENCE.index(facet["dimension"]),
+        CONFIDENCE_PREFERENCE.index(facet["confidence"]),
+        facet["name"],
+        facet["slug"],
+    )
+
+
+def _change(
+    artist_id: int,
+    key: tuple[str, str],
+    action: str,
+    *,
+    before: Mapping[str, Any] | None = None,
+    after: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "artist_id": artist_id,
+        "dimension": key[0],
+        "slug": key[1],
+        "action": action,
+        "before": {k: before.get(k) for k in _BEFORE_KEYS} if before else None,
+        "after": after,
+    }
+
+
+def plan_changes(
+    artist_id: int,
+    current: Sequence[dict[str, Any]],
+    result: ArtistResult,
+    *,
+    curated: set[tuple[str, str]],
+    rejected: set[tuple[str, str]],
+    room: int,
+) -> list[dict[str, Any]]:
+    """The changes that bring an artist's catalog rows to what the catalog says.
+
+    `current` holds the artist's stored catalog rows (active or not); `curated`
+    and `rejected` the `(dimension, slug)` pairs a person approved or rejected;
+    `room` how many catalog values the artist may hold. Nothing changes when the
+    catalog did not find the artist or found it under another name. Otherwise
+    the values that are neither curated nor rejected are kept by preference
+    (dimension, then confidence, then name) up to `room`, and every stored row
+    outside them is removed. One change per `(dimension, slug)`, in that order.
+    """
+    if not result.found or result.name_match is False:
+        return []
+    excluded = curated | rejected
+    candidates: dict[tuple[str, str], dict[str, Any]] = {}
+    for facet in artist_facets(result.facet_values):
+        key = (facet["dimension"], facet["slug"])
+        if key in excluded:
+            continue
+        seen = candidates.get(key)
+        if seen is None or CONFIDENCE_PREFERENCE.index(
+            facet["confidence"]
+        ) < CONFIDENCE_PREFERENCE.index(seen["confidence"]):
+            candidates[key] = facet
+    preferred = sorted(candidates.values(), key=_preference)[: max(room, 0)]
+    kept = {(facet["dimension"], facet["slug"]): _value(facet) for facet in preferred}
+    stored = {(str(row["dimension"]), str(row["slug"])): row for row in current}
+
+    changes: list[dict[str, Any]] = []
+    for key in sorted(kept.keys() | stored.keys()):
+        after = kept.get(key)
+        row = stored.get(key)
+        if row is None:
+            changes.append(_change(artist_id, key, "add", after=after))
+        elif after is None:
+            changes.append(_change(artist_id, key, "remove", before=row))
+        elif after != _value(row):
+            changes.append(_change(artist_id, key, "update", before=row, after=after))
+    return changes
+
+
+def _is_transient(error: BrainError) -> bool:
+    if error.code in _TRANSIENT_CODES:
+        return True
+    return (
+        error.code == "http_status"
+        and error.status is not None
+        and (error.status == 429 or error.status >= 500)
+    )
+
+
+def _lookup(client: BrainClient, block: Sequence[dict[str, Any]]) -> BatchResult:
+    """The catalog's answer for a block, one result per artist in its order."""
+    answer = client.artists_batch(
+        [(str(artist["mbid"]), str(artist["name"])) for artist in block]
+    )
+    if not answer.catalog_version or len(answer.results) != len(block):
+        raise BrainError("bad_response", "The catalog sent an unexpected answer")
+    return answer
+
+
+def _lookup_state(result: ArtistResult) -> str:
+    if not result.found:
+        return "not_found"
+    return "mismatch" if result.name_match is False else "found"
+
+
+def run_sweep(
+    artists: Sequence[dict[str, Any]], client: BrainClient, *, kind: str, mode: str
+) -> dict[str, Any]:
+    """Ask the catalog about `artists` (`id`, `name`, `mbid`) and batch the changes.
+
+    Artists without an MBID are left out (`no_mbid`, no state row); those whose
+    MBID or name the service would refuse are `skipped`. The rest go in blocks of
+    `MAX_BATCH_ITEMS`, and each artist's lookup state is recorded. A block that
+    fails leaves its artists `pending` (a transient failure) or `error`, and
+    changes nothing for them. One batch of `kind` holds every planned change; it
+    is applied in `auto` mode and stays `previewed` in `review` mode. No batch is
+    created when nothing changes.
+
+    The batch carries the version of the last block answered. Should the catalog
+    change version during the sweep, `catalog_versions` lists every version seen
+    so the caller can tell.
+    """
+    if kind not in BATCH_KINDS:
+        raise ValueError(f"Invalid catalog batch kind: {kind!r}")
+    if mode not in MODES:
+        raise ValueError(f"Invalid catalog batch mode: {mode!r}")
+
+    counts = dict.fromkeys(
+        (
+            "processed",
+            "skipped",
+            "no_mbid",
+            "found",
+            "mismatch",
+            "not_found",
+            "pending",
+            "error",
+        ),
+        0,
+    )
+    eligible: list[dict[str, Any]] = []
+    for artist in artists:
+        mbid = artist.get("mbid")
+        name = artist.get("name")
+        if not mbid:
+            counts["no_mbid"] += 1
+        elif (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(str(mbid)) > MAX_ID_LENGTH
+            or len(name) > MAX_NAME_LENGTH
+        ):
+            counts["skipped"] += 1
+        else:
+            eligible.append(artist)
+
+    changes: list[dict[str, Any]] = []
+    versions: list[str] = []
+    for start in range(0, len(eligible), MAX_BATCH_ITEMS):
+        block = eligible[start : start + MAX_BATCH_ITEMS]
+        counts["processed"] += len(block)
+        try:
+            answer = _lookup(client, block)
+        except BrainError as error:
+            state = "pending" if _is_transient(error) else "error"
+            for artist in block:
+                set_state(
+                    int(artist["id"]),
+                    state,
+                    catalog_version=None,
+                    name_match=None,
+                    error_code=error.code,
+                )
+            counts[state] += len(block)
+            continue
+
+        version = answer.catalog_version
+        if version not in versions:
+            versions.append(version)
+        ids = [int(artist["id"]) for artist in block]
+        stored = catalog_rows(ids)
+        curated = curated_values(ids)
+        rejected = rejected_values(ids)
+        # The client returns the results in the order of the block.
+        for artist, result in zip(block, answer.results, strict=True):
+            artist_id = int(artist["id"])
+            state = _lookup_state(result)
+            set_state(
+                artist_id,
+                state,
+                catalog_version=version,
+                name_match=result.name_match,
+            )
+            counts[state] += 1
+            approved = curated.get(artist_id, set())
+            changes.extend(
+                plan_changes(
+                    artist_id,
+                    stored.get(artist_id, []),
+                    result,
+                    curated=approved,
+                    rejected=rejected.get(artist_id, set()),
+                    room=max(0, MAX_FACETS_PER_ARTIST - len(approved)),
+                )
+            )
+
+    catalog_version = versions[-1] if versions else None
+    batch_id: int | None = None
+    batch_status: str | None = None
+    if changes and catalog_version:
+        batch_id = create_batch(kind, mode, catalog_version)
+        record_changes(batch_id, changes)
+        batch_status = "previewed"
+        if mode == "auto":
+            apply_batch(batch_id, active_by_dimension=allowed(load_policy()))
+            batch_status = "applied"
+
+    by_action = dict.fromkeys(_ACTIONS, 0)
+    for change in changes:
+        by_action[change["action"]] += 1
+    return {
+        "batch_id": batch_id,
+        "batch_status": batch_status,
+        "catalog_version": catalog_version,
+        "catalog_versions": versions,
+        **counts,
+        "changes": by_action,
+    }
+
+
+__all__ = [
+    "BATCH_KINDS",
+    "MAX_FACETS_PER_ARTIST",
+    "plan_changes",
+    "run_sweep",
+]

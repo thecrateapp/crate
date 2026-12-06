@@ -1,0 +1,673 @@
+"""The catalog change planner and the sweep that applies it.
+
+The planner is pure. The sweep runs against PostgreSQL (`pg_db`) with the
+catalog service replaced by an `httpx.MockTransport` that answers in the real
+response shape.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from crate.catalog_brain.client import ArtistResult, BrainClient, FacetValue
+from crate.catalog_brain.engine import plan_changes, run_sweep
+from crate.db.tx import transaction_scope
+from tests.conftest import PG_AVAILABLE
+
+pg_only = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
+
+VERSION = "2026-12-05"
+ARTIST_ID = 7
+
+
+# --- pure planner -----------------------------------------------------------
+
+
+def _fv(
+    dimension: str,
+    name: str,
+    confidence: str = "high",
+    sources: tuple[str, ...] = ("discogs", "mb"),
+    role: str | None = None,
+    label_mbid: str | None = None,
+) -> FacetValue:
+    return FacetValue(
+        dimension=dimension,
+        slug=name.lower(),
+        name=name,
+        confidence=confidence,
+        sources=sources,
+        role=role,
+        label_mbid=label_mbid,
+    )
+
+
+def _result(
+    *values: FacetValue, found: bool = True, name_match: bool | None = True
+) -> ArtistResult:
+    return ArtistResult(
+        id="mbid", found=found, name_match=name_match, facet_values=tuple(values)
+    )
+
+
+def _row(
+    dimension: str,
+    slug: str,
+    confidence: str = "high",
+    sources: list[str] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """A stored catalog row as `catalog_rows` returns it."""
+    return {
+        "artist_id": ARTIST_ID,
+        "dimension": dimension,
+        "slug": slug,
+        "name": slug.replace("-", " "),
+        "confidence": confidence,
+        "sources": sources if sources is not None else ["discogs", "mb"],
+        "role": None,
+        "label_mbid": None,
+        "active": True,
+        "catalog_version": "2026-11-01",
+        "batch_id": 3,
+        "updated_at": datetime(2026, 11, 1, tzinfo=UTC),
+        **extra,
+    }
+
+
+def _plan(
+    result: ArtistResult,
+    current: Iterable[dict[str, Any]] = (),
+    *,
+    curated: set[tuple[str, str]] | None = None,
+    rejected: set[tuple[str, str]] | None = None,
+    room: int = 12,
+) -> list[dict[str, Any]]:
+    return plan_changes(
+        ARTIST_ID,
+        list(current),
+        result,
+        curated=curated or set(),
+        rejected=rejected or set(),
+        room=room,
+    )
+
+
+def _keys(changes: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    return [(c["action"], c["dimension"], c["slug"]) for c in changes]
+
+
+def test_new_values_are_added() -> None:
+    changes = _plan(
+        _result(
+            _fv("origin", "Irun"),
+            _fv("scene", "C86", "medium", ("mb",)),
+            _fv("label", "Elefant", role="original", label_mbid="label-1"),
+            # Edition facets are not artist facets.
+            FacetValue("version", "remaster", "Remaster", "high", (), None, None),
+        )
+    )
+
+    assert _keys(changes) == [
+        ("add", "label", "elefant"),
+        ("add", "origin", "irun"),
+        ("add", "scene", "c86"),
+    ]
+    by_slug = {change["slug"]: change for change in changes}
+    assert by_slug["irun"] == {
+        "artist_id": ARTIST_ID,
+        "dimension": "origin",
+        "slug": "irun",
+        "action": "add",
+        "before": None,
+        "after": {
+            "name": "irun",
+            "confidence": "high",
+            "sources": ["discogs", "mb"],
+            "role": None,
+            "label_mbid": None,
+        },
+    }
+    assert by_slug["elefant"]["after"]["role"] == "original"
+    assert by_slug["elefant"]["after"]["label_mbid"] == "label-1"
+    assert by_slug["c86"]["after"]["sources"] == ["mb"]
+
+
+def test_unchanged_value_plans_nothing_and_changed_value_is_an_update() -> None:
+    current = [_row("origin", "irun"), _row("scene", "c86", "medium")]
+
+    assert (
+        _plan(_result(_fv("origin", "Irun"), _fv("scene", "C86", "medium")), current)
+        == []
+    )
+
+    changes = _plan(
+        _result(_fv("origin", "Irun", "low"), _fv("scene", "C86", "medium", ("mb",))),
+        current,
+    )
+
+    assert _keys(changes) == [("update", "origin", "irun"), ("update", "scene", "c86")]
+    irun = changes[0]
+    assert irun["after"]["confidence"] == "low"
+    # `before` is the stored row, so an undo can put it back.
+    assert irun["before"]["confidence"] == "high"
+    assert irun["before"]["active"] is True
+    assert irun["before"]["batch_id"] == 3
+    assert irun["before"]["catalog_version"] == "2026-11-01"
+    assert changes[1]["after"]["sources"] == ["mb"]
+
+
+def test_same_slug_twice_is_planned_once_with_the_best_confidence() -> None:
+    changes = _plan(
+        _result(
+            _fv("origin", "Irun", "low"),
+            _fv("origin", "IRUN", "high", ("discogs",)),
+            _fv("origin", "irun", "medium"),
+        )
+    )
+
+    assert _keys(changes) == [("add", "origin", "irun")]
+    assert changes[0]["after"]["confidence"] == "high"
+    assert changes[0]["after"]["sources"] == ["discogs"]
+
+
+def test_curated_value_is_not_added_or_removed() -> None:
+    curated = {("origin", "irun")}
+
+    assert _plan(_result(_fv("origin", "Irun")), curated=curated) == []
+    # A curated value the catalog no longer gives is not a catalog row: no change.
+    assert _plan(_result(), curated=curated) == []
+    # A catalog row that duplicates a value a person curated since is dropped.
+    changes = _plan(
+        _result(_fv("origin", "Irun")), [_row("origin", "irun")], curated=curated
+    )
+    assert _keys(changes) == [("remove", "origin", "irun")]
+
+
+def test_rejected_value_is_never_added() -> None:
+    rejected = {("scene", "c86")}
+
+    changes = _plan(
+        _result(_fv("origin", "Irun"), _fv("scene", "C86")), rejected=rejected
+    )
+
+    assert _keys(changes) == [("add", "origin", "irun")]
+    changes = _plan(
+        _result(_fv("scene", "C86")), [_row("scene", "c86")], rejected=rejected
+    )
+    assert _keys(changes) == [("remove", "scene", "c86")]
+
+
+def test_value_no_longer_given_is_removed_only_if_catalog_origin() -> None:
+    stored = _row("origin", "bilbao")
+    curated = {("scene", "c86")}
+
+    changes = _plan(_result(_fv("origin", "Irun")), [stored], curated=curated)
+
+    assert _keys(changes) == [("remove", "origin", "bilbao"), ("add", "origin", "irun")]
+    remove = changes[0]
+    assert remove["after"] is None
+    assert remove["before"]["name"] == "bilbao"
+    assert remove["before"]["updated_at"] == stored["updated_at"]
+
+
+@pytest.mark.parametrize(
+    ("found", "name_match"),
+    [(False, None), (True, False)],
+    ids=["not_found", "mismatch"],
+)
+def test_not_found_or_name_mismatch_changes_nothing(
+    found: bool, name_match: bool | None
+) -> None:
+    current = [_row("origin", "bilbao")]
+
+    changes = _plan(
+        _result(_fv("origin", "Irun"), found=found, name_match=name_match), current
+    )
+
+    assert changes == []
+
+
+def test_unknown_name_match_is_treated_as_a_match() -> None:
+    changes = _plan(_result(_fv("origin", "Irun"), name_match=None))
+
+    assert _keys(changes) == [("add", "origin", "irun")]
+
+
+def test_cap_of_12_keeps_preferred_dimensions() -> None:
+    values = [
+        *(
+            _fv("era", f"{decade}s", "high")
+            for decade in (1960, 1970, 1980, 1990, 2000)
+        ),
+        *(_fv("origin", f"Origin{i}", "medium") for i in range(4)),
+        *(_fv("scene", f"Scene{i}", "low") for i in range(3)),
+        _fv("label", "Elefant", "high"),
+    ]
+    current = [_row("era", "2000s")]
+    # Two curated values leave room for ten catalog values.
+    curated = {("origin", "irun"), ("scene", "twee")}
+
+    changes = _plan(_result(*values), current, curated=curated, room=10)
+
+    adds = {(c["dimension"], c["slug"]) for c in changes if c["action"] == "add"}
+    assert {slug for dim, slug in adds if dim == "origin"} == {
+        f"origin{i}" for i in range(4)
+    }
+    assert {slug for dim, slug in adds if dim == "scene"} == {
+        f"scene{i}" for i in range(3)
+    }
+    assert ("label", "elefant") in adds
+    # Origin, scene and label come first; era gets what is left, by name.
+    assert {slug for dim, slug in adds if dim == "era"} == {"1960s", "1970s"}
+    assert len(adds) == 10
+    assert ("remove", "era", "2000s") in _keys(changes)
+
+
+def test_no_room_removes_every_catalog_row() -> None:
+    changes = _plan(_result(_fv("origin", "Irun")), [_row("origin", "irun")], room=0)
+
+    assert _keys(changes) == [("remove", "origin", "irun")]
+
+
+def test_low_confidence_is_added_inactive_flag_in_after() -> None:
+    """A low value is planned like any other; `active` is not the planner's call.
+
+    `apply_batch` decides it from the policy (see
+    `test_auto_mode_batch_is_undoable`, where it is stored inactive).
+    """
+    changes = _plan(_result(_fv("era", "1990s", "low")))
+
+    assert _keys(changes) == [("add", "era", "1990s")]
+    assert changes[0]["after"]["confidence"] == "low"
+    assert "active" not in changes[0]["after"]
+
+
+# --- sweep ------------------------------------------------------------------
+
+
+class FakeCatalog:
+    """A catalog service: facet values per MBID, a version, failing blocks."""
+
+    def __init__(
+        self,
+        facets: dict[str, list[dict[str, Any]]] | None = None,
+        *,
+        version: str = VERSION,
+        not_found: Iterable[str] = (),
+        mismatch: Iterable[str] = (),
+        fail_status: dict[int, int] | None = None,
+        versions: dict[int, str] | None = None,
+    ) -> None:
+        self.facets = facets or {}
+        self.version = version
+        self.not_found = set(not_found)
+        self.mismatch = set(mismatch)
+        self.fail_status = fail_status or {}
+        self.versions = versions or {}
+        self.calls: list[list[dict[str, str]]] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/artists/batch"
+        items = json.loads(request.content)["items"]
+        call = len(self.calls)
+        self.calls.append(items)
+        if call in self.fail_status:
+            return httpx.Response(self.fail_status[call], text="synthetic failure")
+        results = []
+        for item in reversed(items):  # the service answers in any order
+            mbid = item["id"]
+            if mbid in self.not_found:
+                results.append({"id": mbid, "status": "not_found", "name_match": None})
+                continue
+            results.append(
+                {
+                    "id": mbid,
+                    "status": "found",
+                    "name_match": mbid not in self.mismatch,
+                    "profile": {"name": item["name"]},
+                    "meta": {"facet_values": self.facets.get(mbid, [])},
+                }
+            )
+        return httpx.Response(
+            200,
+            json={
+                "catalog_version": self.versions.get(call, self.version),
+                "results": results,
+            },
+        )
+
+    def client(self) -> BrainClient:
+        return BrainClient(
+            "http://brain.test", transport=httpx.MockTransport(self.handler)
+        )
+
+
+def _facet(
+    dimension: str, name: str, confidence: str = "high", **extra: Any
+) -> dict[str, Any]:
+    return {
+        "dimension": dimension,
+        "slug": name.lower(),
+        "name": name,
+        "confidence": confidence,
+        "sources": ["discogs", "mb"],
+        **extra,
+    }
+
+
+def _artists(count: int, *, prefix: str | None = None) -> list[dict[str, Any]]:
+    """Insert `count` artists with MBIDs in one statement; return them by id."""
+    tag = prefix or uuid4().hex[:8]
+    with transaction_scope() as session:
+        rows = session.execute(
+            text("""
+                INSERT INTO library_artists (name, slug, mbid)
+                SELECT 'Engine Artist ' || :tag || ' ' || g,
+                       'engine-' || :tag || '-' || g,
+                       'mbid-' || :tag || '-' || lpad(g::text, 4, '0')
+                FROM generate_series(1, :count) AS g
+                RETURNING id, name, mbid
+            """),
+            {"tag": tag, "count": count},
+        ).mappings()
+        return sorted((dict(row) for row in rows), key=lambda row: row["id"])
+
+
+def _artist(name: str, mbid: str | None) -> dict[str, Any]:
+    with transaction_scope() as session:
+        row = session.execute(
+            text("""
+                INSERT INTO library_artists (name, slug, mbid)
+                VALUES (:name, :slug, :mbid)
+                RETURNING id, name, mbid
+            """),
+            {"name": name, "slug": uuid4().hex[:12], "mbid": mbid},
+        ).mappings()
+        return dict(row.one())
+
+
+def _curate(artist_id: int, dimension: str, slug: str) -> None:
+    with transaction_scope() as session:
+        session.execute(
+            text("""
+                INSERT INTO library_artist_facets
+                    (artist_id, dimension, slug, name, confidence, provenance)
+                VALUES (:artist_id, :dimension, :slug, :slug, 'high', 'manual')
+            """),
+            {"artist_id": artist_id, "dimension": dimension, "slug": slug},
+        )
+
+
+def _rows(artist_id: int) -> list[tuple[str, str, str, bool]]:
+    from crate.db.queries.catalog_facets import catalog_rows
+
+    return [
+        (row["dimension"], row["slug"], row["confidence"], row["active"])
+        for row in catalog_rows([artist_id]).get(artist_id, [])
+    ]
+
+
+def _state(artist_id: int) -> dict[str, Any] | None:
+    with transaction_scope() as session:
+        row = (
+            session.execute(
+                text("""
+                    SELECT status, name_match, catalog_version, error_code
+                    FROM library_artist_catalog_state WHERE artist_id = :id
+                """),
+                {"id": artist_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row is not None else None
+
+
+def _batch_count() -> int:
+    with transaction_scope() as session:
+        return int(
+            session.execute(
+                text("SELECT COUNT(*) FROM catalog_facet_batches")
+            ).scalar_one()
+        )
+
+
+@pg_only
+def test_sweep_blocks_of_200(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    artists = _artists(401)
+    no_mbid = _artist("Engine Artist Without MBID", None)
+    too_long_name = _artist("x" * 2001, "mbid-too-long-name")
+    too_long_id = _artist("Engine Artist Long Id", "m" * 201)
+    catalog = FakeCatalog(
+        {artist["mbid"]: [_facet("origin", "Irun")] for artist in artists},
+        not_found=[artists[1]["mbid"]],
+        mismatch=[artists[2]["mbid"]],
+    )
+
+    summary = run_sweep(
+        [*artists, no_mbid, too_long_name, too_long_id],
+        catalog.client(),
+        kind="sweep",
+        mode="auto",
+    )
+
+    assert [len(call) for call in catalog.calls] == [200, 200, 1]
+    assert [item["id"] for call in catalog.calls for item in call] == [
+        artist["mbid"] for artist in artists
+    ]
+    assert catalog.calls[0][0]["name"] == artists[0]["name"]
+    assert summary["processed"] == 401
+    assert summary["skipped"] == 2
+    assert summary["no_mbid"] == 1
+    assert summary["found"] == 399
+    assert summary["not_found"] == 1
+    assert summary["mismatch"] == 1
+    assert summary["pending"] == summary["error"] == 0
+    assert summary["changes"] == {"add": 399, "update": 0, "remove": 0}
+    assert summary["catalog_version"] == VERSION
+    assert summary["catalog_versions"] == [VERSION]
+
+    stored = batch(summary["batch_id"])
+    assert stored["status"] == "applied"
+    assert stored["kind"] == "sweep"
+    assert stored["catalog_version"] == VERSION
+    assert _rows(artists[0]["id"]) == [("origin", "irun", "high", True)]
+    assert _rows(artists[1]["id"]) == []
+    assert _rows(artists[2]["id"]) == []
+    assert _state(artists[0]["id"]) == {
+        "status": "found",
+        "name_match": True,
+        "catalog_version": VERSION,
+        "error_code": None,
+    }
+    assert _state(artists[1]["id"])["status"] == "not_found"
+    assert _state(artists[2]["id"]) == {
+        "status": "mismatch",
+        "name_match": False,
+        "catalog_version": VERSION,
+        "error_code": None,
+    }
+    assert _state(no_mbid["id"]) is None
+    assert _state(too_long_name["id"]) is None
+    assert _state(too_long_id["id"]) is None
+
+
+@pg_only
+def test_error_in_one_block_leaves_applied_values_and_marks_pending(pg_db) -> None:
+    artists = _artists(201)
+    first, last = artists[0], artists[-1]
+    run_sweep(
+        artists,
+        FakeCatalog(
+            {
+                first["mbid"]: [_facet("origin", "Irun")],
+                last["mbid"]: [_facet("scene", "C86")],
+            }
+        ).client(),
+        kind="sweep",
+        mode="auto",
+    )
+    assert _rows(last["id"]) == [("scene", "c86", "high", True)]
+
+    # The new catalog drops both values, but the second block fails.
+    catalog = FakeCatalog({}, version="2026-12-20", fail_status={1: 503})
+    summary = run_sweep(artists, catalog.client(), kind="refresh", mode="auto")
+
+    assert [len(call) for call in catalog.calls] == [200, 1]
+    assert summary["found"] == 200
+    assert summary["pending"] == 1
+    assert summary["changes"] == {"add": 0, "update": 0, "remove": 1}
+    assert _rows(first["id"]) == []
+    # Nothing is taken away from the artists the catalog could not answer for.
+    assert _rows(last["id"]) == [("scene", "c86", "high", True)]
+    assert _state(last["id"]) == {
+        "status": "pending",
+        "name_match": None,
+        "catalog_version": None,
+        "error_code": "http_status",
+    }
+    assert _state(first["id"])["catalog_version"] == "2026-12-20"
+
+
+@pg_only
+@pytest.mark.parametrize(
+    ("status", "expected"), [(429, "pending"), (422, "error")], ids=["429", "422"]
+)
+def test_failed_block_is_pending_only_when_transient(
+    pg_db, status: int, expected: str
+) -> None:
+    artist = _artists(1)[0]
+    catalog = FakeCatalog(fail_status={0: status})
+
+    summary = run_sweep([artist], catalog.client(), kind="sweep", mode="auto")
+
+    assert summary[expected] == 1
+    assert summary["batch_id"] is None
+    assert summary["catalog_version"] is None
+    assert _state(artist["id"]) == {
+        "status": expected,
+        "name_match": None,
+        "catalog_version": None,
+        "error_code": "http_status",
+    }
+
+
+@pg_only
+def test_review_mode_creates_previewed_batch_without_writing_values(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch, batch_changes
+
+    artist = _artists(1)[0]
+    catalog = FakeCatalog({artist["mbid"]: [_facet("origin", "Irun")]})
+
+    summary = run_sweep([artist], catalog.client(), kind="enrichment", mode="review")
+
+    assert summary["changes"] == {"add": 1, "update": 0, "remove": 0}
+    stored = batch(summary["batch_id"])
+    assert stored["status"] == "previewed"
+    assert stored["kind"] == "enrichment"
+    assert stored["mode"] == "review"
+    recorded = batch_changes(summary["batch_id"], 10, 0)
+    assert [(c["dimension"], c["slug"], c["action"]) for c in recorded] == [
+        ("origin", "irun", "add")
+    ]
+    assert _rows(artist["id"]) == []
+    assert _state(artist["id"])["status"] == "found"
+
+
+@pg_only
+def test_auto_mode_batch_is_undoable(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories.catalog_facets import undo_batch
+
+    artist = _artists(1)[0]
+    _curate(artist["id"], "scene", "c86")
+    catalog = FakeCatalog(
+        {
+            artist["mbid"]: [
+                _facet("origin", "Irun"),
+                _facet("scene", "C86"),
+                _facet("era", "1990s", "low"),
+                _facet("label", "Elefant", role="original", label_mbid="label-1"),
+            ]
+        }
+    )
+
+    summary = run_sweep([artist], catalog.client(), kind="sweep", mode="auto")
+
+    assert summary["changes"] == {"add": 3, "update": 0, "remove": 0}
+    # The curated scene is not duplicated; the low era is kept but hidden.
+    assert _rows(artist["id"]) == [
+        ("era", "1990s", "low", False),
+        ("label", "elefant", "high", True),
+        ("origin", "irun", "high", True),
+    ]
+    assert batch(summary["batch_id"])["status"] == "applied"
+
+    undo = undo_batch(summary["batch_id"])
+
+    assert undo["deleted"] == 3
+    assert _rows(artist["id"]) == []
+    assert batch(summary["batch_id"])["status"] == "undone"
+
+
+@pg_only
+def test_second_sweep_with_same_version_is_empty(pg_db) -> None:
+    artists = _artists(3)
+    facets = {
+        artists[0]["mbid"]: [_facet("origin", "Irun"), _facet("era", "1990s", "low")],
+        artists[1]["mbid"]: [
+            _facet("label", "Elefant", role="original", label_mbid="l-1")
+        ],
+    }
+    first = run_sweep(artists, FakeCatalog(facets).client(), kind="sweep", mode="auto")
+    assert first["changes"]["add"] == 3
+    batches = _batch_count()
+
+    second = run_sweep(artists, FakeCatalog(facets).client(), kind="sweep", mode="auto")
+
+    assert second["batch_id"] is None
+    assert second["changes"] == {"add": 0, "update": 0, "remove": 0}
+    assert second["found"] == 3
+    assert second["catalog_version"] == VERSION
+    assert _batch_count() == batches
+
+
+@pg_only
+def test_blocks_with_different_versions_are_reported(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    artists = _artists(201)
+    catalog = FakeCatalog(
+        {artists[0]["mbid"]: [_facet("origin", "Irun")]},
+        versions={1: "2026-12-20"},
+    )
+
+    summary = run_sweep(artists, catalog.client(), kind="sweep", mode="auto")
+
+    assert summary["catalog_versions"] == [VERSION, "2026-12-20"]
+    assert summary["catalog_version"] == "2026-12-20"
+    assert batch(summary["batch_id"])["catalog_version"] == "2026-12-20"
+    assert _state(artists[0]["id"])["catalog_version"] == VERSION
+    assert _state(artists[-1]["id"])["catalog_version"] == "2026-12-20"
+
+
+def test_sweep_rejects_unknown_kind_or_mode() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no call expected")
+
+    client = BrainClient("http://brain.test", transport=httpx.MockTransport(handler))
+    with pytest.raises(ValueError):
+        run_sweep([], client, kind="policy", mode="auto")
+    with pytest.raises(ValueError):
+        run_sweep([], client, kind="sweep", mode="later")
