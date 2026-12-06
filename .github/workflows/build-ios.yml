@@ -233,11 +233,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Only files, no body: the Android job writes the release notes.
+      # Every release upload reads the same notes file, so the jobs never
+      # disagree about the body (tests/test_release_notes_workflows.py).
       - name: Attach the IPA and source to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          body_path: docs/releases/${{ github.ref_name }}.md
           files: |
             ${{ env.IPA_NAME }}
             source.json

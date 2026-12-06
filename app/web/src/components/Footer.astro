@@ -26,7 +26,9 @@ const { locale = "en" } = Astro.props;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 18px 30px;
+    /* Wrapped rows sit at least 44px apart (centre to centre), so the 44px
+       touch targets of neighbouring links never overlap. */
+    gap: 32px 30px;
     max-width: 1320px;
     margin: 0 auto;
     padding: 40px clamp(20px, 6vw, 96px) 56px;
