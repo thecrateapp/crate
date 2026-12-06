@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
+import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Switch } from "@crate/ui/primitives/Switch";
 import { Button } from "@crate/ui/shadcn/button";
 import {
@@ -78,7 +79,6 @@ function FacetRow({
   const noteId = useId();
   const notes = rowNotes(row);
   const meta = [
-    showDimension ? DIMENSION_LABEL[row.type] : null,
     row.confidence && !row.low ? `${row.confidence} confidence` : null,
     row.sources.length ? row.sources.map(sourceLabel).join(" · ") : null,
   ].filter((item): item is string => !!item);
@@ -99,6 +99,11 @@ function FacetRow({
           {row.value}
         </p>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {showDimension ? (
+            <MonoLabel as="span" tone="accent">
+              {DIMENSION_LABEL[row.type]}
+            </MonoLabel>
+          ) : null}
           <InfoBadge>{originLabel(row)}</InfoBadge>
           {row.low ? (
             <InfoBadge tone="warning">Low confidence</InfoBadge>
@@ -176,12 +181,9 @@ function FacetGroup({
   return (
     <section aria-labelledby={headingId} className="space-y-1">
       <div className="flex items-baseline justify-between gap-3">
-        <h3
-          id={headingId}
-          className="m-0 font-display text-sm font-semibold text-text-secondary-strong"
-        >
+        <MonoLabel as="h3" tone="accent" id={headingId}>
           {group.title}
-        </h3>
+        </MonoLabel>
         <span className="text-xs tabular-nums text-text-muted">
           {on} of {group.rows.length} on
         </span>

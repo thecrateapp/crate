@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { Loader2 } from "@crate/ui/icons";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
+import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Button } from "@crate/ui/shadcn/button";
 import {
   Dialog,
@@ -63,12 +64,9 @@ function AddFacetForm({
   const ready = !!type && !!normalizeFacetValue(value);
   return (
     <section aria-labelledby={headingId} className="space-y-2">
-      <h3
-        id={headingId}
-        className="m-0 font-display text-sm font-semibold text-text-secondary-strong"
-      >
+      <MonoLabel as="h3" tone="accent" id={headingId}>
         Add a facet
-      </h3>
+      </MonoLabel>
       <form
         className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_auto]"
         onSubmit={(event) => {

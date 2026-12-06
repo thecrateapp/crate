@@ -657,6 +657,15 @@ describe("catalog review", () => {
       expect(
         within(onArtist).getByRole("listitem", { name: new RegExp(value) }),
       ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Already on this artist" }),
+    ).toHaveClass("crate-mono-label", "text-accent-action-hi", "uppercase");
+    // In the mixed group each row names its dimension the same way.
+    expect(within(row("sst")).getByText("Label")).toHaveClass(
+      "crate-mono-label",
+      "text-accent-action-hi",
+      "uppercase",
+    );
     // The curated row the catalog proposes keeps its catalog origin.
     expect(within(row("1990s")).getByText("Catalog")).toBeVisible();
     expect(within(row("irun")).queryByText("Curated")).toBeNull();
@@ -810,6 +819,13 @@ describe("catalog review", () => {
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
     expect(groups).toEqual(["Origin", "Scene", "Label", "Era", "Add a facet"]);
+    // Section labels are accent MonoLabels, as in the other artist dialogs.
+    for (const heading of screen.getAllByRole("heading", { level: 3 }))
+      expect(heading).toHaveClass(
+        "crate-mono-label",
+        "text-accent-action-hi",
+        "uppercase",
+      );
     const era = screen.getByRole("region", { name: "Era" });
     expect(within(era).getByText("0 of 1 on")).toBeVisible();
     expect(
