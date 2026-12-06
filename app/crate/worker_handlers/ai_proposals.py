@@ -318,6 +318,10 @@ def _catalog_answer(artist: Mapping[str, Any]) -> dict[str, Any] | None:
     )
 
 
+# `ArtistFacetApproval.rationale` max length.
+_MAX_RATIONALE = 240
+
+
 def _curated(artist: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The facets a person already approved for a library artist, as the review
     shows them (`type`/`value`, like the candidates); none for a snapshot.
@@ -334,7 +338,9 @@ def _curated(artist: Mapping[str, Any]) -> list[dict[str, Any]]:
             "value": row["name"],
             "slug": row["slug"],
             "confidence": row["confidence"],
-            "rationale": row["rationale"] or "",
+            # Merged facets join rationales unclipped; an approval takes at
+            # most 240 characters, and keeps the stored rationale anyway.
+            "rationale": (row["rationale"] or "")[:_MAX_RATIONALE],
             "provenance": row["provenance"],
             "provenance_model": row["provenance_model"],
         }

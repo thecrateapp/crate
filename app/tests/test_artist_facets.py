@@ -1657,3 +1657,38 @@ def test_approve_over_the_cap_with_curated_facets_is_refused(
     )
     assert within.status_code == 200, within.text
     assert len(_curated_rows(artist_id)) == 12
+
+
+def test_curated_facet_with_a_long_rationale_can_be_kept(pg_db, test_app, monkeypatch):
+    """Merged facets join their rationales unclipped; the review offers them
+    clipped to what an approval accepts, and the stored one is kept."""
+    artist_id = _catalog_artist("Long Rationale Artist", "long-rationale-artist")
+    long_rationale = "merged reason " * 30
+    _curate_rows(artist_id, [("scene", "c86", "high", "manual", None, long_rationale)])
+    result = _infer_library_artist(
+        monkeypatch, artist_id, FakeCatalog([_catalog_value("origin", "irun")])
+    )
+    _completed_task(monkeypatch, artist_id, result)
+    curated = result["curated"][0]
+    assert len(curated["rationale"]) <= 240
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                {
+                    "type": curated["type"],
+                    "value": curated["value"],
+                    "confidence": curated["confidence"],
+                    "rationale": curated["rationale"],
+                    "origin": "manual",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert _curated_rows(artist_id) == [
+        ("scene", "c86", "high", "manual", None, long_rationale)
+    ]
