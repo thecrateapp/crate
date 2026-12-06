@@ -1483,9 +1483,7 @@ def _associated_app_ids() -> list[str]:
     team_id = os.environ.get("APPLE_TEAM_ID", "").strip()
     if not team_id:
         return []
-    bundle_id = os.environ.get(
-        "APPLE_LISTEN_BUNDLE_ID", "org.lespedants.crate.listen"
-    ).strip()
+    bundle_id = os.environ.get("APPLE_LISTEN_BUNDLE_ID", "app.cratemusic.crate").strip()
     return [f"{team_id}.{bundle_id}"]
 
 

@@ -7,6 +7,7 @@ const PAGES = [
   "/architecture",
   "/developers",
   "/install",
+  "/apps",
   "/why",
   "/privacy",
   "/support",

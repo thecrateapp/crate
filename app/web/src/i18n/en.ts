@@ -115,6 +115,7 @@ export const en = {
   "explore.blog": "{count}-chapter history, technical articles",
   "footer.manifesto": "Read the manifesto",
   "footer.license": "AGPL-3.0",
+  "footer.apps": "Apps",
   "footer.privacy": "Privacy",
   "footer.support": "Support",
   "page.back": "Back to home",
