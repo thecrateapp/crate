@@ -397,10 +397,13 @@ def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch)
             ("scene", "edited-scene", "manual", None),
         ]
 
+    # Approving again an already curated value keeps how it was curated.
     without_task = test_app.post(url, json={"facets": payload["facets"][:1]})
     assert without_task.status_code == 200
     with read_scope() as session:
-        assert _facet_rows(session, artist_id) == [("era", "1980s", "manual", None)]
+        assert _facet_rows(session, artist_id) == [
+            ("era", "1980s", "ai_inference", "fixture-model")
+        ]
 
     task["params"] = {"artist_id": artist_id + 1}
     assert test_app.post(url, json=payload).status_code == 422
@@ -746,12 +749,16 @@ def _infer(
     rejected=None,
     refine=None,
     resume=True,
+    curated=None,
 ) -> dict:
     """Run the infer task for one library artist with the catalog and model faked."""
     from crate.worker_handlers import ai_proposals
 
     artist = artist or {"id": 7, "name": "Fixture Artist", "mbid": CATALOG_MBID}
     monkeypatch.setattr(ai_proposals, "get_library_artist_by_id", lambda _id: artist)
+    monkeypatch.setattr(
+        ai_proposals, "get_curated_artist_facets", lambda _id: list(curated or [])
+    )
     monkeypatch.setattr(
         ai_proposals,
         "brain_client",
@@ -1426,3 +1433,227 @@ def test_approval_writes_nothing_when_the_facets_are_invalid(
     assert response.status_code == 422
     with read_scope() as session:
         assert _catalog_tables(session, artist_id) == before
+
+
+# --- curated facets in the review (database-backed) --------------------------
+
+
+def _curate_rows(artist_id: int, rows: list[tuple]) -> None:
+    """Curated rows: (dimension, slug, confidence, provenance, model, rationale)."""
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        for dimension, slug, confidence, provenance, model, rationale in rows:
+            session.execute(
+                text(
+                    "INSERT INTO library_artist_facets (artist_id, dimension, slug, "
+                    "name, confidence, rationale, provenance, provenance_model) "
+                    "VALUES (:a, :d, :s, :n, :c, :r, :p, :m)"
+                ),
+                {
+                    "a": artist_id,
+                    "d": dimension,
+                    "s": slug,
+                    "n": slug.replace("-", " "),
+                    "c": confidence,
+                    "r": rationale,
+                    "p": provenance,
+                    "m": model,
+                },
+            )
+
+
+def _curated_rows(artist_id: int) -> list[tuple]:
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return [
+            tuple(row)
+            for row in session.execute(
+                text(
+                    "SELECT dimension, slug, confidence, provenance, "
+                    "provenance_model, rationale FROM library_artist_facets "
+                    "WHERE artist_id = :id ORDER BY dimension, slug"
+                ),
+                {"id": artist_id},
+            )
+        ]
+
+
+def test_infer_result_lists_the_curated_facets(pg_db, monkeypatch):
+    artist_id = _catalog_artist("Curated Infer Artist", "curated-infer-artist")
+    _curate_rows(
+        artist_id,
+        [
+            ("label", "sst", "high", "manual", None, "typed by a curator"),
+            ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
+        ],
+    )
+    expected = [
+        {
+            "type": "era",
+            "value": "1980s",
+            "slug": "1980s",
+            "confidence": "medium",
+            "rationale": "model said",
+            "provenance": "ai_inference",
+            "provenance_model": "old-model",
+        },
+        {
+            "type": "label",
+            "value": "sst",
+            "slug": "sst",
+            "confidence": "high",
+            "rationale": "typed by a curator",
+            "provenance": "manual",
+            "provenance_model": None,
+        },
+    ]
+
+    from_catalog = _infer_library_artist(
+        monkeypatch, artist_id, FakeCatalog([_catalog_value("origin", "irun")])
+    )
+    from_model = _infer_library_artist(
+        monkeypatch,
+        artist_id,
+        FakeCatalog([_catalog_value("origin", "irun")]),
+        refine=["scene"],
+        model=FakeModel([_ai_facet("scene", "basque rock")]),
+    )
+
+    assert from_catalog["curated"] == expected
+    assert from_model["curated"] == expected
+
+
+def test_infer_result_of_an_artist_snapshot_has_no_curated_facets(monkeypatch):
+    from crate.worker_handlers import ai_proposals
+
+    monkeypatch.setattr(
+        ai_proposals,
+        "get_curated_artist_facets",
+        lambda _id: pytest.fail("a snapshot has no library facets"),
+    )
+    monkeypatch.setattr(
+        "crate.ai.consumers.resume_action", lambda *_a, **_k: {"accepted": True}
+    )
+    monkeypatch.setattr("crate.llm.ask_structured", FakeModel([]))
+
+    result = ai_proposals._handle_infer_artist_facets(
+        "infer-task",
+        {
+            "artist_snapshot": {"name": "Snapshot Artist"},
+            "ai_acceptance": {"action_id": "x"},
+        },
+        {},
+    )
+
+    assert result["curated"] == []
+
+
+def test_approve_keeps_curated_facets_ticked_and_their_provenance(
+    pg_db, test_app, monkeypatch
+):
+    artist_id = _catalog_artist("Kept Curated Artist", "kept-curated-artist")
+    _curate_rows(
+        artist_id,
+        [
+            ("label", "sst", "high", "manual", None, "typed by a curator"),
+            ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
+            ("origin", "irun", "medium", "legacy", None, "from tags"),
+            ("scene", "c86", "high", "manual", None, ""),
+        ],
+    )
+    # The catalog offers a value already curated (origin irun) and a new one.
+    catalog = FakeCatalog(
+        [_catalog_value("origin", "irun"), _catalog_value("scene", "basque rock")]
+    )
+    result = _infer_library_artist(monkeypatch, artist_id, catalog)
+    _completed_task(monkeypatch, artist_id, result)
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                # Curated values the dialog showed, kept ticked (as manual).
+                {"type": "label", "value": "sst", "confidence": "high"},
+                {
+                    "type": "era",
+                    "value": "1980s",
+                    "confidence": "medium",
+                    "rationale": "model said",
+                    "origin": "manual",
+                },
+                # The catalog's copy of a curated value, kept ticked.
+                {
+                    "type": "origin",
+                    "value": "irun",
+                    "confidence": "high",
+                    "origin": "catalog",
+                },
+                {
+                    "type": "scene",
+                    "value": "basque rock",
+                    "confidence": "high",
+                    "origin": "catalog",
+                },
+                # scene c86 was unticked.
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert _curated_rows(artist_id) == [
+        ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
+        ("label", "sst", "high", "manual", None, "typed by a curator"),
+        ("origin", "irun", "medium", "legacy", None, "from tags"),
+        (
+            "scene",
+            "basque-rock",
+            "high",
+            "manual",
+            None,
+            f"catalog:{CATALOG_VERSION}",
+        ),
+    ]
+
+
+def test_approve_over_the_cap_with_curated_facets_is_refused(
+    pg_db, test_app, monkeypatch
+):
+    artist_id = _catalog_artist("Capped Curated Artist", "capped-curated-artist")
+    curated = [
+        ("scene", f"scene-{index}", "high", "manual", None, "") for index in range(10)
+    ]
+    _curate_rows(artist_id, curated)
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun"),
+            _catalog_value("label", "sst"),
+            _catalog_value("era", "1980s"),
+        ]
+    )
+    _completed_task(
+        monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
+    )
+    kept = [
+        {"type": "scene", "value": f"scene {index}", "confidence": "high"}
+        for index in range(10)
+    ]
+    offered = [
+        {"type": dimension, "value": value, "confidence": "high", "origin": "catalog"}
+        for dimension, value in (("origin", "irun"), ("label", "sst"), ("era", "1980s"))
+    ]
+    url = f"/api/artists/{artist_id}/facets/approve"
+
+    over = test_app.post(
+        url, json={"task_id": "catalog-task", "facets": kept + offered}
+    )
+
+    assert over.status_code == 422
+    assert _curated_rows(artist_id) == sorted(curated)
+    within = test_app.post(
+        url, json={"task_id": "catalog-task", "facets": kept + offered[:2]}
+    )
+    assert within.status_code == 200, within.text
+    assert len(_curated_rows(artist_id)) == 12

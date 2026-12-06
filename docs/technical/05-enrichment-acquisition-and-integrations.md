@@ -89,6 +89,13 @@ counts as unset):
 - `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty, on
   the same three services as the URL.
 
+"Infer facets" on an artist page shows the catalog's (or the model's)
+proposal next to the facets the artist already has, ticked. Approving saves the
+ticked set: an existing facet left ticked keeps how it was approved
+(confidence, rationale, provenance), one unticked is removed. A catalog value
+of medium or high confidence left out is rejected for good; a low one left out
+just stays an inactive catalog value.
+
 A sweep's plan for an artist replaces what older previewed batches planned
 for it: those changes leave the older previews (applied, undone and policy
 batches are never touched), and a preview left empty is closed as `failed`

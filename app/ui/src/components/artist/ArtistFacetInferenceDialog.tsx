@@ -64,8 +64,25 @@ export interface ArtistFacetCatalogBlock {
   missing: FacetDimension[];
 }
 
+/** A facet the artist already has (`library_artist_facets`). */
+export interface ArtistFacetCuratedValue {
+  type: FacetDimension;
+  value: string;
+  slug?: string;
+  confidence: FacetConfidence;
+  rationale: string;
+  provenance?: string;
+  provenance_model?: string | null;
+}
+
 export interface ArtistFacetProposalResult {
   facets?: ArtistFacetProposal[];
+  /**
+   * The facets the artist already has. Approval replaces the whole set, so
+   * they are listed (ticked) and kept unless unticked. Missing on results
+   * from before this field: those reviews cannot show them.
+   */
+  curated?: ArtistFacetCuratedValue[];
   summary?: string;
   abstained?: boolean;
   model?: string | null;
@@ -91,6 +108,8 @@ interface ManualFacet {
   type: FacetDimension;
   value: string;
 }
+
+type FacetRef = Pick<ManualFacet, "type" | "value">;
 
 const ORIGIN_LABEL: Record<ArtistFacetOrigin, string> = {
   catalog: "Catalog",
@@ -168,13 +187,27 @@ export function ArtistFacetInferenceDialog({
 }) {
   const model = useActionLLMStatus("artists.facets.infer");
   const facets = proposal?.facets ?? [];
+  const curated = proposal?.curated ?? [];
   const catalog = proposal?.catalog;
+  const proposedKeys = new Set(
+    facets.map((facet) => facetKey(facet.type, facet.value)),
+  );
+  const curatedKeys = new Set(
+    curated.map((facet) => facetKey(facet.type, facet.value)),
+  );
+  // A curated value the proposal also offers is shown once, as that row.
+  const curatedOnly = curated.filter(
+    (facet) => !proposedKeys.has(facetKey(facet.type, facet.value)),
+  );
+  const isCurated = (facet: FacetRef) =>
+    curatedKeys.has(facetKey(facet.type, facet.value));
   const reviewing = !waiting && !error && proposal !== null;
 
   // The curator's ticks, by value. A value without a choice starts ticked,
   // except a low-confidence catalog value: one click on Approve must not
   // promote it past the policy into a visible curated facet. Left unticked,
-  // a low value is not rejected: it stays a hidden catalog value.
+  // a low value is not rejected: it stays a hidden catalog value. A value the
+  // artist already has always starts ticked: approving must not drop it.
   const [reviewed, setReviewed] = useState(proposal);
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   const [added, setAdded] = useState<ManualFacet[]>([]);
@@ -205,8 +238,11 @@ export function ArtistFacetInferenceDialog({
     }
   }
   const isKept = (facet: ArtistFacetProposal) =>
-    choices[facetKey(facet.type, facet.value)] ?? !isLowCatalog(facet);
-  const choose = (facet: ArtistFacetProposal, keep: boolean) =>
+    choices[facetKey(facet.type, facet.value)] ??
+    (isCurated(facet) || !isLowCatalog(facet));
+  const isCuratedKept = (facet: FacetRef) =>
+    choices[facetKey(facet.type, facet.value)] ?? true;
+  const choose = (facet: FacetRef, keep: boolean) =>
     setChoices((current) => ({
       ...current,
       [facetKey(facet.type, facet.value)]: keep,
@@ -221,6 +257,15 @@ export function ArtistFacetInferenceDialog({
         confidence: facet.confidence,
         rationale: facet.rationale,
         origin: originOf(facet),
+      })),
+    ...curatedOnly
+      .filter((facet) => isCuratedKept(facet))
+      .map((facet) => ({
+        type: facet.type,
+        value: facet.value,
+        confidence: facet.confidence,
+        rationale: facet.rationale ?? "",
+        origin: "manual" as const,
       })),
     ...added.map((facet) => ({
       type: facet.type,
@@ -248,9 +293,15 @@ export function ArtistFacetInferenceDialog({
     const existing = facets.find(
       (facet) => facetKey(facet.type, facet.value) === facetKey(type, value),
     );
+    const existingCurated = curatedOnly.find(
+      (facet) => facetKey(facet.type, facet.value) === facetKey(type, value),
+    );
     if (existing) {
       // Proposed already: keep it, with the origin the proposal gave it.
       choose(existing, true);
+    } else if (existingCurated) {
+      // The artist has it already: keep it as it was curated.
+      choose(existingCurated, true);
     } else if (
       !added.some((facet) => facet.type === type && facet.value === value)
     ) {
@@ -267,8 +318,9 @@ export function ArtistFacetInferenceDialog({
             Review facets for {artist.name}
           </DialogTitle>
           <DialogDescription>
-            Approval replaces all of this artist&apos;s approved facets with the
-            ticked values, up to {MAX_ARTIST_FACETS}.
+            Approval saves the ticked values as this artist&apos;s facets, up to{" "}
+            {MAX_ARTIST_FACETS}. Facets it already has are listed and kept
+            unless you untick them.
           </DialogDescription>
         </DialogHeader>
         {waiting ? (
@@ -342,7 +394,7 @@ export function ArtistFacetInferenceDialog({
                 it: the catalog will not offer it again for this artist.
               </p>
             ) : null}
-            {facets.length || added.length ? (
+            {facets.length || curatedOnly.length || added.length ? (
               <ul className="divide-y divide-border-quiet">
                 {facets.map((facet) => {
                   const origin = originOf(facet);
@@ -374,6 +426,9 @@ export function ArtistFacetInferenceDialog({
                           <InfoBadge tone={ORIGIN_TONE[origin]}>
                             {ORIGIN_LABEL[origin]}
                           </InfoBadge>
+                          {isCurated(facet) ? (
+                            <InfoBadge tone="neutral">Curated</InfoBadge>
+                          ) : null}
                           {facet.unsupported ? (
                             <InfoBadge tone="warning">Unsupported</InfoBadge>
                           ) : null}
@@ -408,6 +463,48 @@ export function ArtistFacetInferenceDialog({
                             again.
                           </p>
                         ) : null}
+                        {isCurated(facet) && !kept ? (
+                          <p className="m-0 text-xs text-state-warning-text">
+                            Will be removed from this artist.
+                          </p>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+                {curatedOnly.map((facet) => {
+                  const kept = isCuratedKept(facet);
+                  return (
+                    <li
+                      key={`curated:${facet.type}:${facet.value}`}
+                      aria-label={`${facet.type} ${facet.value}`}
+                      className="flex items-start gap-3 py-3 first:pt-0"
+                    >
+                      <Checkbox
+                        aria-label={`Keep ${facet.type} ${facet.value}`}
+                        checked={kept}
+                        disabled={saving}
+                        onCheckedChange={(checked) =>
+                          choose(facet, checked === true)
+                        }
+                        className="mt-0.5 shrink-0"
+                      />
+                      <MonoLabel tone="accent" className="w-14 shrink-0">
+                        {facet.type}
+                      </MonoLabel>
+                      <div className="min-w-0 space-y-1">
+                        <p className="m-0 text-sm font-medium text-text-primary">
+                          {facet.value}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                          <InfoBadge tone="neutral">Curated</InfoBadge>
+                          <span>{facet.confidence} confidence</span>
+                        </div>
+                        {kept ? null : (
+                          <p className="m-0 text-xs text-state-warning-text">
+                            Will be removed from this artist.
+                          </p>
+                        )}
                       </div>
                     </li>
                   );

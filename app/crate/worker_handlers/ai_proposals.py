@@ -22,6 +22,7 @@ import httpx
 
 from crate.ai.contracts import AIConfigurationError
 from crate.catalog_brain.client import BrainError, brain_client
+from crate.db.queries.artist_facets import get_curated_artist_facets
 from crate.db.queries.catalog_facets import rejected_values
 from crate.db.repositories.genres_taxonomy_metadata import set_genre_eq_gains
 from crate.db.repositories.library import get_library_artist_by_id
@@ -317,6 +318,30 @@ def _catalog_answer(artist: Mapping[str, Any]) -> dict[str, Any] | None:
     )
 
 
+def _curated(artist: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The facets a person already approved for a library artist, as the review
+    shows them (`type`/`value`, like the candidates); none for a snapshot.
+
+    The review lists them so that approving, which replaces the artist's whole
+    facet set, never drops one the curator did not see.
+    """
+    artist_id = artist.get("id")
+    if not isinstance(artist_id, int):
+        return []
+    return [
+        {
+            "type": row["dimension"],
+            "value": row["name"],
+            "slug": row["slug"],
+            "confidence": row["confidence"],
+            "rationale": row["rationale"] or "",
+            "provenance": row["provenance"],
+            "provenance_model": row["provenance_model"],
+        }
+        for row in get_curated_artist_facets(artist_id)
+    ]
+
+
 def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dict:
     """Propose facets for one artist; nothing is saved until a curator approves.
 
@@ -324,7 +349,8 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
     asked for, its values are the proposal and the model is not called (nor the
     AI action resumed). With `refine`, the model is asked for those dimensions
     only, with the catalog's values as data. Without a catalog answer the model
-    is asked as before, narrowed to `refine` when given.
+    is asked as before, narrowed to `refine` when given. `curated` lists the
+    facets the artist already has, so the review can show and keep them.
     """
     del config
     from crate.ai.consumers import resume_action
@@ -375,6 +401,7 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
     # A snapshot has no library id, so it never reaches the catalog.
     catalog = _catalog_answer(artist) or no_catalog()
     from_catalog = catalog_candidates(catalog)
+    curated = _curated(artist)
     if catalog["available"] and refine is None:
         return {
             "artist_name": name,
@@ -383,6 +410,7 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
             "abstained": False,
             "model": None,
             "catalog": catalog,
+            "curated": curated,
             "refine": None,
             "saved": False,
         }
@@ -431,6 +459,7 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
         "facets": from_catalog
         + ai_candidates(proposal.get("facets") or [], catalog=catalog),
         "catalog": catalog,
+        "curated": curated,
         "refine": refine,
         "saved": False,
     }

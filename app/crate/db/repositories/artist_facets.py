@@ -28,7 +28,11 @@ def replace_artist_facets(
 
     ``provenance``/``provenance_model`` are defaults; a facet dict may carry its
     own ``provenance`` and ``provenance_model`` (e.g. AI-proposed values next
-    to values the curator typed).
+    to values the curator typed). A value the artist already has (same
+    dimension and slug) is kept as it was approved: its stored name,
+    confidence, rationale, provenance and model win over the ones given, so
+    approving it again, from whatever origin, never rewrites how it was
+    curated. Values left out are deleted.
     """
     normalized = []
     seen = set()
@@ -85,6 +89,28 @@ def replace_artist_facets(
         ).scalar_one_or_none()
         if artist_exists is None:
             raise ValueError("Artist does not exist")
+        stored = {
+            (str(row["dimension"]), str(row["slug"])): row
+            for row in current.execute(
+                text("""
+                    SELECT dimension, slug, name, confidence, rationale,
+                           provenance, provenance_model
+                    FROM library_artist_facets
+                    WHERE artist_id = :artist_id
+                """),
+                {"artist_id": artist_id},
+            ).mappings()
+        }
+        for facet in normalized:
+            kept = stored.get((facet["dimension"], facet["slug"]))
+            if kept is not None:
+                facet.update(
+                    name=kept["name"],
+                    confidence=kept["confidence"],
+                    rationale=kept["rationale"] or "",
+                    provenance=kept["provenance"],
+                    provenance_model=kept["provenance_model"],
+                )
         current.execute(
             text("DELETE FROM library_artist_facets WHERE artist_id = :artist_id"),
             {"artist_id": artist_id},

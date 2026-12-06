@@ -146,10 +146,36 @@ def get_artist_facets(artist_id: int, *, session: Session | None = None) -> list
         return _impl(current)
 
 
+def get_curated_artist_facets(
+    artist_id: int, *, session: Session | None = None
+) -> list[dict]:
+    """The facets a person approved for an artist (``library_artist_facets``),
+    with how each was approved, by dimension then name."""
+
+    def _impl(current) -> list[dict]:
+        rows = current.execute(
+            text("""
+                SELECT dimension, slug, name, confidence, rationale,
+                       provenance, provenance_model
+                FROM library_artist_facets
+                WHERE artist_id = :artist_id
+                ORDER BY dimension, name, slug
+            """),
+            {"artist_id": artist_id},
+        ).mappings()
+        return [dict(row) for row in rows]
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
 __all__ = [
     "get_artist_facets",
     "get_artist_facets_by_names",
     "get_artists_for_facet",
+    "get_curated_artist_facets",
     "list_artist_facet_values",
     "resolve_artist_facet_slug",
 ]

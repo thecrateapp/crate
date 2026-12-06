@@ -44,7 +44,13 @@ class ArtistFacetApproval(BaseModel):
 class ArtistFacetApprovalRequest(BaseModel):
     facets: list[ArtistFacetApproval] = Field(
         max_length=12,
-        description="The artist's complete facet set; an empty list clears it.",
+        description=(
+            "The artist's complete facet set; an empty list clears it. Facets "
+            "the artist already has and that are left out are deleted, so a "
+            "client lists the infer result's `curated` values it keeps. A "
+            "value already curated keeps how it was approved (confidence, "
+            "rationale, provenance), whatever its `origin` here."
+        ),
     )
     task_id: str | None = Field(
         default=None,
