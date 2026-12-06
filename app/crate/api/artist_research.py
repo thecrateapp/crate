@@ -215,15 +215,17 @@ def _facet_key(facet_type: object, value: object) -> tuple[str, str]:
 
 
 class _ReviewedProposal(NamedTuple):
-    """What a completed infer task proposed: AI keys, catalog keys and their source."""
+    """What a completed infer task proposed: AI keys, catalog keys and their
+    source, and which catalog keys were below the covering confidence."""
 
     ai: set[tuple[str, str]]
     model: str | None
     catalog: set[tuple[str, str]]
     catalog_version: str | None
+    catalog_low: set[tuple[str, str]]
 
 
-_NO_PROPOSAL = _ReviewedProposal(set(), None, set(), None)
+_NO_PROPOSAL = _ReviewedProposal(set(), None, set(), None, set())
 
 
 def _reviewed_inference(
@@ -268,17 +270,21 @@ def _reviewed_inference(
     catalog_block: dict = raw_catalog if isinstance(raw_catalog, dict) else {}
     version = catalog_block.get("version")
     catalog: set[tuple[str, str]] = set()
+    low: set[tuple[str, str]] = set()
     if catalog_block.get("available") is True and isinstance(version, str) and version:
-        catalog = {
-            _facet_key(item.get("dimension"), item.get("name"))
-            for item in catalog_block.get("values") or []
-            if isinstance(item, dict)
-        }
+        for item in catalog_block.get("values") or []:
+            if not isinstance(item, dict):
+                continue
+            key = _facet_key(item.get("dimension"), item.get("name"))
+            catalog.add(key)
+            if item.get("low_confidence") is True:
+                low.add(key)
     return _ReviewedProposal(
         ai - catalog,
         str(model) if model else None,
         catalog,
         version if catalog else None,
+        low,
     )
 
 
@@ -328,9 +334,12 @@ def _approve_artist_facets(
         facets.append(facet)
     from crate.db.repositories.artist_facets import approve_reviewed_artist_facets
 
+    # A catalog value left out is rejected for good, unless it was below the
+    # covering confidence: left unticked, it just stays an inactive catalog row.
+    rejected = proposal.catalog - kept - proposal.catalog_low
     try:
         saved = approve_reviewed_artist_facets(
-            artist_id, facets, rejected=sorted(proposal.catalog - kept)
+            artist_id, facets, rejected=sorted(rejected)
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

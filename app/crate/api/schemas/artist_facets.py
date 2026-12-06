@@ -54,8 +54,9 @@ class ArtistFacetApprovalRequest(BaseModel):
             "match its AI proposal are stored as AI inference with the model; "
             "values that match its catalog block are stored as manual with "
             "rationale `catalog:<version>`, and the catalog values left out are "
-            "remembered as rejected so they are not offered again; values the "
-            "curator added or edited are stored as manual."
+            "remembered as rejected so they are not offered again (except "
+            "`low_confidence` ones, which stay inactive catalog values); values "
+            "the curator added or edited are stored as manual."
         ),
     )
 

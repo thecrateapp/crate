@@ -173,7 +173,8 @@ export function ArtistFacetInferenceDialog({
 
   // The curator's ticks, by value. A value without a choice starts ticked,
   // except a low-confidence catalog value: one click on Approve must not
-  // promote it past the policy into a visible curated facet.
+  // promote it past the policy into a visible curated facet. Left unticked,
+  // a low value is not rejected: it stays a hidden catalog value.
   const [reviewed, setReviewed] = useState(proposal);
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   const [added, setAdded] = useState<ManualFacet[]>([]);
@@ -337,8 +338,8 @@ export function ArtistFacetInferenceDialog({
             ) : null}
             {hasCatalogValues ? (
               <p className="m-0 text-xs text-text-muted">
-                Unticking a catalog value rejects it: the catalog will not offer
-                it again for this artist.
+                Unticking a catalog value of medium or high confidence rejects
+                it: the catalog will not offer it again for this artist.
               </p>
             ) : null}
             {facets.length || added.length ? (
@@ -386,8 +387,9 @@ export function ArtistFacetInferenceDialog({
                         {low ? (
                           <p className="m-0 text-xs text-state-warning-text">
                             Low confidence: it does not cover {facet.type}. Left
-                            unticked it is rejected for good; ticked it becomes
-                            a visible curated facet.
+                            unticked it stays a hidden catalog value and may be
+                            offered again; ticked it becomes a visible curated
+                            facet.
                           </p>
                         ) : null}
                         {facet.unsupported ? (

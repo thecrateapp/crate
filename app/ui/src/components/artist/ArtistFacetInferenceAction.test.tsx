@@ -260,7 +260,7 @@ describe("catalog review", () => {
     expect(within(era).getByText("Catalog")).toBeVisible();
     expect(
       within(era).getByText(
-        "Low confidence: it does not cover era. Left unticked it is rejected for good; ticked it becomes a visible curated facet.",
+        "Low confidence: it does not cover era. Left unticked it stays a hidden catalog value and may be offered again; ticked it becomes a visible curated facet.",
       ),
     ).toBeVisible();
 
@@ -282,7 +282,7 @@ describe("catalog review", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Unticking a catalog value rejects it: the catalog will not offer it again for this artist.",
+        "Unticking a catalog value of medium or high confidence rejects it: the catalog will not offer it again for this artist.",
       ),
     ).toBeVisible();
     expect(
@@ -385,6 +385,15 @@ describe("catalog review", () => {
         "Will be rejected: the catalog will not offer it again.",
       ),
     ).toBeVisible();
+    // A low value left unticked is not rejected, ticked or not.
+    const low = within(row("1990s")).getByRole("checkbox", {
+      name: "Keep era 1990s",
+    });
+    expect(low).not.toBeChecked();
+    expect(within(row("1990s")).queryByText(/Will be rejected/)).toBeNull();
+    await userEvent.click(low);
+    await userEvent.click(low);
+    expect(within(row("1990s")).queryByText(/Will be rejected/)).toBeNull();
   });
 
   it("keeps the curator's ticks and added values across a refinement", async () => {

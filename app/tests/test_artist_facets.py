@@ -1259,6 +1259,7 @@ def test_approve_records_rejections_for_removed_catalog_values(
     artist_id = _catalog_artist("Rejecting Artist", "rejecting-artist")
     with transaction_scope() as session:
         _insert_catalog_row(session, artist_id, "scene", "basque-rock")
+        _insert_catalog_row(session, artist_id, "era", "1990s")
     catalog = FakeCatalog(
         [
             _catalog_value("origin", "irun"),
@@ -1288,12 +1289,17 @@ def test_approve_records_rejections_for_removed_catalog_values(
     assert response.status_code == 200, response.text
     with read_scope() as session:
         tables = _catalog_tables(session, artist_id)
-    assert tables["rejected"] == [("era", "1990s"), ("scene", "basque-rock")]
-    assert tables["catalog"] == []
+    # Only the medium value left out is rejected; the low one left unticked
+    # stays an (inactive) catalog row and may be offered again.
+    assert tables["rejected"] == [("scene", "basque-rock")]
+    assert tables["catalog"] == [("era", "1990s")]
 
-    # A later inference does not offer the rejected values again.
+    # A later inference does not offer the rejected value again.
     again = _infer_library_artist(monkeypatch, artist_id, catalog)
-    assert [value["slug"] for value in again["catalog"]["values"]] == ["irun"]
+    assert [value["slug"] for value in again["catalog"]["values"]] == [
+        "irun",
+        "1990s",
+    ]
 
 
 def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
