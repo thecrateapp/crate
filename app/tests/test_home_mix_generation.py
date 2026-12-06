@@ -290,7 +290,8 @@ def test_facet_mix_uses_a_registered_tracklist_profile(monkeypatch):
 
     assert name == "France mix"
     assert description == "Artists connected by the origin facet France."
-    assert [row["track_id"] for row in tracks] == [1, 2]
+    # The Home mix rotates its rows by day, so the order is not part of the contract.
+    assert sorted(row["track_id"] for row in tracks) == [1, 2]
 
 
 def _stub_summary_reads(monkeypatch, *, seeds=lambda _names: []):
