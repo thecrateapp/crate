@@ -2,8 +2,9 @@
 (crate-brain), the artist facets section of the Crate Brain integration.
 
 Sweeps run as maintenance tasks; these routes queue them, show and review the
-batches they leave, and edit the policy. Only `GET /status` asks the catalog
-anything, a health check with a short timeout.
+batches they leave, and edit the policy. No route here asks the catalog
+anything: its reachability and version are `GET /api/admin/brain/status`
+(`brain.py`).
 """
 
 from __future__ import annotations
@@ -70,8 +71,6 @@ router = APIRouter(prefix="/api/admin/brain/artist-facets", tags=["enrichment"])
 SWEEP_DEDUP_KEY = "catalog-facets:library"
 # A user-facing action (AGENTS.md priorities).
 SWEEP_PRIORITY = 0
-# The status page must not wait for a slow catalog.
-STATUS_TIMEOUT_SECONDS = 3.0
 MAX_PAGE = 200
 
 _METADATA = "library.metadata.write"
@@ -114,22 +113,6 @@ def _invalidate_artists() -> None:
 # --- status ------------------------------------------------------------------
 
 
-def _catalog_health() -> tuple[bool, bool, str | None]:
-    """(configured, reachable, version). Never raises; no call without a URL.
-
-    A URL the client refuses (a malformed setting) counts as configured but
-    unreachable."""
-    try:
-        client = brain_client(timeout=STATUS_TIMEOUT_SECONDS)
-        if client is None:
-            return False, False, None
-        with client:
-            return True, True, client.health()
-    except Exception as error:  # noqa: BLE001 - a status page reports, never fails
-        log.info("Catalog health check failed (%s)", type(error).__name__)
-        return True, False, None
-
-
 def _last_refresh():
     finished = list_tasks(status="completed", task_type=REFRESH_TASK, limit=1)
     return finished[0].get("updated_at") if finished else None
@@ -139,16 +122,12 @@ def _last_refresh():
     "/status",
     response_model=CatalogFacetsStatusResponse,
     responses=AUTH_ERROR_RESPONSES,
-    summary="Get the catalog facets status",
+    summary="Get the artist facets status",
 )
 def catalog_facets_status(request: Request):
     require_permission(request, _METADATA)
-    configured, reachable, version = _catalog_health()
     lookups = status_counts()["states"]
     return {
-        "configured": configured,
-        "reachable": reachable,
-        "catalog_version": version,
         "last_refresh": _last_refresh(),
         "counts": facet_counts(),
         "pending": lookups["pending"],

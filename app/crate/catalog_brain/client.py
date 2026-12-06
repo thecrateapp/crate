@@ -8,8 +8,9 @@ echo request data.
 
 Never call the batch API from an HTTP request handler: only background tasks
 do (the maintenance sweeps, and the `infer_artist_facets` task on the `ai`
-queue for one artist). The one request-time call is the admin status page's
-`health()`, with a short timeout.
+queue for one artist). The request-time calls are `GET /v1/health` with a
+short timeout: the Crate Brain status page, and the admin's explicit
+"Test connection" (ruling P12).
 """
 
 from __future__ import annotations
@@ -17,12 +18,18 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any, NamedTuple, Self
+from typing import Any, Literal, NamedTuple, Self
 
 import httpx
 
 from crate.db.cache_settings import get_setting
 
+URL_ENV = "CRATE_BRAIN_URL"
+TIMEOUT_ENV = "CRATE_BRAIN_TIMEOUT_SECONDS"
+TOKEN_ENV = "CRATE_BRAIN_TOKEN"
+# The settings fallbacks, editable from Admin -> Crate Brain.
+URL_SETTING = "catalog_brain_url"
+TIMEOUT_SETTING = "catalog_brain_timeout_seconds"
 REQUEST_TIMEOUT_SECONDS = 15.0
 # The service's `MAX_ITEMS`.
 MAX_BATCH_ITEMS = 200
@@ -74,8 +81,41 @@ class BatchResult(NamedTuple):
     results: tuple[ArtistResult, ...]
 
 
+class Coverage(NamedTuple):
+    """What the catalog counts, from `/v1/health`. A count it does not send
+    (older catalogs count no albums or tracks) or sends malformed is None."""
+
+    artists: int | None
+    with_genres: int | None
+    albums: int | None
+    tracks: int | None
+
+
+class CatalogHealth(NamedTuple):
+    catalog_version: str
+    # None when the answer carries none of the counts.
+    coverage: Coverage | None
+
+
+class ConnectionConfig(NamedTuple):
+    """Where the catalog is and how long to wait for it, and where each value
+    comes from: the environment wins over the settings."""
+
+    url: str | None
+    url_source: Literal["environment", "setting"] | None
+    timeout_seconds: float
+    timeout_source: Literal["environment", "setting"] | None
+
+
 def _bad_response() -> BrainError:
     return BrainError("bad_response", "The catalog sent an unexpected answer")
+
+
+def _count(value: Any) -> int | None:
+    """A non-negative integer count, else None (bool is not a count)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
 
 
 def _optional_text(value: Any) -> str | None:
@@ -208,10 +248,17 @@ class BrainClient:
 
     def health(self) -> str:
         """`GET /v1/health`: the catalog version the service serves."""
-        version = self._call("GET", "/v1/health").get("catalog_version")
+        return self.health_info().catalog_version
+
+    def health_info(self) -> CatalogHealth:
+        """`GET /v1/health`: the catalog version and what the catalog counts."""
+        answer = self._call("GET", "/v1/health")
+        version = answer.get("catalog_version")
         if not isinstance(version, str):
             raise _bad_response()
-        return version
+        counts = Coverage(*(_count(answer.get(field)) for field in Coverage._fields))
+        covered = any(count is not None for count in counts)
+        return CatalogHealth(version, counts if covered else None)
 
     def artists_batch(self, items: Sequence[tuple[str, str]]) -> BatchResult:
         """`POST /v1/artists/batch` for `(id, name)` pairs, at most 200.
@@ -247,33 +294,65 @@ class BrainClient:
         return BatchResult(version, tuple(results))
 
 
-def _timeout_seconds() -> float:
-    raw = os.environ.get("CRATE_BRAIN_TIMEOUT_SECONDS", "").strip()
+def _seconds(raw: str | None) -> float | None:
+    """A positive, finite number of seconds, else None."""
     try:
-        value = float(raw) if raw else REQUEST_TIMEOUT_SECONDS
+        value = float((raw or "").strip())
     except ValueError:
-        return REQUEST_TIMEOUT_SECONDS
-    return value if 0 < value < float("inf") else REQUEST_TIMEOUT_SECONDS
+        return None
+    return value if 0 < value < float("inf") else None
+
+
+def current_connection() -> ConnectionConfig:
+    """The configured URL and timeout, each with its source.
+
+    The URL is `CRATE_BRAIN_URL` or else the `catalog_brain_url` setting. The
+    timeout is a valid `CRATE_BRAIN_TIMEOUT_SECONDS`, else a valid
+    `catalog_brain_timeout_seconds` setting, else 15 s. Empty values (compose
+    passes them) count as unset.
+    """
+    # A setting is read only when the environment leaves it open.
+    env_url = os.environ.get(URL_ENV, "").strip()
+    setting_url = "" if env_url else (get_setting(URL_SETTING, "") or "").strip()
+    url, url_source = (
+        (env_url, "environment")
+        if env_url
+        else (setting_url, "setting")
+        if setting_url
+        else (None, None)
+    )
+    env_timeout = _seconds(os.environ.get(TIMEOUT_ENV))
+    setting_timeout = (
+        None if env_timeout is not None else _seconds(get_setting(TIMEOUT_SETTING))
+    )
+    if env_timeout is not None:
+        timeout, timeout_source = env_timeout, "environment"
+    elif setting_timeout is not None:
+        timeout, timeout_source = setting_timeout, "setting"
+    else:
+        timeout, timeout_source = REQUEST_TIMEOUT_SECONDS, None
+    return ConnectionConfig(url, url_source, timeout, timeout_source)  # type: ignore[arg-type]
+
+
+def configured_token() -> str | None:
+    """`CRATE_BRAIN_TOKEN` (or its `_FILE`, loaded at start), else None."""
+    return os.environ.get(TOKEN_ENV, "").strip() or None
 
 
 def brain_client(*, timeout: float | None = None) -> BrainClient | None:
     """The client of the configured catalog, or None when there is no URL.
 
-    The URL is `CRATE_BRAIN_URL` or else the `catalog_brain_url` setting; the
-    optional token is `CRATE_BRAIN_TOKEN` (or its `_FILE`). `timeout` shortens
-    the configured timeout, never lengthens it.
+    See `current_connection()` for the URL and the timeout; the optional token
+    is `CRATE_BRAIN_TOKEN` (or its `_FILE`). `timeout` shortens the configured
+    timeout, never lengthens it.
     """
-    url = (
-        os.environ.get("CRATE_BRAIN_URL", "").strip()
-        or (get_setting("catalog_brain_url", "") or "").strip()
-    )
-    if not url:
+    connection = current_connection()
+    if not connection.url:
         return None
-    token = os.environ.get("CRATE_BRAIN_TOKEN", "").strip()
-    seconds = _timeout_seconds()
+    seconds = connection.timeout_seconds
     if timeout is not None and 0 < timeout < seconds:
         seconds = timeout
-    return BrainClient(url, timeout=seconds, token=token or None)
+    return BrainClient(connection.url, timeout=seconds, token=configured_token())
 
 
 __all__ = [
@@ -283,6 +362,11 @@ __all__ = [
     "BatchResult",
     "BrainClient",
     "BrainError",
+    "CatalogHealth",
+    "ConnectionConfig",
+    "Coverage",
     "FacetValue",
     "brain_client",
+    "configured_token",
+    "current_connection",
 ]

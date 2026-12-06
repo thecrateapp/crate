@@ -17,14 +17,9 @@ CatalogFacetChangeAction = Literal["add", "update", "remove"]
 
 
 class CatalogFacetsStatusResponse(BaseModel):
-    configured: bool = Field(description="A catalog URL is configured.")
-    reachable: bool = Field(
-        description="The catalog answered its health check just now. Always false "
-        "when no URL is configured: the catalog is not asked then."
-    )
-    catalog_version: str | None = Field(
-        description="The version the catalog serves, when it answered."
-    )
+    """The artist facets' own status. Whether the catalog is configured and
+    reachable, and its version, are in `GET /api/admin/brain/status`."""
+
     last_refresh: datetime | None = Field(
         description="When the latest daily refresh task finished, whatever its "
         "outcome; null when none has finished."

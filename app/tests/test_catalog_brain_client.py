@@ -17,8 +17,12 @@ from crate.catalog_brain.client import (
     BatchResult,
     BrainClient,
     BrainError,
+    CatalogHealth,
+    ConnectionConfig,
+    Coverage,
     FacetValue,
     brain_client,
+    current_connection,
 )
 
 BASE_URL = "http://brain.test"
@@ -190,6 +194,128 @@ def test_health_returns_the_catalog_version() -> None:
         return httpx.Response(200, json={"status": "ok", "catalog_version": "v9"})
 
     assert _client(handler).health() == "v9"
+
+
+def test_health_info_reads_the_catalog_coverage() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/health"
+        return httpx.Response(
+            200,
+            json={
+                "catalog_version": "v9",
+                "artists": 2_500_000,
+                "with_genres": 900_000,
+                "albums": 4_000_000,
+                "tracks": 0,
+                "missing_sources": [],
+            },
+        )
+
+    health = _client(handler).health_info()
+
+    assert health.catalog_version == "v9"
+    assert health.coverage == Coverage(
+        artists=2_500_000, with_genres=900_000, albums=4_000_000, tracks=0
+    )
+
+
+def test_health_info_tolerates_missing_or_malformed_counts() -> None:
+    answers = iter(
+        [
+            {"catalog_version": "v1"},
+            {"catalog_version": "v2", "artists": 10, "albums": True, "tracks": -3},
+            {"catalog_version": "v3", "artists": "10", "with_genres": 1.5},
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=next(answers))
+
+    client = _client(handler)
+
+    # No counts at all: no coverage, not a bad answer.
+    assert client.health_info() == CatalogHealth("v1", None)
+    # A count that is not a non-negative integer is unknown, not an error.
+    assert client.health_info().coverage == Coverage(
+        artists=10, with_genres=None, albums=None, tracks=None
+    )
+    assert client.health_info().coverage is None
+
+
+def test_health_info_without_a_version_is_a_bad_response() -> None:
+    client = _client(lambda request: httpx.Response(200, json={"artists": 3}))
+
+    with pytest.raises(BrainError) as caught:
+        client.health_info()
+
+    assert caught.value.code == "bad_response"
+
+
+def _settings(values: dict[str, str]):
+    return lambda key, default=None: values.get(key, default)
+
+
+def test_connection_prefers_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        brain_module,
+        "get_setting",
+        _settings(
+            {
+                "catalog_brain_url": "http://from-setting.test",
+                "catalog_brain_timeout_seconds": "9",
+            }
+        ),
+    )
+    monkeypatch.setenv("CRATE_BRAIN_URL", " http://from-env.test ")
+    monkeypatch.setenv("CRATE_BRAIN_TIMEOUT_SECONDS", "4")
+
+    assert current_connection() == ConnectionConfig(
+        url="http://from-env.test",
+        url_source="environment",
+        timeout_seconds=4.0,
+        timeout_source="environment",
+    )
+
+
+def test_connection_falls_back_to_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        brain_module,
+        "get_setting",
+        _settings(
+            {
+                "catalog_brain_url": "http://from-setting.test/",
+                "catalog_brain_timeout_seconds": "9",
+            }
+        ),
+    )
+    # Compose passes empty values: they count as unset.
+    monkeypatch.setenv("CRATE_BRAIN_URL", "")
+    monkeypatch.setenv("CRATE_BRAIN_TIMEOUT_SECONDS", "  ")
+
+    assert current_connection() == ConnectionConfig(
+        url="http://from-setting.test/",
+        url_source="setting",
+        timeout_seconds=9.0,
+        timeout_source="setting",
+    )
+    client = brain_client()
+    assert client is not None and client.timeout == 9.0
+
+
+def test_connection_without_anything_uses_the_default_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        brain_module,
+        "get_setting",
+        _settings({"catalog_brain_url": "", "catalog_brain_timeout_seconds": "nope"}),
+    )
+    monkeypatch.delenv("CRATE_BRAIN_URL", raising=False)
+    monkeypatch.delenv("CRATE_BRAIN_TIMEOUT_SECONDS", raising=False)
+
+    assert current_connection() == ConnectionConfig(
+        url=None, url_source=None, timeout_seconds=15.0, timeout_source=None
+    )
 
 
 @pytest.mark.parametrize("kind", ["timeout", "connection", "5xx", "4xx", "redirect"])

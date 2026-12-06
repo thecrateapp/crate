@@ -66,8 +66,8 @@ An optional music catalog service (crate-brain) answers the origin, era,
 scene and label of an artist by MBID. Its values live in
 `library_artist_catalog_facets`, apart from the facets a person approved, and
 are written in batches that can be previewed and undone from Admin. Lookups
-run in background tasks; the admin status page only makes one short health
-probe (3 s).
+run in background tasks; the admin Crate Brain page only makes one short
+health probe (3 s), and another when an admin presses "Test connection".
 
 Settings, with no default value (the compose files pass an empty value, which
 counts as unset):
@@ -88,6 +88,26 @@ counts as unset):
   if the operator adds that mount and variable in an override.
 - `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty, on
   the same three services as the URL.
+
+Admin → **Crate Brain** (`/brain`, `library.metadata.write`) is the
+integration's page. Its Overview shows whether the catalog answers, its
+version and what it counts (artists, with genres, albums, tracks), and what
+Crate uses of it: artist facets today; albums, tracks and sonic peers are
+listed as not integrated yet. Its Artist facets tab holds the counts, sweeps,
+batches, review, rejections and policy described here. The API follows the
+same split: `/api/admin/brain/status` and `/api/admin/brain/connection` for
+the integration, `/api/admin/brain/artist-facets/...` for the facets.
+
+The environment wins over the settings. With `CRATE_BRAIN_URL` empty, an
+admin with `settings.manage` can save the URL (`catalog_brain_url`) and the
+timeout (`catalog_brain_timeout_seconds`, 1 to 60 s) on that page; the workers
+read the same settings. The URL must be http or https with a host, without a
+user name, password, query or fragment; link-local and cloud metadata
+addresses are refused, private and docker host names are allowed. A save is
+recorded in the audit log. "Test connection" makes one `GET /v1/health` with a
+3 s timeout, without following redirects, and sends the token only to the
+configured URL. The token is only ever read from the environment and is never
+shown.
 
 "Infer facets" on an artist page shows the catalog's (or the model's)
 proposal next to the facets the artist already has, ticked. Approving saves the

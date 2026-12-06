@@ -149,19 +149,19 @@ def service(api, monkeypatch) -> FakeService:
 # --- status ------------------------------------------------------------------
 
 
-def test_status_when_not_configured(api, monkeypatch):
+def test_status_never_asks_the_catalog(api, monkeypatch):
+    # Reachability, version and coverage live in GET /api/admin/brain/status
+    # (test_crate_brain_api.py); this payload is the artist facets' own.
     def no_network(*_args, **_kwargs):
         raise AssertionError("the catalog was asked")
 
-    monkeypatch.setattr(BrainClient, "health", no_network)
+    monkeypatch.setattr(BrainClient, "_call", no_network)
+    monkeypatch.setenv("CRATE_BRAIN_URL", "http://brain.test")
 
     response = api.get(f"{BASE}/status")
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "configured": False,
-        "reachable": False,
-        "catalog_version": None,
         "last_refresh": None,
         "counts": {},
         "pending": 0,
@@ -171,7 +171,7 @@ def test_status_when_not_configured(api, monkeypatch):
     }
 
 
-def test_status_reports_version_counts_states_and_last_refresh(api, service):
+def test_status_reports_counts_states_and_last_refresh(api, service):
     from crate.db.repositories import catalog_facets as repo
     from crate.db.repositories.tasks import create_task, update_task
 
@@ -188,9 +188,6 @@ def test_status_reports_version_counts_states_and_last_refresh(api, service):
 
     body = api.get(f"{BASE}/status").json()
 
-    assert body["configured"] is True
-    assert body["reachable"] is True
-    assert body["catalog_version"] == VERSION
     assert body["last_refresh"] is not None
     # Inactive (low) rows are counted too.
     assert body["counts"] == {"origin": {"high": 1}, "scene": {"low": 1}}
@@ -199,39 +196,12 @@ def test_status_reports_version_counts_states_and_last_refresh(api, service):
     assert body["not_found"] == 0
 
 
-def test_status_when_the_catalog_is_unreachable(api, service):
-    service.health_status = 503
-
-    body = api.get(f"{BASE}/status").json()
-
-    assert body["configured"] is True
-    assert body["reachable"] is False
-    assert body["catalog_version"] is None
-
-
-def test_status_asks_for_a_short_timeout(api, monkeypatch):
-    from crate.api import catalog_facets as module
-
-    asked: dict[str, Any] = {}
-
-    def fake_client(**kwargs):
-        asked.update(kwargs)
-
-    monkeypatch.setattr(module, "brain_client", fake_client)
-
-    assert api.get(f"{BASE}/status").status_code == 200
-    assert 0 < asked["timeout"] <= 5
-
-
-def test_a_malformed_catalog_url_is_reported_not_raised(api, monkeypatch):
+def test_a_malformed_catalog_url_refuses_a_sweep(api, monkeypatch):
+    # The status half of this check moved to test_crate_brain_api.py.
     monkeypatch.setenv("CRATE_BRAIN_URL", "http://x:abc")
 
-    status = api.get(f"{BASE}/status")
     sweep = api.post(f"{BASE}/sweeps", json={"mode": "apply"})
 
-    assert status.status_code == 200, status.text
-    assert status.json()["configured"] is True
-    assert status.json()["reachable"] is False
     assert sweep.status_code == 409
 
 

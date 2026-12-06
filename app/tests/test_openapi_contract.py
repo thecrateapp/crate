@@ -2082,6 +2082,28 @@ def test_openapi_facet_inventory_routes(test_app):
         ].endswith(f"/{response_type}")
 
 
+def test_openapi_types_crate_brain_admin_routes(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    base = "/api/admin/brain"
+    expected = {
+        (f"{base}/status", "get"): "BrainStatusResponse",
+        (f"{base}/connection", "get"): "BrainConnectionResponse",
+        (f"{base}/connection", "put"): "BrainConnectionResponse",
+        (f"{base}/connection/test", "post"): "BrainConnectionTestResponse",
+    }
+    for (path, method), model in expected.items():
+        operation = paths[path][method]
+        assert operation["tags"] == ["enrichment"]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{model}")
+    assert "409" in paths[f"{base}/connection"]["put"]["responses"]
+    assert "422" in paths[f"{base}/connection"]["put"]["responses"]
+    assert "409" in paths[f"{base}/connection/test"]["post"]["responses"]
+    assert "422" in paths[f"{base}/connection/test"]["post"]["responses"]
+
+
 def test_openapi_types_catalog_facet_admin_routes(test_app):
     paths = test_app.get("/openapi.json").json()["paths"]
     base = "/api/admin/brain/artist-facets"

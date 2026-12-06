@@ -628,8 +628,10 @@ def create_app() -> FastAPI:
     app.include_router(admin_federation_router)
     app.include_router(admin_global_catalog_router)
     app.include_router(admin_metrics_router)
+    from crate.api.brain import router as brain_router
     from crate.api.catalog_facets import router as catalog_facets_router
 
+    app.include_router(brain_router)
     app.include_router(catalog_facets_router)
     from crate.api.error_inbox import router as error_inbox_router
     from crate.api.backups import router as backups_router
