@@ -34,10 +34,10 @@ def _handle_erase_deleted_users(task_id: str, params: dict, config: dict) -> dic
     raw_user_id = params.get("user_id")
     if raw_user_id is not None:
         # An admin asked for this account to be purged now.
-        result = erase_user(int(raw_user_id))
-        if result is None:
+        purged = erase_user(int(raw_user_id))
+        if purged is None:
             return {"erased": 0, "skipped": "not_deleted"}
-        return {"erased": 1, **result}
+        return {"erased": 1, **purged}
 
     days = retention_days()
     if days is None:

@@ -73,7 +73,7 @@ def erase_user(user_id: int, *, session=None) -> dict | None:
         email = row["email"]
 
         # Playlists: other members keep a shared playlist, the rest go with the owner.
-        shared = s.execute(
+        shared_result = s.execute(
             text(
                 """
                 UPDATE playlists p SET user_id = NULL
@@ -84,10 +84,12 @@ def erase_user(user_id: int, *, session=None) -> dict | None:
                 """
             ),
             {"id": user_id},
-        ).rowcount
-        removed = s.execute(
+        )
+        removed_result = s.execute(
             text("DELETE FROM playlists WHERE user_id = :id"), {"id": user_id}
-        ).rowcount
+        )
+        shared = getattr(shared_result, "rowcount", 0)
+        removed = getattr(removed_result, "rowcount", 0)
         s.execute(
             text(
                 "UPDATE playlists SET managed_by_user_id = NULL "
