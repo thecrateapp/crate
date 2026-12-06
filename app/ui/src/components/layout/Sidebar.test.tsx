@@ -69,16 +69,17 @@ describe("Sidebar", () => {
       "/genres",
     );
   });
-  it("links metadata curators to catalog facets", () => {
+  it("links metadata curators to Crate Brain", () => {
     const { unmount } = renderWithAdminProviders(<Sidebar />, {
       auth: only("library.metadata.write"),
     });
-    expect(
-      screen.getByRole("link", { name: "Catalog Facets" }),
-    ).toHaveAttribute("href", "/catalog-facets");
+    expect(screen.getByRole("link", { name: "Crate Brain" })).toHaveAttribute(
+      "href",
+      "/brain",
+    );
     unmount();
     renderWithAdminProviders(<Sidebar />, { auth: only("library.view") });
-    expect(screen.queryByRole("link", { name: "Catalog Facets" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Crate Brain" })).toBeNull();
   });
   it("links settings administrators to translation review", () => {
     renderWithAdminProviders(<Sidebar />, { auth: only("admin.access") });

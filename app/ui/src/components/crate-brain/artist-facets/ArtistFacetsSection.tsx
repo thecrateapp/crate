@@ -1,12 +1,5 @@
 import { useState } from "react";
 
-import { OpsPageHero } from "@/components/admin/ops-surfaces";
-import { CatalogBatchPanel } from "@/components/catalog-facets/CatalogBatchPanel";
-import { CatalogPolicyPanel } from "@/components/catalog-facets/CatalogPolicyPanel";
-import { CatalogRejectionsPanel } from "@/components/catalog-facets/CatalogRejectionsPanel";
-import { CatalogReviewPanel } from "@/components/catalog-facets/CatalogReviewPanel";
-import { CatalogStatusPanel } from "@/components/catalog-facets/CatalogStatusPanel";
-import { CatalogSweepsPanel } from "@/components/catalog-facets/CatalogSweepsPanel";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
 import {
@@ -17,7 +10,16 @@ import {
   type Page,
 } from "@/lib/catalog-facets";
 
-export function CatalogFacets() {
+import { CatalogBatchPanel } from "./CatalogBatchPanel";
+import { CatalogPolicyPanel } from "./CatalogPolicyPanel";
+import { CatalogRejectionsPanel } from "./CatalogRejectionsPanel";
+import { CatalogReviewPanel } from "./CatalogReviewPanel";
+import { CatalogStatusPanel } from "./CatalogStatusPanel";
+import { CatalogSweepsPanel } from "./CatalogSweepsPanel";
+
+/** The artist facets section of the Crate Brain page: counts, sweeps,
+ * batches, review, rejections and (with settings.manage) the policy. */
+export function ArtistFacetsSection() {
   const { hasCapability } = useAuth();
   const canManagePolicy = hasCapability(CATALOG_FACETS_POLICY_CAPABILITY);
   const status = useApi<CatalogFacetsStatus>(catalogFacetsUrls.status);
@@ -34,10 +36,6 @@ export function CatalogFacets() {
 
   return (
     <div className="min-w-0 space-y-6">
-      <OpsPageHero
-        title="Catalog facets"
-        description="Origin, scene, label and era learned from the music catalog: status, policy, sweeps, batches and review."
-      />
       <CatalogStatusPanel state={status} />
       <CatalogSweepsPanel
         state={batches}

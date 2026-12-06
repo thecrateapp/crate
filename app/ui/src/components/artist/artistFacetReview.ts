@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DIMENSION_LABEL } from "@/components/catalog-facets/shared";
+import { DIMENSION_LABEL } from "@/components/crate-brain/artist-facets/shared";
 import {
   FACET_DIMENSIONS,
   type FacetConfidence,

@@ -259,8 +259,8 @@ export function CommandPalette() {
       capabilities: ["library.import.manage"],
     },
     {
-      label: "Catalog Facets",
-      path: "/catalog-facets",
+      label: "Crate Brain",
+      path: "/brain",
       capabilities: ["library.metadata.write"],
     },
     {

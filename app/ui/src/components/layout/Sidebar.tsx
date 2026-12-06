@@ -70,8 +70,8 @@ const navItems = [
     capabilities: ["library.import.manage"],
   },
   {
-    to: "/catalog-facets",
-    label: "Catalog Facets",
+    to: "/brain",
+    label: "Crate Brain",
     capabilities: ["library.metadata.write"],
   },
   { section: "Music" },

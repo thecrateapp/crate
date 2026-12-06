@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithAdminProviders } from "@/test/render-with-admin-providers";
@@ -8,6 +9,11 @@ import type {
   CatalogFacetChange,
   CatalogFacetReviewItem,
 } from "@/lib/catalog-facets";
+import type {
+  BrainConnection,
+  BrainConnectionTest,
+  BrainStatus,
+} from "@/lib/crate-brain";
 
 const { apiMock, waitForTaskMock } = vi.hoisted(() => ({
   apiMock: vi.fn(),
@@ -21,14 +27,77 @@ vi.mock("sonner", () => ({
 }));
 
 import { toast } from "sonner";
-import { CatalogFacets } from "./CatalogFacets";
+import { CatalogFacetsRedirect, CrateBrain } from "./CrateBrain";
 
+const BRAIN = "/api/admin/brain";
 const API = "/api/admin/brain/artist-facets";
+const FACETS_ROUTE = "/brain?view=artist-facets";
 
-const status = {
+const brainStatus: BrainStatus = {
   configured: true,
   reachable: true,
   catalog_version: "2026-12-05",
+  coverage: {
+    artists: 2400000,
+    with_genres: 800000,
+    albums: 3100000,
+    tracks: null,
+  },
+  source: "environment",
+  capabilities: [
+    {
+      key: "artist_facets",
+      label: "Artist facets",
+      state: "active",
+      detail: "Origin, scene, label and era of library artists.",
+    },
+    {
+      key: "albums",
+      label: "Albums",
+      state: "not_integrated",
+      detail: "Album profiles. Crate does not read them yet.",
+    },
+    {
+      key: "tracks",
+      label: "Tracks",
+      state: "not_integrated",
+      detail: "Track profiles. Crate does not read them yet.",
+    },
+    {
+      key: "sonic_peers",
+      label: "Sonic peers",
+      state: "not_integrated",
+      detail: "Artists that sound alike. Crate does not read them yet.",
+    },
+  ],
+};
+
+const envConnection: BrainConnection = {
+  url: "http://crate-brain:8077",
+  timeout_seconds: 15,
+  source: "environment",
+  timeout_source: null,
+  editable: false,
+};
+
+const settingConnection: BrainConnection = {
+  url: "http://brain.lan:8077",
+  timeout_seconds: 7.5,
+  source: "setting",
+  timeout_source: "setting",
+  editable: true,
+};
+
+const testOk: BrainConnectionTest = {
+  reachable: true,
+  catalog_version: "2026-12-05",
+  coverage: { artists: 2400000, with_genres: null, albums: null, tracks: null },
+  error_code: null,
+  latency_ms: 12,
+};
+
+// The artist facets' own status (the catalog's is brainStatus).
+const status = {
   last_refresh: "2026-12-06T03:00:00Z",
   counts: {
     origin: { high: 120, medium: 30, low: 4 },
@@ -129,6 +198,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   batches = [previewed, applied, policyBatch];
   routes = {
+    [`GET ${BRAIN}/status`]: () => brainStatus,
+    [`GET ${BRAIN}/connection`]: () => envConnection,
+    [`POST ${BRAIN}/connection/test`]: () => testOk,
+    [`PUT ${BRAIN}/connection`]: (body) => ({
+      ...settingConnection,
+      ...(body as object),
+    }),
     [`GET ${API}/status`]: () => status,
     [`GET ${API}/policy`]: () => policy,
     [`GET ${API}/batches?limit=50&offset=0`]: () => page(batches),
@@ -201,28 +277,379 @@ const calls = (method: string, url: string) =>
     ([callUrl, callMethod = "GET"]) => callUrl === url && callMethod === method,
   );
 
-function renderPage(capabilities?: string[]) {
-  return renderWithAdminProviders(<CatalogFacets />, {
-    auth: capabilities
-      ? {
-          hasCapability: (capability: string) =>
-            capabilities.includes(capability),
-          hasAnyCapability: (required: readonly string[]) =>
-            required.some((capability) => capabilities.includes(capability)),
-        }
-      : undefined,
-  });
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+  );
 }
 
-describe("CatalogFacets", () => {
+const location = () => screen.getByTestId("location").textContent;
+
+function renderPage(capabilities?: string[], route = FACETS_ROUTE) {
+  return renderWithAdminProviders(
+    <>
+      <Routes>
+        <Route path="/brain" element={<CrateBrain />} />
+        <Route path="/catalog-facets" element={<CatalogFacetsRedirect />} />
+      </Routes>
+      <LocationProbe />
+    </>,
+    {
+      route,
+      auth: capabilities
+        ? {
+            hasCapability: (capability: string) =>
+              capabilities.includes(capability),
+            hasAnyCapability: (required: readonly string[]) =>
+              required.some((capability) => capabilities.includes(capability)),
+          }
+        : undefined,
+    },
+  );
+}
+
+const renderOverview = (capabilities?: string[]) =>
+  renderPage(capabilities, "/brain");
+
+describe("CrateBrain overview", () => {
+  it("opens on the overview with connection, coverage and capabilities", async () => {
+    renderOverview();
+    expect(
+      screen.getByRole("heading", { name: "Crate Brain" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const connection = await screen.findByRole("region", {
+      name: "Connection",
+    });
+    expect(within(connection).getByText("Connected")).toBeVisible();
+    expect(within(connection).getByText("2026-12-05")).toBeVisible();
+    expect(within(connection).getByText("Environment")).toBeVisible();
+    expect(
+      within(connection).getByText(
+        "The access token is set with the CRATE_BRAIN_TOKEN environment variable and is never shown here.",
+      ),
+    ).toBeVisible();
+
+    const coverage = screen.getByRole("region", { name: "Coverage" });
+    expect(within(coverage).getByText("Artists")).toBeVisible();
+    expect(
+      within(coverage).getByText((2400000).toLocaleString()),
+    ).toBeVisible();
+    expect(within(coverage).getByText("With genres")).toBeVisible();
+    // A count the catalog does not send is unknown, not zero.
+    expect(within(coverage).getByText("unknown")).toBeVisible();
+
+    const list = screen.getByRole("list", {
+      name: "Crate Brain capabilities",
+    });
+    const items = within(list).getAllByRole("listitem");
+    const [first, ...rest] = items;
+    if (!first) throw new Error("No capabilities listed");
+    expect(items.map((item) => item.getAttribute("data-state"))).toEqual([
+      "active",
+      "not_integrated",
+      "not_integrated",
+      "not_integrated",
+    ]);
+    expect(within(first).getByText("Active")).toBeVisible();
+    expect(
+      within(first).getByRole("link", { name: "Open Artist facets" }),
+    ).toHaveAttribute("href", FACETS_ROUTE);
+    for (const item of rest) {
+      expect(within(item).getByText("Not integrated yet")).toBeVisible();
+      expect(within(item).queryByRole("link")).toBeNull();
+    }
+    // The artist facets section loads only when its tab opens.
+    expect(calls("GET", `${API}/status`)).toHaveLength(0);
+  });
+
+  it("shows an environment URL read-only and tests the configured one", async () => {
+    renderOverview();
+    const connection = await screen.findByRole("region", {
+      name: "Connection",
+    });
+    expect(
+      await within(connection).findByText("http://crate-brain:8077"),
+    ).toBeVisible();
+    expect(
+      within(connection).getByText(/Set by the CRATE_BRAIN_URL environment/),
+    ).toBeVisible();
+    expect(within(connection).queryByRole("textbox")).toBeNull();
+    expect(
+      within(connection).queryByRole("button", { name: "Save" }),
+    ).toBeNull();
+
+    await userEvent.click(
+      within(connection).getByRole("button", { name: "Test connection" }),
+    );
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        `${BRAIN}/connection/test`,
+        "POST",
+        {},
+      ),
+    );
+    const result = within(connection).getByRole("status", {
+      name: "Connection test result",
+    });
+    expect(
+      await within(result).findByText("Reachable: version 2026-12-05, 12 ms."),
+    ).toBeVisible();
+    expect(result).toHaveTextContent(
+      `Counts: artists ${(2400000).toLocaleString()}.`,
+    );
+    expect(calls("PUT", `${BRAIN}/connection`)).toHaveLength(0);
+  });
+
+  it("saves a URL and timeout set from the page", async () => {
+    routes[`GET ${BRAIN}/connection`] = () => settingConnection;
+    renderOverview();
+    const form = await screen.findByRole("form", {
+      name: "Crate Brain connection settings",
+    });
+    const url = within(form).getByRole("textbox", { name: "Catalog URL" });
+    expect(url).toHaveValue("http://brain.lan:8077");
+    const timeout = within(form).getByRole("spinbutton", {
+      name: "Timeout (seconds)",
+    });
+    expect(timeout).toHaveValue(7.5);
+
+    await userEvent.clear(url);
+    await userEvent.type(url, " http://crate-brain:8077/ ");
+    await userEvent.clear(timeout);
+    await userEvent.type(timeout, "9");
+    const statusReads = calls("GET", `${BRAIN}/status`).length;
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(`${BRAIN}/connection`, "PUT", {
+        url: "http://crate-brain:8077/",
+        timeout_seconds: 9,
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Connection saved");
+    await waitFor(() =>
+      expect(calls("GET", `${BRAIN}/status`).length).toBeGreaterThan(
+        statusReads,
+      ),
+    );
+  });
+
+  it("clears the setting when the fields are emptied", async () => {
+    routes[`GET ${BRAIN}/connection`] = () => settingConnection;
+    renderOverview();
+    const form = await screen.findByRole("form", {
+      name: "Crate Brain connection settings",
+    });
+    await userEvent.clear(
+      within(form).getByRole("textbox", { name: "Catalog URL" }),
+    );
+    await userEvent.clear(
+      within(form).getByRole("spinbutton", { name: "Timeout (seconds)" }),
+    );
+    expect(
+      within(form).getByRole("button", { name: "Test connection" }),
+    ).toBeDisabled();
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(`${BRAIN}/connection`, "PUT", {
+        url: null,
+        timeout_seconds: null,
+      }),
+    );
+  });
+
+  it("shows why a save was refused", async () => {
+    routes[`GET ${BRAIN}/connection`] = () => settingConnection;
+    routes[`PUT ${BRAIN}/connection`] = () => {
+      throw Object.assign(
+        new Error(
+          JSON.stringify({
+            detail: "The URL must not contain a user name or password",
+          }),
+        ),
+        { status: 422 },
+      );
+    };
+    renderOverview();
+    const form = await screen.findByRole("form", {
+      name: "Crate Brain connection settings",
+    });
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The URL must not contain a user name or password",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("tests the typed URL without saving it and explains a failure", async () => {
+    routes[`GET ${BRAIN}/connection`] = () => settingConnection;
+    routes[`POST ${BRAIN}/connection/test`] = () => ({
+      reachable: false,
+      catalog_version: null,
+      coverage: null,
+      error_code: "http_status",
+      latency_ms: 30,
+    });
+    renderOverview();
+    const form = await screen.findByRole("form", {
+      name: "Crate Brain connection settings",
+    });
+    const url = within(form).getByRole("textbox", { name: "Catalog URL" });
+    await userEvent.clear(url);
+    await userEvent.type(url, "http://other.lan:8077");
+    await userEvent.click(
+      within(form).getByRole("button", { name: "Test connection" }),
+    );
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(`${BRAIN}/connection/test`, "POST", {
+        url: "http://other.lan:8077",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /Unreachable: The address answered with an error or a redirect/,
+      ),
+    ).toBeVisible();
+    expect(calls("PUT", `${BRAIN}/connection`)).toHaveLength(0);
+  });
+
+  it("keeps a timeout from the environment read-only", async () => {
+    routes[`GET ${BRAIN}/connection`] = () => ({
+      ...settingConnection,
+      timeout_seconds: 20,
+      timeout_source: "environment",
+    });
+    renderOverview();
+    const form = await screen.findByRole("form", {
+      name: "Crate Brain connection settings",
+    });
+    expect(within(form).queryByRole("spinbutton")).toBeNull();
+    expect(within(form).getByText("20 s (environment)")).toBeVisible();
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(`${BRAIN}/connection`, "PUT", {
+        url: "http://brain.lan:8077",
+      }),
+    );
+  });
+
+  it("hides the connection settings without settings.manage", async () => {
+    renderOverview(["library.metadata.write"]);
+    const connection = await screen.findByRole("region", {
+      name: "Connection",
+    });
+    expect(within(connection).getByText("Connected")).toBeVisible();
+    expect(
+      within(connection).getByText(
+        "Changing the connection needs the settings permission.",
+      ),
+    ).toBeVisible();
+    expect(
+      within(connection).queryByRole("button", { name: "Test connection" }),
+    ).toBeNull();
+    expect(calls("GET", `${BRAIN}/connection`)).toHaveLength(0);
+  });
+
+  it("says when no catalog is configured", async () => {
+    routes[`GET ${BRAIN}/status`] = () => ({
+      ...brainStatus,
+      configured: false,
+      reachable: false,
+      catalog_version: null,
+      coverage: null,
+      source: null,
+      capabilities: brainStatus.capabilities.map((item) =>
+        item.key === "artist_facets"
+          ? { ...item, state: "not_configured" }
+          : item,
+      ),
+    });
+    routes[`GET ${BRAIN}/connection`] = () => ({
+      url: null,
+      timeout_seconds: 15,
+      source: null,
+      timeout_source: null,
+      editable: true,
+    });
+    renderOverview();
+    const connection = await screen.findByRole("region", {
+      name: "Connection",
+    });
+    expect(within(connection).getAllByText("Not configured")[0]).toBeVisible();
+    expect(screen.getByText("Shown when the catalog answers.")).toBeVisible();
+    const list = screen.getByRole("list", {
+      name: "Crate Brain capabilities",
+    });
+    const [facets] = within(list).getAllByRole("listitem");
+    if (!facets) throw new Error("No capabilities listed");
+    expect(within(facets).getByText("Not configured")).toBeVisible();
+  });
+
+  it("switches between the overview and the artist facets tab", async () => {
+    renderOverview();
+    await screen.findByRole("region", { name: "Connection" });
+    await userEvent.click(screen.getByRole("tab", { name: "Artist facets" }));
+
+    expect(location()).toBe(FACETS_ROUTE);
+    expect(
+      await screen.findByRole("region", { name: "Status" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Connection" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(location()).toBe("/brain?view=overview");
+    expect(
+      await screen.findByRole("region", { name: "Connection" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the artist facets section from its capability", async () => {
+    renderOverview();
+    const list = await screen.findByRole("list", {
+      name: "Crate Brain capabilities",
+    });
+    await userEvent.click(
+      within(list).getByRole("link", { name: "Open Artist facets" }),
+    );
+    expect(location()).toBe(FACETS_ROUTE);
+    expect(screen.getByRole("tab", { name: "Artist facets" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("redirects the old catalog facets address to the artist facets tab", async () => {
+    renderPage(undefined, "/catalog-facets");
+    await waitFor(() => expect(location()).toBe(FACETS_ROUTE));
+    expect(
+      await screen.findByRole("region", { name: "Status" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("CrateBrain artist facets", () => {
   it("shows the catalog status, counts and review totals", async () => {
     renderPage();
     expect(
-      screen.getByRole("heading", { name: "Catalog facets" }),
+      screen.getByRole("heading", { name: "Crate Brain" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Artist facets" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     const statusPanel = await screen.findByRole("region", { name: "Status" });
-    expect(within(statusPanel).getByText("Reachable")).toBeVisible();
-    expect(within(statusPanel).getByText("2026-12-05")).toBeVisible();
+    // Reachability and version moved to the overview's Connection panel.
+    expect(within(statusPanel).queryByText("Reachable")).toBeNull();
     const counts = within(statusPanel).getByRole("table", {
       name: "Stored catalog facets by confidence",
     });

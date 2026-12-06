@@ -24,33 +24,15 @@ export function CatalogStatusPanel({
 }) {
   return (
     <OpsPanel title="Status">
-      <ReadState state={state} label="catalog status">
+      <ReadState state={state} label="artist facets status">
         {(status) => (
           <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <OpsStatTile
-                label="Catalog"
-                value={
-                  !status.configured
-                    ? "Not configured"
-                    : status.reachable
-                      ? "Reachable"
-                      : "Unreachable"
-                }
-                tone={
-                  status.configured && status.reachable ? "success" : "warning"
-                }
-              />
-              <OpsStatTile
-                label="Catalog version"
-                value={status.catalog_version ?? "unknown"}
-              />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               <OpsStatTile
                 label="Last refresh"
                 value={formatTime(status.last_refresh)}
+                className="col-span-2 sm:col-span-1"
               />
-            </div>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <OpsStatTile
                 label="Pending"
                 value={formatNumber(status.pending)}

@@ -149,9 +149,14 @@ const GlobalCatalog = lazy(() =>
     default: m.GlobalCatalog,
   })),
 );
-const CatalogFacets = lazy(() =>
-  import("@/pages/CatalogFacets").then((m) => ({
-    default: m.CatalogFacets,
+const CrateBrain = lazy(() =>
+  import("@/pages/CrateBrain").then((m) => ({
+    default: m.CrateBrain,
+  })),
+);
+const CatalogFacetsRedirect = lazy(() =>
+  import("@/pages/CrateBrain").then((m) => ({
+    default: m.CatalogFacetsRedirect,
   })),
 );
 
@@ -597,12 +602,19 @@ export default function App() {
                   }
                 />
                 <Route
-                  path="catalog-facets"
+                  path="brain"
                   element={
                     <RequireCapabilities anyOf={LIBRARY_METADATA_WRITE}>
-                      <CatalogFacets />
+                      <CrateBrain />
                     </RequireCapabilities>
                   }
+                />
+                {/* The page was "Catalog facets" before it became the Crate
+                    Brain integration page; old links open its Artist facets
+                    section (covered in CrateBrain.test.tsx). */}
+                <Route
+                  path="catalog-facets"
+                  element={<CatalogFacetsRedirect />}
                 />
               </Route>
             </Routes>

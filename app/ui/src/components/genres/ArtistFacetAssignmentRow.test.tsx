@@ -112,12 +112,13 @@ describe("ArtistFacetAssignmentRow", () => {
     expect(details).toHaveTextContent("medium");
     expect(details).toHaveTextContent("catalog:2026-12-05");
     expect(details).toHaveTextContent("Read-only here");
-    expect(
-      screen.getByRole("link", { name: "Catalog facets" }),
-    ).toHaveAttribute("href", "/catalog-facets");
+    expect(screen.getByRole("link", { name: "Crate Brain" })).toHaveAttribute(
+      "href",
+      "/brain?view=artist-facets",
+    );
   });
 
-  it("omits the Catalog facets link without catalog access", () => {
+  it("omits the Crate Brain link without catalog access", () => {
     renderRow([catalogFacet]);
     fireEvent.click(
       screen.getByRole("button", {
@@ -126,7 +127,7 @@ describe("ArtistFacetAssignmentRow", () => {
     );
     expect(screen.getByText(/Read-only here/)).toBeVisible();
     expect(
-      screen.queryByRole("link", { name: "Catalog facets" }),
+      screen.queryByRole("link", { name: "Crate Brain" }),
     ).not.toBeInTheDocument();
   });
 });

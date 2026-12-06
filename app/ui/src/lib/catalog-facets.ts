@@ -1,6 +1,6 @@
 /**
- * Catalog facets administration: API shapes and calls for the facets Crate
- * learns from the music catalog service. The API lives under
+ * Artist facets section of the Crate Brain page: API shapes and calls for the
+ * facets Crate learns from the music catalog service. The API lives under
  * /api/admin/brain/artist-facets. Status, sweeps, batches, review and rejections
  * need `library.metadata.write`; the policy needs `settings.manage`.
  */
@@ -44,10 +44,8 @@ export const CATALOG_FACET_CHANGE_ACTIONS: readonly CatalogFacetChangeAction[] =
 /** Counts by dimension, then by confidence (status) or action (batches). */
 export type NestedCounts = Record<string, Record<string, number>>;
 
+/** The artist facets' own status; the catalog's is `BrainStatus` (crate-brain.ts). */
 export interface CatalogFacetsStatus {
-  configured: boolean;
-  reachable: boolean;
-  catalog_version: string | null;
   last_refresh: string | null;
   counts: NestedCounts;
   pending: number;

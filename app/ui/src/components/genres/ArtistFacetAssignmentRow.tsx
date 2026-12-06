@@ -36,7 +36,7 @@ export function ArtistFacetAssignmentRow({
   artistId?: number;
   artistSlug?: string;
   facets: FacetAssignment[];
-  /** Links catalog values to the Catalog facets page, which needs metadata write. */
+  /** Links catalog values to the Crate Brain page, which needs metadata write. */
   canManageCatalog?: boolean;
 }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -167,13 +167,13 @@ function FacetProvenanceDetails({
             Read-only here. Change catalog values from{" "}
             {canManageCatalog ? (
               <Link
-                to="/catalog-facets"
+                to="/brain?view=artist-facets"
                 className="underline decoration-border-quiet underline-offset-4 hover:decoration-accent-action-hi"
               >
-                Catalog facets
+                Crate Brain
               </Link>
             ) : (
-              "Catalog facets"
+              "Crate Brain"
             )}{" "}
             or the artist’s facet review.
           </dd>
