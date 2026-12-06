@@ -342,6 +342,10 @@ services:
       CRATE_SSE_REDIS_MAX_CONNECTIONS: ${CRATE_SSE_REDIS_MAX_CONNECTIONS:-128}
       CRATE_MEDIA_WORKER_URL: http://crate-media-worker:8687
       CRATE_MEDIA_WORKER_MAX_ACTIVE: ${CRATE_MEDIA_WORKER_MAX_ACTIVE:-1}
+      # Catalog facets (crate-brain): the admin status probe and the sweep gate read
+      # the URL. No token here: the API only calls /v1/health. Empty means unset.
+      CRATE_BRAIN_URL: ${CRATE_BRAIN_URL:-}
+      CRATE_BRAIN_TIMEOUT_SECONDS: ${CRATE_BRAIN_TIMEOUT_SECONDS:-}
     volumes:
       - ${CRATE_CONFIG_FILE:-./app/config.yaml}:/app/config.yaml:ro
       - ${MUSIC_DIR}:/music:ro

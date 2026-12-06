@@ -69,24 +69,23 @@ are written in batches that can be previewed and undone from Admin. Lookups
 run in background tasks; the admin status page only makes one short health
 probe (3 s).
 
-Settings, on `crate-worker` and `crate-maintenance-worker`, with no default
-value (the compose files pass an empty value, which counts as unset):
+Settings, with no default value (the compose files pass an empty value, which
+counts as unset):
 
-- `CRATE_BRAIN_URL`: the service's base URL. `crate-worker` reads it for the
-  daily `refresh_catalog_facets` schedule, the per-artist step after enrichment
-  and "Infer facets" (the `ai` queue); `crate-maintenance-worker` runs the
-  sweeps and refreshes. Unset (and no `catalog_brain_url` setting), the feature
+- `CRATE_BRAIN_URL`: the service's base URL, on `crate-api`, `crate-worker` and
+  `crate-maintenance-worker`. `crate-api` reads it for the admin status probe
+  and to refuse a manual sweep when no catalog is configured; `crate-worker`
+  for the daily `refresh_catalog_facets` schedule, the per-artist step after
+  enrichment and "Infer facets" (the `ai` queue); `crate-maintenance-worker`
+  runs the sweeps and refreshes. Unset (and no `catalog_brain_url` setting), the feature
   is off: nothing is scheduled, enrichment skips the catalog step, "Infer facets"
   asks only the AI model as before, and Crate works as it did.
-- `CRATE_BRAIN_TOKEN`: the optional bearer token. It is a secret: keep it in the
-  environment or in a file named by `CRATE_BRAIN_TOKEN_FILE`, never in the
-  repository.
-- `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty.
-
-The compose files do not give these variables to `crate-api`. Its admin status
-page then reports the catalog as not configured, and manual sweeps answer 409,
-unless the `catalog_brain_url` setting is stored or the variables are also set
-on `crate-api`.
+- `CRATE_BRAIN_TOKEN`: the optional bearer token, only on `crate-worker` and
+  `crate-maintenance-worker` (the API only calls `/v1/health`). It is a secret:
+  keep it in the environment or in a file named by `CRATE_BRAIN_TOKEN_FILE`,
+  never in the repository.
+- `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty, on
+  the same three services as the URL.
 
 Known limits: an artist that gains an MBID through enrichment is looked up
 only when the catalog publishes its next version; a sweep stopped by the task
