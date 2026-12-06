@@ -1,0 +1,16 @@
+---
+import { getEntry, render } from "astro:content";
+import LegalPage from "../components/LegalPage.astro";
+
+const entry = await getEntry("legal", "privacy");
+if (!entry) throw new Error("Missing legal entry for privacy");
+const { Content } = await render(entry);
+---
+
+<LegalPage
+  title={entry.data.title}
+  description={entry.data.description}
+  updated={entry.data.updated}
+>
+  <Content />
+</LegalPage>
