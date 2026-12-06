@@ -14,7 +14,7 @@ policy, not here. Run it from a maintenance task, never an HTTP handler.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from crate.catalog_brain.client import (
@@ -158,6 +158,31 @@ def _lookup(client: BrainClient, block: Sequence[dict[str, Any]]) -> BatchResult
     return answer
 
 
+def _blocks(artists: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """`artists` in blocks of `MAX_BATCH_ITEMS`, in order, never one MBID twice
+    in a block: the client keeps one answer per MBID, so artists sharing one
+    would all get the answer (and name match) of the last. A repeat goes to the
+    first later block that has room and lacks it."""
+    blocks: list[list[dict[str, Any]]] = []
+    mbids: list[set[str]] = []
+    first_open = 0
+    for artist in artists:
+        mbid = str(artist["mbid"])
+        index = first_open
+        while index < len(blocks) and (
+            len(blocks[index]) >= MAX_BATCH_ITEMS or mbid in mbids[index]
+        ):
+            index += 1
+        if index == len(blocks):
+            blocks.append([])
+            mbids.append(set())
+        blocks[index].append(artist)
+        mbids[index].add(mbid)
+        while first_open < len(blocks) and len(blocks[first_open]) >= MAX_BATCH_ITEMS:
+            first_open += 1
+    return blocks
+
+
 def _lookup_state(result: ArtistResult) -> str:
     if not result.found:
         return "not_found"
@@ -165,21 +190,35 @@ def _lookup_state(result: ArtistResult) -> str:
 
 
 def run_sweep(
-    artists: Sequence[dict[str, Any]], client: BrainClient, *, kind: str, mode: str
+    artists: Sequence[dict[str, Any]],
+    client: BrainClient,
+    *,
+    kind: str,
+    mode: str,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Ask the catalog about `artists` (`id`, `name`, `mbid`) and batch the changes.
 
-    Artists without an MBID are left out (`no_mbid`, no state row); those whose
-    MBID or name the service would refuse are `skipped`. The rest go in blocks of
-    `MAX_BATCH_ITEMS`, and each artist's lookup state is recorded. A block that
-    fails leaves its artists `pending` (a transient failure) or `error`, and
-    changes nothing for them. One batch of `kind` holds every planned change; it
-    is applied in `auto` mode and stays `previewed` in `review` mode. No batch is
-    created when nothing changes.
+    An artist listed twice is taken once (the first time). Artists without an
+    MBID, or whose MBID or name the service would refuse, are never asked about
+    and get no state row. The rest go in blocks of `MAX_BATCH_ITEMS` (never one
+    MBID twice in a block), and each artist's lookup state is recorded. A block
+    that fails leaves its artists `pending` (a transient failure) or `error`, and
+    changes nothing for them. `should_stop` is checked before each block; once it
+    says so, no further block is asked for. One batch of `kind` holds every
+    change planned until then; it is applied in `auto` mode and stays
+    `previewed` in `review` mode. No batch is created when nothing changes.
 
     The batch carries the version of the last block answered. Should the catalog
     change version during the sweep, `catalog_versions` lists every version seen
     so the caller can tell.
+
+    Returns `batch_id` and `batch_status` (None without a batch),
+    `catalog_version`, `catalog_versions`, `stopped`, `changes` (count per
+    action) and these artist counts: `processed` (sent to the catalog),
+    `skipped` (never sent: no MBID or over the service's limits), `no_mbid` (the
+    part of `skipped` without an MBID), and `found`, `mismatch`, `not_found`,
+    `pending`, `error` (the lookup states of the processed ones).
     """
     if kind not in BATCH_KINDS:
         raise ValueError(f"Invalid catalog batch kind: {kind!r}")
@@ -199,11 +238,15 @@ def run_sweep(
         ),
         0,
     )
-    eligible: list[dict[str, Any]] = []
+    unique: dict[int, dict[str, Any]] = {}
     for artist in artists:
+        unique.setdefault(int(artist["id"]), artist)
+    eligible: list[dict[str, Any]] = []
+    for artist in unique.values():
         mbid = artist.get("mbid")
         name = artist.get("name")
         if not mbid:
+            counts["skipped"] += 1
             counts["no_mbid"] += 1
         elif (
             not isinstance(name, str)
@@ -217,8 +260,11 @@ def run_sweep(
 
     changes: list[dict[str, Any]] = []
     versions: list[str] = []
-    for start in range(0, len(eligible), MAX_BATCH_ITEMS):
-        block = eligible[start : start + MAX_BATCH_ITEMS]
+    stopped = False
+    for block in _blocks(eligible):
+        if should_stop is not None and should_stop():
+            stopped = True
+            break
         counts["processed"] += len(block)
         try:
             answer = _lookup(client, block)
@@ -284,6 +330,7 @@ def run_sweep(
         "batch_status": batch_status,
         "catalog_version": catalog_version,
         "catalog_versions": versions,
+        "stopped": stopped,
         **counts,
         "changes": by_action,
     }

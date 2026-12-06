@@ -295,7 +295,12 @@ def test_low_confidence_is_added_inactive_flag_in_after() -> None:
 
 
 class FakeCatalog:
-    """A catalog service: facet values per MBID, a version, failing blocks."""
+    """A catalog service: facet values per MBID, a version, failing blocks.
+
+    Like the real service it answers once per item, and `name_match` compares
+    each item's own name with the catalog's name for that MBID (`names`; an
+    MBID without one matches any name).
+    """
 
     def __init__(
         self,
@@ -303,15 +308,17 @@ class FakeCatalog:
         *,
         version: str = VERSION,
         not_found: Iterable[str] = (),
-        mismatch: Iterable[str] = (),
+        names: dict[str, str] | None = None,
         fail_status: dict[int, int] | None = None,
+        timeouts: Iterable[int] = (),
         versions: dict[int, str] | None = None,
     ) -> None:
         self.facets = facets or {}
         self.version = version
         self.not_found = set(not_found)
-        self.mismatch = set(mismatch)
+        self.names = names or {}
         self.fail_status = fail_status or {}
+        self.timeouts = set(timeouts)
         self.versions = versions or {}
         self.calls: list[list[dict[str, str]]] = []
 
@@ -320,6 +327,8 @@ class FakeCatalog:
         items = json.loads(request.content)["items"]
         call = len(self.calls)
         self.calls.append(items)
+        if call in self.timeouts:
+            raise httpx.ReadTimeout("synthetic timeout", request=request)
         if call in self.fail_status:
             return httpx.Response(self.fail_status[call], text="synthetic failure")
         results = []
@@ -332,7 +341,7 @@ class FakeCatalog:
                 {
                     "id": mbid,
                     "status": "found",
-                    "name_match": mbid not in self.mismatch,
+                    "name_match": item["name"] == self.names.get(mbid, item["name"]),
                     "profile": {"name": item["name"]},
                     "meta": {"facet_values": self.facets.get(mbid, [])},
                 }
@@ -452,7 +461,7 @@ def test_sweep_blocks_of_200(pg_db) -> None:
     catalog = FakeCatalog(
         {artist["mbid"]: [_facet("origin", "Irun")] for artist in artists},
         not_found=[artists[1]["mbid"]],
-        mismatch=[artists[2]["mbid"]],
+        names={artists[2]["mbid"]: "Somebody Else"},
     )
 
     summary = run_sweep(
@@ -468,8 +477,10 @@ def test_sweep_blocks_of_200(pg_db) -> None:
     ]
     assert catalog.calls[0][0]["name"] == artists[0]["name"]
     assert summary["processed"] == 401
-    assert summary["skipped"] == 2
+    # Without an MBID or over the service's limits: never asked about.
+    assert summary["skipped"] == 3
     assert summary["no_mbid"] == 1
+    assert summary["stopped"] is False
     assert summary["found"] == 399
     assert summary["not_found"] == 1
     assert summary["mismatch"] == 1
@@ -542,13 +553,24 @@ def test_error_in_one_block_leaves_applied_values_and_marks_pending(pg_db) -> No
 
 @pg_only
 @pytest.mark.parametrize(
-    ("status", "expected"), [(429, "pending"), (422, "error")], ids=["429", "422"]
+    ("failure", "expected", "code"),
+    [
+        (429, "pending", "http_status"),
+        (500, "pending", "http_status"),
+        ("timeout", "pending", "timeout"),
+        (422, "error", "http_status"),
+    ],
+    ids=["429", "500", "timeout", "422"],
 )
 def test_failed_block_is_pending_only_when_transient(
-    pg_db, status: int, expected: str
+    pg_db, failure: int | str, expected: str, code: str
 ) -> None:
     artist = _artists(1)[0]
-    catalog = FakeCatalog(fail_status={0: status})
+    if failure == "timeout":
+        catalog = FakeCatalog(timeouts=[0])
+    else:
+        assert isinstance(failure, int)
+        catalog = FakeCatalog(fail_status={0: failure})
 
     summary = run_sweep([artist], catalog.client(), kind="sweep", mode="auto")
 
@@ -559,8 +581,121 @@ def test_failed_block_is_pending_only_when_transient(
         "status": expected,
         "name_match": None,
         "catalog_version": None,
-        "error_code": "http_status",
+        "error_code": code,
     }
+
+
+@pg_only
+@pytest.mark.parametrize("answer", ["mismatch", "not_found"])
+def test_rows_survive_a_mismatch_or_not_found_answer(pg_db, answer: str) -> None:
+    artist = _artists(1)[0]
+    run_sweep(
+        [artist],
+        FakeCatalog(
+            {artist["mbid"]: [_facet("origin", "Irun"), _facet("era", "1990s", "low")]}
+        ).client(),
+        kind="sweep",
+        mode="auto",
+    )
+    stored = [("era", "1990s", "low", False), ("origin", "irun", "high", True)]
+    assert _rows(artist["id"]) == stored
+    batches = _batch_count()
+
+    # The catalog now gives other values, but under another name or none at all.
+    catalog = FakeCatalog(
+        {artist["mbid"]: [_facet("scene", "C86")]},
+        version="2026-12-20",
+        names={artist["mbid"]: "Somebody Else"} if answer == "mismatch" else None,
+        not_found=[artist["mbid"]] if answer == "not_found" else (),
+    )
+    summary = run_sweep([artist], catalog.client(), kind="refresh", mode="auto")
+
+    assert summary[answer] == 1
+    assert summary["batch_id"] is None
+    assert summary["changes"] == {"add": 0, "update": 0, "remove": 0}
+    assert _rows(artist["id"]) == stored
+    assert _batch_count() == batches
+    assert _state(artist["id"])["status"] == answer
+
+
+@pg_only
+@pytest.mark.parametrize("matching_last", [True, False], ids=["last", "first"])
+def test_artists_sharing_an_mbid_are_asked_about_separately(
+    pg_db, matching_last: bool
+) -> None:
+    mbid = f"mbid-shared-{uuid4().hex[:8]}"
+    right = _artist("Right Name", mbid)
+    wrong = _artist("Wrong Name", mbid)
+    catalog = FakeCatalog(
+        {mbid: [_facet("origin", "Irun")]}, names={mbid: "Right Name"}
+    )
+    order = [wrong, right] if matching_last else [right, wrong]
+
+    summary = run_sweep(order, catalog.client(), kind="sweep", mode="auto")
+
+    assert _rows(wrong["id"]) == []
+    assert _state(wrong["id"]) == {
+        "status": "mismatch",
+        "name_match": False,
+        "catalog_version": VERSION,
+        "error_code": None,
+    }
+    assert _rows(right["id"]) == [("origin", "irun", "high", True)]
+    assert _state(right["id"])["status"] == "found"
+    assert summary["found"] == summary["mismatch"] == 1
+    # The client keeps one answer per MBID, so the two never share a block.
+    assert all(
+        len({item["id"] for item in call}) == len(call) for call in catalog.calls
+    )
+    assert [item["name"] for call in catalog.calls for item in call] == [
+        artist["name"] for artist in order
+    ]
+
+
+@pg_only
+def test_repeated_artist_is_asked_about_and_counted_once(pg_db) -> None:
+    first, second = _artists(2)
+    catalog = FakeCatalog({first["mbid"]: [_facet("origin", "Irun")]})
+
+    summary = run_sweep(
+        [first, second, first], catalog.client(), kind="sweep", mode="auto"
+    )
+
+    assert [[item["id"] for item in call] for call in catalog.calls] == [
+        [first["mbid"], second["mbid"]]
+    ]
+    assert summary["processed"] == 2
+    assert summary["found"] == 2
+    assert summary["changes"] == {"add": 1, "update": 0, "remove": 0}
+
+
+@pg_only
+def test_should_stop_ends_the_sweep_between_blocks(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    artists = _artists(401)
+    catalog = FakeCatalog(
+        {artist["mbid"]: [_facet("origin", "Irun")] for artist in artists}
+    )
+
+    summary = run_sweep(
+        artists,
+        catalog.client(),
+        kind="sweep",
+        mode="auto",
+        should_stop=lambda: len(catalog.calls) >= 1,
+    )
+
+    assert [len(call) for call in catalog.calls] == [200]
+    assert summary["stopped"] is True
+    assert summary["processed"] == summary["found"] == 200
+    # What was answered before the stop is still batched and applied.
+    assert summary["changes"] == {"add": 200, "update": 0, "remove": 0}
+    assert batch(summary["batch_id"])["status"] == "applied"
+    assert _rows(artists[199]["id"]) == [("origin", "irun", "high", True)]
+    assert _state(artists[199]["id"])["status"] == "found"
+    assert _rows(artists[200]["id"]) == []
+    assert _state(artists[200]["id"]) is None
 
 
 @pg_only
