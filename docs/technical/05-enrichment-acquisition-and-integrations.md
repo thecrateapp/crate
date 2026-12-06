@@ -67,8 +67,8 @@ scene and label of an artist by MBID. Its values live in
 `library_artist_catalog_facets`, apart from the facets a person approved, and
 are written in batches that can be previewed and undone from Admin. Lookups
 run in background tasks; the admin Crate Brain page only makes one short
-health probe, and another when an admin presses "Test connection" (each at
-most 3 s, see below).
+health probe, and another when an admin presses "Test connection" (each
+capped at 3 s per phase, see below).
 
 Settings, with no default value (the compose files pass an empty value, which
 counts as unset):
@@ -107,8 +107,10 @@ user name, password, query or fragment, and httpx must accept it. Link-local,
 multicast, unspecified and `0.0.0.0/8` address literals are refused, also in
 the other spellings the resolver reads (`2852039166`, `0xa9fea9fe`,
 `169.254.43518`) and when carried in IPv6 (mapped, NAT64, 6to4); so are the
-cloud metadata host names. Host names are not resolved, so private and docker
-names are allowed. A save is recorded in the audit log. A worker that finds a
+cloud metadata host names. Both checks run on the stored form and on the host
+httpx will really connect to, so `169。254。169。254` (IDNA dots) is refused
+too. Host names are not resolved, so private and docker names are allowed. A
+save is recorded in the audit log. A worker that finds a
 stored URL it cannot build a client from treats the catalog as not configured.
 
 The status probe and "Test connection" each make one `GET /v1/health` without

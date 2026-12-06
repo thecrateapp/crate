@@ -58,6 +58,13 @@ def test_valid_urls_are_normalised(raw: str, expected: str) -> None:
         "http://[2002:a9fe:a9fe::]",
         "http://[2002:a9fe:a9fe::1]:8077",
         "http://[::169.254.169.254]",
+        # Dots httpx (IDNA) turns into "." for the host it really connects to.
+        "http://169。254。169。254",
+        "http://169．254．169．254:8077",
+        "http://169｡254｡169｡254",
+        "http://metadata。google。internal",
+        "http://metadata．google．internal.",
+        "http://instance-data。ec2。internal:80",
     ],
 )
 def test_alternate_spellings_of_refused_addresses_are_refused(raw: str) -> None:
@@ -81,6 +88,26 @@ def test_urls_httpx_cannot_use_are_refused(raw: str) -> None:
         validate_url(raw)
 
     assert raw not in str(caught.value)
+
+
+def test_the_stored_form_is_what_httpx_validates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crate.catalog_brain import connection
+
+    seen: list[str] = []
+    real = connection.httpx.URL
+
+    def spy(value: str, *args: object, **kwargs: object):
+        seen.append(value)
+        return real(value, *args, **kwargs)
+
+    monkeypatch.setattr(connection.httpx, "URL", spy)
+
+    stored = validate_url("  HTTP://Crate-Brain:8077/Catalog/  ")
+
+    assert stored == "http://crate-brain:8077/Catalog"
+    assert stored in seen
 
 
 def test_every_accepted_url_builds_a_client() -> None:

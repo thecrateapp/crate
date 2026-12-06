@@ -508,6 +508,8 @@ def test_testing_never_follows_a_redirect(api, catalog, status):
         "http://0xa9fea9fe",
         "http://[64:ff9b::a9fe:a9fe]",
         "http://0251.0376.0251.0376",
+        "http://169。254。169。254",
+        "http://metadata。google。internal",
     ],
 )
 def test_testing_an_invalid_url_asks_nothing(api, monkeypatch, url):

@@ -12,7 +12,10 @@ asks it anything (SSRF). The exposure is bounded on purpose:
   are refused. Literals are read the way the resolver reads them (the
   inet_aton forms such as `2852039166` or `0xa9fea9fe`), and an IPv4 address
   carried in IPv6 (mapped, NAT64, 6to4, compatible) is checked as IPv4;
-- a URL httpx cannot build a client from is refused, so workers never get one.
+- a URL httpx cannot build a client from is refused, so workers never get one;
+- the checks run on the host as urlsplit reads it and on the host httpx will
+  really connect to (its IDNA form turns "169。254。169。254" into
+  169.254.169.254), always on the normalised value that is stored.
 
 Host names are not resolved here, so a name that resolves to a refused
 address is not caught; loopback, private and docker names are allowed: they
@@ -106,6 +109,16 @@ def _refuse_address(hostname: str) -> None:
         )
 
 
+def _refuse_host(host: str) -> None:
+    """Refuse a metadata host name or a refused address literal."""
+    name = host.rstrip(".").lower()
+    if not name:
+        return
+    if name in _METADATA_HOSTS:
+        raise InvalidConnection("Cloud metadata host names are refused")
+    _refuse_address(name)
+
+
 def validate_url(raw: str) -> str:
     """The normalised URL (lower-case scheme and host, no trailing slash), or
     `InvalidConnection`. An empty value is the caller's business (it clears)."""
@@ -128,18 +141,26 @@ def validate_url(raw: str) -> str:
         raise InvalidConnection("The URL must not contain a query or a fragment")
     if port is not None and not 1 <= port <= 65535:
         raise InvalidConnection("The URL's port is not valid")
-    if hostname.lower() in _METADATA_HOSTS:
-        raise InvalidConnection("Cloud metadata host names are refused")
-    _refuse_address(hostname)
-    try:
-        # What the client will be built from: a URL httpx refuses (bad IDNA,
-        # octal parts, invisible characters) would break the workers.
-        httpx.URL(value)
-    except (httpx.InvalidURL, ValueError):
-        raise InvalidConnection("The URL's host name is not valid") from None
-    return urlunsplit(
+    _refuse_host(hostname)
+    stored = urlunsplit(
         (parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), "", "")
     )
+    try:
+        # The stored form is what the workers build their client from: a URL
+        # httpx refuses (bad IDNA, octal parts, invisible characters) would
+        # break them.
+        client_url = httpx.URL(stored)
+    except (httpx.InvalidURL, ValueError):
+        raise InvalidConnection("The URL's host name is not valid") from None
+    # httpx connects to its own normalisation of the host (IDNA maps "。",
+    # "．" and "｡" to "."), so that host is checked too, not only urlsplit's.
+    for host in (
+        urlsplit(stored).hostname or "",
+        client_url.host,
+        client_url.raw_host.decode("ascii", "replace"),
+    ):
+        _refuse_host(host)
+    return stored
 
 
 def validate_timeout(value: float) -> float:
