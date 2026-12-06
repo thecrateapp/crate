@@ -81,18 +81,26 @@ counts as unset):
   is off: nothing is scheduled, enrichment skips the catalog step, "Infer facets"
   asks only the AI model as before, and Crate works as it did.
 - `CRATE_BRAIN_TOKEN`: the optional bearer token, only on `crate-worker` and
-  `crate-maintenance-worker` (the API only calls `/v1/health`). It is a secret:
-  keep it in the environment or in a file named by `CRATE_BRAIN_TOKEN_FILE`,
-  never in the repository.
+  `crate-maintenance-worker` (the API only calls `/v1/health`). It is a secret,
+  never kept in the repository. The compose files pass it from the
+  `CRATE_BRAIN_TOKEN` environment variable; they neither pass
+  `CRATE_BRAIN_TOKEN_FILE` nor mount a secret, so the `_FILE` variant only works
+  if the operator adds that mount and variable in an override.
 - `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty, on
   the same three services as the URL.
 
 Known limits: an artist that gains an MBID through enrichment is looked up
 only when the catalog publishes its next version; a sweep stopped by the task
 time limit (3600 s) keeps the lookup states it wrote but records no batch.
-Merging two artists moves the source's catalog values, rejections, lookup
-state and batch changes to the target (the target keeps its own on conflict;
-values the target has curated or rejected are dropped).
+The repair action that merges two artists (`merge_artist_into_artist` in
+`app/crate/db/jobs/repair_artist_jobs.py`) moves the source's catalog values,
+rejections, lookup state and batch changes to the target (the target keeps its
+own on conflict; values the target has curated or rejected are dropped). Other
+paths that fold one artist into another do not: the library-sync dedupe
+(`merge_artist_into` in `app/crate/db/jobs/sync.py`) and the merge branch of
+`rename_artist` delete the source without moving its catalog rows, so its
+rejections are lost there, and a later sweep of the kept artist can offer again
+a value a person rejected.
 
 ## Artwork sourcing
 
