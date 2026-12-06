@@ -35,6 +35,11 @@ vi.mock("@/lib/listen-device", () => ({
   getListenDeviceType: vi.fn(() => "web"),
 }));
 
+vi.mock("@/lib/app-version", () => ({
+  getAppVersion: vi.fn(() => "3.8.2"),
+  loadAppVersion: vi.fn(() => Promise.resolve("3.8.2")),
+}));
+
 import { useCrateConnectWs } from "@/hooks/use-crate-connect-ws";
 
 class FakeWebSocket {
@@ -151,6 +156,7 @@ describe("useCrateConnectWs", () => {
     expect(hello).toMatchObject({
       payload: {
         app_platform: "listen-web",
+        app_version: "3.8.2",
         device_id: "device-1",
         device_label: "Crate on Chrome",
         device_type: "web",

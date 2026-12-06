@@ -107,6 +107,21 @@ npm run test:listen-visual                       # Playwright, playwright.listen
 - Visual snapshots: desktop 1480x900 and mobile 375x812; update only intentionally.
 - react-doctor runs on PRs over changed files (`.github/workflows/react-doctor.yml`, config `app/listen/doctor.config.json`). Fix findings; add per-file overrides only with a reason.
 
+## App updates
+
+- `lib/app-update.ts` is the platform-neutral store (`useAppUpdate()`); a shell plugs in an
+  `AppUpdateDriver` (`check`, `install`, `inPlace`) and never talks to the UI. Desktop registers
+  `app/listen-desktop/src/lib/desktop-updater.ts`, Android `lib/android-update-driver.ts` (started
+  from `main.tsx`); web and iOS register nothing, so `UpdatesSection` renders nothing there.
+- `AppUpdateNotifier` (mounted in `App.tsx`) checks 15 s after start and every 6 h and shows one
+  notice per version; installing is always a user action in Settings, Updates.
+- A driver throws `AppUpdatePermissionRequired` when the system wants the user to allow installs
+  first (Android "install unknown apps"); the store keeps the version on offer.
+- Android reads `android-latest.json` (published by `build-android.yml`) and installs through the
+  system installer, which still requires the same signing key. Debug builds never get offers.
+- Report the build with `getAppVersion()` (`lib/app-version.ts`), not `X-Crate-App`: the API
+  compares that header exactly for `listen-tauri`.
+
 ## Pitfalls
 
 - `exhaustive-deps` is off: stale closures and runaway effects are not caught by lint.

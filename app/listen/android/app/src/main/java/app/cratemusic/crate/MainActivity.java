@@ -30,6 +30,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CrateSecureSessionPlugin.class);
         registerPlugin(CrateDevicePlugin.class);
         registerPlugin(CrateOfflineIntegrityPlugin.class);
+        registerPlugin(CrateAppUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
     }

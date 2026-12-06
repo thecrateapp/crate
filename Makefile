@@ -1336,6 +1336,13 @@ tauri-build-macos-testers: ## Build ARM + Intel macOS .app ZIPs for manual teste
 	@codesign --verify --deep --strict --verbose=2 "$(TAURI_MACOS_INTEL_APP)"
 	@ditto -c -k --keepParent "$(TAURI_MACOS_ARM_APP)" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-arm64-$(TAURI_RELEASE_VERSION).app.zip"
 	@ditto -c -k --keepParent "$(TAURI_MACOS_INTEL_APP)" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-intel-$(TAURI_RELEASE_VERSION).app.zip"
+	@for entry in "arm64 $(TAURI_MACOS_ARM_APP)" "intel $(TAURI_MACOS_INTEL_APP)"; do \
+		set -- $$entry; \
+		if [ -f "$$2.tar.gz.sig" ]; then \
+			cp "$$2.tar.gz" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-$$1-$(TAURI_RELEASE_VERSION).app.tar.gz"; \
+			cp "$$2.tar.gz.sig" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-$$1-$(TAURI_RELEASE_VERSION).app.tar.gz.sig"; \
+		fi; \
+	done
 	@echo "$(GREEN)macOS tester ZIPs ready:$(NC)"
 	@ls -lh "$(TAURI_MACOS_OUTPUT_DIR)"
 

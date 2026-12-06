@@ -7,6 +7,7 @@ import { App } from "./App";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { startMediaAccessTicketRefresh } from "./lib/api";
 import { initCapacitor } from "./lib/capacitor";
+import { isAndroidNative } from "./lib/capacitor-runtime";
 import {
   isOfflineMediaCacheName,
   primeOfflineRuntimeProfile,
@@ -95,6 +96,11 @@ async function bootstrap(): Promise<void> {
   import.meta.hot?.dispose(disposePreferences);
   syncThemeColor(document.documentElement);
   await initCapacitor();
+  if (isAndroidNative) {
+    void import("./lib/android-update-driver").then(({ initAndroidUpdates }) =>
+      initAndroidUpdates(),
+    );
+  }
   void primeOfflineRuntimeProfile().catch((error) => {
     void reportRuntimeError(error, "offline.profile.prime").catch(
       () => undefined,

@@ -38,8 +38,12 @@ mod desktop_control;
 mod desktop_launcher_art;
 #[cfg(target_os = "linux")]
 mod desktop_mcp;
+#[cfg(desktop)]
+mod desktop_updates;
 #[cfg(all(desktop, any(target_os = "linux", test)))]
 mod desktop_window_bounds;
+#[cfg(desktop)]
+mod graceful_exit;
 #[cfg(target_os = "linux")]
 mod linux_desktop_integration;
 #[cfg(target_os = "linux")]
@@ -1261,7 +1265,7 @@ fn handle_playback_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, id: 
         PlaybackCommand::Next => emit_tray_command(app, PlaybackCommand::Next),
         PlaybackCommand::Show => show_main_window(app),
         PlaybackCommand::Hide => hide_main_window(app),
-        PlaybackCommand::Quit => app.exit(0),
+        PlaybackCommand::Quit => graceful_exit::request_exit(app),
     }
 }
 
@@ -1292,6 +1296,11 @@ fn handle_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::
     {
         let _ = app;
         let _ = event;
+    }
+
+    #[cfg(desktop)]
+    if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+        graceful_exit::on_exit_requested(app, *code, api);
     }
 
     #[cfg(target_os = "macos")]
@@ -1523,6 +1532,13 @@ pub fn run() {
             .on_menu_event(|app, event| handle_playback_menu_event(app, event.id().as_ref()));
     }
 
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_process::init())
+            .plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
     builder
         .on_window_event(handle_window_lifecycle_event)
         .plugin(tauri_plugin_deep_link::init())
@@ -1611,6 +1627,8 @@ pub fn run() {
             linux_desktop_theme_snapshot,
             linux_desktop_profile,
             desktop_window_visibility,
+            graceful_exit::quit_app,
+            desktop_updates::desktop_update_in_place,
             update_desktop_control_state,
             desktop_control_reply,
             desktop_control_done,

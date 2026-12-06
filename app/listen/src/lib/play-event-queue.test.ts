@@ -229,6 +229,64 @@ describe("flushQueue", () => {
     expect(queueSize()).toBe(1);
   });
 
+  it.each([408, 425, 429])(
+    "keeps events that fail with retryable %i and counts the attempt",
+    async (status) => {
+      enqueueEvent("/api/foo", { a: 1 });
+      mockApiFetch.mockResolvedValue(mkResponse(status));
+
+      const result = await flushQueue();
+
+      expect(result).toEqual({ sent: 0, failed: 1, dropped: 0 });
+      const events = JSON.parse(
+        localStorage.getItem(PENDING_PLAY_EVENTS_STORAGE_KEY)!,
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0].attempts).toBe(1);
+    },
+  );
+
+  it("stops after the first retryable failure and leaves the rest untouched", async () => {
+    enqueueEvent("/api/foo", { n: 1 });
+    enqueueEvent("/api/foo", { n: 2 });
+    enqueueEvent("/api/foo", { n: 3 });
+    mockApiFetch.mockRejectedValue(new Error("network down"));
+
+    const result = await flushQueue();
+
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ sent: 0, failed: 1, dropped: 0 });
+    const events = JSON.parse(
+      localStorage.getItem(PENDING_PLAY_EVENTS_STORAGE_KEY)!,
+    );
+    expect(events.map((event: { attempts: number }) => event.attempts)).toEqual(
+      [1, 0, 0],
+    );
+  });
+
+  it("sends every request with a timeout signal", async () => {
+    enqueueEvent("/api/foo", { a: 1 });
+    mockApiFetch.mockResolvedValue(mkResponse(204));
+
+    await flushQueue();
+
+    const init = mockApiFetch.mock.calls[0]![1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(init.signal?.aborted).toBe(false);
+  });
+
+  it("keeps an event whose request was aborted by the timeout", async () => {
+    enqueueEvent("/api/foo", { a: 1 });
+    mockApiFetch.mockRejectedValue(
+      new DOMException("signal timed out", "TimeoutError"),
+    );
+
+    const result = await flushQueue();
+
+    expect(result.failed).toBe(1);
+    expect(queueSize()).toBe(1);
+  });
+
   it("is idempotent on concurrent calls", async () => {
     enqueueEvent("/api/foo", { a: 1 });
     let resolveFirst: (v: Response) => void = () => {};
@@ -306,6 +364,26 @@ describe("postWithRetry", () => {
     mockApiFetch.mockResolvedValue(mkResponse(400));
     await postWithRetry("/api/foo", { a: 1 });
     expect(queueSize()).toBe(0);
+  });
+
+  it.each([408, 425, 429])("enqueues on retryable %i", async (status) => {
+    mockApiFetch.mockResolvedValue(mkResponse(status));
+    await postWithRetry("/api/foo", { a: 1 });
+    expect(queueSize()).toBe(1);
+  });
+
+  it("drops on 422 without enqueuing", async () => {
+    mockApiFetch.mockResolvedValue(mkResponse(422));
+    await postWithRetry("/api/foo", { a: 1 });
+    expect(queueSize()).toBe(0);
+  });
+
+  it("sends the first attempt with a timeout signal", async () => {
+    mockApiFetch.mockResolvedValue(mkResponse(200));
+    await postWithRetry("/api/foo", { a: 1 });
+
+    const init = mockApiFetch.mock.calls[0]![1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("enqueues on network error", async () => {

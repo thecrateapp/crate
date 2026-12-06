@@ -13,8 +13,10 @@ import {
   dispatchDesktopTrayCommand,
   type DesktopTrayCommand,
 } from "@/lib/desktop-tray";
+import { runExitFlushers } from "@/lib/exit-flush";
 import { recordTauriAuthDiagnostic } from "@/lib/tauri-auth-diagnostic";
 
+import { initDesktopUpdater } from "./desktop-updater";
 import { initLinuxScrollBehavior } from "./linux-scroll";
 import { initLinuxDesktopTheme } from "./linux-theme";
 import { initWindowVisibilityBridge } from "./window-visibility";
@@ -39,6 +41,7 @@ export function initTauriRuntime(): void {
   void initWindowVisibilityBridge();
   void initTrayBridge();
   void initBandcampCookieBridge();
+  void initDesktopUpdater();
 }
 
 export function startTauriOAuthRuntime(): void {
@@ -257,9 +260,23 @@ export function relayDesktopControlPayload(payload: unknown): boolean {
   return true;
 }
 
+// Must stay below Rust's EXIT_DEADLINE (graceful_exit.rs) so quit_app lands first.
+export const QUIT_FLUSH_TIMEOUT_MS = 2000;
+
+export async function handleQuitRequested(): Promise<void> {
+  try {
+    await runExitFlushers(QUIT_FLUSH_TIMEOUT_MS);
+  } finally {
+    await window.__crateTauriInvoke?.("quit_app");
+  }
+}
+
 async function initTrayBridge(): Promise<void> {
   try {
     const { listen } = await import("@tauri-apps/api/event");
+    await listen("crate:quit-requested", () => {
+      void handleQuitRequested();
+    });
     await listen<DesktopTrayCommand>("crate:tray-command", (event) => {
       recordDevLog("tauri", "tray command", event.payload, "debug");
       dispatchDesktopTrayCommand(event.payload);

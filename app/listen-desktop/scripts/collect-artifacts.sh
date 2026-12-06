@@ -29,11 +29,14 @@ while IFS= read -r -d "" artifact; do
   base="$(basename "$artifact")"
   case "$base" in
     *.AppImage) target="crate-${artifact_suffix}-${version}.AppImage" ;;
+    *.AppImage.sig) target="crate-${artifact_suffix}-${version}.AppImage.sig" ;;
     *.deb) target="crate-${artifact_suffix}-${version}.deb" ;;
     *.rpm) target="crate-${artifact_suffix}-${version}.rpm" ;;
     *.dmg) target="crate-${artifact_suffix}-${version}.dmg" ;;
     *.msi) target="crate-${artifact_suffix}-${version}.msi" ;;
+    *.msi.sig) target="crate-${artifact_suffix}-${version}.msi.sig" ;;
     *.exe) target="crate-${artifact_suffix}-${version}.exe" ;;
+    *.exe.sig) target="crate-${artifact_suffix}-${version}.exe.sig" ;;
     *) target="crate-${artifact_suffix}-${version}-${base}" ;;
   esac
   cp "$artifact" "$output_dir/$target"
@@ -44,7 +47,10 @@ done < <(
     -name "*.rpm" -o \
     -name "*.dmg" -o \
     -name "*.msi" -o \
-    -name "*.exe" \
+    -name "*.exe" -o \
+    -name "*.AppImage.sig" -o \
+    -name "*.msi.sig" -o \
+    -name "*.exe.sig" \
   \) -print0 2>/dev/null || true
 )
 
