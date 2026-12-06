@@ -6,9 +6,10 @@ bounded timeout and a bounded response, read in a stream. Errors never carry the
 token, the URL or a response body, and are never chained: transport errors may
 echo request data.
 
-Never call the batch API from an HTTP request handler: only maintenance tasks
-do. The one request-time call is the admin status page's `health()`, with a
-short timeout.
+Never call the batch API from an HTTP request handler: only background tasks
+do (the maintenance sweeps, and the `infer_artist_facets` task on the `ai`
+queue for one artist). The one request-time call is the admin status page's
+`health()`, with a short timeout.
 """
 
 from __future__ import annotations

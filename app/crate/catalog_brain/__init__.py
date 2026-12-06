@@ -2,7 +2,7 @@
 
 Fetch and map only: nothing here touches the database except reading the
 `catalog_brain_url` setting. Never call it from an HTTP request handler; only
-maintenance tasks do.
+background tasks do (the maintenance sweeps and the per-artist facet inference).
 """
 
 from __future__ import annotations

@@ -1,8 +1,11 @@
 """Persistence for curator-approved, artist-specific facets."""
 
+from collections.abc import Sequence
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from crate.db.repositories.catalog_facets import delete_values, reject
 from crate.db.tx import optional_scope
 from crate.genre_facets import ARTIST_FACET_DIMENSIONS, slugify_facet
 
@@ -109,4 +112,34 @@ def replace_artist_facets(
     ]
 
 
-__all__ = ["MAX_ARTIST_FACETS", "replace_artist_facets"]
+def approve_reviewed_artist_facets(
+    artist_id: int,
+    facets: list[dict],
+    *,
+    rejected: Sequence[tuple[str, str]] = (),
+    session: Session | None = None,
+) -> list[dict]:
+    """Save a reviewed facet set in one transaction.
+
+    Replaces the artist's approved facets (`replace_artist_facets`), remembers
+    the catalog values the curator removed (`rejected`, as `(dimension, slug)`)
+    so later sweeps and reviews leave them out, and deletes the artist's catalog
+    rows for every value now approved, so the facet view never shows a value
+    twice. Nothing is written when any step fails.
+    """
+    with optional_scope(session) as current:
+        saved = replace_artist_facets(artist_id, facets, session=current)
+        reject(artist_id, rejected, session=current)
+        delete_values(
+            artist_id,
+            [(facet["dimension"], facet["slug"]) for facet in saved],
+            session=current,
+        )
+    return saved
+
+
+__all__ = [
+    "MAX_ARTIST_FACETS",
+    "approve_reviewed_artist_facets",
+    "replace_artist_facets",
+]

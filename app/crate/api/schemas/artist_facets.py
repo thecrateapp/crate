@@ -1,9 +1,26 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # Mirrors crate.genre_facets.ARTIST_FACET_DIMENSIONS (a test keeps them equal).
 ArtistFacetDimension = Literal["scene", "era", "origin", "label"]
+ArtistFacetOrigin = Literal["catalog", "ai", "manual"]
+
+
+class ArtistFacetInferRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refine: list[ArtistFacetDimension] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4,
+        description=(
+            "Dimensions to refine with AI. Without it the catalog is asked first "
+            "and, when it answers, its values are the proposal and no AI is "
+            "called. With it the AI proposes values for these dimensions only, "
+            "starting from the catalog's values."
+        ),
+    )
 
 
 class ArtistFacetApproval(BaseModel):
@@ -11,6 +28,17 @@ class ArtistFacetApproval(BaseModel):
     value: str = Field(min_length=1, max_length=100)
     confidence: Literal["high", "medium", "low"]
     rationale: str = Field(default="", max_length=240)
+    origin: ArtistFacetOrigin = Field(
+        default="manual",
+        description=(
+            "Where the reviewed value came from. Provenance is decided from the "
+            "reviewed proposal (`task_id`): a value its catalog block offered is "
+            "stored as manual with rationale `catalog:<version>`, a value its AI "
+            "proposed as AI inference, anything else as manual. `catalog` and "
+            "`ai` must match a value of that origin in the proposal (422 "
+            "otherwise); `manual` is never checked."
+        ),
+    )
 
 
 class ArtistFacetApprovalRequest(BaseModel):
@@ -23,8 +51,11 @@ class ArtistFacetApprovalRequest(BaseModel):
         max_length=64,
         description=(
             "The completed infer-facets task the curator reviewed. Values that "
-            "match its proposal are stored as AI inference with the model; "
-            "values the curator added or edited are stored as manual."
+            "match its AI proposal are stored as AI inference with the model; "
+            "values that match its catalog block are stored as manual with "
+            "rationale `catalog:<version>`, and the catalog values left out are "
+            "remembered as rejected so they are not offered again; values the "
+            "curator added or edited are stored as manual."
         ),
     )
 
@@ -38,4 +69,6 @@ __all__ = [
     "ArtistFacetApprovalRequest",
     "ArtistFacetApprovalResponse",
     "ArtistFacetDimension",
+    "ArtistFacetInferRequest",
+    "ArtistFacetOrigin",
 ]

@@ -19,6 +19,7 @@ from crate.api.schemas.artist_facets import (
     ArtistFacetApproval,
     ArtistFacetApprovalRequest,
     ArtistFacetApprovalResponse,
+    ArtistFacetInferRequest,
 )
 from crate.api.schemas import backups as backups
 from crate.api.schemas import catalog_facets as catalog_facets
@@ -925,6 +926,7 @@ __all__ = [
     "ArtistFacetApproval",
     "ArtistFacetApprovalRequest",
     "ArtistFacetApprovalResponse",
+    "ArtistFacetInferRequest",
     "ArtistAnalysisTrackResponse",
     "ArtistSmartMixProfileResponse",
     "ArtistBlissReferenceResponse",
