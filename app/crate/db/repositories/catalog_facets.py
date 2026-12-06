@@ -38,6 +38,22 @@ def _snapshot(row: Mapping[str, object]) -> dict:
     return {key: row.get(key) for key in _SNAPSHOT_KEYS}
 
 
+def _rejected_keys(
+    current: Session, artist_ids: Sequence[int]
+) -> set[tuple[int, str, str]]:
+    rows = current.execute(
+        text("""
+            SELECT artist_id, dimension, slug
+            FROM library_artist_catalog_rejections
+            WHERE artist_id = ANY(:ids)
+        """),
+        {"ids": list(artist_ids)},
+    ).all()
+    return {
+        (int(artist), str(dimension), str(slug)) for artist, dimension, slug in rows
+    }
+
+
 def create_batch(
     kind: str, mode: str, catalog_version: str, *, session: Session | None = None
 ) -> int:
@@ -142,14 +158,17 @@ def apply_batch(
     batch_id: int,
     *,
     active_by_dimension: Mapping[str, set[str]],
+    summary: Mapping[str, object] | None = None,
     session: Session | None = None,
 ) -> dict:
     """Write a previewed batch to the catalog facets, all of it or none of it.
 
     A row is stored ``active`` when its confidence is in the set for its
-    dimension (a dimension without an entry never activates). Changes for an
-    artist deleted since the preview are skipped and counted. Returns the
-    summary, which is also saved on the batch.
+    dimension (a dimension without an entry never activates). ``add`` and
+    ``update`` changes whose value was rejected after the preview are dropped
+    (``rejected``), and so are changes for an artist deleted since then
+    (``skipped``). Returns the summary, which is also saved on the batch;
+    ``summary`` adds caller keys to it (a policy batch has no changes to count).
     """
     with optional_scope(session) as current:
         batch = (
@@ -192,13 +211,26 @@ def apply_batch(
             .all()
         )
 
+        rejected = _rejected_keys(current, sorted(existing_artists))
+
         by_dimension: dict[str, dict[str, int]] = {}
         upserts: list[dict] = []
         deletes: list[dict] = []
-        active_count = inactive_count = skipped = 0
+        active_count = inactive_count = skipped = rejected_count = 0
         for change in changes:
             if int(change["artist_id"]) not in existing_artists:
                 skipped += 1
+                continue
+            if (
+                change["action"] != "remove"
+                and (
+                    int(change["artist_id"]),
+                    change["dimension"],
+                    change["slug"],
+                )
+                in rejected
+            ):
+                rejected_count += 1
                 continue
             counts = by_dimension.setdefault(change["dimension"], {})
             counts[change["action"]] = counts.get(change["action"], 0) + 1
@@ -230,12 +262,14 @@ def apply_batch(
                 }
             )
 
-        summary = {
+        result = {
+            **(summary or {}),
             "total": len(upserts) + len(deletes),
             "by_dimension": by_dimension,
             "active": active_count,
             "inactive": inactive_count,
             "skipped": skipped,
+            "rejected": rejected_count,
         }
         # A savepoint keeps the batch atomic even inside a caller's transaction.
         with current.begin_nested():
@@ -278,17 +312,24 @@ def apply_batch(
                         summary = CAST(:summary AS jsonb)
                     WHERE id = :id
                 """),
-                {"id": batch_id, "summary": json.dumps(summary)},
+                {"id": batch_id, "summary": json.dumps(result)},
             )
-        return summary
+        return result
 
 
 def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
     """Put back what an applied batch replaced, then mark it ``undone``.
 
-    Rows the batch added are deleted; rows it updated or removed return to the
-    ``before`` snapshot (with their old ``active`` flag). Policy batches carry no
-    per-row changes and cannot be undone. Returns the counts of what was done.
+    Only rows the batch still owns are touched: a row is deleted or restored
+    when its current ``batch_id`` is this batch (for a ``remove`` the row must
+    be absent). Anything a later batch rewrote is left alone and counted as
+    ``superseded``; a value a person rejected is never put back (``rejected``);
+    a restore for a deleted artist counts as ``missing_artist``. Rows the batch
+    added are deleted; rows it updated or removed return to the ``before``
+    snapshot, including its old ``active`` flag, so the caller should run
+    ``reevaluate_active`` afterwards when the policy has changed since.
+    Policy batches carry no per-row changes and cannot be undone. Returns the
+    counts, which are also saved under ``undo`` in the batch summary.
     """
     with optional_scope(session) as current:
         batch = (
@@ -314,7 +355,7 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
         changes = (
             current.execute(
                 text("""
-                    SELECT artist_id, dimension, slug, before
+                    SELECT artist_id, dimension, slug, action, before
                     FROM catalog_facet_batch_changes
                     WHERE batch_id = :batch_id
                     ORDER BY artist_id, dimension, slug
@@ -324,30 +365,65 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
             .mappings()
             .all()
         )
+        artist_ids = sorted({int(row["artist_id"]) for row in changes})
         existing_artists = set(
             current.execute(
                 text("SELECT id FROM library_artists WHERE id = ANY(:ids)"),
-                {"ids": sorted({int(row["artist_id"]) for row in changes})},
+                {"ids": artist_ids},
             )
             .scalars()
             .all()
         )
+        rejected = _rejected_keys(current, artist_ids)
+        # Lock the rows so nothing rewrites them between this check and the writes.
+        owners = {
+            (int(artist), str(dimension), str(slug)): owner
+            for artist, dimension, slug, owner in current.execute(
+                text("""
+                    SELECT artist_id, dimension, slug, batch_id
+                    FROM library_artist_catalog_facets
+                    WHERE artist_id = ANY(:ids)
+                    FOR UPDATE
+                """),
+                {"ids": artist_ids},
+            ).all()
+        }
 
         deletes: list[dict] = []
         restores: list[dict] = []
-        skipped = 0
+        superseded = rejected_count = missing_artist = 0
         for change in changes:
             key = {
                 "artist_id": change["artist_id"],
                 "dimension": change["dimension"],
                 "slug": change["slug"],
             }
+            ident = (int(change["artist_id"]), change["dimension"], change["slug"])
             before = change["before"]
+            if ident in rejected:
+                rejected_count += 1
+                continue
+            present = ident in owners
+            if change["action"] == "remove":
+                if present:
+                    superseded += 1  # a later batch wrote the row again
+                    continue
+                if before is None:
+                    continue  # nothing existed to remove
+            elif present:
+                if owners[ident] != batch_id:
+                    superseded += 1
+                    continue
+            elif before is not None:
+                superseded += 1  # the row is gone: something later removed it
+                continue
+            else:
+                continue  # added by this batch and already absent
             if before is None:
                 # The row did not exist before the batch.
                 deletes.append(key)
             elif int(change["artist_id"]) not in existing_artists:
-                skipped += 1
+                missing_artist += 1
             else:
                 restores.append(
                     {
@@ -369,7 +445,10 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
         result = {
             "deleted": len(deletes),
             "restored": len(restores),
-            "skipped": skipped,
+            "skipped": superseded + rejected_count + missing_artist,
+            "superseded": superseded,
+            "rejected": rejected_count,
+            "missing_artist": missing_artist,
         }
         with current.begin_nested():
             if deletes:
@@ -409,10 +488,13 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
             current.execute(
                 text("""
                     UPDATE catalog_facet_batches
-                    SET status = 'undone', undone_at = NOW()
+                    SET status = 'undone', undone_at = NOW(),
+                        summary = summary || jsonb_build_object(
+                            'undo', CAST(:undo AS jsonb)
+                        )
                     WHERE id = :id
                 """),
-                {"id": batch_id},
+                {"id": batch_id, "undo": json.dumps(result)},
             )
         return result
 

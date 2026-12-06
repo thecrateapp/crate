@@ -293,7 +293,7 @@ def test_reevaluate_active_changes_view_membership(pg_db):
 
 
 @pg_only
-def test_rejection_survives_apply(pg_db):
+def test_reject_drops_the_row_and_the_rejection_is_idempotent(pg_db):
     from crate.db.queries.catalog_facets import rejected_values
     from crate.db.repositories import catalog_facets as repo
 
@@ -442,3 +442,184 @@ def test_batches_listing_and_changes_pagination(pg_db):
         repo.record_changes(
             newer, [_change(artist_id, "origin", "irun", "bogus", after={})]
         )
+
+
+def _apply(artist_changes: list[dict], kind: str = "refresh") -> int:
+    from crate.db.repositories import catalog_facets as repo
+
+    batch_id = repo.create_batch(kind, "auto", "2026-12-20")
+    repo.record_changes(batch_id, artist_changes)
+    repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+    return batch_id
+
+
+def _reject_in_sql(artist_id: int, dimension: str, slug: str) -> None:
+    """Add a rejection without touching the catalog row (as a racing writer would)."""
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "INSERT INTO library_artist_catalog_rejections "
+                "(artist_id, dimension, slug) VALUES (:a, :d, :s)"
+            ),
+            {"a": artist_id, "d": dimension, "s": slug},
+        )
+
+
+@pg_only
+def test_apply_drops_values_rejected_while_the_batch_was_previewed(pg_db):
+    from crate.db.queries.catalog_facets import batch, catalog_rows
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high"), ("scene", "c86", "high")])
+    seeded = {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]}
+
+    batch_id = repo.create_batch("refresh", "review", "2026-12-20")
+    repo.record_changes(
+        batch_id,
+        [
+            # update of a row that stays in the table (rejection added by SQL)
+            _change(
+                artist_id,
+                "origin",
+                "irun",
+                "update",
+                after=_value("irun", "low", catalog_version="2026-12-20"),
+            ),
+            # add that gets rejected through the repository
+            _change(artist_id, "label", "sub-pop", "add", after=_value("sub-pop")),
+            # update whose row disappears with the rejection
+            _change(artist_id, "scene", "c86", "update", after=_value("c86", "low")),
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s")),
+        ],
+    )
+    _reject_in_sql(artist_id, "origin", "irun")
+    repo.reject(artist_id, [("label", "sub-pop"), ("scene", "c86")])
+
+    summary = repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    assert summary["rejected"] == 3
+    assert summary["skipped"] == 0
+    assert summary["total"] == 1
+    assert summary["by_dimension"] == {"era": {"add": 1}}
+    assert batch(batch_id)["summary"] == summary
+    rows = {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]}
+    assert set(rows) == {"irun", "1990s"}
+    # The rejected row that was still in the table is neither updated nor activated.
+    assert rows["irun"] == seeded["irun"]
+
+
+@pg_only
+def test_undo_never_restores_a_rejected_value(pg_db):
+    from crate.db.queries.catalog_facets import rejected_values
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high"), ("scene", "c86", "high")])
+    removal = _apply(
+        [
+            _change(artist_id, "origin", "irun", "remove"),
+            _change(artist_id, "scene", "c86", "remove"),
+        ]
+    )
+    repo.reject(artist_id, [("origin", "irun")])
+
+    result = repo.undo_batch(removal)
+
+    assert [row["slug"] for row in _rows(artist_id)] == ["c86"]
+    assert result["restored"] == 1
+    assert result["rejected"] == 1
+    assert result["skipped"] == 1
+    assert rejected_values([artist_id]) == {artist_id: {("origin", "irun")}}
+
+
+@pg_only
+def test_undo_keeps_what_a_later_batch_wrote(pg_db):
+    from crate.db.queries.catalog_facets import catalog_rows
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    created = _apply(
+        [
+            _change(artist_id, "origin", "irun", "add", after=_value("irun", "high")),
+            _change(artist_id, "scene", "c86", "add", after=_value("c86", "high")),
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s", "high")),
+        ],
+        kind="sweep",
+    )
+    changed = _apply(
+        [
+            _change(
+                artist_id, "origin", "irun", "update", after=_value("irun", "medium")
+            ),
+            _change(artist_id, "scene", "c86", "remove"),
+        ]
+    )
+    later = _apply(
+        [
+            _change(artist_id, "origin", "irun", "update", after=_value("irun", "low")),
+            _change(artist_id, "scene", "c86", "add", after=_value("c86", "medium")),
+        ]
+    )
+    state = {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]}
+
+    # The middle batch is fully superseded: irun was rewritten, c86 was added back.
+    result = repo.undo_batch(changed)
+    assert result["superseded"] == 2
+    assert result["rejected"] == 0
+    assert result["skipped"] == 2
+    assert result["restored"] == 0 and result["deleted"] == 0
+    assert {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]} == state
+
+    # The oldest batch loses only the row nobody touched afterwards.
+    result = repo.undo_batch(created)
+    assert result["deleted"] == 1
+    assert result["superseded"] == 2
+    remaining = {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]}
+    assert set(remaining) == {"irun", "c86"}
+    assert remaining["irun"] == state["irun"]
+    assert remaining["irun"]["batch_id"] == later
+
+
+@pg_only
+def test_apply_skips_artists_deleted_since_the_preview(pg_db):
+    from crate.db.repositories import catalog_facets as repo
+
+    gone_id = _artist("Catalog Repo Gone")
+    kept_id = _artist("Catalog Repo Kept")
+    batch_id = repo.create_batch("sweep", "review", VERSION)
+    repo.record_changes(
+        batch_id,
+        [
+            _change(gone_id, "origin", "irun", "add", after=_value("irun")),
+            _change(kept_id, "origin", "irun", "add", after=_value("irun")),
+        ],
+    )
+    with transaction_scope() as session:
+        session.execute(
+            text("DELETE FROM library_artists WHERE id = :a"), {"a": gone_id}
+        )
+
+    summary = repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    assert summary["skipped"] == 1
+    assert summary["rejected"] == 0
+    assert summary["total"] == 1
+    assert [row["slug"] for row in _rows(kept_id)] == ["irun"]
+
+
+@pg_only
+def test_apply_can_store_a_caller_summary_on_a_policy_batch(pg_db):
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories import catalog_facets as repo
+
+    batch_id = repo.create_batch("policy", "auto", VERSION)
+    summary = repo.apply_batch(
+        batch_id,
+        active_by_dimension=ACTIVE,
+        summary={"turned_active": 4, "turned_inactive": 1},
+    )
+
+    assert summary["turned_active"] == 4
+    assert batch(batch_id)["summary"] == summary
+    assert batch(batch_id)["status"] == "applied"
