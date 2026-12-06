@@ -119,7 +119,10 @@ def _older_sweep_running(task_id: str) -> bool:
     """Whether another catalog sweep created before this task is running.
 
     Two sweeps at once would plan the same changes twice. The older one goes
-    first, so two tasks that start together never wait for each other.
+    first, so two tasks that start together never wait for each other. This is
+    best effort: a task created earlier that starts after a newer one is already
+    running does not wait (`started_at` is kept across re-runs, so it cannot
+    order them either). The maintenance queue runs one process by default.
     """
     own = get_task(task_id)
     if own is None or own.get("created_at") is None:
