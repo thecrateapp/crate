@@ -319,7 +319,7 @@ class TestOAuthRedirectHelpers:
         {
             "APPLE_ASSOCIATED_APP_IDS": "",
             "APPLE_TEAM_ID": "TEAM123456",
-            "APPLE_LISTEN_BUNDLE_ID": "org.lespedants.crate.listen",
+            "APPLE_LISTEN_BUNDLE_ID": "app.cratemusic.crate",
         },
     )
     def test_apple_app_site_association_uses_listen_app_id(self):
@@ -333,7 +333,7 @@ class TestOAuthRedirectHelpers:
                 "apps": [],
                 "details": [
                     {
-                        "appID": "TEAM123456.org.lespedants.crate.listen",
+                        "appID": "TEAM123456.app.cratemusic.crate",
                         "paths": ["/auth/callback*"],
                     }
                 ],

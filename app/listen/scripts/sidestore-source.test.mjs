@@ -4,7 +4,7 @@ import test from "node:test";
 import { buildSideStoreSource } from "./sidestore-source.mjs";
 
 const infoPlist = {
-  CFBundleIdentifier: "org.lespedants.crate.listen",
+  CFBundleIdentifier: "app.cratemusic.crate",
   CFBundleShortVersionString: "3.9.0",
   CFBundleVersion: "42",
   CFBundleDisplayName: "Crate",
@@ -28,7 +28,7 @@ function build(overrides = {}) {
 test("takes identity, versions and size from the built app", () => {
   const [app] = build().apps;
 
-  assert.equal(app.bundleIdentifier, "org.lespedants.crate.listen");
+  assert.equal(app.bundleIdentifier, "app.cratemusic.crate");
   assert.equal(app.version, "3.9.0");
   assert.equal(app.size, 12_345_678);
   assert.deepEqual(app.versions, [
