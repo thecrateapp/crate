@@ -16,6 +16,7 @@ import {
 import { runExitFlushers } from "@/lib/exit-flush";
 import { recordTauriAuthDiagnostic } from "@/lib/tauri-auth-diagnostic";
 
+import { initDesktopUpdater } from "./desktop-updater";
 import { initLinuxScrollBehavior } from "./linux-scroll";
 import { initLinuxDesktopTheme } from "./linux-theme";
 import { initWindowVisibilityBridge } from "./window-visibility";
@@ -40,6 +41,7 @@ export function initTauriRuntime(): void {
   void initWindowVisibilityBridge();
   void initTrayBridge();
   void initBandcampCookieBridge();
+  void initDesktopUpdater();
 }
 
 export function startTauriOAuthRuntime(): void {

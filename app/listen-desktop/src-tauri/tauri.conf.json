@@ -38,6 +38,12 @@
       "desktop": {
         "schemes": ["cratemusic"]
       }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBEN0VDRjlBQ0M4RjMyN0UKUldSK01vL01tczkrRGZMaWxKc2lBUjZrdFZoOXNXZ0hEWHYvaTJ1a2l0RlJGV25Va1hMcnBFZG0K",
+      "endpoints": [
+        "https://github.com/thecrateapp/crate/releases/latest/download/latest.json"
+      ]
     }
   },
   "bundle": {
