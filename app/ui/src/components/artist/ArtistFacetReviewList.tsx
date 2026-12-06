@@ -100,7 +100,7 @@ function FacetRow({
           ) : null}
         </div>
         {row.rationale ? (
-          <p className="m-0 line-clamp-2 text-xs text-text-muted">
+          <p className="m-0 text-xs text-text-muted">
             {row.rationale}
           </p>
         ) : null}
