@@ -13,5 +13,8 @@ export const App = {
   getLaunchUrl: async (): Promise<{ url: string | null }> => ({ url: null }),
   // Listen's native OAuth reads the installed app id; the desktop shell is
   // not a Capacitor app and never has the Android debug id.
-  getInfo: async (): Promise<{ id: string }> => ({ id: "" }),
+  getInfo: async (): Promise<{ id: string; version: string }> => ({
+    id: "",
+    version: "",
+  }),
 };
