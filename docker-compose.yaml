@@ -648,6 +648,12 @@ services:
       # The engine's backup directory: empty keeps ${DATA_DIR}/crate/backups (/data);
       # /backups uses the mount below, crate-postgres-backup's volume (BK6).
       - CRATE_BACKUP_DIR=${CRATE_BACKUP_DIR:-}
+      # Catalog facets (crate-brain): unset, the feature is off. The scheduler, the
+      # enrichment step and "Infer facets" read it in crate-worker, the sweeps in
+      # crate-maintenance-worker. Empty means unset; the token is a secret.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TOKEN=${CRATE_BRAIN_TOKEN:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - SENTRY_SERVICE=worker-default
       - SENTRY_DSN=${SENTRY_WORKERS_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
@@ -887,6 +893,12 @@ services:
       # The engine's backup directory: empty keeps ${DATA_DIR}/crate/backups (/data);
       # /backups writes dumps/ and drills/ into crate-postgres-backup's volume (BK6).
       - CRATE_BACKUP_DIR=${CRATE_BACKUP_DIR:-}
+      # Catalog facets (crate-brain): unset, the feature is off. The scheduler, the
+      # enrichment step and "Infer facets" read it in crate-worker, the sweeps in
+      # crate-maintenance-worker. Empty means unset; the token is a secret.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TOKEN=${CRATE_BRAIN_TOKEN:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - SENTRY_SERVICE=worker-maintenance
       - SENTRY_DSN=${SENTRY_WORKERS_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}

@@ -6,7 +6,7 @@ audience: [developer]
 status: canonical
 order: 90
 verified: 2026-07-21
-sources: [app/crate/enrichment.py, app/crate/worker_handlers]
+sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain]
 ---
 
 # Enrichment, Acquisition, and External Integrations
@@ -59,6 +59,41 @@ Typical writes include:
 
 The function also updates genre links and may download a local artist photo if
 missing.
+
+### Catalog facets (crate-brain)
+
+An optional music catalog service (crate-brain) answers the origin, era,
+scene and label of an artist by MBID. Its values live in
+`library_artist_catalog_facets`, apart from the facets a person approved, and
+are written in batches that can be previewed and undone from Admin. Lookups
+run in background tasks; the admin status page only makes one short health
+probe (3 s).
+
+Settings, on `crate-worker` and `crate-maintenance-worker`, with no default
+value (the compose files pass an empty value, which counts as unset):
+
+- `CRATE_BRAIN_URL`: the service's base URL. `crate-worker` reads it for the
+  daily `refresh_catalog_facets` schedule, the per-artist step after enrichment
+  and "Infer facets" (the `ai` queue); `crate-maintenance-worker` runs the
+  sweeps and refreshes. Unset (and no `catalog_brain_url` setting), the feature
+  is off: nothing is scheduled, enrichment skips the catalog step, "Infer facets"
+  asks only the AI model as before, and Crate works as it did.
+- `CRATE_BRAIN_TOKEN`: the optional bearer token. It is a secret: keep it in the
+  environment or in a file named by `CRATE_BRAIN_TOKEN_FILE`, never in the
+  repository.
+- `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty.
+
+The compose files do not give these variables to `crate-api`. Its admin status
+page then reports the catalog as not configured, and manual sweeps answer 409,
+unless the `catalog_brain_url` setting is stored or the variables are also set
+on `crate-api`.
+
+Known limits: an artist that gains an MBID through enrichment is looked up
+only when the catalog publishes its next version; a sweep stopped by the task
+time limit (3600 s) keeps the lookup states it wrote but records no batch.
+Merging two artists moves the source's catalog values, rejections, lookup
+state and batch changes to the target (the target keeps its own on conflict;
+values the target has curated or rejected are dropped).
 
 ## Artwork sourcing
 
