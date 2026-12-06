@@ -2084,7 +2084,7 @@ def test_openapi_facet_inventory_routes(test_app):
 
 def test_openapi_types_catalog_facet_admin_routes(test_app):
     paths = test_app.get("/openapi.json").json()["paths"]
-    base = "/api/admin/catalog-facets"
+    base = "/api/admin/brain/artist-facets"
     expected = {
         (f"{base}/status", "get"): ("200", "CatalogFacetsStatusResponse"),
         (f"{base}/policy", "get"): ("200", "CatalogFacetPolicyResponse"),

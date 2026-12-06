@@ -1,4 +1,5 @@
-"""Admin API for the facets learned from the music catalog service (crate-brain).
+"""Admin API for the artist facets learned from the music catalog service
+(crate-brain), the artist facets section of the Crate Brain integration.
 
 Sweeps run as maintenance tasks; these routes queue them, show and review the
 batches they leave, and edit the policy. Only `GET /status` asks the catalog
@@ -63,7 +64,7 @@ from crate.worker_handlers.catalog_facets import (
 
 log = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/admin/catalog-facets", tags=["enrichment"])
+router = APIRouter(prefix="/api/admin/brain/artist-facets", tags=["enrichment"])
 
 # One full-library sync at a time, whatever its mode.
 SWEEP_DEDUP_KEY = "catalog-facets:library"

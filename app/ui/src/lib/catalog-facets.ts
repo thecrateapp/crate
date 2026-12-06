@@ -1,12 +1,12 @@
 /**
  * Catalog facets administration: API shapes and calls for the facets Crate
  * learns from the music catalog service. The API lives under
- * /api/admin/catalog-facets. Status, sweeps, batches, review and rejections
+ * /api/admin/brain/artist-facets. Status, sweeps, batches, review and rejections
  * need `library.metadata.write`; the policy needs `settings.manage`.
  */
 import { api } from "@/lib/api";
 
-export const CATALOG_FACETS_API = "/api/admin/catalog-facets";
+export const CATALOG_FACETS_API = "/api/admin/brain/artist-facets";
 export const CATALOG_FACETS_CAPABILITY = "library.metadata.write";
 export const CATALOG_FACETS_POLICY_CAPABILITY = "settings.manage";
 

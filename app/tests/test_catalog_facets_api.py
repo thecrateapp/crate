@@ -21,7 +21,7 @@ from tests.conftest import PG_AVAILABLE
 
 pytestmark = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
 
-BASE = "/api/admin/catalog-facets"
+BASE = "/api/admin/brain/artist-facets"
 VERSION = "2026-12-05"
 METADATA = "library.metadata.write"
 SETTINGS = "settings.manage"

@@ -23,7 +23,7 @@ vi.mock("sonner", () => ({
 import { toast } from "sonner";
 import { CatalogFacets } from "./CatalogFacets";
 
-const API = "/api/admin/catalog-facets";
+const API = "/api/admin/brain/artist-facets";
 
 const status = {
   configured: true,
