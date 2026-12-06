@@ -310,6 +310,18 @@ def test_client_reads_url_timeout_and_token(monkeypatch: pytest.MonkeyPatch) -> 
     assert from_env.timeout == 15.0
 
 
+def test_client_timeout_can_be_shortened(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CRATE_BRAIN_URL", "http://from-env.test")
+    monkeypatch.setenv("CRATE_BRAIN_TIMEOUT_SECONDS", "7.5")
+
+    short = brain_client(timeout=2.0)
+    longer = brain_client(timeout=30.0)
+
+    assert short is not None and short.timeout == 2.0
+    # Never longer than the configured timeout.
+    assert longer is not None and longer.timeout == 7.5
+
+
 def test_mapping_lowercases_and_slugifies() -> None:
     values = [
         FacetValue("origin", "x", "Soñua", "high", ("mb",), None, None),

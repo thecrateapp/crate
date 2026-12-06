@@ -623,3 +623,226 @@ def test_apply_can_store_a_caller_summary_on_a_policy_batch(pg_db):
     assert summary["turned_active"] == 4
     assert batch(batch_id)["summary"] == summary
     assert batch(batch_id)["status"] == "applied"
+
+
+@pg_only
+def test_apply_drops_values_curated_after_the_preview(pg_db):
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories import catalog_facets as repo
+    from crate.db.repositories.artist_facets import replace_artist_facets
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high")])
+    batch_id = repo.create_batch("sweep", "review", VERSION)
+    repo.record_changes(
+        batch_id,
+        [
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s")),
+            _change(artist_id, "scene", "c86", "add", after=_value("c86")),
+            _change(
+                artist_id, "origin", "irun", "update", after=_value("irun", "medium")
+            ),
+        ],
+    )
+    # A person approves two of the previewed values before the batch is applied.
+    replace_artist_facets(
+        artist_id,
+        [
+            {"type": "scene", "value": "c86", "confidence": "high"},
+            {"type": "origin", "value": "irun", "confidence": "high"},
+        ],
+    )
+
+    summary = repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    assert summary["curated"] == 2
+    assert summary["total"] == 1
+    assert summary["by_dimension"] == {"era": {"add": 1}}
+    assert batch(batch_id)["summary"] == summary
+    rows = {row["slug"]: row for row in _rows(artist_id)}
+    assert set(rows) == {"1990s", "irun"}
+    # The update was dropped: the stored row keeps its old confidence.
+    assert rows["irun"]["confidence"] == "high"
+
+
+@pg_only
+def test_apply_skips_changes_that_a_newer_batch_overtook(pg_db):
+    from crate.db.queries.catalog_facets import catalog_rows
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high"), ("scene", "c86", "high")])
+    stored = {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]}
+
+    old = repo.create_batch("refresh", "review", VERSION)
+    repo.record_changes(
+        old,
+        [
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s")),
+            _change(
+                artist_id,
+                "origin",
+                "irun",
+                "update",
+                before=stored["irun"],
+                after=_value("irun", "medium"),
+            ),
+            _change(artist_id, "scene", "c86", "remove", before=stored["c86"]),
+        ],
+    )
+    # A newer batch, applied first, rewrites every row the old one planned for.
+    newer = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(
+        newer,
+        [
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s", "low")),
+            _change(
+                artist_id,
+                "origin",
+                "irun",
+                "update",
+                before=stored["irun"],
+                after=_value("irun", "low"),
+            ),
+            _change(artist_id, "scene", "c86", "update", after=_value("c86", "medium")),
+        ],
+    )
+    repo.apply_batch(newer, active_by_dimension=ACTIVE)
+
+    summary = repo.apply_batch(old, active_by_dimension=ACTIVE)
+
+    assert summary["stale"] == 3
+    assert summary["total"] == 0
+    rows = {row["slug"]: row["confidence"] for row in _rows(artist_id)}
+    assert rows == {"1990s": "low", "irun": "low", "c86": "medium"}
+
+
+@pg_only
+def test_undo_leaves_alone_the_changes_apply_dropped(pg_db):
+    from crate.db.queries.catalog_facets import catalog_rows
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("scene", "c86", "high")])
+    stored = catalog_rows([artist_id])[artist_id][0]
+    old = repo.create_batch("refresh", "review", VERSION)
+    repo.record_changes(
+        old, [_change(artist_id, "scene", "c86", "remove", before=stored)]
+    )
+    newer = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(newer, [_change(artist_id, "scene", "c86", "remove")])
+    repo.apply_batch(newer, active_by_dimension=ACTIVE)
+    assert repo.apply_batch(old, active_by_dimension=ACTIVE)["stale"] == 1
+
+    undone = repo.undo_batch(old)
+
+    # The old batch removed nothing, so its undo must not bring the row back.
+    assert undone["restored"] == 0
+    assert undone["not_applied"] == 1
+    assert _rows(artist_id) == []
+
+
+@pg_only
+def test_clear_rejection_reports_whether_one_was_removed(pg_db):
+    from crate.db.queries.catalog_facets import rejected_values
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    repo.reject(artist_id, [("origin", "irun")])
+
+    assert repo.clear_rejection(artist_id, "origin", "irun") is True
+    assert rejected_values([artist_id]) == {}
+    assert repo.clear_rejection(artist_id, "origin", "irun") is False
+
+
+@pg_only
+def test_policy_change_counts_turned_rows_in_one_policy_batch(pg_db):
+    from crate.db.queries.catalog_facets import batch, batch_change_counts
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(
+        artist_id,
+        [
+            ("origin", "irun", "high"),
+            ("scene", "c86", "medium"),
+            ("era", "1990s", "medium"),
+        ],
+    )
+    # era turns medium on; scene turns medium off.
+    looser = {
+        "origin": {"high", "medium"},
+        "scene": {"high"},
+        "era": {"high", "medium"},
+    }
+
+    result = repo.record_policy_change(
+        looser,
+        catalog_version=VERSION,
+        summary={"min_confidence": {"before": {}, "after": {}}},
+    )
+
+    assert result["turned_active"] == 1
+    assert result["turned_inactive"] == 1
+    stored = batch(result["batch_id"])
+    assert stored["kind"] == "policy"
+    assert stored["mode"] == "auto"
+    assert stored["status"] == "applied"
+    assert stored["summary"]["turned_active"] == 1
+    assert stored["summary"]["turned_inactive"] == 1
+    assert stored["summary"]["min_confidence"] == {"before": {}, "after": {}}
+    assert batch_change_counts([result["batch_id"]]) == {}
+    active = {row["slug"]: row["active"] for row in _rows(artist_id)}
+    assert active == {"irun": True, "c86": False, "1990s": True}
+
+
+@pg_only
+def test_facet_counts_cover_active_and_inactive_rows(pg_db):
+    from crate.db.queries.catalog_facets import facet_counts
+
+    artist_id = _artist()
+    _seed_rows(
+        artist_id,
+        [
+            ("origin", "irun", "high"),
+            ("scene", "c86", "low"),
+            ("scene", "madchester", "low"),
+            ("era", "1990s", "medium"),
+        ],
+    )
+
+    assert facet_counts() == {
+        "era": {"medium": 1},
+        "origin": {"high": 1},
+        "scene": {"low": 2},
+    }
+
+
+@pg_only
+def test_batch_change_counts_and_batches_offset(pg_db):
+    from crate.db.queries.catalog_facets import batch_change_counts, batches
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high")])
+    first = repo.create_batch("sweep", "review", VERSION)
+    repo.record_changes(
+        first,
+        [
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s")),
+            _change(artist_id, "scene", "c86", "add", after=_value("c86")),
+            _change(artist_id, "origin", "irun", "remove"),
+        ],
+    )
+    second = repo.create_batch("refresh", "review", VERSION)
+    repo.record_changes(
+        second, [_change(artist_id, "era", "2000s", "add", after=_value("2000s"))]
+    )
+
+    assert batch_change_counts([first, second, 424242]) == {
+        first: {"era": {"add": 1}, "scene": {"add": 1}, "origin": {"remove": 1}},
+        second: {"era": {"add": 1}},
+    }
+    assert batch_change_counts([]) == {}
+    newest = batches(10)
+    assert [row["id"] for row in batches(1, offset=1)] == [newest[1]["id"]]

@@ -1,0 +1,209 @@
+"""Admin API contract for the facets learned from the music catalog service."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from crate.api.schemas.artist_facets import ArtistFacetDimension
+
+CatalogFacetConfidence = Literal["low", "medium", "high"]
+CatalogFacetTrigger = Literal["sweep", "refresh", "enrichment"]
+CatalogFacetPolicyMode = Literal["auto", "review"]
+CatalogFacetReviewStatus = Literal["mismatch", "not_found", "pending", "error"]
+CatalogFacetChangeAction = Literal["add", "update", "remove"]
+
+
+class CatalogFacetsStatusResponse(BaseModel):
+    configured: bool = Field(description="A catalog URL is configured.")
+    reachable: bool = Field(
+        description="The catalog answered its health check just now. Always false "
+        "when no URL is configured: the catalog is not asked then."
+    )
+    catalog_version: str | None = Field(
+        description="The version the catalog serves, when it answered."
+    )
+    last_refresh: datetime | None = Field(
+        description="When the latest daily refresh task finished, whatever its "
+        "outcome; null when none has finished."
+    )
+    counts: dict[str, dict[str, int]] = Field(
+        description="Stored catalog facets by dimension and confidence. Inactive "
+        "rows (below the policy's minimum confidence) are counted too."
+    )
+    pending: int = Field(description="Artists whose lookup is waiting for a retry.")
+    mismatches: int = Field(description="Artists the catalog found under another name.")
+    not_found: int = Field(description="Artists the catalog does not know.")
+    errors: int = Field(description="Artists whose lookup failed.")
+
+
+class CatalogFacetPolicyResponse(BaseModel):
+    min_confidence: dict[ArtistFacetDimension, CatalogFacetConfidence] = Field(
+        description="Per dimension, the lowest confidence shown (active)."
+    )
+    modes: dict[CatalogFacetTrigger, CatalogFacetPolicyMode] = Field(
+        description="Per trigger, whether changes are applied at once (auto) or "
+        "left as a previewed batch (review)."
+    )
+
+
+class CatalogFacetPolicyUpdateRequest(BaseModel):
+    """A partial policy: only the given dimensions and triggers change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_confidence: dict[ArtistFacetDimension, CatalogFacetConfidence] | None = None
+    modes: dict[CatalogFacetTrigger, CatalogFacetPolicyMode] | None = None
+
+
+class CatalogFacetPolicyChange(BaseModel):
+    batch_id: int = Field(description="The policy batch that records the change.")
+    turned_active: int
+    turned_inactive: int
+
+
+class CatalogFacetPolicyUpdateResponse(CatalogFacetPolicyResponse):
+    change: CatalogFacetPolicyChange | None = Field(
+        description="Present when a minimum confidence changed: the stored facets "
+        "were reevaluated and one policy batch recorded. Policy batches cannot be "
+        "undone; set the policy back instead."
+    )
+
+
+class CatalogFacetSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["preview", "apply"] = Field(
+        description="preview leaves a batch for review; apply applies it. A full "
+        "sweep against a catalog older than the last one applied always stops at "
+        "review, and the task ends as `held` while such a batch awaits review."
+    )
+
+
+class CatalogFacetBatch(BaseModel):
+    id: int
+    kind: Literal["sweep", "refresh", "enrichment", "policy"]
+    mode: CatalogFacetPolicyMode
+    status: Literal["previewed", "applied", "undone", "failed"]
+    catalog_version: str
+    created_at: datetime
+    applied_at: datetime | None = None
+    undone_at: datetime | None = None
+    counts: dict[str, dict[str, int]] = Field(
+        description="Recorded changes by dimension and action (add, update, "
+        "remove). Empty for a policy batch."
+    )
+    summary: dict[str, Any] = Field(
+        description="What applying (and undoing, under `undo`) did; empty while "
+        "the batch is previewed."
+    )
+
+
+class CatalogFacetBatchPage(BaseModel):
+    items: list[CatalogFacetBatch]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class CatalogFacetChange(BaseModel):
+    artist_id: int
+    artist_name: str | None = Field(description="Null when the artist was deleted.")
+    dimension: ArtistFacetDimension
+    slug: str
+    action: CatalogFacetChangeAction
+    before: dict[str, Any] | None
+    after: dict[str, Any] | None
+
+
+class CatalogFacetChangePage(BaseModel):
+    items: list[CatalogFacetChange]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class CatalogFacetBatchDetail(BaseModel):
+    batch: CatalogFacetBatch
+    changes: CatalogFacetChangePage
+
+
+class CatalogFacetApplyResponse(BaseModel):
+    total: int = Field(description="Changes written.")
+    by_dimension: dict[str, dict[str, int]]
+    active: int
+    inactive: int
+    skipped: int = Field(description="Dropped: the artist was deleted.")
+    rejected: int = Field(description="Dropped: a person rejected the value since.")
+    curated: int = Field(description="Dropped: a person approved the value since.")
+    stale: int = Field(description="Dropped: another batch wrote the row since.")
+
+
+class CatalogFacetUndoResponse(BaseModel):
+    deleted: int
+    restored: int
+    skipped: int = Field(
+        description="superseded + rejected + missing_artist + not_applied."
+    )
+    superseded: int = Field(description="Left alone: a later batch rewrote the row.")
+    rejected: int = Field(description="Not put back: a person rejected the value.")
+    missing_artist: int = Field(description="Not put back: the artist was deleted.")
+    not_applied: int = Field(
+        description="Left alone: applying the batch had dropped the change."
+    )
+
+
+class CatalogFacetReviewItem(BaseModel):
+    artist_id: int
+    name: str
+    mbid: str | None
+    status: CatalogFacetReviewStatus
+    name_match: bool | None
+    catalog_version: str | None
+    error_code: str | None
+    checked_at: datetime
+
+
+class CatalogFacetReviewPage(BaseModel):
+    items: list[CatalogFacetReviewItem]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class CatalogFacetRejectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    artist_id: int = Field(ge=1)
+    dimension: ArtistFacetDimension
+    slug: str = Field(min_length=1, max_length=200)
+
+
+class CatalogFacetRejectionClearResponse(BaseModel):
+    cleared: bool
+
+
+__all__ = [
+    "CatalogFacetApplyResponse",
+    "CatalogFacetBatch",
+    "CatalogFacetBatchDetail",
+    "CatalogFacetBatchPage",
+    "CatalogFacetChange",
+    "CatalogFacetChangePage",
+    "CatalogFacetConfidence",
+    "CatalogFacetPolicyChange",
+    "CatalogFacetPolicyMode",
+    "CatalogFacetPolicyResponse",
+    "CatalogFacetPolicyUpdateRequest",
+    "CatalogFacetPolicyUpdateResponse",
+    "CatalogFacetRejectionClearResponse",
+    "CatalogFacetRejectionRequest",
+    "CatalogFacetReviewItem",
+    "CatalogFacetReviewPage",
+    "CatalogFacetReviewStatus",
+    "CatalogFacetSweepRequest",
+    "CatalogFacetTrigger",
+    "CatalogFacetsStatusResponse",
+]

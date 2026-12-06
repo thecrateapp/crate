@@ -6,7 +6,9 @@ bounded timeout and a bounded response, read in a stream. Errors never carry the
 token, the URL or a response body, and are never chained: transport errors may
 echo request data.
 
-Never call this from an HTTP request handler: only maintenance tasks do.
+Never call the batch API from an HTTP request handler: only maintenance tasks
+do. The one request-time call is the admin status page's `health()`, with a
+short timeout.
 """
 
 from __future__ import annotations
@@ -241,11 +243,12 @@ def _timeout_seconds() -> float:
     return value if 0 < value < float("inf") else REQUEST_TIMEOUT_SECONDS
 
 
-def brain_client() -> BrainClient | None:
+def brain_client(*, timeout: float | None = None) -> BrainClient | None:
     """The client of the configured catalog, or None when there is no URL.
 
     The URL is `CRATE_BRAIN_URL` or else the `catalog_brain_url` setting; the
-    optional token is `CRATE_BRAIN_TOKEN` (or its `_FILE`).
+    optional token is `CRATE_BRAIN_TOKEN` (or its `_FILE`). `timeout` shortens
+    the configured timeout, never lengthens it.
     """
     url = (
         os.environ.get("CRATE_BRAIN_URL", "").strip()
@@ -254,7 +257,10 @@ def brain_client() -> BrainClient | None:
     if not url:
         return None
     token = os.environ.get("CRATE_BRAIN_TOKEN", "").strip()
-    return BrainClient(url, timeout=_timeout_seconds(), token=token or None)
+    seconds = _timeout_seconds()
+    if timeout is not None and 0 < timeout < seconds:
+        seconds = timeout
+    return BrainClient(url, timeout=seconds, token=token or None)
 
 
 __all__ = [

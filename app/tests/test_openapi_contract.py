@@ -2080,3 +2080,36 @@ def test_openapi_facet_inventory_routes(test_app):
         assert operation["responses"]["200"]["content"]["application/json"]["schema"][
             "$ref"
         ].endswith(f"/{response_type}")
+
+
+def test_openapi_types_catalog_facet_admin_routes(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    base = "/api/admin/catalog-facets"
+    expected = {
+        (f"{base}/status", "get"): ("200", "CatalogFacetsStatusResponse"),
+        (f"{base}/policy", "get"): ("200", "CatalogFacetPolicyResponse"),
+        (f"{base}/policy", "put"): ("200", "CatalogFacetPolicyUpdateResponse"),
+        (f"{base}/sweeps", "post"): ("202", "TaskEnqueueResponse"),
+        (f"{base}/batches", "get"): ("200", "CatalogFacetBatchPage"),
+        (f"{base}/batches/{{batch_id}}", "get"): ("200", "CatalogFacetBatchDetail"),
+        (f"{base}/batches/{{batch_id}}/apply", "post"): (
+            "200",
+            "CatalogFacetApplyResponse",
+        ),
+        (f"{base}/batches/{{batch_id}}/undo", "post"): (
+            "200",
+            "CatalogFacetUndoResponse",
+        ),
+        (f"{base}/review", "get"): ("200", "CatalogFacetReviewPage"),
+        (f"{base}/rejections", "delete"): (
+            "200",
+            "CatalogFacetRejectionClearResponse",
+        ),
+    }
+    for (path, method), (status, model) in expected.items():
+        operation = paths[path][method]
+        assert operation["tags"] == ["enrichment"]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        assert operation["responses"][status]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{model}")

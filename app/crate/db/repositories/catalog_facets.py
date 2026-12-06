@@ -54,6 +54,54 @@ def _rejected_keys(
     }
 
 
+def _curated_keys(
+    current: Session, artist_ids: Sequence[int]
+) -> set[tuple[int, str, str]]:
+    rows = current.execute(
+        text("""
+            SELECT artist_id, dimension, slug
+            FROM library_artist_facets
+            WHERE artist_id = ANY(:ids)
+        """),
+        {"ids": list(artist_ids)},
+    ).all()
+    return {
+        (int(artist), str(dimension), str(slug)) for artist, dimension, slug in rows
+    }
+
+
+def _stored_owners(
+    current: Session, artist_ids: Sequence[int]
+) -> dict[tuple[int, str, str], int | None]:
+    """The batch that last wrote each catalog row of these artists, rows locked."""
+    return {
+        (int(artist), str(dimension), str(slug)): owner
+        for artist, dimension, slug, owner in current.execute(
+            text("""
+                SELECT artist_id, dimension, slug, batch_id
+                FROM library_artist_catalog_facets
+                WHERE artist_id = ANY(:ids)
+                FOR UPDATE
+            """),
+            {"ids": list(artist_ids)},
+        ).all()
+    }
+
+
+def _is_stale(
+    change: Mapping[str, object], owners: Mapping[tuple[int, str, str], int | None]
+) -> bool:
+    """Whether the stored row is no longer the one the change was planned on."""
+    ident = (int(change["artist_id"]), str(change["dimension"]), str(change["slug"]))
+    if change["action"] == "add":
+        return ident in owners
+    if ident not in owners:
+        return True
+    before = change.get("before")
+    planned_on = before.get("batch_id") if isinstance(before, Mapping) else None
+    return owners[ident] != planned_on
+
+
 def create_batch(
     kind: str, mode: str, catalog_version: str, *, session: Session | None = None
 ) -> int:
@@ -164,11 +212,16 @@ def apply_batch(
     """Write a previewed batch to the catalog facets, all of it or none of it.
 
     A row is stored ``active`` when its confidence is in the set for its
-    dimension (a dimension without an entry never activates). ``add`` and
-    ``update`` changes whose value was rejected after the preview are dropped
-    (``rejected``), and so are changes for an artist deleted since then
-    (``skipped``). Returns the summary, which is also saved on the batch;
-    ``summary`` adds caller keys to it (a policy batch has no changes to count).
+    dimension (a dimension without an entry never activates). Changes that no
+    longer fit what is stored are dropped and counted: for an artist deleted
+    since the preview (``skipped``); ``add`` and ``update`` of a value a person
+    rejected (``rejected``) or approved (``curated``) since then; and changes
+    whose row another batch wrote since then (``stale``: an ``add`` whose row
+    now exists, an ``update`` or ``remove`` whose row is gone or was last written
+    by another batch than the one in ``before``). The keys of every dropped
+    change are listed under ``dropped`` so that an undo leaves them alone.
+    Returns the summary, which is also saved on the batch; ``summary`` adds
+    caller keys to it (a policy batch has no changes to count).
     """
     with optional_scope(session) as current:
         batch = (
@@ -192,7 +245,7 @@ def apply_batch(
         changes = (
             current.execute(
                 text("""
-                    SELECT artist_id, dimension, slug, action, after
+                    SELECT artist_id, dimension, slug, action, before, after
                     FROM catalog_facet_batch_changes
                     WHERE batch_id = :batch_id
                     ORDER BY artist_id, dimension, slug
@@ -211,26 +264,32 @@ def apply_batch(
             .all()
         )
 
-        rejected = _rejected_keys(current, sorted(existing_artists))
+        artist_ids = sorted(existing_artists)
+        rejected = _rejected_keys(current, artist_ids)
+        curated = _curated_keys(current, artist_ids)
+        owners = _stored_owners(current, artist_ids)
 
         by_dimension: dict[str, dict[str, int]] = {}
         upserts: list[dict] = []
         deletes: list[dict] = []
-        active_count = inactive_count = skipped = rejected_count = 0
+        active_count = inactive_count = 0
+        dropped_counts = dict.fromkeys(("skipped", "rejected", "curated", "stale"), 0)
+        # Keys of the changes not written, so an undo leaves them alone too.
+        dropped: list[list] = []
         for change in changes:
-            if int(change["artist_id"]) not in existing_artists:
-                skipped += 1
-                continue
-            if (
-                change["action"] != "remove"
-                and (
-                    int(change["artist_id"]),
-                    change["dimension"],
-                    change["slug"],
-                )
-                in rejected
-            ):
-                rejected_count += 1
+            ident = (int(change["artist_id"]), change["dimension"], change["slug"])
+            reason = None
+            if ident[0] not in existing_artists:
+                reason = "skipped"
+            elif change["action"] != "remove" and ident in rejected:
+                reason = "rejected"
+            elif change["action"] != "remove" and ident in curated:
+                reason = "curated"
+            elif _is_stale(change, owners):
+                reason = "stale"
+            if reason is not None:
+                dropped_counts[reason] += 1
+                dropped.append(list(ident))
                 continue
             counts = by_dimension.setdefault(change["dimension"], {})
             counts[change["action"]] = counts.get(change["action"], 0) + 1
@@ -268,8 +327,8 @@ def apply_batch(
             "by_dimension": by_dimension,
             "active": active_count,
             "inactive": inactive_count,
-            "skipped": skipped,
-            "rejected": rejected_count,
+            **dropped_counts,
+            "dropped": dropped,
         }
         # A savepoint keeps the batch atomic even inside a caller's transaction.
         with current.begin_nested():
@@ -324,8 +383,9 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
     when its current ``batch_id`` is this batch (for a ``remove`` the row must
     be absent). Anything a later batch rewrote is left alone and counted as
     ``superseded``; a value a person rejected is never put back (``rejected``);
-    a restore for a deleted artist counts as ``missing_artist``. Rows the batch
-    added are deleted; rows it updated or removed return to the ``before``
+    a restore for a deleted artist counts as ``missing_artist``; a change the
+    apply dropped (``dropped`` in its summary) wrote nothing and is left alone
+    (``not_applied``). Rows the batch added are deleted; rows it updated or removed return to the ``before``
     snapshot, including its old ``active`` flag, so the caller should run
     ``reevaluate_active`` afterwards when the policy has changed since.
     Policy batches carry no per-row changes and cannot be undone. Returns the
@@ -335,7 +395,7 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
         batch = (
             current.execute(
                 text("""
-                    SELECT kind, status, catalog_version
+                    SELECT kind, status, catalog_version, summary
                     FROM catalog_facet_batches
                     WHERE id = :id
                     FOR UPDATE
@@ -351,6 +411,10 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
             raise ValueError("A policy batch cannot be undone")
         if batch["status"] != "applied":
             raise ValueError("Only an applied batch can be undone")
+        not_written = {
+            (int(artist), str(dimension), str(slug))
+            for artist, dimension, slug in (batch["summary"] or {}).get("dropped") or []
+        }
 
         changes = (
             current.execute(
@@ -391,7 +455,7 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
 
         deletes: list[dict] = []
         restores: list[dict] = []
-        superseded = rejected_count = missing_artist = 0
+        superseded = rejected_count = missing_artist = not_applied = 0
         for change in changes:
             key = {
                 "artist_id": change["artist_id"],
@@ -400,6 +464,9 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
             }
             ident = (int(change["artist_id"]), change["dimension"], change["slug"])
             before = change["before"]
+            if ident in not_written:
+                not_applied += 1
+                continue
             if ident in rejected:
                 rejected_count += 1
                 continue
@@ -445,10 +512,11 @@ def undo_batch(batch_id: int, *, session: Session | None = None) -> dict:
         result = {
             "deleted": len(deletes),
             "restored": len(restores),
-            "skipped": superseded + rejected_count + missing_artist,
+            "skipped": superseded + rejected_count + missing_artist + not_applied,
             "superseded": superseded,
             "rejected": rejected_count,
             "missing_artist": missing_artist,
+            "not_applied": not_applied,
         }
         with current.begin_nested():
             if deletes:
@@ -533,9 +601,13 @@ def reject(
 
 def clear_rejection(
     artist_id: int, dimension: str, slug: str, *, session: Session | None = None
-) -> None:
+) -> bool:
+    """Forget a rejection so later sweeps may add the value again.
+
+    Returns whether there was one to forget.
+    """
     with optional_scope(session) as current:
-        current.execute(
+        result = current.execute(
             text("""
                 DELETE FROM library_artist_catalog_rejections
                 WHERE artist_id = :artist_id AND dimension = :dimension
@@ -543,6 +615,7 @@ def clear_rejection(
             """),
             {"artist_id": artist_id, "dimension": dimension, "slug": slug},
         )
+        return int(result.rowcount) > 0
 
 
 def delete_values(
@@ -636,12 +709,64 @@ def reevaluate_active(
         return int(result.rowcount)
 
 
+def record_policy_change(
+    active_by_dimension: Mapping[str, set[str]],
+    *,
+    catalog_version: str,
+    summary: Mapping[str, object] | None = None,
+    session: Session | None = None,
+) -> dict:
+    """Recompute ``active`` for the new policy and record it as one policy batch.
+
+    In one transaction: every catalog row gets the ``active`` flag the new
+    confidences give it, and an applied batch of kind ``policy`` stores how many
+    rows turned active and inactive, plus ``summary``. A policy batch has no
+    per-row changes and cannot be undone: setting the policy back undoes it.
+    Returns the batch summary with ``batch_id``.
+    """
+    allowed = sorted(
+        f"{dimension}:{confidence}"
+        for dimension, confidences in active_by_dimension.items()
+        for confidence in confidences
+    )
+    with optional_scope(session) as current:
+        turned = (
+            current.execute(
+                text("""
+                    UPDATE library_artist_catalog_facets
+                    SET active = ((dimension || ':' || confidence)
+                                  = ANY(CAST(:allowed AS text[]))),
+                        updated_at = NOW()
+                    WHERE active IS DISTINCT FROM
+                        ((dimension || ':' || confidence) = ANY(CAST(:allowed AS text[])))
+                    RETURNING active
+                """),
+                {"allowed": allowed},
+            )
+            .scalars()
+            .all()
+        )
+        counts = {
+            "turned_active": sum(1 for active in turned if active),
+            "turned_inactive": sum(1 for active in turned if not active),
+        }
+        batch_id = create_batch("policy", "auto", catalog_version, session=current)
+        result = apply_batch(
+            batch_id,
+            active_by_dimension=active_by_dimension,
+            summary={**(summary or {}), **counts},
+            session=current,
+        )
+        return {**result, "batch_id": batch_id}
+
+
 __all__ = [
     "apply_batch",
     "clear_rejection",
     "create_batch",
     "delete_values",
     "record_changes",
+    "record_policy_change",
     "reevaluate_active",
     "reject",
     "set_state",

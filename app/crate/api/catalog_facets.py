@@ -1,0 +1,412 @@
+"""Admin API for the facets learned from the music catalog service (crate-brain).
+
+Sweeps run as maintenance tasks; these routes queue them, show and review the
+batches they leave, and edit the policy. Only `GET /status` asks the catalog
+anything, a health check with a short timeout.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+from crate.api.openapi_responses import (
+    AUTH_ERROR_RESPONSES,
+    error_response,
+    merge_responses,
+)
+from crate.api.permissions import require_permission
+from crate.api.schemas.catalog_facets import (
+    CatalogFacetApplyResponse,
+    CatalogFacetBatchDetail,
+    CatalogFacetBatchPage,
+    CatalogFacetPolicyResponse,
+    CatalogFacetPolicyUpdateRequest,
+    CatalogFacetPolicyUpdateResponse,
+    CatalogFacetRejectionClearResponse,
+    CatalogFacetRejectionRequest,
+    CatalogFacetReviewPage,
+    CatalogFacetReviewStatus,
+    CatalogFacetsStatusResponse,
+    CatalogFacetSweepRequest,
+    CatalogFacetUndoResponse,
+)
+from crate.api.schemas.common import TaskEnqueueResponse
+from crate.catalog_brain.client import brain_client
+from crate.catalog_brain.policy import Policy, allowed, load_policy, save_policy
+from crate.db.cache_settings import get_setting
+from crate.db.queries.catalog_facets import (
+    batch,
+    batch_change_counts,
+    batch_changes,
+    batches,
+    facet_counts,
+    states,
+    status_counts,
+)
+from crate.db.queries.tasks import list_tasks
+from crate.db.repositories.catalog_facets import (
+    apply_batch,
+    clear_rejection,
+    record_policy_change,
+    reevaluate_active,
+    undo_batch,
+)
+from crate.db.repositories.tasks import create_task_dedup
+from crate.worker_handlers.catalog_facets import (
+    LAST_VERSION_KEY,
+    REFRESH_TASK,
+    SYNC_TASK,
+)
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/admin/catalog-facets", tags=["enrichment"])
+
+# One full-library sync at a time, whatever its mode.
+SWEEP_DEDUP_KEY = "catalog-facets:library"
+# A user-facing action (AGENTS.md priorities).
+SWEEP_PRIORITY = 0
+# The status page must not wait for a slow catalog.
+STATUS_TIMEOUT_SECONDS = 3.0
+MAX_PAGE = 200
+
+_METADATA = "library.metadata.write"
+_SETTINGS = "settings.manage"
+
+_BATCH_RESPONSES = merge_responses(
+    AUTH_ERROR_RESPONSES,
+    {
+        404: error_response("The batch does not exist."),
+        409: error_response("The batch is not in a state that allows this."),
+    },
+)
+_SWEEP_RESPONSES = merge_responses(
+    AUTH_ERROR_RESPONSES,
+    {
+        409: error_response(
+            "No catalog is configured, or a catalog sweep or refresh is queued "
+            "or running."
+        )
+    },
+)
+
+
+PageLimit = Annotated[int, Query(ge=1, le=MAX_PAGE)]
+PageOffset = Annotated[int, Query(ge=0)]
+
+
+def _invalidate_artists() -> None:
+    from crate.api.cache_events import (
+        broadcast_invalidation,
+        wait_for_cache_invalidation,
+    )
+
+    broadcast_invalidation("library", "browse:artists")
+    wait_for_cache_invalidation()
+
+
+# --- status ------------------------------------------------------------------
+
+
+def _catalog_health() -> tuple[bool, bool, str | None]:
+    """(configured, reachable, version). Never raises; no call without a URL."""
+    client = brain_client(timeout=STATUS_TIMEOUT_SECONDS)
+    if client is None:
+        return False, False, None
+    try:
+        with client:
+            return True, True, client.health()
+    except Exception as error:  # noqa: BLE001 - a status page reports, never fails
+        log.info("Catalog health check failed (%s)", type(error).__name__)
+        return True, False, None
+
+
+def _last_refresh():
+    finished = list_tasks(status="completed", task_type=REFRESH_TASK, limit=1)
+    return finished[0].get("updated_at") if finished else None
+
+
+@router.get(
+    "/status",
+    response_model=CatalogFacetsStatusResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Get the catalog facets status",
+)
+def catalog_facets_status(request: Request):
+    require_permission(request, _METADATA)
+    configured, reachable, version = _catalog_health()
+    lookups = status_counts()["states"]
+    return {
+        "configured": configured,
+        "reachable": reachable,
+        "catalog_version": version,
+        "last_refresh": _last_refresh(),
+        "counts": facet_counts(),
+        "pending": lookups["pending"],
+        "mismatches": lookups["mismatch"],
+        "not_found": lookups["not_found"],
+        "errors": lookups["error"],
+    }
+
+
+# --- policy ------------------------------------------------------------------
+
+
+def _policy_body(policy: Policy) -> dict:
+    return {
+        "min_confidence": dict(policy.min_confidence),
+        "modes": dict(policy.modes),
+    }
+
+
+@router.get(
+    "/policy",
+    response_model=CatalogFacetPolicyResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Get the catalog facets policy",
+)
+def get_catalog_facets_policy(request: Request):
+    require_permission(request, _SETTINGS)
+    return _policy_body(load_policy())
+
+
+@router.put(
+    "/policy",
+    response_model=CatalogFacetPolicyUpdateResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Update the catalog facets policy",
+)
+def update_catalog_facets_policy(
+    request: Request, body: CatalogFacetPolicyUpdateRequest
+):
+    require_permission(request, _SETTINGS)
+    current = load_policy()
+    updated = Policy(
+        min_confidence={**current.min_confidence, **(body.min_confidence or {})},
+        modes={**current.modes, **(body.modes or {})},
+    )
+    try:
+        save_policy(updated)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+    change = None
+    if dict(updated.min_confidence) != dict(current.min_confidence):
+        recorded = record_policy_change(
+            allowed(updated),
+            catalog_version=str(get_setting(LAST_VERSION_KEY) or ""),
+            summary={
+                "min_confidence": {
+                    "before": dict(current.min_confidence),
+                    "after": dict(updated.min_confidence),
+                }
+            },
+        )
+        change = {
+            "batch_id": recorded["batch_id"],
+            "turned_active": recorded["turned_active"],
+            "turned_inactive": recorded["turned_inactive"],
+        }
+        if recorded["turned_active"] or recorded["turned_inactive"]:
+            _invalidate_artists()
+    return {**_policy_body(updated), "change": change}
+
+
+# --- sweeps ------------------------------------------------------------------
+
+
+def _catalog_configured() -> bool:
+    client = brain_client()
+    if client is None:
+        return False
+    client.close()
+    return True
+
+
+def _refresh_queued() -> bool:
+    return any(
+        list_tasks(status=status, task_type=REFRESH_TASK, limit=1)
+        for status in ("pending", "running")
+    )
+
+
+@router.post(
+    "/sweeps",
+    status_code=202,
+    response_model=TaskEnqueueResponse,
+    responses=_SWEEP_RESPONSES,
+    summary="Sweep the whole library against the catalog",
+)
+def start_catalog_facets_sweep(request: Request, body: CatalogFacetSweepRequest):
+    actor = require_permission(request, _METADATA)
+    if not _catalog_configured():
+        raise HTTPException(status_code=409, detail="No catalog is configured")
+    if _refresh_queued():
+        raise HTTPException(status_code=409, detail="A catalog refresh is running")
+    task_id = create_task_dedup(
+        SYNC_TASK,
+        {"mode": body.mode},
+        dedup_key=SWEEP_DEDUP_KEY,
+        priority=SWEEP_PRIORITY,
+        actor_user_id=actor.get("id"),
+    )
+    if task_id is None:
+        raise HTTPException(status_code=409, detail="A catalog sweep is running")
+    return {"task_id": task_id}
+
+
+# --- batches -----------------------------------------------------------------
+
+
+def _batch_item(row: dict, counts: dict[int, dict[str, dict[str, int]]]) -> dict:
+    return {**row, "counts": counts.get(int(row["id"]), {})}
+
+
+@router.get(
+    "/batches",
+    response_model=CatalogFacetBatchPage,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="List catalog facet batches, newest first",
+)
+def list_catalog_facet_batches(
+    request: Request, limit: PageLimit = 50, offset: PageOffset = 0
+):
+    require_permission(request, _METADATA)
+    rows = batches(limit + 1, offset=offset)
+    page = rows[:limit]
+    counts = batch_change_counts([int(row["id"]) for row in page])
+    return {
+        "items": [_batch_item(row, counts) for row in page],
+        "limit": limit,
+        "offset": offset,
+        "has_more": len(rows) > limit,
+    }
+
+
+def _existing_batch(batch_id: int) -> dict:
+    found = batch(batch_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return found
+
+
+@router.get(
+    "/batches/{batch_id}",
+    response_model=CatalogFacetBatchDetail,
+    responses=_BATCH_RESPONSES,
+    summary="Get a catalog facet batch and its changes",
+)
+def get_catalog_facet_batch(
+    request: Request,
+    batch_id: int,
+    limit: PageLimit = 50,
+    offset: PageOffset = 0,
+):
+    require_permission(request, _METADATA)
+    found = _existing_batch(batch_id)
+    rows = batch_changes(batch_id, limit + 1, offset)
+    return {
+        "batch": _batch_item(found, batch_change_counts([batch_id])),
+        "changes": {
+            "items": rows[:limit],
+            "limit": limit,
+            "offset": offset,
+            "has_more": len(rows) > limit,
+        },
+    }
+
+
+@router.post(
+    "/batches/{batch_id}/apply",
+    response_model=CatalogFacetApplyResponse,
+    responses=_BATCH_RESPONSES,
+    summary="Apply a previewed catalog facet batch",
+)
+def apply_catalog_facet_batch(request: Request, batch_id: int):
+    require_permission(request, _METADATA)
+    found = _existing_batch(batch_id)
+    if found["kind"] == "policy" or found["status"] != "previewed":
+        raise HTTPException(
+            status_code=409, detail="Only a previewed batch can be applied"
+        )
+    try:
+        summary = apply_batch(batch_id, active_by_dimension=allowed(load_policy()))
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    _invalidate_artists()
+    return summary
+
+
+@router.post(
+    "/batches/{batch_id}/undo",
+    response_model=CatalogFacetUndoResponse,
+    responses=_BATCH_RESPONSES,
+    summary="Undo an applied catalog facet batch",
+)
+def undo_catalog_facet_batch(request: Request, batch_id: int):
+    require_permission(request, _METADATA)
+    found = _existing_batch(batch_id)
+    if found["kind"] == "policy":
+        raise HTTPException(
+            status_code=409,
+            detail="A policy change is undone by setting the policy back",
+        )
+    if found["status"] != "applied":
+        raise HTTPException(
+            status_code=409, detail="Only an applied batch can be undone"
+        )
+    try:
+        result = undo_batch(batch_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    # Undo restores each row's old `active` flag; the policy may have changed
+    # since. A second transaction, and idempotent: a retry fixes a failure.
+    reevaluate_active(allowed(load_policy()))
+    _invalidate_artists()
+    return result
+
+
+# --- review and rejections -----------------------------------------------------
+
+
+@router.get(
+    "/review",
+    response_model=CatalogFacetReviewPage,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="List artists whose catalog lookup needs review",
+)
+def list_catalog_facet_review(
+    request: Request,
+    status: CatalogFacetReviewStatus,
+    limit: PageLimit = 50,
+    offset: PageOffset = 0,
+):
+    require_permission(request, _METADATA)
+    rows = states(status, limit + 1, offset)
+    return {
+        "items": rows[:limit],
+        "limit": limit,
+        "offset": offset,
+        "has_more": len(rows) > limit,
+    }
+
+
+@router.delete(
+    "/rejections",
+    response_model=CatalogFacetRejectionClearResponse,
+    responses=merge_responses(
+        AUTH_ERROR_RESPONSES, {404: error_response("No such rejection.")}
+    ),
+    summary="Forget a rejected catalog facet value",
+)
+def clear_catalog_facet_rejection(request: Request, body: CatalogFacetRejectionRequest):
+    require_permission(request, _METADATA)
+    if not clear_rejection(body.artist_id, body.dimension, body.slug):
+        raise HTTPException(status_code=404, detail="Rejection not found")
+    return {"cleared": True}
+
+
+__all__ = ["router"]

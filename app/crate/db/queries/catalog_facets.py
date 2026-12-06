@@ -219,8 +219,10 @@ def batch(batch_id: int, *, session: Session | None = None) -> dict:
         return _impl(current)
 
 
-def batches(limit: int, *, session: Session | None = None) -> list[dict]:
-    """List the newest batches first."""
+def batches(
+    limit: int, *, offset: int = 0, session: Session | None = None
+) -> list[dict]:
+    """List the newest batches first, skipping the first ``offset``."""
 
     def _impl(current: Session) -> list[dict]:
         rows = current.execute(
@@ -229,11 +231,70 @@ def batches(limit: int, *, session: Session | None = None) -> list[dict]:
                        applied_at, undone_at, summary
                 FROM catalog_facet_batches
                 ORDER BY id DESC
-                LIMIT :limit
+                LIMIT :limit OFFSET :offset
             """),
-            {"limit": limit},
+            {"limit": limit, "offset": offset},
         ).mappings()
         return [dict(row) for row in rows]
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
+def batch_change_counts(
+    batch_ids: Sequence[int], *, session: Session | None = None
+) -> dict[int, dict[str, dict[str, int]]]:
+    """Count the recorded changes of each batch by dimension and action.
+
+    Batches without changes (a policy batch, an unknown id) are left out.
+    """
+    ids = list(dict.fromkeys(int(batch_id) for batch_id in batch_ids))
+    if not ids:
+        return {}
+
+    def _impl(current: Session) -> dict[int, dict[str, dict[str, int]]]:
+        rows = current.execute(
+            text("""
+                SELECT batch_id, dimension, action, COUNT(*) AS total
+                FROM catalog_facet_batch_changes
+                WHERE batch_id = ANY(:batch_ids)
+                GROUP BY batch_id, dimension, action
+            """),
+            {"batch_ids": ids},
+        ).mappings()
+        counts: dict[int, dict[str, dict[str, int]]] = {}
+        for row in rows:
+            by_dimension = counts.setdefault(int(row["batch_id"]), {})
+            by_dimension.setdefault(str(row["dimension"]), {})[str(row["action"])] = (
+                int(row["total"])
+            )
+        return counts
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
+def facet_counts(*, session: Session | None = None) -> dict[str, dict[str, int]]:
+    """Count the stored catalog rows, active or not, by dimension and confidence."""
+
+    def _impl(current: Session) -> dict[str, dict[str, int]]:
+        rows = current.execute(
+            text("""
+                SELECT dimension, confidence, COUNT(*) AS total
+                FROM library_artist_catalog_facets
+                GROUP BY dimension, confidence
+            """)
+        ).mappings()
+        counts: dict[str, dict[str, int]] = {}
+        for row in rows:
+            counts.setdefault(str(row["dimension"]), {})[str(row["confidence"])] = int(
+                row["total"]
+            )
+        return counts
 
     if session is not None:
         return _impl(session)
@@ -313,10 +374,12 @@ __all__ = [
     "artists_by_ids",
     "artists_for_sweep",
     "batch",
+    "batch_change_counts",
     "batch_changes",
     "batches",
     "catalog_rows",
     "curated_values",
+    "facet_counts",
     "previewed_batch_exists",
     "rejected_values",
     "states",
