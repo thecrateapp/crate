@@ -555,3 +555,38 @@ describe("shared Sentry helpers", () => {
     expect(serialized).toContain("[Filtered deep link]");
   });
 });
+
+describe("crash report preference", () => {
+  it("is on unless the device opted out", async () => {
+    const { crashReportsEnabled, CRASH_REPORTS_STORAGE_KEY } =
+      await import("./sentry");
+    expect(crashReportsEnabled({ getItem: () => null })).toBe(true);
+    expect(
+      crashReportsEnabled({
+        getItem: (key) => (key === CRASH_REPORTS_STORAGE_KEY ? "off" : null),
+      }),
+    ).toBe(false);
+    expect(crashReportsEnabled(null)).toBe(true);
+    expect(
+      crashReportsEnabled({
+        getItem: () => {
+          throw new Error("blocked");
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("writes and clears the opt-out", async () => {
+    const { setCrashReportsEnabled } = await import("./sentry");
+    const store = new Map<string, string>();
+    const storage = {
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    };
+    setCrashReportsEnabled(false, storage);
+    expect([...store.values()]).toEqual(["off"]);
+    setCrashReportsEnabled(true, storage);
+    expect(store.size).toBe(0);
+    expect(() => setCrashReportsEnabled(false, null)).not.toThrow();
+  });
+});

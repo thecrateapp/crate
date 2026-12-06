@@ -5,6 +5,7 @@ import {
 } from "@sentry/react";
 
 import {
+  crashReportsEnabled,
   createSentryBeforeSend,
   createSentryFrameNormalizer,
   resolveSentryEnvironment,
@@ -16,7 +17,7 @@ let initialized = false;
 
 export function initNativeSentry(): void {
   const dsn = import.meta.env.VITE_SENTRY_DSN?.trim();
-  if (initialized || !dsn) return;
+  if (initialized || !dsn || !crashReportsEnabled()) return;
   const environment = resolveSentryEnvironment(
     import.meta.env.VITE_SENTRY_ENVIRONMENT,
     window.location,

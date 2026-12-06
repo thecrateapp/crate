@@ -57,6 +57,18 @@ describe("Listen Sentry setup", () => {
     vi.unstubAllEnvs();
   });
 
+  it("does not start when the device opted out of crash reports", async () => {
+    vi.stubEnv("VITE_SENTRY_DSN", "https://public@example.test/2");
+    localStorage.setItem("crate:crash-reports", "off");
+    try {
+      const { initSentry: isolatedInit } = await loadIsolatedSentry();
+      await isolatedInit();
+      expect(init).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem("crate:crash-reports");
+    }
+  });
+
   it("initializes tracing asynchronously for web and desktop", async () => {
     vi.stubEnv("VITE_SENTRY_DSN", "https://public@example.test/2");
 

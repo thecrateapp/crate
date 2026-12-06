@@ -470,3 +470,43 @@ function isSensitiveKey(key: string): boolean {
     .replace(/[- ]/g, "_");
   return SENSITIVE_KEYS.some((part) => normalized.includes(part));
 }
+
+export const CRASH_REPORTS_STORAGE_KEY = "crate:crash-reports";
+
+function crashReportStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether this device may send crash reports. Reports are on by default and a
+ * person turns them off in Settings; the choice is read before Sentry starts,
+ * so it applies from the next launch.
+ */
+export function crashReportsEnabled(
+  storage: Pick<Storage, "getItem"> | null = crashReportStorage(),
+): boolean {
+  try {
+    return storage?.getItem(CRASH_REPORTS_STORAGE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function setCrashReportsEnabled(
+  enabled: boolean,
+  storage: Pick<
+    Storage,
+    "setItem" | "removeItem"
+  > | null = crashReportStorage(),
+): void {
+  try {
+    if (enabled) storage?.removeItem(CRASH_REPORTS_STORAGE_KEY);
+    else storage?.setItem(CRASH_REPORTS_STORAGE_KEY, "off");
+  } catch {
+    // Storage can be blocked; the choice then lasts until the page closes.
+  }
+}
