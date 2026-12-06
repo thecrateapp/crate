@@ -43,6 +43,8 @@ class FakeService:
         self.versions = versions or {}
         # Batch call index -> HTTP status of a failed answer.
         self.fail_status: dict[int, int] = {}
+        # MBIDs answered without `meta.facet_values` (facet tables absent).
+        self.no_facet_data: set[str] = set()
         self.health_calls = 0
         self.batches: list[list[dict[str, str]]] = []
 
@@ -68,7 +70,11 @@ class FakeService:
                         "status": "found",
                         "name_match": True,
                         "profile": {"name": item["name"]},
-                        "meta": {"facet_values": self.facets.get(item["id"], [])},
+                        "meta": (
+                            {}
+                            if item["id"] in self.no_facet_data
+                            else {"facet_values": self.facets.get(item["id"], [])}
+                        ),
                     }
                     for item in items
                 ],
@@ -561,6 +567,46 @@ def test_failed_block_still_advances_and_the_refresh_retries_it(
     assert retry["status"] == "completed"
     assert _asked(service) == [artists[200]["mbid"]]
     assert states("pending", 10, 0) == []
+
+
+@pg_only
+def test_catalog_without_facet_data_removes_nothing_and_does_not_advance(
+    pg_db, service: FakeService
+) -> None:
+    """A catalog build published without its facet tables answers every
+    artist found but without facet data: nothing is removed, the artists are
+    marked `error` (`no_facet_data`) and `last_version` stays, so the next
+    refresh sweeps the library again (a full sweep per day until the catalog
+    has facets again)."""
+    from crate.db.queries.catalog_facets import states
+
+    artists = _artists(2)
+    service.facets = {artist["mbid"]: [_facet("origin", "Irun")] for artist in artists}
+    assert (
+        tasks._handle_sync_catalog_artist_facets("t-1", {"mode": "apply"}, {})[
+            "advanced_version"
+        ]
+        == VERSION
+    )
+    service.version = "2026-12-20"
+    service.no_facet_data = {artist["mbid"] for artist in artists}
+
+    result = tasks._handle_refresh_catalog_facets("t-2", {}, {})
+
+    assert result["status"] == "completed"
+    assert result["advanced_version"] is None
+    assert result["sweep"]["no_facet_data"] == 2
+    assert _last_version() == VERSION
+    assert [_rows(artist["id"]) for artist in artists] == [[("origin", "irun")]] * 2
+    errors = states("error", 10, 0)
+    assert sorted(row["artist_id"] for row in errors) == [a["id"] for a in artists]
+    assert {row["error_code"] for row in errors} == {"no_facet_data"}
+
+    # Once the facets are back, the next refresh sweeps and advances.
+    service.no_facet_data = set()
+    again = tasks._handle_refresh_catalog_facets("t-3", {}, {})
+    assert again["advanced_version"] == "2026-12-20"
+    assert states("error", 10, 0) == []
 
 
 @pg_only

@@ -270,7 +270,7 @@ def _catalog_answer(artist: Mapping[str, Any]) -> dict[str, Any] | None:
     """The catalog's review block for a library artist, or None when there is no
     usable answer: no artist id or MBID, no catalog configured, the catalog
     failed or could not be reached, the artist was not found or was found under
-    another name, or the answer had no catalog version.
+    another name, or the answer had no catalog version or no facet data.
 
     One `POST /v1/artists/batch` for this artist only. Values a curator
     rejected before are left out.
@@ -307,6 +307,7 @@ def _catalog_answer(artist: Mapping[str, Any]) -> dict[str, Any] | None:
         result is None
         or not result.found
         or result.name_match is False
+        or not result.has_facet_data
         or not answer.catalog_version
     ):
         return None

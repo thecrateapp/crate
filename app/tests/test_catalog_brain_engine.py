@@ -236,6 +236,23 @@ def test_not_found_or_name_mismatch_changes_nothing(
     assert changes == []
 
 
+def test_found_without_facet_data_changes_nothing() -> None:
+    """An answer without facet data says nothing about the facets: the stored
+    rows stay, even though an empty answer would remove them."""
+    current = [_row("origin", "bilbao")]
+    result = ArtistResult(
+        id="mbid",
+        found=True,
+        name_match=True,
+        facet_values=(),
+        has_facet_data=False,
+    )
+
+    assert _plan(result, current) == []
+    # The same answer with facet data (an empty list) removes them.
+    assert _keys(_plan(_result(), current)) == [("remove", "origin", "bilbao")]
+
+
 def test_unknown_name_match_is_treated_as_a_match() -> None:
     changes = _plan(_result(_fv("origin", "Irun"), name_match=None))
 
@@ -312,8 +329,11 @@ class FakeCatalog:
         fail_status: dict[int, int] | None = None,
         timeouts: Iterable[int] = (),
         versions: dict[int, str] | None = None,
+        no_facet_data: Iterable[str] = (),
     ) -> None:
         self.facets = facets or {}
+        # MBIDs answered without `meta.facet_values` (facet tables absent).
+        self.no_facet_data = set(no_facet_data)
         self.version = version
         self.not_found = set(not_found)
         self.names = names or {}
@@ -337,13 +357,16 @@ class FakeCatalog:
             if mbid in self.not_found:
                 results.append({"id": mbid, "status": "not_found", "name_match": None})
                 continue
+            meta: dict[str, Any] = {"id": mbid}
+            if mbid not in self.no_facet_data:
+                meta["facet_values"] = self.facets.get(mbid, [])
             results.append(
                 {
                     "id": mbid,
                     "status": "found",
                     "name_match": item["name"] == self.names.get(mbid, item["name"]),
                     "profile": {"name": item["name"]},
-                    "meta": {"facet_values": self.facets.get(mbid, [])},
+                    "meta": meta,
                 }
             )
         return httpx.Response(
@@ -616,6 +639,49 @@ def test_rows_survive_a_mismatch_or_not_found_answer(pg_db, answer: str) -> None
     assert _rows(artist["id"]) == stored
     assert _batch_count() == batches
     assert _state(artist["id"])["status"] == answer
+
+
+@pg_only
+@pytest.mark.parametrize("mode", ["auto", "review"])
+def test_answer_without_facet_data_is_an_error_and_removes_nothing(
+    pg_db, mode: str
+) -> None:
+    artists = _artists(2)
+    with_data, without_data = artists
+    run_sweep(
+        artists,
+        FakeCatalog(
+            {
+                with_data["mbid"]: [_facet("origin", "Irun")],
+                without_data["mbid"]: [_facet("origin", "Bilbao")],
+            }
+        ).client(),
+        kind="sweep",
+        mode="auto",
+    )
+    stored = [("origin", "bilbao", "high", True)]
+    assert _rows(without_data["id"]) == stored
+
+    # A catalog published without its facet tables for one of them.
+    catalog = FakeCatalog(
+        {with_data["mbid"]: [_facet("origin", "Irun"), _facet("scene", "C86")]},
+        version="2026-12-20",
+        no_facet_data=[without_data["mbid"]],
+    )
+    summary = run_sweep(artists, catalog.client(), kind="refresh", mode=mode)
+
+    assert summary["no_facet_data"] == 1
+    assert summary["error"] == 1
+    assert summary["found"] == 1
+    assert summary["changes"] == {"add": 1, "update": 0, "remove": 0}
+    assert _rows(without_data["id"]) == stored
+    assert _state(without_data["id"]) == {
+        "status": "error",
+        "name_match": True,
+        "catalog_version": "2026-12-20",
+        "error_code": "no_facet_data",
+    }
+    assert _state(with_data["id"])["status"] == "found"
 
 
 @pg_only

@@ -237,22 +237,57 @@ def test_response_over_cap_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     assert caught.value.code == "too_large"
 
 
-def test_old_catalog_without_facet_values_gives_empty_values() -> None:
+def test_answer_without_facet_values_has_no_facet_data() -> None:
+    """A catalog older than the facets, or one published without its facet
+    tables, omits `meta.facet_values`: that is no facet data, not "no facets"."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         return _answer(
             [
                 {"id": MBID_A, "status": "found", "name_match": True, "profile": {}},
                 {"id": MBID_B, "status": "found", "name_match": True, "meta": {}},
+                {
+                    "id": "44444444-4444-4444-8444-444444444444",
+                    "status": "found",
+                    "name_match": True,
+                    "meta": {"facet_values": "not a list"},
+                },
                 _found(MBID_C, [_facet(dimension="mood"), _facet(slug="")]),
+                _found("55555555-5555-4555-8555-555555555555", []),
             ]
         )
 
     result = _client(handler).artists_batch(
-        [(MBID_A, "A"), (MBID_B, "B"), (MBID_C, "C")]
+        [
+            (MBID_A, "A"),
+            (MBID_B, "B"),
+            ("44444444-4444-4444-8444-444444444444", "D"),
+            (MBID_C, "C"),
+            ("55555555-5555-4555-8555-555555555555", "E"),
+        ]
     )
 
-    assert [item.found for item in result.results] == [True, True, True]
-    assert [item.facet_values for item in result.results] == [(), (), ()]
+    assert [item.found for item in result.results] == [True] * 5
+    assert [item.facet_values for item in result.results] == [()] * 5
+    # Only an answer that carries the list (even empty, even with values Crate
+    # cannot use) has facet data.
+    assert [item.has_facet_data for item in result.results] == [
+        False,
+        False,
+        False,
+        True,
+        True,
+    ]
+
+
+def test_not_found_answer_needs_no_facet_data() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _answer([{"id": MBID_A, "status": "not_found", "name_match": None}])
+
+    result = _client(handler).artists_batch([(MBID_A, "A")])
+
+    assert result.results[0].found is False
+    assert result.results[0].has_facet_data is True
 
 
 @pytest.mark.parametrize(

@@ -103,12 +103,13 @@ def plan_changes(
     `current` holds the artist's stored catalog rows (active or not); `curated`
     and `rejected` the `(dimension, slug)` pairs a person approved or rejected;
     `room` how many catalog values the artist may hold. Nothing changes when the
-    catalog did not find the artist or found it under another name. Otherwise
+    catalog did not find the artist, found it under another name, or answered
+    without facet data (unknown facets are not "no facets"). Otherwise
     the values that are neither curated nor rejected are kept by preference
     (dimension, then confidence, then name) up to `room`, and every stored row
     outside them is removed. One change per `(dimension, slug)`, in that order.
     """
-    if not result.found or result.name_match is False:
+    if not result.found or result.name_match is False or not result.has_facet_data:
         return []
     excluded = curated | rejected
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
@@ -183,10 +184,16 @@ def _blocks(artists: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     return blocks
 
 
+# The error code of an artist found in an answer without facet data.
+NO_FACET_DATA = "no_facet_data"
+
+
 def _lookup_state(result: ArtistResult) -> str:
     if not result.found:
         return "not_found"
-    return "mismatch" if result.name_match is False else "found"
+    if result.name_match is False:
+        return "mismatch"
+    return "found" if result.has_facet_data else "error"
 
 
 def run_sweep(
@@ -204,7 +211,9 @@ def run_sweep(
     and get no state row. The rest go in blocks of `MAX_BATCH_ITEMS` (never one
     MBID twice in a block), and each artist's lookup state is recorded. A block
     that fails leaves its artists `pending` (a transient failure) or `error`, and
-    changes nothing for them. `should_stop` is checked before each block; once it
+    changes nothing for them. An artist found under its name in an answer
+    without facet data is `error` (`no_facet_data`) and changes nothing either:
+    a catalog published without its facet tables must not empty the library. `should_stop` is checked before each block; once it
     says so, no further block is asked for. One batch of `kind` holds every
     change planned until then; it is applied in `auto` mode and stays
     `previewed` in `review` mode. No batch is created when nothing changes.
@@ -235,6 +244,7 @@ def run_sweep(
             "not_found",
             "pending",
             "error",
+            "no_facet_data",
         ),
         0,
     )
@@ -292,13 +302,16 @@ def run_sweep(
         for artist, result in zip(block, answer.results, strict=True):
             artist_id = int(artist["id"])
             state = _lookup_state(result)
+            no_data = state == "error"
             set_state(
                 artist_id,
                 state,
                 catalog_version=version,
                 name_match=result.name_match,
+                error_code=NO_FACET_DATA if no_data else None,
             )
             counts[state] += 1
+            counts["no_facet_data"] += no_data
             approved = curated.get(artist_id, set())
             changes.extend(
                 plan_changes(
@@ -339,6 +352,7 @@ def run_sweep(
 __all__ = [
     "BATCH_KINDS",
     "MAX_FACETS_PER_ARTIST",
+    "NO_FACET_DATA",
     "plan_changes",
     "run_sweep",
 ]

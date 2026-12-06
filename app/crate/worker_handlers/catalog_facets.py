@@ -15,6 +15,10 @@ swept against. It advances to the sweep's version only when all of these hold:
   the previewed batch, or its absence, is the follow-up);
 - it was not stopped;
 - every block answered with one and the same version, the one `health()` gave;
+- every artist found came with facet data (a catalog published without its
+  facet tables answers without it; those artists are marked `error` with
+  `no_facet_data`, nothing of theirs is removed, and the next daily refresh
+  sweeps the whole library again until the facets are back);
 - that version does not sort lower than `last_version` (a rolled-back catalog;
   `last_version` never moves backwards).
 
@@ -243,7 +247,13 @@ def _sweep(
     summary = run_sweep(artists, client, kind=kind, mode=mode, should_stop=should_stop)
     versions = summary["catalog_versions"]
     advanced: str | None = None
-    if may_advance and not older and not summary["stopped"] and versions == [version]:
+    if (
+        may_advance
+        and not older
+        and not summary["stopped"]
+        and versions == [version]
+        and not summary["no_facet_data"]
+    ):
         set_setting(LAST_VERSION_KEY, version)
         advanced = version
 

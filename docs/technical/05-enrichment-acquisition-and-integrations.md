@@ -89,6 +89,11 @@ counts as unset):
 - `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty, on
   the same three services as the URL.
 
+An answer without facet data (a catalog build published without its facet
+tables) changes nothing: those artists are marked `error` (`no_facet_data`),
+none of their catalog values is removed, the version is not recorded as swept,
+and the daily refresh sweeps the whole library again until the facets are back.
+
 Known limits: an artist that gains an MBID through enrichment is looked up
 only when the catalog publishes its next version; a sweep stopped by the task
 time limit (3600 s) keeps the lookup states it wrote but records no batch.

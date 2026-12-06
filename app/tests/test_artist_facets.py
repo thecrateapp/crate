@@ -651,8 +651,11 @@ class FakeCatalog:
         name_match=True,
         http_status: int = 200,
         version: str = CATALOG_VERSION,
+        facet_data: bool = True,
     ) -> None:
         self.facet_values = list(facet_values)
+        # False: answers lack `meta.facet_values` (facet tables absent).
+        self.facet_data = facet_data
         self.status = status
         self.name_match = name_match
         self.http_status = http_status
@@ -677,7 +680,11 @@ class FakeCatalog:
                         "status": self.status,
                         "name_match": self.name_match,
                         "profile": {"name": item["name"]},
-                        "meta": {"facet_values": self.facet_values},
+                        "meta": (
+                            {"facet_values": self.facet_values}
+                            if self.facet_data
+                            else {}
+                        ),
                     }
                     for item in body["items"]
                 ],
@@ -810,8 +817,9 @@ def test_without_catalog_behaves_as_before(monkeypatch):
         FakeCatalog([_catalog_value("origin", "irun")], status="not_found"),
         FakeCatalog([_catalog_value("origin", "irun")], name_match=False),
         FakeCatalog([_catalog_value("origin", "irun")], version=""),
+        FakeCatalog([], facet_data=False),
     ],
-    ids=["unreachable", "not-found", "other-name", "no-version"],
+    ids=["unreachable", "not-found", "other-name", "no-version", "no-facet-data"],
 )
 def test_unusable_catalog_answer_behaves_as_before(monkeypatch, catalog):
     model = FakeModel([_ai_facet("era", "1980s")])

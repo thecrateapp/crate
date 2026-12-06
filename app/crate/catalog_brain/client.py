@@ -54,10 +54,19 @@ class FacetValue(NamedTuple):
 
 
 class ArtistResult(NamedTuple):
+    """One artist of a batch answer.
+
+    `has_facet_data` is False for an artist found in an answer without
+    `meta.facet_values` (a catalog older than the facets, or one published
+    without its facet tables): its facets are unknown, which is not the same
+    as an empty list (no facets).
+    """
+
     id: str
     found: bool
     name_match: bool | None
     facet_values: tuple[FacetValue, ...]
+    has_facet_data: bool = True
 
 
 class BatchResult(NamedTuple):
@@ -104,13 +113,14 @@ def _facet_value(raw: Any) -> FacetValue | None:
     )
 
 
-def _facet_values(item: Mapping[str, Any]) -> tuple[FacetValue, ...]:
-    """The facet values of an answer item; a catalog older than the facets has
-    no `meta.facet_values`, which means no facets."""
+def _facet_values(item: Mapping[str, Any]) -> tuple[FacetValue, ...] | None:
+    """The facet values of an answer item, or None when it carries no facet
+    data: no `meta.facet_values` list (a catalog older than the facets, or one
+    published without its facet tables). An empty list means no facets."""
     meta = item.get("meta")
     raw = meta.get("facet_values") if isinstance(meta, dict) else None
     if not isinstance(raw, list):
-        return ()
+        return None
     values = (_facet_value(entry) for entry in raw)
     return tuple(value for value in values if value is not None)
 
@@ -118,11 +128,13 @@ def _facet_values(item: Mapping[str, Any]) -> tuple[FacetValue, ...]:
 def _artist_result(item: Mapping[str, Any]) -> ArtistResult:
     found = item.get("status") == "found"
     name_match = item.get("name_match")
+    values = _facet_values(item) if found else ()
     return ArtistResult(
         id=item["id"],
         found=found,
         name_match=name_match if isinstance(name_match, bool) else None,
-        facet_values=_facet_values(item) if found else (),
+        facet_values=values or (),
+        has_facet_data=values is not None,
     )
 
 
