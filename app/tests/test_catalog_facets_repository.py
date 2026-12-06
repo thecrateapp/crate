@@ -1,0 +1,444 @@
+"""Catalog facet repository and queries: batches, undo, activity, rejections."""
+
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from crate.db.tx import transaction_scope
+from tests.conftest import PG_AVAILABLE
+
+pg_only = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
+
+VERSION = "2026-12-05"
+ACTIVE = {"origin": {"high", "medium"}, "scene": {"high", "medium"}, "era": {"high"}}
+
+
+def _artist(name: str = "Catalog Repo Artist", mbid: str | None = None) -> int:
+    with transaction_scope() as session:
+        return session.execute(
+            text(
+                "INSERT INTO library_artists (name, slug, mbid) "
+                "VALUES (:name, :slug, :mbid) RETURNING id"
+            ),
+            {"name": name, "slug": uuid4().hex[:12], "mbid": mbid},
+        ).scalar_one()
+
+
+def _value(slug: str, confidence: str = "high", **extra) -> dict:
+    return {
+        "name": slug.replace("-", " "),
+        "confidence": confidence,
+        "sources": ["discogs", "mb"],
+        "role": None,
+        "label_mbid": None,
+        "catalog_version": VERSION,
+        **extra,
+    }
+
+
+def _change(artist_id, dimension, slug, action, before=None, after=None) -> dict:
+    return {
+        "artist_id": artist_id,
+        "dimension": dimension,
+        "slug": slug,
+        "action": action,
+        "before": before,
+        "after": after,
+    }
+
+
+def _rows(artist_id: int) -> list[dict]:
+    from crate.db.queries.catalog_facets import catalog_rows
+
+    rows = catalog_rows([artist_id]).get(artist_id, [])
+    return [
+        {key: row[key] for key in ("dimension", "slug", "name", "confidence", "active")}
+        for row in rows
+    ]
+
+
+def _seed_rows(artist_id: int, rows: list[tuple[str, str, str]]) -> None:
+    """Write catalog rows through an applied batch: (dimension, slug, confidence)."""
+    from crate.db.repositories import catalog_facets as repo
+
+    batch_id = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(
+        batch_id,
+        [
+            _change(artist_id, dim, slug, "add", after=_value(slug, confidence))
+            for dim, slug, confidence in rows
+        ],
+    )
+    repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+
+@pg_only
+def test_apply_then_undo_restores_previous_state(pg_db):
+    from crate.db.queries.catalog_facets import batch, batch_changes, catalog_rows
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high"), ("scene", "c86", "medium")])
+    first_state = catalog_rows([artist_id])[artist_id]
+
+    batch_id = repo.create_batch("refresh", "review", "2026-12-20")
+    before_update = next(row for row in first_state if row["slug"] == "irun")
+    before_remove = next(row for row in first_state if row["slug"] == "c86")
+    repo.record_changes(
+        batch_id,
+        [
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s", "low")),
+            _change(
+                artist_id,
+                "origin",
+                "irun",
+                "update",
+                before=before_update,
+                after=_value("irun", "low", catalog_version="2026-12-20"),
+            ),
+            _change(artist_id, "scene", "c86", "remove", before=before_remove),
+        ],
+    )
+    assert batch(batch_id)["status"] == "previewed"
+    # Nothing is written until the batch is applied.
+    assert catalog_rows([artist_id])[artist_id] == first_state
+
+    summary = repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    assert summary["total"] == 3
+    assert summary["by_dimension"] == {
+        "era": {"add": 1},
+        "origin": {"update": 1},
+        "scene": {"remove": 1},
+    }
+    applied = batch(batch_id)
+    assert applied["status"] == "applied"
+    assert applied["applied_at"] is not None
+    assert applied["summary"] == summary
+    assert _rows(artist_id) == [
+        {
+            "dimension": "era",
+            "slug": "1990s",
+            "name": "1990s",
+            "confidence": "low",
+            "active": False,
+        },
+        {
+            "dimension": "origin",
+            "slug": "irun",
+            "name": "irun",
+            "confidence": "low",
+            "active": False,
+        },
+    ]
+    assert {row["batch_id"] for row in catalog_rows([artist_id])[artist_id]} == {
+        batch_id
+    }
+
+    repo.undo_batch(batch_id)
+
+    assert catalog_rows([artist_id])[artist_id] == first_state
+    undone = batch(batch_id)
+    assert undone["status"] == "undone"
+    assert undone["undone_at"] is not None
+    assert len(batch_changes(batch_id, 10, 0)) == 3
+
+
+@pg_only
+def test_undo_refused_unless_applied(pg_db):
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    previewed = repo.create_batch("sweep", "review", VERSION)
+    repo.record_changes(
+        previewed,
+        [_change(artist_id, "origin", "irun", "add", after=_value("irun"))],
+    )
+    with pytest.raises(ValueError):
+        repo.undo_batch(previewed)
+
+    applied = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(
+        applied, [_change(artist_id, "origin", "irun", "add", after=_value("irun"))]
+    )
+    repo.apply_batch(applied, active_by_dimension=ACTIVE)
+    repo.undo_batch(applied)
+    with pytest.raises(ValueError):
+        repo.undo_batch(applied)  # already undone
+    with pytest.raises(ValueError):
+        repo.apply_batch(applied, active_by_dimension=ACTIVE)
+
+    policy = repo.create_batch("policy", "auto", VERSION)
+    repo.apply_batch(policy, active_by_dimension=ACTIVE)
+    with pytest.raises(ValueError):
+        repo.undo_batch(policy)
+
+    with pytest.raises(ValueError):
+        repo.undo_batch(987654321)
+
+
+@pg_only
+def test_apply_is_all_or_nothing(pg_db):
+    from sqlalchemy.exc import IntegrityError
+
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    batch_id = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(
+        batch_id,
+        [
+            _change(artist_id, "origin", "irun", "add", after=_value("irun")),
+            # Violates the slug CHECK, so the whole batch must roll back.
+            _change(artist_id, "origin", "Bad Slug", "add", after=_value("x")),
+        ],
+    )
+    with pytest.raises(IntegrityError):
+        repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    assert _rows(artist_id) == []
+    assert batch(batch_id)["status"] == "previewed"
+
+
+@pg_only
+def test_apply_inside_a_caller_session_rolls_back_to_a_savepoint(pg_db):
+    from sqlalchemy.exc import IntegrityError
+
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    with transaction_scope() as session:
+        batch_id = repo.create_batch("sweep", "auto", VERSION, session=session)
+        repo.record_changes(
+            batch_id,
+            [
+                _change(artist_id, "origin", "irun", "add", after=_value("irun")),
+                _change(artist_id, "origin", "Bad Slug", "add", after=_value("x")),
+            ],
+            session=session,
+        )
+        with pytest.raises(IntegrityError):
+            repo.apply_batch(batch_id, active_by_dimension=ACTIVE, session=session)
+        # The caller's transaction is still usable and holds no partial write.
+        count = session.execute(
+            text(
+                "SELECT COUNT(*) FROM library_artist_catalog_facets "
+                "WHERE artist_id = :a"
+            ),
+            {"a": artist_id},
+        ).scalar_one()
+        assert count == 0
+
+
+@pg_only
+def test_low_confidence_is_stored_inactive(pg_db):
+    from crate.db.queries.artist_facets import get_artist_facets
+    from crate.db.queries.catalog_facets import catalog_rows
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    batch_id = repo.create_batch("sweep", "auto", VERSION)
+    repo.record_changes(
+        batch_id,
+        [
+            _change(artist_id, "origin", "irun", "add", after=_value("irun", "high")),
+            _change(
+                artist_id, "origin", "bilbao", "add", after=_value("bilbao", "low")
+            ),
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s", "medium")),
+            _change(
+                artist_id,
+                "label",
+                "sub-pop",
+                "add",
+                after=_value("sub-pop", "high", role="original", label_mbid="x"),
+            ),
+        ],
+    )
+    summary = repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+
+    by_slug = {row["slug"]: row for row in catalog_rows([artist_id])[artist_id]}
+    assert by_slug["irun"]["active"] is True
+    assert by_slug["bilbao"]["active"] is False  # low is never in the set
+    assert by_slug["1990s"]["active"] is False  # era needs high
+    assert by_slug["sub-pop"]["active"] is False  # no entry for the dimension
+    assert by_slug["sub-pop"]["role"] == "original"
+    assert by_slug["irun"]["sources"] == ["discogs", "mb"]
+    assert summary["active"] == 1
+    assert summary["inactive"] == 3
+    assert [row["slug"] for row in get_artist_facets(artist_id)] == ["irun"]
+
+
+@pg_only
+def test_reevaluate_active_changes_view_membership(pg_db):
+    from crate.db.queries.artist_facets import get_artist_facets
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high"), ("era", "1990s", "medium")])
+    assert [row["slug"] for row in get_artist_facets(artist_id)] == ["irun"]
+
+    changed = repo.reevaluate_active(
+        {"origin": {"high"}, "era": {"high", "medium"}, "scene": set()}
+    )
+    assert changed == 1
+    assert [row["slug"] for row in get_artist_facets(artist_id)] == ["1990s", "irun"]
+
+    changed = repo.reevaluate_active({"origin": set(), "era": {"high", "medium"}})
+    assert changed == 1
+    assert [row["slug"] for row in get_artist_facets(artist_id)] == ["1990s"]
+    assert repo.reevaluate_active({"origin": set(), "era": {"high", "medium"}}) == 0
+
+
+@pg_only
+def test_rejection_survives_apply(pg_db):
+    from crate.db.queries.catalog_facets import rejected_values
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    _seed_rows(artist_id, [("origin", "irun", "high")])
+    repo.reject(artist_id, [("origin", "irun"), ("scene", "c86")])
+
+    assert rejected_values([artist_id]) == {
+        artist_id: {("origin", "irun"), ("scene", "c86")}
+    }
+    # Rejecting a value takes the catalog row away as well.
+    assert _rows(artist_id) == []
+
+    batch_id = repo.create_batch("refresh", "auto", "2026-12-20")
+    repo.record_changes(
+        batch_id,
+        [_change(artist_id, "era", "1990s", "add", after=_value("1990s"))],
+    )
+    repo.apply_batch(batch_id, active_by_dimension=ACTIVE)
+    repo.undo_batch(batch_id)
+
+    assert rejected_values([artist_id]) == {
+        artist_id: {("origin", "irun"), ("scene", "c86")}
+    }
+    repo.reject(artist_id, [("origin", "irun")])  # idempotent
+    repo.clear_rejection(artist_id, "origin", "irun")
+    assert rejected_values([artist_id, 0]) == {artist_id: {("scene", "c86")}}
+
+
+@pg_only
+def test_curated_values_ignore_catalog_rows(pg_db):
+    from crate.db.queries.catalog_facets import curated_values
+    from crate.db.repositories.artist_facets import replace_artist_facets
+
+    artist_id = _artist()
+    other_id = _artist("Catalog Repo Other")
+    _seed_rows(artist_id, [("origin", "irun", "high")])
+    replace_artist_facets(
+        artist_id,
+        [
+            {"type": "era", "value": "1990s", "confidence": "high"},
+            {"type": "scene", "value": "Madchester", "confidence": "high"},
+        ],
+    )
+
+    assert curated_values([artist_id, other_id]) == {
+        artist_id: {("era", "1990s"), ("scene", "madchester")}
+    }
+    assert curated_values([]) == {}
+
+
+@pg_only
+def test_delete_values_only_touches_the_given_catalog_rows(pg_db):
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    other_id = _artist("Catalog Repo Other")
+    _seed_rows(
+        artist_id,
+        [
+            ("origin", "irun", "high"),
+            ("scene", "c86", "high"),
+            ("era", "1990s", "high"),
+        ],
+    )
+    _seed_rows(other_id, [("origin", "irun", "high")])
+
+    deleted = repo.delete_values(
+        artist_id, [("origin", "irun"), ("era", "1990s"), ("label", "missing")]
+    )
+
+    assert deleted == 2
+    assert [row["slug"] for row in _rows(artist_id)] == ["c86"]
+    assert [row["slug"] for row in _rows(other_id)] == ["irun"]
+    assert repo.delete_values(artist_id, []) == 0
+
+
+@pg_only
+def test_state_sweep_cursor_and_status_counts(pg_db):
+    from crate.db.queries.catalog_facets import artists_for_sweep, states, status_counts
+    from crate.db.repositories import catalog_facets as repo
+
+    first = _artist("Catalog Sweep A", mbid="mbid-a")
+    second = _artist("Catalog Sweep B", mbid=None)
+    third = _artist("Catalog Sweep C", mbid="mbid-c")
+
+    page = artists_for_sweep(first - 1, 2)
+    assert [row["id"] for row in page] == [first, second]
+    assert page[0] == {"id": first, "name": "Catalog Sweep A", "mbid": "mbid-a"}
+    assert artists_for_sweep(second, 1)[0]["id"] == third
+
+    repo.set_state(first, "found", catalog_version=VERSION, name_match=True)
+    repo.set_state(second, "not_found", catalog_version=VERSION, name_match=None)
+    repo.set_state(
+        third, "error", catalog_version=None, name_match=None, error_code="timeout"
+    )
+    repo.set_state(first, "mismatch", catalog_version=VERSION, name_match=False)
+
+    mismatched = states("mismatch", 10, 0)
+    assert [(row["artist_id"], row["name"]) for row in mismatched] == [
+        (first, "Catalog Sweep A")
+    ]
+    assert mismatched[0]["name_match"] is False
+    errors = states("error", 10, 0)
+    assert errors[0]["error_code"] == "timeout"
+    assert states("error", 10, 1) == []
+
+    counts = status_counts()
+    assert counts["states"]["mismatch"] == 1
+    assert counts["states"]["not_found"] == 1
+    assert counts["states"]["found"] == 0
+    assert counts["states"]["pending"] == 0
+    with pytest.raises(ValueError):
+        repo.set_state(first, "bogus", catalog_version=None, name_match=None)
+
+
+@pg_only
+def test_batches_listing_and_changes_pagination(pg_db):
+    from crate.db.queries.catalog_facets import batch, batch_changes, batches
+    from crate.db.repositories import catalog_facets as repo
+
+    artist_id = _artist()
+    older = repo.create_batch("sweep", "auto", VERSION)
+    newer = repo.create_batch("enrichment", "review", VERSION)
+    repo.record_changes(
+        newer,
+        [
+            _change(artist_id, "origin", "irun", "add", after=_value("irun")),
+            _change(artist_id, "scene", "c86", "add", after=_value("c86")),
+            _change(artist_id, "era", "1990s", "add", after=_value("1990s")),
+        ],
+    )
+
+    assert [row["id"] for row in batches(10)][:2] == [newer, older]
+    assert len(batches(1)) == 1
+    assert batch(newer)["kind"] == "enrichment"
+    assert batch(newer)["mode"] == "review"
+    assert batch(424242) == {}
+    page = batch_changes(newer, 2, 0)
+    rest = batch_changes(newer, 2, 2)
+    assert len(page) == 2 and len(rest) == 1
+    assert {row["slug"] for row in page + rest} == {"irun", "c86", "1990s"}
+    assert page[0]["after"]["confidence"] == "high"
+
+    with pytest.raises(ValueError):
+        repo.record_changes(
+            newer, [_change(artist_id, "origin", "irun", "bogus", after={})]
+        )
