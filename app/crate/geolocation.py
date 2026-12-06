@@ -1,6 +1,8 @@
 """Geolocation — IP-based city detection and Nominatim geocoding.
 
-IP detection uses ip-api.com (free, 45 req/min, no key).
+IP detection uses ip-api.com (free, 45 req/min, no key). The free endpoint is
+HTTP-only, so an operator can switch it off with ``IP_GEOLOCATION=off``; no
+address then leaves the server and people set their city by hand.
 Geocoding uses Nominatim/OpenStreetMap (free, 1 req/sec).
 Both are cached in Redis to avoid repeated calls.
 """
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import hashlib
+import os
 import re
 import threading
 import time
@@ -95,6 +98,17 @@ def _nominatim_search(params: dict) -> list[dict]:
     return response.json()
 
 
+def ip_geolocation_enabled() -> bool:
+    """False when the operator turned off the IP lookup (``IP_GEOLOCATION=off``)."""
+    return os.getenv("IP_GEOLOCATION", "").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+        "disabled",
+    }
+
+
 def detect_location_from_ip(ip: str) -> dict | None:
     """Detect city/country/coordinates from an IP address.
 
@@ -102,6 +116,8 @@ def detect_location_from_ip(ip: str) -> dict | None:
     Results are cached in Redis for 24h.
     """
     if not ip or ip in ("127.0.0.1", "::1", "localhost"):
+        return None
+    if not ip_geolocation_enabled():
         return None
 
     from crate.db.cache_store import get_cache, set_cache
