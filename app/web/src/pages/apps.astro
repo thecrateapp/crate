@@ -1,0 +1,150 @@
+---
+import { apps } from "../content/apps/en";
+import Base from "../layouts/Base.astro";
+import { IOS_SOURCE_PUBLISHED } from "../lib/downloads";
+
+const platforms = apps.platforms.map((platform) => ({
+  ...platform,
+  pending: platform.id === "ios" && !IOS_SOURCE_PUBLISHED,
+}));
+---
+
+<Base title={apps.meta.title} description={apps.meta.description}>
+  <div class="apps">
+    <header class="apps-head" data-reveal>
+      <p class="eyebrow" data-enter>{apps.eyebrow}</p>
+      <h1 class="display" data-split style="--d:120ms;--step:55ms">{apps.title}</h1>
+      <p class="lede" data-enter style="--d:380ms">{apps.lede}</p>
+      <p class="server" data-enter style="--d:480ms">
+        {apps.server.text}
+        <a class="u-link" href={apps.server.href}>{apps.server.linkLabel}</a>
+      </p>
+      <nav class="jump" aria-label="Platforms" data-enter style="--d:560ms">
+        {platforms.map((platform) => <a class="u-link" href={`#${platform.id}`}>{platform.title}</a>)}
+      </nav>
+    </header>
+
+    {
+      platforms.map((platform) => (
+        <section class="platform" id={platform.id} aria-labelledby={`${platform.id}-title`}>
+          <h2 id={`${platform.id}-title`}>{platform.title}</h2>
+          <p class="summary">{platform.summary}</p>
+          {platform.pending ? (
+            <p class="pending">This build arrives with the next release. The source address will be listed here.</p>
+          ) : (
+            <ul class="links">
+              {platform.links.map((link) => (
+                <li>
+                  <a class="u-link" href={link.url}>
+                    {link.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <ol class="steps">{platform.steps.map((step) => <li>{step}</li>)}</ol>
+          {"note" in platform && platform.note ? <p class="note">{platform.note}</p> : null}
+        </section>
+      ))
+    }
+  </div>
+</Base>
+
+<style>
+  .apps {
+    position: relative;
+    z-index: 5;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 18vh clamp(20px, 6vw, 96px) 12vh;
+  }
+
+  .apps-head {
+    display: grid;
+    gap: 22px;
+    margin-bottom: 8vh;
+  }
+
+  .apps-head .display {
+    margin: 0;
+    font-size: clamp(2.6rem, 7vw, 6rem);
+    max-width: 14ch;
+  }
+
+  .lede,
+  .server {
+    margin: 0;
+    max-width: 60ch;
+    color: var(--fg-2);
+  }
+
+  .jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 28px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+
+  .platform {
+    max-width: 72ch;
+    padding: 5vh 0;
+    border-top: 1px solid var(--line);
+    color: var(--fg-2);
+    line-height: 1.7;
+  }
+
+  .platform h2 {
+    margin: 0 0 0.5em;
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: clamp(1.6rem, 2.6vw, 2.2rem);
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .summary {
+    margin: 0 0 1.2em;
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 28px;
+    margin: 0 0 1.4em;
+    padding: 0;
+    list-style: none;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+
+  .steps {
+    margin: 0 0 1.2em;
+    padding-left: 1.3em;
+  }
+
+  .steps li {
+    margin: 0 0 0.5em;
+    padding-left: 0.2em;
+  }
+
+  .note,
+  .pending {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--fg-3);
+  }
+
+  .pending {
+    margin-bottom: 1.4em;
+  }
+
+  @media (max-width: 760px) {
+    .apps {
+      padding-top: 14vh;
+    }
+  }
+</style>
