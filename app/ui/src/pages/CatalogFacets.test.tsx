@@ -371,6 +371,41 @@ describe("CatalogFacets", () => {
     ).toBeVisible();
   });
 
+  it("labels a preview a newer sweep replaced as superseded", async () => {
+    const superseded = batch({
+      id: 6,
+      status: "failed",
+      summary: { reason: "superseded", superseded_by: 7 },
+    });
+    batches = [previewed, superseded];
+    routes[`GET ${API}/batches/6?limit=50&offset=0`] = () => ({
+      batch: superseded,
+      changes: page([]),
+    });
+    renderPage();
+    const sweeps = await screen.findByRole("region", {
+      name: "Sweeps and batches",
+    });
+    const row = (
+      await within(sweeps).findByRole("button", { name: "Open batch 6" })
+    ).closest("li") as HTMLElement;
+    expect(within(row).getByText("superseded")).toBeVisible();
+    expect(within(row).queryByText("failed")).toBeNull();
+    await userEvent.click(
+      within(row).getByRole("button", { name: "Open batch 6" }),
+    );
+    const detail = await screen.findByRole("region", { name: "Batch 6" });
+    expect(within(detail).getByText("superseded")).toBeVisible();
+    expect(
+      within(detail).getByText(
+        "A newer sweep planned these artists again (batch 7).",
+      ),
+    ).toBeVisible();
+    expect(
+      within(detail).queryByRole("button", { name: "Apply batch 6" }),
+    ).toBeNull();
+  });
+
   it("explains a refused second sweep", async () => {
     routes[`POST ${API}/sweeps`] = () => {
       throw conflict("A catalog sweep is running");

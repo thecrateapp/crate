@@ -87,7 +87,12 @@ class CatalogFacetBatch(BaseModel):
     id: int
     kind: Literal["sweep", "refresh", "enrichment", "policy"]
     mode: CatalogFacetPolicyMode
-    status: Literal["previewed", "applied", "undone", "failed"]
+    status: Literal["previewed", "applied", "undone", "failed"] = Field(
+        description="`failed` with summary `reason: superseded` is a preview a "
+        "newer sweep replaced (`superseded_by`, null when that sweep recorded "
+        "no batch): its changes moved to the newer plan and it cannot be "
+        "applied."
+    )
     catalog_version: str
     created_at: datetime
     applied_at: datetime | None = None
@@ -98,7 +103,8 @@ class CatalogFacetBatch(BaseModel):
     )
     summary: dict[str, Any] = Field(
         description="What applying (and undoing, under `undo`) did; empty while "
-        "the batch is previewed."
+        "the batch is previewed; `reason` and `superseded_by` on a superseded "
+        "preview."
     )
 
 

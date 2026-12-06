@@ -863,6 +863,157 @@ def test_blocks_with_different_versions_are_reported(pg_db) -> None:
     assert _state(artists[-1]["id"])["catalog_version"] == "2026-12-20"
 
 
+def _previewed_changes(batch_id: int) -> list[tuple[int, str, str]]:
+    from crate.db.queries.catalog_facets import batch_changes
+
+    return [
+        (row["artist_id"], row["dimension"], row["slug"])
+        for row in batch_changes(batch_id, 100, 0)
+    ]
+
+
+@pg_only
+def test_second_preview_of_the_same_version_supersedes_the_first(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    artists = _artists(2)
+    facets = {artist["mbid"]: [_facet("origin", "Irun")] for artist in artists}
+    first = run_sweep(
+        artists, FakeCatalog(facets).client(), kind="sweep", mode="review"
+    )
+
+    second = run_sweep(
+        artists, FakeCatalog(facets).client(), kind="enrichment", mode="review"
+    )
+
+    assert batch(second["batch_id"])["status"] == "previewed"
+    assert len(_previewed_changes(second["batch_id"])) == 2
+    old = batch(first["batch_id"])
+    assert old["status"] == "failed"
+    assert old["summary"]["reason"] == "superseded"
+    assert old["summary"]["superseded_by"] == second["batch_id"]
+    assert _previewed_changes(first["batch_id"]) == []
+
+
+@pg_only
+def test_newer_preview_supersedes_only_the_artists_it_covered(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    covered, left_out, no_change = _artists(3)
+    old = run_sweep(
+        [covered, left_out, no_change],
+        FakeCatalog(
+            {
+                a["mbid"]: [_facet("origin", "Irun")]
+                for a in (covered, left_out, no_change)
+            }
+        ).client(),
+        kind="sweep",
+        mode="review",
+    )
+    # A newer catalog: `covered` gets a new value; `no_change` lost its value,
+    # which it never had stored, so nothing changes for it, but the old
+    # preview's `add` is no longer what the catalog says.
+    newer = run_sweep(
+        [covered, no_change],
+        FakeCatalog(
+            {covered["mbid"]: [_facet("scene", "C86")]}, version="2026-12-20"
+        ).client(),
+        kind="refresh",
+        mode="review",
+    )
+
+    assert _previewed_changes(newer["batch_id"]) == [(covered["id"], "scene", "c86")]
+    assert batch(old["batch_id"])["status"] == "previewed"
+    assert _previewed_changes(old["batch_id"]) == [(left_out["id"], "origin", "irun")]
+
+
+@pg_only
+def test_sweep_without_changes_supersedes_older_previews(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    artist = _artists(1)[0]
+    old = run_sweep(
+        [artist],
+        FakeCatalog({artist["mbid"]: [_facet("origin", "Irun")]}).client(),
+        kind="sweep",
+        mode="review",
+    )
+
+    # The catalog no longer gives the value: nothing to change, no batch.
+    newer = run_sweep(
+        [artist],
+        FakeCatalog({}, version="2026-12-20").client(),
+        kind="refresh",
+        mode="review",
+    )
+
+    assert newer["batch_id"] is None
+    closed = batch(old["batch_id"])
+    assert closed["status"] == "failed"
+    assert closed["summary"]["reason"] == "superseded"
+    assert closed["summary"]["superseded_by"] is None
+
+
+@pg_only
+def test_auto_sweep_supersedes_previewed_changes_of_the_same_artists(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+
+    artist, other = _artists(2)
+    old = run_sweep(
+        [artist, other],
+        FakeCatalog(
+            {a["mbid"]: [_facet("origin", "Irun")] for a in (artist, other)}
+        ).client(),
+        kind="sweep",
+        mode="review",
+    )
+
+    applied = run_sweep(
+        [artist],
+        FakeCatalog({artist["mbid"]: [_facet("scene", "C86")]}).client(),
+        kind="enrichment",
+        mode="auto",
+    )
+
+    assert batch(applied["batch_id"])["status"] == "applied"
+    assert _rows(artist["id"]) == [("scene", "c86", "high", True)]
+    assert batch(old["batch_id"])["status"] == "previewed"
+    assert _previewed_changes(old["batch_id"]) == [(other["id"], "origin", "irun")]
+
+
+@pg_only
+def test_supersession_leaves_applied_undone_and_policy_batches_alone(pg_db) -> None:
+    from crate.db.queries.catalog_facets import batch
+    from crate.db.repositories import catalog_facets as repo
+
+    artist = _artists(1)[0]
+    facets = {artist["mbid"]: [_facet("origin", "Irun")]}
+    applied = run_sweep(
+        [artist], FakeCatalog(facets).client(), kind="sweep", mode="auto"
+    )
+    undone = run_sweep(
+        [artist],
+        FakeCatalog({artist["mbid"]: [_facet("scene", "C86")]}).client(),
+        kind="sweep",
+        mode="auto",
+    )
+    repo.undo_batch(undone["batch_id"])
+    policy = repo.create_batch("policy", "review", VERSION)
+
+    run_sweep(
+        [artist],
+        FakeCatalog({artist["mbid"]: [_facet("era", "1990s")]}).client(),
+        kind="sweep",
+        mode="review",
+    )
+
+    assert batch(applied["batch_id"])["status"] == "applied"
+    assert len(_previewed_changes(applied["batch_id"])) == 1
+    assert batch(undone["batch_id"])["status"] == "undone"
+    assert batch(policy)["status"] == "previewed"
+
+
 def test_sweep_rejects_unknown_kind_or_mode() -> None:
     def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
         raise AssertionError("no call expected")

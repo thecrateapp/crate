@@ -36,6 +36,7 @@ from crate.db.repositories.catalog_facets import (
     create_batch,
     record_changes,
     set_state,
+    supersede_previewed,
 )
 
 # At most this many facets per artist, approved values included.
@@ -217,6 +218,9 @@ def run_sweep(
     says so, no further block is asked for. One batch of `kind` holds every
     change planned until then; it is applied in `auto` mode and stays
     `previewed` in `review` mode. No batch is created when nothing changes.
+    Either way the artists planned here (found under their name, with facet
+    data) leave the older previewed batches (`supersede_previewed`): their new
+    plan replaces the old one, and an older preview left empty is closed.
 
     The batch carries the version of the last block answered. Should the catalog
     change version during the sweep, `catalog_versions` lists every version seen
@@ -269,6 +273,8 @@ def run_sweep(
             eligible.append(artist)
 
     changes: list[dict[str, Any]] = []
+    # The artists whose answer was planned, with or without changes.
+    planned: list[int] = []
     versions: list[str] = []
     stopped = False
     for block in _blocks(eligible):
@@ -312,6 +318,8 @@ def run_sweep(
             )
             counts[state] += 1
             counts["no_facet_data"] += no_data
+            if state == "found":
+                planned.append(artist_id)
             approved = curated.get(artist_id, set())
             changes.extend(
                 plan_changes(
@@ -329,11 +337,13 @@ def run_sweep(
     batch_status: str | None = None
     if changes and catalog_version:
         batch_id = create_batch(kind, mode, catalog_version)
-        record_changes(batch_id, changes)
+        record_changes(batch_id, changes, supersede=planned)
         batch_status = "previewed"
         if mode == "auto":
             apply_batch(batch_id, active_by_dimension=allowed(load_policy()))
             batch_status = "applied"
+    elif planned:
+        supersede_previewed(planned)
 
     by_action = dict.fromkeys(_ACTIONS, 0)
     for change in changes:

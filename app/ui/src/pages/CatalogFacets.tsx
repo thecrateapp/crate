@@ -101,6 +101,15 @@ function countOf(counts: NestedCounts, dimension: string, key: string) {
   return counts[dimension]?.[key] ?? 0;
 }
 
+/** A preview a newer sweep replaced is closed as `failed` with this reason. */
+function isSuperseded(batch: CatalogFacetBatch): boolean {
+  return batch.status === "failed" && batch.summary?.reason === "superseded";
+}
+
+function batchStatusLabel(batch: CatalogFacetBatch): string {
+  return isSuperseded(batch) ? "superseded" : batch.status;
+}
+
 function totalChanges(counts: NestedCounts): number {
   return Object.values(counts).reduce(
     (sum, byAction) =>
@@ -381,7 +390,7 @@ function BatchRow({
         </MonoLabel>
         <InfoBadge>{batch.kind}</InfoBadge>
         <InfoBadge tone={batch.status === "previewed" ? "warning" : "neutral"}>
-          {batch.status}
+          {batchStatusLabel(batch)}
         </InfoBadge>
         <span className="text-sm text-text-secondary">
           {batch.kind === "policy"
@@ -637,7 +646,7 @@ function BatchDetailPanel({
               <InfoBadge
                 tone={current.status === "previewed" ? "warning" : "neutral"}
               >
-                {current.status}
+                {batchStatusLabel(current)}
               </InfoBadge>
               <MonoLabel as="span">
                 catalog {current.catalog_version || "unknown"} · created{" "}
@@ -650,6 +659,15 @@ function BatchDetailPanel({
                 className="m-0 rounded-md border border-state-warning/25 bg-state-warning/5 p-3 text-sm text-state-warning-text"
               >
                 {message}
+              </p>
+            ) : null}
+            {isSuperseded(current) ? (
+              <p className="m-0 text-sm text-text-muted">
+                A newer sweep planned these artists again
+                {typeof current.summary.superseded_by === "number"
+                  ? ` (batch ${current.summary.superseded_by})`
+                  : ""}
+                .
               </p>
             ) : null}
             {current.kind === "policy" ? (

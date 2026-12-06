@@ -121,8 +121,80 @@ def create_batch(
         )
 
 
+def supersede_previewed(
+    artist_ids: Sequence[int],
+    *,
+    superseded_by: int | None = None,
+    session: Session | None = None,
+) -> dict:
+    """Drop what older previews planned for artists a newer sweep planned again.
+
+    The changes of ``artist_ids`` are deleted from every ``previewed`` batch
+    other than a policy batch, older than ``superseded_by`` (every one when it
+    is None: the sweep that planned them again recorded no batch). Applied,
+    undone and failed batches are never touched. An older preview left without
+    changes is closed: status ``failed`` with ``reason: "superseded"`` and
+    ``superseded_by`` in its summary, so it can no longer be applied. Returns
+    ``removed`` (changes deleted) and ``closed`` (batch ids).
+    """
+    ids = sorted({int(artist_id) for artist_id in artist_ids})
+    if not ids:
+        return {"removed": 0, "closed": []}
+    with optional_scope(session) as current:
+        # Locked like apply_batch locks them, so neither sees half of the other.
+        older = list(
+            current.execute(
+                text("""
+                    SELECT id FROM catalog_facet_batches
+                    WHERE status = 'previewed' AND kind <> 'policy'
+                      AND (CAST(:newer AS bigint) IS NULL OR id < :newer)
+                    ORDER BY id
+                    FOR UPDATE
+                """),
+                {"newer": superseded_by},
+            )
+            .scalars()
+            .all()
+        )
+        if not older:
+            return {"removed": 0, "closed": []}
+        removed = current.execute(
+            text("""
+                DELETE FROM catalog_facet_batch_changes
+                WHERE batch_id = ANY(:batches) AND artist_id = ANY(:artists)
+            """),
+            {"batches": older, "artists": ids},
+        ).rowcount
+        closed = list(
+            current.execute(
+                text("""
+                    UPDATE catalog_facet_batches AS batch
+                    SET status = 'failed',
+                        summary = batch.summary || jsonb_build_object(
+                            'reason', 'superseded',
+                            'superseded_by', CAST(:newer AS bigint)
+                        )
+                    WHERE batch.id = ANY(:batches)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM catalog_facet_batch_changes change
+                          WHERE change.batch_id = batch.id
+                      )
+                    RETURNING batch.id
+                """),
+                {"batches": older, "newer": superseded_by},
+            )
+            .scalars()
+            .all()
+        )
+        return {"removed": int(removed), "closed": sorted(closed)}
+
+
 def record_changes(
-    batch_id: int, changes: Sequence[dict], *, session: Session | None = None
+    batch_id: int,
+    changes: Sequence[dict],
+    *,
+    supersede: Sequence[int] | None = None,
+    session: Session | None = None,
 ) -> None:
     """Record what a previewed batch will do; nothing is written to the facets yet.
 
@@ -130,6 +202,12 @@ def record_changes(
     ``before`` is the stored row an ``update`` or ``remove`` replaces; when the
     caller leaves it out it is read from the database now. ``after`` is the new
     value of an ``add`` or ``update``.
+
+    ``supersede`` lists the artists this batch planned again (a sweep passes
+    every artist whose answer it planned, with or without changes): in the same
+    transaction their changes leave the older previews
+    (``supersede_previewed``), so an older preview applied later cannot bring
+    back what this one dropped.
     """
     prepared = []
     for change in changes:
@@ -139,10 +217,14 @@ def record_changes(
         if action != "remove" and not change.get("after"):
             raise ValueError("An add or update change needs the new value")
         prepared.append(change)
-    if not prepared:
+    if not prepared and not supersede:
         return
 
     with optional_scope(session) as current:
+        if supersede:
+            supersede_previewed(supersede, superseded_by=batch_id, session=current)
+        if not prepared:
+            return
         status = current.execute(
             text("SELECT status FROM catalog_facet_batches WHERE id = :id FOR UPDATE"),
             {"id": batch_id},
@@ -799,5 +881,6 @@ __all__ = [
     "reevaluate_active",
     "reject",
     "set_state",
+    "supersede_previewed",
     "undo_batch",
 ]

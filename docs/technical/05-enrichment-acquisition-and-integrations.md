@@ -89,6 +89,12 @@ counts as unset):
 - `CRATE_BRAIN_TIMEOUT_SECONDS`: the request timeout, 15 seconds when empty, on
   the same three services as the URL.
 
+A sweep's plan for an artist replaces what older previewed batches planned
+for it: those changes leave the older previews (applied, undone and policy
+batches are never touched), and a preview left empty is closed as `failed`
+with the reason `superseded`, so an older preview applied after a newer one
+cannot bring back a value the newer one dropped.
+
 An answer without facet data (a catalog build published without its facet
 tables) changes nothing: those artists are marked `error` (`no_facet_data`),
 none of their catalog values is removed, the version is not recorded as swept,

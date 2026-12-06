@@ -580,6 +580,42 @@ def test_policy_batches_cannot_be_applied_or_undone(api, service):
     assert api.post(f"{BASE}/batches/{change['batch_id']}/apply").status_code == 409
 
 
+def test_older_preview_cannot_be_applied_after_a_newer_one(api, service):
+    from crate.catalog_brain.engine import run_sweep
+
+    covered = _artist("Covered Artist")
+    left_out = _artist("Left Out Artist")
+    service.facets = {
+        covered["mbid"]: [_facet("origin", "Irun")],
+        left_out["mbid"]: [_facet("origin", "Bilbao")],
+    }
+    older = run_sweep(
+        [covered, left_out], service.client(), kind="sweep", mode="review"
+    )
+    service.facets[covered["mbid"]] = [_facet("scene", "C86")]
+    newer = _sweep(covered, service)
+
+    # The older batch keeps only the artist the newer one did not cover.
+    detail = api.get(f"{BASE}/batches/{older['batch_id']}").json()
+    assert detail["batch"]["status"] == "previewed"
+    assert [c["artist_id"] for c in detail["changes"]["items"]] == [left_out["id"]]
+    assert api.post(f"{BASE}/batches/{older['batch_id']}/apply").status_code == 200
+    assert _assigned(covered["id"]) == set()
+    assert _assigned(left_out["id"]) == {("origin", "bilbao")}
+
+    # A preview superseded entirely is closed and cannot be applied.
+    again = _sweep(covered, service)
+    closed = api.get(f"{BASE}/batches/{newer['batch_id']}").json()["batch"]
+    assert closed["status"] == "failed"
+    assert closed["summary"]["reason"] == "superseded"
+    assert closed["summary"]["superseded_by"] == again["batch_id"]
+    response = api.post(f"{BASE}/batches/{newer['batch_id']}/apply")
+    assert response.status_code == 409
+    assert _assigned(covered["id"]) == set()
+    assert api.post(f"{BASE}/batches/{again['batch_id']}/apply").status_code == 200
+    assert _assigned(covered["id"]) == {("scene", "c86")}
+
+
 @pytest.mark.parametrize(
     ("method", "suffix"),
     [("GET", ""), ("POST", "/apply"), ("POST", "/undo")],
