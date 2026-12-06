@@ -69,6 +69,17 @@ describe("Sidebar", () => {
       "/genres",
     );
   });
+  it("links metadata curators to catalog facets", () => {
+    const { unmount } = renderWithAdminProviders(<Sidebar />, {
+      auth: only("library.metadata.write"),
+    });
+    expect(
+      screen.getByRole("link", { name: "Catalog Facets" }),
+    ).toHaveAttribute("href", "/catalog-facets");
+    unmount();
+    renderWithAdminProviders(<Sidebar />, { auth: only("library.view") });
+    expect(screen.queryByRole("link", { name: "Catalog Facets" })).toBeNull();
+  });
   it("links settings administrators to translation review", () => {
     renderWithAdminProviders(<Sidebar />, { auth: only("admin.access") });
     expect(screen.getByRole("link", { name: "Translations" })).toHaveAttribute(

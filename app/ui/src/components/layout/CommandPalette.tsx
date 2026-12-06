@@ -259,6 +259,11 @@ export function CommandPalette() {
       capabilities: ["library.import.manage"],
     },
     {
+      label: "Catalog Facets",
+      path: "/catalog-facets",
+      capabilities: ["library.metadata.write"],
+    },
+    {
       label: "Bandcamp",
       path: "/bandcamp",
       capabilities: ["library.bandcamp.manage"],

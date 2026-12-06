@@ -52,6 +52,11 @@ vi.mock("@/lib/tasks", () => ({
   waitForTask: vi.fn(),
 }));
 
+const llm = vi.hoisted(() => ({ available: true }));
+vi.mock("@/hooks/use-llm", () => ({
+  useActionLLMStatus: () => ({ available: llm.available }),
+}));
+
 vi.mock("@/components/artist/ArtistHeroSection", () => ({
   ArtistHeroSection: (props: Record<string, unknown>) => {
     mockHero(props);
@@ -149,6 +154,7 @@ const mockWaitForTask = vi.mocked(waitForTask);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  llm.available = true;
   mockArtistEnrichment.mockReturnValue({
     enrichment: null,
     loading: false,
@@ -549,6 +555,11 @@ const inferredFacets = [
     rationale: "Closely associated with the East Bay punk scene.",
   },
 ];
+// Results from before the catalog carry no origin: their values are AI's.
+const approvedInferredFacets = inferredFacets.map((facet) => ({
+  ...facet,
+  origin: "ai",
+}));
 
 type FacetTask = Awaited<ReturnType<typeof waitForTask>>;
 
@@ -586,7 +597,9 @@ describe("facet inference wait", () => {
     expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
     expect(orb).toHaveStyle({ width: "64px" });
     expect(
-      screen.getByText("Waiting for the model. This can take up to 3 minutes."),
+      screen.getByText(
+        "Asking the catalog first, then the model if needed. This can take up to 3 minutes.",
+      ),
     ).toBeVisible();
     expect(heroInferring()).toBe(true);
 
@@ -674,7 +687,7 @@ describe("facet inference wait", () => {
       expect(mockApi).toHaveBeenCalledWith(
         "/api/artists/by-entity/artist-uid/facets/approve",
         "POST",
-        { facets: inferredFacets, task_id: "facet-task" },
+        { facets: approvedInferredFacets, task_id: "facet-task" },
       ),
     );
   });
@@ -732,8 +745,198 @@ it("approves an inferred facet proposal with the task that produced it", async (
     expect(mockApi).toHaveBeenCalledWith(
       "/api/artists/by-entity/artist-uid/facets/approve",
       "POST",
-      { facets, task_id: "facet-task" },
+      {
+        facets: facets.map((facet) => ({ ...facet, origin: "ai" })),
+        task_id: "facet-task",
+      },
     ),
   );
   expect(mockWaitForTask).toHaveBeenCalledWith("facet-task", 180000);
+});
+
+const catalogResult = {
+  facets: [
+    {
+      type: "origin",
+      value: "irun",
+      slug: "irun",
+      confidence: "high",
+      rationale: "catalog:2026-12-05",
+      sources: ["discogs", "mb"],
+      origin: "catalog",
+      low_confidence: false,
+    },
+  ],
+  summary: "",
+  abstained: false,
+  model: null,
+  catalog: {
+    available: true,
+    version: "2026-12-05",
+    values: [
+      {
+        dimension: "origin",
+        slug: "irun",
+        name: "irun",
+        confidence: "high",
+        sources: ["discogs", "mb"],
+        origin: "catalog",
+        low_confidence: false,
+      },
+    ],
+    covered: ["origin"],
+    missing: ["scene", "era"],
+  },
+  refine: null,
+};
+
+const refinedResult = {
+  ...catalogResult,
+  facets: [
+    ...catalogResult.facets,
+    {
+      type: "scene",
+      value: "basque rock",
+      confidence: "medium",
+      rationale: "Part of the Basque radical rock movement.",
+      origin: "ai",
+      unsupported: false,
+    },
+  ],
+  model: "test-model",
+  refine: ["scene", "era"],
+};
+
+describe("catalog-first facet review", () => {
+  it("refines only on request and approves with the refine task and exact origins", async () => {
+    mockFacetArtist();
+    mockApi.mockImplementation(async (url: string, _method, body) => {
+      if (!url.endsWith("/facets/infer")) return {};
+      return body ? { task_id: "refine-task" } : { task_id: "facet-task" };
+    });
+    mockWaitForTask.mockImplementation(
+      async (taskId: string) =>
+        ({
+          status: "completed",
+          result: taskId === "refine-task" ? refinedResult : catalogResult,
+        }) as FacetTask,
+    );
+    await startFacetInference();
+
+    const refine = await screen.findByRole("button", {
+      name: "Refine with AI",
+    });
+    // The catalog answered: nothing has asked the AI yet.
+    const inferCalls = () =>
+      mockApi.mock.calls.filter(([url]) => url.endsWith("/facets/infer"));
+    expect(inferCalls()).toHaveLength(1);
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/artists/by-entity/artist-uid/facets/infer",
+      "POST",
+    );
+
+    await userEvent.click(refine);
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/api/artists/by-entity/artist-uid/facets/infer",
+        "POST",
+        { refine: ["scene", "era"] },
+      ),
+    );
+    expect(inferCalls()).toHaveLength(2);
+    expect(await screen.findByText("basque rock")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Refine with AI" })).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/api/artists/by-entity/artist-uid/facets/approve",
+        "POST",
+        {
+          facets: [
+            {
+              type: "origin",
+              value: "irun",
+              confidence: "high",
+              rationale: "catalog:2026-12-05",
+              origin: "catalog",
+            },
+            {
+              type: "scene",
+              value: "basque rock",
+              confidence: "medium",
+              rationale: "Part of the Basque radical rock movement.",
+              origin: "ai",
+            },
+          ],
+          task_id: "refine-task",
+        },
+      ),
+    );
+  });
+
+  it("keeps the catalog proposal when a refinement fails", async () => {
+    mockFacetArtist();
+    mockApi.mockImplementation(async (url: string, _method, body) => {
+      if (!url.endsWith("/facets/infer")) return {};
+      return body ? { task_id: "refine-task" } : { task_id: "facet-task" };
+    });
+    mockWaitForTask.mockImplementation(async (taskId: string) =>
+      taskId === "refine-task"
+        ? ({ status: "failed", error: "Provider unavailable" } as FacetTask)
+        : ({ status: "completed", result: catalogResult } as FacetTask),
+    );
+    await startFacetInference();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Refine with AI" }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Provider unavailable"),
+    );
+    expect(await screen.findByText("irun")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    await waitFor(() =>
+      expect(mockApi).toHaveBeenCalledWith(
+        "/api/artists/by-entity/artist-uid/facets/approve",
+        "POST",
+        expect.objectContaining({ task_id: "facet-task" }),
+      ),
+    );
+  });
+
+  it("shows a refused approval inside the dialog", async () => {
+    mockFacetArtist();
+    const refused = Object.assign(
+      new Error(
+        JSON.stringify({
+          detail:
+            "origin 'irun' is not a catalog value of the reviewed proposal",
+        }),
+      ),
+      { status: 422 },
+    );
+    mockApi.mockImplementation(async (url: string) => {
+      if (url.endsWith("/facets/infer")) return { task_id: "facet-task" };
+      if (url.endsWith("/facets/approve")) throw refused;
+      return {};
+    });
+    mockWaitForTask.mockResolvedValue({
+      status: "completed",
+      result: catalogResult,
+    } as FacetTask);
+    await startFacetInference();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve facets" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "origin 'irun' is not a catalog value of the reviewed proposal",
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Review facets for Artist" }),
+    ).toBeVisible();
+  });
 });

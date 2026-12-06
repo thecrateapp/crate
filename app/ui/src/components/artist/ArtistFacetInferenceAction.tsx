@@ -18,7 +18,9 @@ export function ArtistFacetInferenceAction({
     <ActionButton
       label={loading ? "Inferring facets" : "Infer facets"}
       tooltip={
-        loading ? "Inferring artist facets" : "Infer artist facets with AI"
+        loading
+          ? "Inferring artist facets"
+          : "Infer artist facets from the catalog, or with AI"
       }
       disabled={!model?.available || loading}
       aria-busy={loading || undefined}

@@ -69,6 +69,11 @@ const navItems = [
     label: "Staged Imports",
     capabilities: ["library.import.manage"],
   },
+  {
+    to: "/catalog-facets",
+    label: "Catalog Facets",
+    capabilities: ["library.metadata.write"],
+  },
   { section: "Music" },
   {
     to: "/upcoming",

@@ -149,6 +149,11 @@ const GlobalCatalog = lazy(() =>
     default: m.GlobalCatalog,
   })),
 );
+const CatalogFacets = lazy(() =>
+  import("@/pages/CatalogFacets").then((m) => ({
+    default: m.CatalogFacets,
+  })),
+);
 
 function ProfileRedirect() {
   const { user, loading, hasCapability } = useAuth();
@@ -231,6 +236,7 @@ const UPCOMING_CURATION = [
 ] as const;
 const SYSTEM_PLAYLISTS_WRITE = ["curation.playlists.write"] as const;
 const FEDERATION_NODES_VIEW = ["federation.nodes.view"] as const;
+const LIBRARY_METADATA_WRITE = ["library.metadata.write"] as const;
 export default function App() {
   return (
     <BrowserRouter>
@@ -587,6 +593,14 @@ export default function App() {
                   element={
                     <RequireCapabilities anyOf={FEDERATION_NODES_VIEW}>
                       <GlobalCatalog />
+                    </RequireCapabilities>
+                  }
+                />
+                <Route
+                  path="catalog-facets"
+                  element={
+                    <RequireCapabilities anyOf={LIBRARY_METADATA_WRITE}>
+                      <CatalogFacets />
                     </RequireCapabilities>
                   }
                 />

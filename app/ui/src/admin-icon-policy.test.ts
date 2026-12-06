@@ -1097,9 +1097,20 @@ const approvedLibraryControls = new Map<string, number>([
     "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/dialog:DialogFooter",
     1,
   ],
+  // Catalog review (catalog facets T9): Close, Approve, Refine with AI and
+  // Add facet are text buttons; each value has a Keep checkbox (proposed and
+  // added rows) and the added value's dimension is the shared Select.
   [
     "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/button:Button",
+    4,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/primitives/Checkbox:Checkbox",
     2,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@/components/ui/AdminSelect:AdminSelect",
+    1,
   ],
   [
     "app/ui/src/components/artist/ArtistHeroSection.tsx:./ArtistFacetInferenceAction:ArtistFacetInferenceAction",

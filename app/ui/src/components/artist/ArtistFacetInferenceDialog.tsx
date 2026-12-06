@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { Loader2 } from "@crate/ui/icons";
+import { Checkbox } from "@crate/ui/primitives/Checkbox";
+import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Button } from "@crate/ui/shadcn/button";
 import {
@@ -9,20 +12,120 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@crate/ui/shadcn/dialog";
+import { Input } from "@crate/ui/shadcn/input";
+import { AdminSelect } from "@/components/ui/AdminSelect";
 import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
+import { useActionLLMStatus } from "@/hooks/use-llm";
+import {
+  FACET_DIMENSIONS,
+  type FacetConfidence,
+  type FacetDimension,
+} from "@/lib/catalog-facets";
 import type { ArtistData } from "./artistPageTypes";
 
+/** An artist holds at most this many approved facets (the API refuses more). */
+export const MAX_ARTIST_FACETS = 12;
+
+export type ArtistFacetOrigin = "catalog" | "ai" | "manual";
+
+/** One candidate of an inference result, from the catalog or the AI. */
 export interface ArtistFacetProposal {
-  type: "scene" | "era" | "origin" | "label";
+  type: FacetDimension;
   value: string;
-  confidence: "high" | "medium" | "low";
+  confidence: FacetConfidence;
   rationale: string;
+  /** Missing on results from before the catalog: those are all AI values. */
+  origin?: "catalog" | "ai";
+  slug?: string;
+  sources?: string[];
+  /** A catalog value below medium confidence: it does not cover its dimension. */
+  low_confidence?: boolean;
+  /** An AI label the catalog does not back. */
+  unsupported?: boolean;
+}
+
+export interface ArtistFacetCatalogValue {
+  dimension: FacetDimension;
+  slug: string;
+  name: string;
+  confidence: FacetConfidence;
+  sources: string[];
+  origin: "catalog";
+  low_confidence: boolean;
+  role?: string;
+  label_mbid?: string;
+}
+
+export interface ArtistFacetCatalogBlock {
+  available: boolean;
+  version: string | null;
+  values: ArtistFacetCatalogValue[];
+  covered: FacetDimension[];
+  missing: FacetDimension[];
 }
 
 export interface ArtistFacetProposalResult {
   facets?: ArtistFacetProposal[];
   summary?: string;
   abstained?: boolean;
+  model?: string | null;
+  catalog?: ArtistFacetCatalogBlock;
+  /** The dimensions the AI refined, when this result is a refinement. */
+  refine?: FacetDimension[] | null;
+}
+
+/** One value of an approval request. */
+export interface ArtistFacetApprovalItem {
+  type: FacetDimension;
+  value: string;
+  confidence: FacetConfidence;
+  rationale: string;
+  /**
+   * `catalog` or `ai` only for a value exactly as the reviewed proposal
+   * offered it; the API refuses (422) any other claim.
+   */
+  origin: ArtistFacetOrigin;
+}
+
+interface ManualFacet {
+  type: FacetDimension;
+  value: string;
+}
+
+const ORIGIN_LABEL: Record<ArtistFacetOrigin, string> = {
+  catalog: "Catalog",
+  ai: "AI",
+  manual: "Manual",
+};
+const ORIGIN_TONE = {
+  catalog: "accent",
+  ai: "info",
+  manual: "neutral",
+} as const;
+
+const DIMENSION_OPTIONS = FACET_DIMENSIONS.map((dimension) => ({
+  value: dimension,
+  label: dimension,
+}));
+
+function normalizeValue(value: string): string {
+  return value.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+function originOf(facet: ArtistFacetProposal): "catalog" | "ai" {
+  return facet.origin === "catalog" ? "catalog" : "ai";
+}
+
+function catalogLine(catalog: ArtistFacetCatalogBlock): string {
+  if (!catalog.available)
+    return "The catalog had no answer for this artist; these values come from AI.";
+  const covered = catalog.covered.length
+    ? catalog.covered.join(", ")
+    : "no dimension";
+  const missing = catalog.missing.length
+    ? ` Missing: ${catalog.missing.join(", ")}.`
+    : "";
+  return `Catalog ${catalog.version ?? ""} covers ${covered}.${missing}`;
 }
 
 export function ArtistFacetInferenceDialog({
@@ -31,9 +134,12 @@ export function ArtistFacetInferenceDialog({
   artist,
   proposal,
   waiting = false,
+  waitingFor = "inference",
   error = null,
+  approveError = null,
   saving,
   onApprove,
+  onRefine,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -41,13 +147,85 @@ export function ArtistFacetInferenceDialog({
   proposal: ArtistFacetProposalResult | null;
   /** The inference task is queued or running; the proposal is not ready yet. */
   waiting?: boolean;
+  /** What the wait is for: a first inference or an AI refinement. */
+  waitingFor?: "inference" | "refinement";
   /** The inference failed; shown in place of the proposal. */
   error?: string | null;
+  /** The approval failed; shown above the reviewed values. */
+  approveError?: string | null;
   saving: boolean;
-  onApprove: () => void;
+  onApprove: (facets: ArtistFacetApprovalItem[]) => void;
+  /** Ask the AI for the given dimensions. Never called without a click. */
+  onRefine?: (dimensions: FacetDimension[]) => void;
 }) {
+  const model = useActionLLMStatus("artists.facets.infer");
   const facets = proposal?.facets ?? [];
+  const catalog = proposal?.catalog;
   const reviewing = !waiting && !error && proposal !== null;
+
+  // The review restarts whenever a new proposal (inference or refinement)
+  // arrives: every proposed value starts ticked.
+  const [reviewed, setReviewed] = useState(proposal);
+  const [kept, setKept] = useState<boolean[]>(() => facets.map(() => true));
+  const [added, setAdded] = useState<ManualFacet[]>([]);
+  const [newDimension, setNewDimension] = useState("");
+  const [newValue, setNewValue] = useState("");
+  if (reviewed !== proposal) {
+    setReviewed(proposal);
+    setKept(facets.map(() => true));
+    setAdded([]);
+  }
+
+  const selection: ArtistFacetApprovalItem[] = [
+    ...facets
+      .filter((_, index) => kept[index] ?? true)
+      .map((facet) => ({
+        type: facet.type,
+        value: facet.value,
+        confidence: facet.confidence,
+        rationale: facet.rationale,
+        origin: originOf(facet),
+      })),
+    ...added.map((facet) => ({
+      type: facet.type,
+      value: facet.value,
+      confidence: "high" as const,
+      rationale: "",
+      origin: "manual" as const,
+    })),
+  ];
+  const overCap = selection.length > MAX_ARTIST_FACETS;
+  const hasCatalogValues = facets.some(
+    (facet) => originOf(facet) === "catalog",
+  );
+  const missing = catalog?.available ? catalog.missing : [];
+  const canRefine =
+    !!onRefine &&
+    !!model?.available &&
+    missing.length > 0 &&
+    !proposal?.refine?.length;
+
+  function addFacet() {
+    const value = normalizeValue(newValue);
+    const type = FACET_DIMENSIONS.find((item) => item === newDimension);
+    if (!type || !value) return;
+    const existing = facets.findIndex(
+      (facet) => facet.type === type && normalizeValue(facet.value) === value,
+    );
+    if (existing >= 0) {
+      // Proposed already: keep it, with the origin the proposal gave it.
+      setKept((current) =>
+        facets.map((_, index) =>
+          index === existing ? true : current[index] ?? true,
+        ),
+      );
+    } else if (
+      !added.some((facet) => facet.type === type && facet.value === value)
+    ) {
+      setAdded((current) => [...current, { type, value }]);
+    }
+    setNewValue("");
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -57,8 +235,8 @@ export function ArtistFacetInferenceDialog({
             Review facets for {artist.name}
           </DialogTitle>
           <DialogDescription>
-            Review the proposed facets. Approval replaces this artist’s
-            previously approved AI facets.
+            Approval replaces all of this artist&apos;s approved facets with the
+            ticked values, up to {MAX_ARTIST_FACETS}.
           </DialogDescription>
         </DialogHeader>
         {waiting ? (
@@ -70,10 +248,16 @@ export function ArtistFacetInferenceDialog({
             <AiThinkingOrb
               kind="facet-inference"
               size={64}
-              label={`Inferring facets for ${artist.name}`}
+              label={
+                waitingFor === "refinement"
+                  ? `Refining facets for ${artist.name}`
+                  : `Inferring facets for ${artist.name}`
+              }
             />
             <p className="m-0 text-sm text-text-secondary">
-              Waiting for the model. This can take up to 3 minutes.
+              {waitingFor === "refinement"
+                ? "Refining with the model. This can take up to 3 minutes."
+                : "Asking the catalog first, then the model if needed. This can take up to 3 minutes."}
             </p>
             <p className="m-0 text-xs text-text-muted">
               You can close this dialog; Crate will let you know when the
@@ -91,29 +275,140 @@ export function ArtistFacetInferenceDialog({
         ) : null}
         {reviewing ? (
           <div className="space-y-4 py-2" data-testid="artist-facet-proposal">
+            {approveError ? (
+              <div
+                role="alert"
+                className="rounded-md border border-state-warning/25 bg-state-warning/5 p-4 text-sm text-state-warning-text"
+              >
+                {approveError}
+              </div>
+            ) : null}
             {proposal?.summary ? (
               <p className="text-sm text-text-secondary">{proposal.summary}</p>
             ) : null}
-            {facets.length ? (
-              <ul className="divide-y divide-border-quiet">
-                {facets.map((facet) => (
-                  <li
-                    key={`${facet.type}:${facet.value}`}
-                    className="flex items-baseline gap-3 py-3 first:pt-0"
+            {catalog ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="m-0 text-sm text-text-secondary">
+                  {catalogLine(catalog)}
+                </p>
+                {canRefine ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => onRefine?.(missing)}
                   >
-                    <MonoLabel tone="accent" className="shrink-0">
+                    Refine with AI
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {hasCatalogValues ? (
+              <p className="m-0 text-xs text-text-muted">
+                Unticking a catalog value rejects it: the catalog will not offer
+                it again for this artist.
+              </p>
+            ) : null}
+            {facets.length || added.length ? (
+              <ul className="divide-y divide-border-quiet">
+                {facets.map((facet, index) => {
+                  const origin = originOf(facet);
+                  const isKept = kept[index] ?? true;
+                  return (
+                    <li
+                      key={`${facet.type}:${facet.value}`}
+                      aria-label={`${facet.type} ${facet.value}`}
+                      className="flex items-start gap-3 py-3 first:pt-0"
+                    >
+                      <Checkbox
+                        aria-label={`Keep ${facet.type} ${facet.value}`}
+                        checked={isKept}
+                        disabled={saving}
+                        onCheckedChange={(checked) =>
+                          setKept((current) =>
+                            facets.map((_, item) =>
+                              item === index
+                                ? checked === true
+                                : current[item] ?? true,
+                            ),
+                          )
+                        }
+                        className="mt-0.5 shrink-0"
+                      />
+                      <MonoLabel tone="accent" className="w-14 shrink-0">
+                        {facet.type}
+                      </MonoLabel>
+                      <div className="min-w-0 space-y-1">
+                        <p className="m-0 text-sm font-medium text-text-primary">
+                          {facet.value}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                          <InfoBadge tone={ORIGIN_TONE[origin]}>
+                            {ORIGIN_LABEL[origin]}
+                          </InfoBadge>
+                          {facet.unsupported ? (
+                            <InfoBadge tone="warning">Unsupported</InfoBadge>
+                          ) : null}
+                          <span>{facet.confidence} confidence</span>
+                          {facet.sources?.length ? (
+                            <span className="font-mono">
+                              {facet.sources.join(" · ")}
+                            </span>
+                          ) : null}
+                        </div>
+                        {facet.low_confidence ? (
+                          <p className="m-0 text-xs text-state-warning-text">
+                            Low confidence: it does not cover {facet.type}.
+                          </p>
+                        ) : null}
+                        {facet.unsupported ? (
+                          <p className="m-0 text-xs text-state-warning-text">
+                            The catalog does not back this {facet.type}.
+                          </p>
+                        ) : null}
+                        {origin === "ai" && facet.rationale ? (
+                          <p className="m-0 text-xs text-text-muted">
+                            {facet.rationale}
+                          </p>
+                        ) : null}
+                        {origin === "catalog" && !isKept ? (
+                          <p className="m-0 text-xs text-state-warning-text">
+                            Will be rejected: the catalog will not offer it
+                            again.
+                          </p>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+                {added.map((facet) => (
+                  <li
+                    key={`manual:${facet.type}:${facet.value}`}
+                    aria-label={`${facet.type} ${facet.value}`}
+                    className="flex items-start gap-3 py-3 first:pt-0"
+                  >
+                    <Checkbox
+                      aria-label={`Keep ${facet.type} ${facet.value}`}
+                      checked
+                      disabled={saving}
+                      onCheckedChange={() =>
+                        setAdded((current) =>
+                          current.filter((item) => item !== facet),
+                        )
+                      }
+                      className="mt-0.5 shrink-0"
+                    />
+                    <MonoLabel tone="accent" className="w-14 shrink-0">
                       {facet.type}
                     </MonoLabel>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-text-primary">
+                    <div className="min-w-0 space-y-1">
+                      <p className="m-0 text-sm font-medium text-text-primary">
                         {facet.value}
                       </p>
-                      <p className="mt-1 text-xs text-text-muted">
-                        {facet.rationale}
-                      </p>
-                      <p className="mt-1 text-[11px] text-text-muted">
-                        {facet.confidence} confidence
-                      </p>
+                      <InfoBadge tone={ORIGIN_TONE.manual}>
+                        {ORIGIN_LABEL.manual}
+                      </InfoBadge>
                     </div>
                   </li>
                 ))}
@@ -122,6 +417,50 @@ export function ArtistFacetInferenceDialog({
               <p className="text-sm text-text-muted">
                 No facets had enough support for a proposal.
               </p>
+            )}
+            <div className="flex flex-wrap items-end gap-2">
+              <AdminSelect
+                value={newDimension}
+                onChange={setNewDimension}
+                options={DIMENSION_OPTIONS}
+                placeholder="Dimension"
+                ariaLabel="New facet dimension"
+                allowClear={false}
+                disabled={saving}
+              />
+              <Input
+                aria-label="New facet value"
+                placeholder="Value"
+                maxLength={100}
+                value={newValue}
+                disabled={saving}
+                onChange={(event) => setNewValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    addFacet();
+                  }
+                }}
+                className="min-w-0 flex-1"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving || !newDimension || !normalizeValue(newValue)}
+                onClick={addFacet}
+              >
+                Add facet
+              </Button>
+            </div>
+            {overCap ? (
+              <p className="m-0 text-sm text-state-warning-text">
+                An artist holds at most {MAX_ARTIST_FACETS} facets:{" "}
+                {selection.length} ticked.
+              </p>
+            ) : (
+              <MonoLabel as="p" className="m-0">
+                {selection.length} of {MAX_ARTIST_FACETS} ticked
+              </MonoLabel>
             )}
           </div>
         ) : null}
@@ -133,8 +472,11 @@ export function ArtistFacetInferenceDialog({
           >
             Close
           </Button>
-          {reviewing && facets.length > 0 ? (
-            <Button onClick={onApprove} disabled={saving}>
+          {reviewing ? (
+            <Button
+              onClick={() => onApprove(selection)}
+              disabled={saving || overCap || selection.length === 0}
+            >
               {saving ? (
                 <Loader2
                   data-admin-ux="artist-infer-facets-loading"

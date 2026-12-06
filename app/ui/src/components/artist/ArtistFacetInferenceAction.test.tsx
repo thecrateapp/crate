@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ArtistFacetInferenceAction } from "./ArtistFacetInferenceAction";
 import {
@@ -8,8 +8,18 @@ import {
   type ArtistFacetProposalResult,
 } from "./ArtistFacetInferenceDialog";
 
+const llm = vi.hoisted(() => ({
+  status: { available: true, model_id: "gemini-3.8-flash" } as {
+    available: boolean;
+    model_id: string;
+  } | null,
+  actions: [] as string[],
+}));
 vi.mock("@/hooks/use-llm", () => ({
-  useActionLLMStatus: () => ({ available: true, model_id: "gemini-3.8-flash" }),
+  useActionLLMStatus: (action: string) => {
+    llm.actions.push(action);
+    return llm.status;
+  },
 }));
 
 const artist = {
@@ -30,6 +40,8 @@ const proposal: ArtistFacetProposalResult = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  llm.status = { available: true, model_id: "gemini-3.8-flash" };
+  llm.actions = [];
 });
 
 it("keeps the tag glyph at rest and runs the searching orb while inferring", async () => {
@@ -85,7 +97,7 @@ it("waits with the 64 px orb, then shows the proposal for review", () => {
   expect(orb).toHaveStyle({ width: "64px", height: "64px" });
   expect(
     within(dialog).getByText(
-      "Waiting for the model. This can take up to 3 minutes.",
+      "Asking the catalog first, then the model if needed. This can take up to 3 minutes.",
     ),
   ).toBeVisible();
   // The footer action closes the wait; the model keeps working.
@@ -131,4 +143,317 @@ it("shows a failed inference inside the dialog without offering approval", () =>
   expect(screen.queryByRole("img", { name: /Inferring facets/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Approve facets" })).toBeNull();
   expect(screen.queryByTestId("artist-facet-proposal")).toBeNull();
+});
+
+const catalogProposal: ArtistFacetProposalResult = {
+  facets: [
+    {
+      type: "origin",
+      value: "irun",
+      slug: "irun",
+      confidence: "high",
+      rationale: "catalog:2026-12-05",
+      sources: ["discogs", "mb"],
+      origin: "catalog",
+      low_confidence: false,
+    },
+    {
+      type: "era",
+      value: "1990s",
+      slug: "1990s",
+      confidence: "low",
+      rationale: "catalog:2026-12-05",
+      sources: ["mb"],
+      origin: "catalog",
+      low_confidence: true,
+    },
+  ],
+  summary: "",
+  abstained: false,
+  model: null,
+  catalog: {
+    available: true,
+    version: "2026-12-05",
+    values: [
+      {
+        dimension: "origin",
+        slug: "irun",
+        name: "irun",
+        confidence: "high",
+        sources: ["discogs", "mb"],
+        origin: "catalog",
+        low_confidence: false,
+      },
+      {
+        dimension: "era",
+        slug: "1990s",
+        name: "1990s",
+        confidence: "low",
+        sources: ["mb"],
+        origin: "catalog",
+        low_confidence: true,
+      },
+    ],
+    covered: ["origin"],
+    missing: ["scene", "era"],
+  },
+  refine: null,
+};
+
+const refinedProposal: ArtistFacetProposalResult = {
+  ...catalogProposal,
+  facets: [
+    ...catalogProposal.facets!,
+    {
+      type: "scene",
+      value: "basque rock",
+      confidence: "medium",
+      rationale: "Part of the Basque radical rock movement.",
+      origin: "ai",
+      unsupported: false,
+    },
+    {
+      type: "label",
+      value: "oihuka",
+      confidence: "medium",
+      rationale: "Released records on Oihuka.",
+      origin: "ai",
+      unsupported: true,
+    },
+  ],
+  model: "gemini-3.8-flash",
+  refine: ["scene", "era"],
+};
+
+type DialogProps = Parameters<typeof ArtistFacetInferenceDialog>[0];
+
+function renderReview(
+  result: ArtistFacetProposalResult,
+  extra: Partial<DialogProps> = {},
+) {
+  const props: DialogProps = {
+    open: true,
+    onOpenChange: vi.fn(),
+    artist,
+    proposal: result,
+    saving: false,
+    onApprove: vi.fn(),
+    onRefine: vi.fn(),
+    ...extra,
+  };
+  return { props, ...render(<ArtistFacetInferenceDialog {...props} />) };
+}
+
+const row = (value: string) =>
+  screen.getByRole("listitem", { name: new RegExp(`^\\w+ ${value}$`) });
+
+describe("catalog review", () => {
+  it("shows catalog values with origin and confidence", () => {
+    renderReview(refinedProposal);
+    const origin = row("irun");
+    expect(within(origin).getByText("Catalog")).toBeVisible();
+    expect(within(origin).getByText("high confidence")).toBeVisible();
+    expect(within(origin).getByText("discogs · mb")).toBeVisible();
+    expect(within(origin).queryByText(/Low confidence/)).toBeNull();
+
+    const era = row("1990s");
+    expect(within(era).getByText("Catalog")).toBeVisible();
+    expect(
+      within(era).getByText("Low confidence: it does not cover era."),
+    ).toBeVisible();
+
+    const scene = row("basque rock");
+    expect(within(scene).getByText("AI")).toBeVisible();
+    expect(within(scene).queryByText("Unsupported")).toBeNull();
+
+    const label = row("oihuka");
+    expect(within(label).getByText("AI")).toBeVisible();
+    expect(within(label).getByText("Unsupported")).toBeVisible();
+    expect(
+      within(label).getByText("The catalog does not back this label."),
+    ).toBeVisible();
+
+    expect(
+      screen.getByText(
+        "Catalog 2026-12-05 covers origin. Missing: scene, era.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Unticking a catalog value rejects it: the catalog will not offer it again for this artist.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Approval replaces all of this artist's approved facets with the ticked values, up to 12.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("offers refine only when the AI action is available and dimensions are missing", () => {
+    const available = renderReview(catalogProposal);
+    expect(
+      screen.getByRole("button", { name: "Refine with AI" }),
+    ).toBeEnabled();
+    expect(llm.actions).toContain("artists.facets.infer");
+    available.unmount();
+
+    llm.status = { available: false, model_id: "gemini-3.8-flash" };
+    const unavailable = renderReview(catalogProposal);
+    expect(screen.queryByRole("button", { name: "Refine with AI" })).toBeNull();
+    unavailable.unmount();
+
+    llm.status = { available: true, model_id: "gemini-3.8-flash" };
+    const covered = renderReview({
+      ...catalogProposal,
+      catalog: { ...catalogProposal.catalog!, missing: [] },
+    });
+    expect(screen.queryByRole("button", { name: "Refine with AI" })).toBeNull();
+    covered.unmount();
+
+    // A refined proposal already holds the AI's answer for those dimensions.
+    renderReview(refinedProposal);
+    expect(screen.queryByRole("button", { name: "Refine with AI" })).toBeNull();
+  });
+
+  it("does not call the AI before the user asks", async () => {
+    const { props } = renderReview(catalogProposal);
+    expect(props.onRefine).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Refine with AI" }),
+    );
+    expect(props.onRefine).toHaveBeenCalledOnce();
+    expect(props.onRefine).toHaveBeenCalledWith(["scene", "era"]);
+  });
+
+  it("approves the ticked values with their exact origin", async () => {
+    const { props } = renderReview(refinedProposal);
+    await userEvent.click(
+      within(row("1990s")).getByRole("checkbox", { name: "Keep era 1990s" }),
+    );
+    expect(
+      within(row("1990s")).getByText(
+        "Will be rejected: the catalog will not offer it again.",
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      within(row("oihuka")).getByRole("checkbox", {
+        name: "Keep label oihuka",
+      }),
+    );
+    // An AI value left out is not remembered as rejected.
+    expect(within(row("oihuka")).queryByText(/Will be rejected/)).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(props.onApprove).toHaveBeenCalledWith([
+      {
+        type: "origin",
+        value: "irun",
+        confidence: "high",
+        rationale: "catalog:2026-12-05",
+        origin: "catalog",
+      },
+      {
+        type: "scene",
+        value: "basque rock",
+        confidence: "medium",
+        rationale: "Part of the Basque radical rock movement.",
+        origin: "ai",
+      },
+    ]);
+  });
+
+  it("adds a value of the curator's own as manual", async () => {
+    const { props } = renderReview(catalogProposal);
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "New facet dimension" }),
+    );
+    await userEvent.click(await screen.findByRole("option", { name: "scene" }));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "New facet value" }),
+      "Basque Rock",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add facet" }));
+    expect(within(row("basque rock")).getByText("Manual")).toBeVisible();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(props.onApprove).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        {
+          type: "scene",
+          value: "basque rock",
+          confidence: "high",
+          rationale: "",
+          origin: "manual",
+        },
+      ]),
+    );
+  });
+
+  it("treats a legacy AI proposal without origins as AI values", async () => {
+    const { props } = renderReview(proposal);
+    expect(within(row("east bay punk")).getByText("AI")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Approve facets" }),
+    );
+    expect(props.onApprove).toHaveBeenCalledWith([
+      {
+        type: "scene",
+        value: "east bay punk",
+        confidence: "high",
+        rationale: "Closely associated with the East Bay punk scene.",
+        origin: "ai",
+      },
+    ]);
+  });
+
+  it("blocks approval above the 12-facet cap", async () => {
+    renderReview({
+      ...refinedProposal,
+      facets: Array.from({ length: 13 }, (_, index) => ({
+        type: "scene" as const,
+        value: `scene ${index + 1}`,
+        confidence: "medium" as const,
+        rationale: "",
+        origin: "ai" as const,
+        unsupported: false,
+      })),
+    });
+    const approve = screen.getByRole("button", { name: "Approve facets" });
+    expect(approve).toBeDisabled();
+    expect(
+      screen.getByText("An artist holds at most 12 facets: 13 ticked."),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Keep scene scene 13" }),
+    );
+    expect(approve).toBeEnabled();
+    expect(screen.getByText("12 of 12 ticked")).toBeVisible();
+  });
+
+  it("shows an approval error inside the dialog", () => {
+    renderReview(catalogProposal, {
+      approveError: "origin 'irun' is not a ai value of the reviewed proposal",
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "origin 'irun' is not a ai value of the reviewed proposal",
+    );
+    expect(
+      screen.getByRole("button", { name: "Approve facets" }),
+    ).toBeEnabled();
+  });
+
+  it("waits for the model while a refinement runs", () => {
+    renderReview(catalogProposal, { waiting: true, waitingFor: "refinement" });
+    expect(
+      screen.getByText(
+        "Refining with the model. This can take up to 3 minutes.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Approve facets" })).toBeNull();
+  });
 });
