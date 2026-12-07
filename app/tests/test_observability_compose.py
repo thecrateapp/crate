@@ -775,7 +775,11 @@ def test_app_metrics_overlay_only_opens_internal_endpoints():
     assert set(services) == PYTHON_METRIC_SERVICES | {
         "crate-readplane",
         "crate-media-worker",
+        "crate-brain",
     }
+    # The image already serves /metrics on 9200 (see its Dockerfile), so the
+    # overlay only joins the private network; the profile stays on the base file.
+    assert services["crate-brain"] == {"networks": ["crate", "app-metrics"]}
     for name in PYTHON_METRIC_SERVICES:
         assert set(services[name]) == {"networks", "environment", "tmpfs"}, name
         assert services[name]["networks"] == ["crate", "app-metrics"], name
@@ -869,6 +873,26 @@ def test_prometheus_discovers_only_app_metrics_ports_and_loads_the_rules():
         "./deploy/observability/recording-rules.yml:/etc/prometheus/recording-rules.yml:ro"
         in prometheus["volumes"]
     )
+
+
+def test_prometheus_scrapes_the_catalog_service_as_its_own_job():
+    config = load_compose((OBSERVABILITY / "prometheus.yml").read_text())
+    job = next(
+        job for job in config["scrape_configs"] if job["job_name"] == "crate-brain"
+    )
+
+    [discovery] = job["dns_sd_configs"]
+    assert discovery["names"] == ["crate-brain"]
+    assert discovery["port"] == 9200
+    assert job["scrape_interval"] == "30s"
+    assert job["relabel_configs"] == [
+        {"source_labels": ["__meta_dns_name"], "target_label": "service"}
+    ]
+    # The rules and the dashboard read only these families.
+    assert job["metric_relabel_configs"] == [
+        {"source_labels": ["__name__"], "regex": "crate_brain_.+", "action": "keep"}
+    ]
+    assert job["sample_limit"] == 2000
 
 
 def test_recording_rules_never_turn_missing_traffic_into_zero():
