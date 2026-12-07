@@ -57,3 +57,32 @@ func TestEnableMCPUsesOAuthOnlyWithPublicHTTPS(t *testing.T) {
 		t.Fatalf("issuer %q", d.Value("CRATE_MCP_OAUTH_ISSUER"))
 	}
 }
+
+func TestTheBundledCatalogURLTurnsTheBrainProfileOnAndAnyOtherOffAgain(t *testing.T) {
+	cfg := Defaults("/srv/crate")
+	d := Draft{Config: &cfg}
+
+	d.Set("CRATE_BRAIN_URL", BundledBrainURL)
+	d.Set("CRATE_BRAIN_URL", BundledBrainURL)
+	if strings.Join(cfg.Profiles, ",") != "brain" {
+		t.Fatalf("profiles %v", cfg.Profiles)
+	}
+
+	d.Set("CRATE_BRAIN_URL", "http://catalog.lan:8077")
+	if len(cfg.Profiles) != 0 {
+		t.Fatalf("a catalog that runs elsewhere starts nothing here: %v", cfg.Profiles)
+	}
+}
+
+func TestOtherProfilesSurviveTheBrainOne(t *testing.T) {
+	cfg := Defaults("/srv/crate")
+	d := Draft{Config: &cfg}
+	d.SetProfile("soulseek", true)
+
+	d.Set("CRATE_BRAIN_URL", BundledBrainURL)
+	d.Set("CRATE_BRAIN_URL", "")
+
+	if strings.Join(cfg.Profiles, ",") != "soulseek" {
+		t.Fatalf("profiles %v", cfg.Profiles)
+	}
+}

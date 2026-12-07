@@ -16,8 +16,15 @@ ROOT = Path(__file__).resolve().parents[2]
 BRAIN_SERVICES = ("crate-brain", "crate-brain-activator")
 LOOPBACK_PORT = re.compile(r"^127\.0\.0\.1:\$\{[A-Z_]+:-\d+\}:\d+$")
 
-# Production and home join in with the services of task C2.
-FILES = ["docker-compose.dev.yaml"]
+PROD_FILES = [
+    "docker-compose.yaml",
+    "docker-compose.home.yaml",
+    "app/installer/internal/assets/files/docker-compose.home.yaml",
+]
+FILES = ["docker-compose.dev.yaml", *PROD_FILES]
+IMAGE_REF = re.compile(
+    r"^\$\{CRATE_BRAIN_IMAGE:-ghcr\.io/[^/]+/crate-brain:[0-9a-f]{40}@sha256:[0-9a-f]{64}\}$"
+)
 ALL_COMPOSE_FILES = [
     "docker-compose.yaml",
     "docker-compose.dev.yaml",
@@ -104,3 +111,60 @@ def test_compose_renders_without_any_brain_variable(filename):
     )
 
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("filename", PROD_FILES)
+def test_production_brain_publishes_no_port(filename):
+    # The API has no authentication, so it is reachable only on the `crate` network.
+    for name, service in _brain(filename).items():
+        assert "ports" not in service, name
+        assert service["networks"] == ["crate"], name
+        assert service["labels"]["traefik.enable"] in (False, "false"), name
+
+
+@pytest.mark.parametrize("filename", PROD_FILES)
+def test_production_brain_image_is_pinned_by_digest(filename):
+    for name, service in _brain(filename).items():
+        assert IMAGE_REF.match(service["image"]), (name, service["image"])
+        assert "build" not in service, name
+
+
+@pytest.mark.parametrize("filename", PROD_FILES)
+def test_production_brain_is_locked_down(filename):
+    api = _brain(filename)["crate-brain"]
+
+    assert api["read_only"] is True
+    assert api["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in api["security_opt"]
+    assert api["user"] == "${PUID:-1000}:${PGID:-1000}"
+    assert {"mem_limit", "cpus", "pids_limit"} <= set(api)
+    assert api["healthcheck"]["start_period"] == "30s"
+
+
+@pytest.mark.parametrize("filename", PROD_FILES)
+def test_only_the_activator_can_write_the_catalog(filename):
+    services = _brain(filename)
+    activator = services["crate-brain-activator"]
+
+    writable = [v for v in activator["volumes"] if re.search(r":/catalog$", v)]
+    assert len(writable) == 1
+    assert activator["image"] == services["crate-brain"]["image"]
+    assert activator["user"] == (
+        "${CRATE_BRAIN_UID:-${PUID:-1000}}:${CRATE_BRAIN_GID:-${PGID:-1000}}"
+    )
+    assert "--health-url" in activator["command"]
+    assert "http://crate-brain:8077/v1/health" in activator["command"]
+    assert activator["read_only"] is True
+
+
+@pytest.mark.parametrize("filename", PROD_FILES)
+def test_both_services_share_the_default_catalog_directory(filename):
+    services = _brain(filename)
+    sources = {
+        re.sub(r":(ro)?$", "", v.rsplit(":/catalog", 1)[0])
+        for s in services.values()
+        for v in s["volumes"]
+        if ":/catalog" in v
+    }
+
+    assert sources == {"${CRATE_BRAIN_CATALOG_DIR:-${DATA_DIR}/crate-brain/catalog}"}
