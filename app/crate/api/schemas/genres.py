@@ -283,6 +283,9 @@ class GenreFacetMergeResponse(BaseModel):
     dimension: str
     source: GenreTaxonomyFacetValue
     target: GenreTaxonomyFacetValue
+    # Set when the merged spelling is a scene or label the catalog still
+    # publishes: Crate only translates it, the catalog does not change.
+    registry_warning: str | None = None
 
 
 GenreFacetSourceKind = Literal["artist", "hybrid"]

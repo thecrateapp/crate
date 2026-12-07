@@ -67,6 +67,11 @@ from crate.db.queries.genre_facet_inventory import (
     list_facet_inventory,
     list_facet_sources,
 )
+from crate.catalog_brain.policy import allowed, load_policy
+from crate.db.queries.catalog_registry import (
+    current_version as registry_current_version,
+)
+from crate.db.queries.catalog_registry import entry as registry_entry
 from crate.db.repositories.genre_facet_values import FacetAssignmentConflict
 from crate.db.repositories.artist_facet_values import (
     FacetValueMergeConflict,
@@ -481,7 +486,10 @@ def merge_facet_values(request: Request, body: GenreFacetMergeRequest):
     _require_genre_curator(request)
     try:
         result = merge_artist_facet_values(
-            body.dimension, body.source_slug, body.target_slug
+            body.dimension,
+            body.source_slug,
+            body.target_slug,
+            active_by_dimension=allowed(load_policy()),
         )
     except FacetValueMergeConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -498,7 +506,20 @@ def merge_facet_values(request: Request, body: GenreFacetMergeRequest):
         "dimension": body.dimension,
         "source": {**result["source"], "dimension": body.dimension},
         "target": {**result["target"], "dimension": body.dimension},
+        "registry_warning": _registry_warning(body.dimension, body.source_slug),
     }
+
+
+def _registry_warning(dimension: str, source_slug: str) -> str | None:
+    """Say so when the merged spelling is still published by the catalog."""
+    if dimension not in ("scene", "label"):
+        return None
+    version = registry_current_version()
+    if version is None:
+        return None
+    if registry_entry(dimension, source_slug, catalog_version=version) is None:
+        return None
+    return f"The catalog keeps publishing {source_slug}; Crate only translates it."
 
 
 def _facet_source_page(rows: list[dict], limit: int, offset: int) -> dict:

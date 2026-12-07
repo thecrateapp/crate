@@ -142,6 +142,45 @@ def rejected_values(
         return _value_sets(_REJECTED_SQL, artist_ids, current)
 
 
+def canonical_values(
+    pairs: Sequence[tuple[str, str]], *, session: Session | None = None
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Map each ``(dimension, slug)`` that is a merged alias to its canonical value.
+
+    Only aliases appear in the answer: a pair that is already canonical, or that
+    Crate knows nothing about, is left out. The value is the canonical
+    ``(slug, name)``.
+    """
+    if not pairs:
+        return {}
+
+    def _impl(current: Session) -> dict[tuple[str, str], tuple[str, str]]:
+        rows = current.execute(
+            text("""
+                SELECT alias.dimension, alias.alias_slug, value.slug, value.name
+                FROM genre_taxonomy_facet_aliases alias
+                JOIN genre_taxonomy_facet_values value ON value.id = alias.facet_id
+                WHERE (alias.dimension || ':' || alias.alias_slug) = ANY(:keys)
+            """),
+            {"keys": [f"{dimension}:{slug}" for dimension, slug in pairs]},
+        )
+        return {(row[0], row[1]): (row[2], row[3]) for row in rows}
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
+def canonical_slugs(
+    pairs: Sequence[tuple[str, str]], *, session: Session | None = None
+) -> dict[tuple[str, str], str]:
+    """Like ``canonical_values``, keeping only the canonical slug."""
+    return {
+        key: value[0] for key, value in canonical_values(pairs, session=session).items()
+    }
+
+
 def states(
     status: str, limit: int, offset: int, *, session: Session | None = None
 ) -> list[dict]:
@@ -377,6 +416,8 @@ __all__ = [
     "batch_change_counts",
     "batch_changes",
     "batches",
+    "canonical_slugs",
+    "canonical_values",
     "catalog_rows",
     "curated_values",
     "facet_counts",

@@ -27,6 +27,7 @@ from crate.catalog_brain.client import (
 from crate.catalog_brain.mapping import artist_facets
 from crate.catalog_brain.policy import MODES, allowed, load_policy
 from crate.db.queries.catalog_facets import (
+    canonical_values,
     catalog_rows,
     curated_values,
     rejected_values,
@@ -98,12 +99,17 @@ def plan_changes(
     curated: set[tuple[str, str]],
     rejected: set[tuple[str, str]],
     room: int,
+    aliases: Mapping[tuple[str, str], tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The changes that bring an artist's catalog rows to what the catalog says.
 
     `current` holds the artist's stored catalog rows (active or not); `curated`
     and `rejected` the `(dimension, slug)` pairs a person approved or rejected;
-    `room` how many catalog values the artist may hold. Nothing changes when the
+    `room` how many catalog values the artist may hold. `aliases` maps a
+    spelling Crate merged into another (`(dimension, slug)`) to the canonical
+    `(slug, name)`: the catalog's values are written under the canonical
+    spelling, and `curated` and `rejected` are compared by it, so a value a
+    person rejected under either spelling stays out. Nothing changes when the
     catalog did not find the artist, found it under another name, or answered
     without facet data (unknown facets are not "no facets"). Otherwise
     the values that are neither curated nor rejected are kept by preference
@@ -112,9 +118,18 @@ def plan_changes(
     """
     if not result.found or result.name_match is False or not result.has_facet_data:
         return []
-    excluded = curated | rejected
+    aliases = aliases or {}
+
+    def canonical(key: tuple[str, str]) -> tuple[str, str]:
+        found = aliases.get(key)
+        return key if found is None else (key[0], found[0])
+
+    excluded = {canonical(key) for key in curated | rejected}
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
     for facet in artist_facets(result.facet_values):
+        alias = aliases.get((facet["dimension"], facet["slug"]))
+        if alias is not None:
+            facet = {**facet, "slug": alias[0], "name": alias[1]}
         key = (facet["dimension"], facet["slug"])
         if key in excluded:
             continue
@@ -308,6 +323,17 @@ def run_sweep(
         stored = catalog_rows(ids)
         curated = curated_values(ids)
         rejected = rejected_values(ids)
+        aliases = canonical_values(
+            sorted(
+                {
+                    (facet["dimension"], facet["slug"])
+                    for result in answer.results
+                    for facet in artist_facets(result.facet_values)
+                }
+                | {pair for pairs in curated.values() for pair in pairs}
+                | {pair for pairs in rejected.values() for pair in pairs}
+            )
+        )
         # The client returns the results in the order of the block.
         for artist, result in zip(block, answer.results, strict=True):
             artist_id = int(artist["id"])
@@ -333,6 +359,7 @@ def run_sweep(
                     curated=approved,
                     rejected=rejected.get(artist_id, set()),
                     room=max(0, MAX_FACETS_PER_ARTIST - len(approved)),
+                    aliases=aliases,
                 )
             )
 
