@@ -332,6 +332,26 @@ integrations:
         - Copy the consumer key and the consumer secret.
     validate: discogs
 
+  - id: crate-brain
+    group: enrichment
+    title: Crate Brain
+    tagline: precomputed music catalog
+    summary: Origin, scene, label and era facets for your artists from a precomputed music catalog. Off unless a catalog service runs next to Crate.
+    env:
+      - name: CRATE_BRAIN_URL
+        label: Catalog service URL
+        placeholder: http://crate-brain:8077
+      - name: CRATE_BRAIN_TIMEOUT_SECONDS
+        label: Request timeout in seconds
+      - name: CRATE_BRAIN_TOKEN
+        label: Catalog bearer token
+        secret: true
+    get_key:
+      url: https://github.com/thecrateapp/crate
+      steps:
+        - Crate Brain is a separate service that serves a precomputed catalog; it needs no account.
+        - Leave the URL empty to keep Crate working as it does without it.
+
   - id: setlistfm
     group: shows
     title: Setlist.fm
