@@ -126,6 +126,8 @@ def set_provider_cooldown(provider: str, seconds: float | None) -> float:
     A longer cooldown is never shortened by a later, shorter one. Returns the
     seconds now remaining, or 0 when ``seconds`` is not a positive number.
     """
+    if seconds is None:
+        return 0.0
     try:
         wait = min(float(seconds), COOLDOWN_MAX_SECONDS)
     except (TypeError, ValueError):
