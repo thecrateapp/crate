@@ -228,6 +228,23 @@ describe("applyStackResources", () => {
 describe("crate-brain in the stack map", () => {
   const options = { stale: false, observedAt: "2026-12-07T12:00:00Z" };
 
+  it("carries the stored facts of a service and none for the rest", () => {
+    const facts = [{ label: "Pending", value: "4", tone: "neutral" as const }];
+    const map = inventoryToStackMap(
+      inventory([
+        service("crate", "crate-api"),
+        service("crate", "crate-brain", { facts }),
+        service("crate", "crate-worker", { facts: [] }),
+      ]),
+      options,
+    );
+    const byId = Object.fromEntries(map.services.map((item) => [item.id, item]));
+
+    expect(byId["crate/crate-brain"].facts).toEqual(facts);
+    expect(byId["crate/crate-api"].facts).toBeUndefined();
+    expect(byId["crate/crate-worker"].facts).toBeUndefined();
+  });
+
   it("decorates crate-brain and its activator as data and service nodes", () => {
     const map = inventoryToStackMap(
       inventory([

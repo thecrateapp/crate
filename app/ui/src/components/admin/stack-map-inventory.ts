@@ -36,6 +36,7 @@ export interface StackInventory {
     health: "healthy" | "unhealthy" | "starting" | "none";
     status: string;
     actions: ("restart" | "stop" | "start")[];
+    facts?: { label: string; value: string; tone: "neutral" | "warning" }[];
   }[];
   links?: { grafana: string | null } | null;
 }
@@ -80,6 +81,7 @@ export function inventoryToStackMap(
       tier: declaration?.tier ?? "service",
       order: declaration?.order,
       activity: STACK_ACTIVITY_ROLES[entry.service],
+      facts: entry.facts?.length ? entry.facts : undefined,
     };
   });
   const idsByService = new Map<string, string>();

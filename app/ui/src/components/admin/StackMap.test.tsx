@@ -640,6 +640,46 @@ describe("StackMap 3D view", () => {
     expect(screen.queryByTestId("stack-map-3d")).toBeNull();
   });
 
+  it("shows catalog version, age and outstanding artists for crate-brain", () => {
+    const data = snapshot();
+    data.services.push({
+      id: "crate-brain",
+      stackId: "app",
+      label: "crate-brain",
+      description: "Precomputed music catalog.",
+      runtimeState: "running",
+      health: "healthy",
+      cpuPercent: 2,
+      memoryMiB: 120,
+      facts: [
+        { label: "Catalog version", value: "2026-10-01", tone: "warning" },
+        { label: "Catalog age", value: "66 days", tone: "warning" },
+        { label: "Last sweep", value: "2026-12-05 08:30 UTC", tone: "neutral" },
+        { label: "Pending", value: "12", tone: "neutral" },
+        { label: "Errors", value: "3", tone: "warning" },
+      ],
+    });
+    render(<StackMap snapshot={data} selectedId="crate-brain" />);
+
+    const catalog = within(inspector()).getByRole("group", { name: "Catalog" });
+    expect(catalog).toHaveTextContent("2026-10-01");
+    expect(catalog).toHaveTextContent("66 days");
+    expect(catalog).toHaveTextContent("Pending12");
+    expect(within(catalog).getByText("3")).toHaveAttribute("data-tone", "warning");
+    expect(within(catalog).getByText("12")).toHaveAttribute("data-tone", "neutral");
+    expect(
+      within(catalog).getByRole("link", { name: "Open Crate Brain" }),
+    ).toHaveAttribute("href", "/brain");
+  });
+
+  it("shows no catalog section for a service without facts", () => {
+    render(<StackMap snapshot={snapshot()} selectedId="crate-api" />);
+
+    expect(
+      within(inspector()).queryByRole("group", { name: "Catalog" }),
+    ).toBeNull();
+  });
+
   it("lists optional absent services as Not enabled", async () => {
     const user = userEvent.setup();
     const data = snapshot();

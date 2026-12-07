@@ -594,6 +594,19 @@
   overflow-wrap: anywhere;
   color: var(--text-muted);
 }
+.stack-map__metadata dd[data-tone="warning"] {
+  color: var(--state-warning-text);
+}
+.stack-map__catalog {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--border-quiet);
+  padding-top: 16px;
+}
+.stack-map__catalog .stack-map__metadata {
+  border-top: 0;
+  padding: 0;
+}
 .stack-map__field-live {
   margin: 0;
   color: var(--accent-action-hi);

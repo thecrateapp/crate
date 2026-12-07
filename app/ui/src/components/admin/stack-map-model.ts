@@ -15,8 +15,17 @@ export interface StackMapActivityRole {
   )[];
 }
 
+/** One stored reading about a service, shown in its inspector. */
+export interface StackMapFact {
+  label: string;
+  value: string;
+  tone: "neutral" | "warning";
+}
+
 export interface StackMapService {
   id: string;
+  /** What Crate stored about the service; only some services carry it. */
+  facts?: StackMapFact[];
   stackId: string;
   label: string;
   description: string;

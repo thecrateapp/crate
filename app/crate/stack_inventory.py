@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import socket
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 from crate import docker_ctl
 
+LOGGER = logging.getLogger(__name__)
+
 INVENTORY_SCHEMA = 1
+BRAIN_SERVICE = "crate-brain"
+# The activator publishes monthly; past this a catalog is late, not just old.
+STALE_CATALOG_DAYS = 45
+_VERSION_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:-\d+)?$")
 OBSERVABILITY_SERVICES = frozenset(
     {
         "crate-prometheus",
@@ -100,6 +110,75 @@ def build_inventory() -> dict:
     }
 
 
+def _catalog_age_days(version: str | None, now: datetime) -> int | None:
+    """Days since the date a catalog version carries; ``None`` if it carries none."""
+    found = _VERSION_DATE.match(version or "")
+    if found is None:
+        return None
+    try:
+        published = datetime.strptime(found.group(1), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return max((now.date() - published).days, 0)
+
+
+def _brain_fact_rows(facts: dict, now: datetime) -> list[dict[str, str]]:
+    def fact(label: str, value: str, warning: bool = False) -> dict[str, str]:
+        return {
+            "label": label,
+            "value": value,
+            "tone": "warning" if warning else "neutral",
+        }
+
+    rows = []
+    version = facts.get("catalog_version")
+    age = _catalog_age_days(version, now)
+    stale = age is not None and age > STALE_CATALOG_DAYS
+    if version:
+        rows.append(fact("Catalog version", version, stale))
+    if age is not None:
+        rows.append(fact("Catalog age", f"{age} day{'' if age == 1 else 's'}", stale))
+    checked_at = facts.get("last_checked_at")
+    if checked_at is not None:
+        stamp = checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        rows.append(fact("Last sweep", stamp))
+    by_status = facts.get("by_status") or {}
+    rows.append(fact("Pending", str(by_status.get("pending", 0))))
+    errors = int(by_status.get("error", 0))
+    rows.append(fact("Errors", str(errors), errors > 0))
+    return rows
+
+
+def attach_brain_facts(
+    inventory: dict,
+    load_facts: Callable[[], dict | None],
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Add the stored catalog state to the ``crate-brain`` service, if it is deployed.
+
+    The facts come from what Crate stored after its last sweep, never from a call
+    to the service, and a state that cannot be read leaves the inventory as it was.
+    """
+    targets = [
+        service
+        for service in inventory.get("services", [])
+        if service["service"] == BRAIN_SERVICE
+    ]
+    if not targets:
+        return
+    try:
+        facts = load_facts()
+    except Exception:
+        LOGGER.warning("cannot read the %s catalog state", BRAIN_SERVICE, exc_info=True)
+        return
+    if facts is None:
+        return
+    rows = _brain_fact_rows(facts, now or datetime.now(UTC))
+    for service in targets:
+        service["facts"] = [dict(row) for row in rows]
+
+
 def unavailable_inventory(reason: str) -> dict:
     return {
         "schema_version": INVENTORY_SCHEMA,
@@ -116,6 +195,7 @@ __all__ = [
     "ACTIONS",
     "OBSERVABILITY_SERVICES",
     "actions_for",
+    "attach_brain_facts",
     "build_inventory",
     "host_identity",
     "observability_project",

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Link, useInRouterContext } from "react-router";
 import { useMotionAllowed } from "@crate/ui/lib/motion-gate";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Meter } from "@crate/ui/primitives/Meter";
@@ -37,6 +38,21 @@ import type { StackMap3DUnavailableReason } from "./stack-map-3d/StackMap3DStage
 import "./stack-map.css";
 
 const StackMap3DStage = lazy(() => import("./stack-map-3d/StackMap3DStage"));
+
+/** The map is also rendered outside the router (tests, the design preview). */
+function BrainLink() {
+  const inRouter = useInRouterContext();
+  const label = "Open Crate Brain";
+  return inRouter ? (
+    <Link className="stack-map__grafana" to="/brain">
+      {label}
+    </Link>
+  ) : (
+    <a className="stack-map__grafana" href="/brain">
+      {label}
+    </a>
+  );
+}
 
 const VIEW_NOTES = {
   compact: "3D needs at least 880 px of map width.",
@@ -823,6 +839,26 @@ export function StackMap({
                   <dd>{selectedStack?.revision ?? "Unknown"}</dd>
                 </div>
               </dl>
+              {selected.facts?.length ? (
+                <div
+                  className="stack-map__catalog"
+                  role="group"
+                  aria-labelledby={`${prefix}-catalog`}
+                >
+                  <MonoLabel as="p" id={`${prefix}-catalog`}>
+                    Catalog
+                  </MonoLabel>
+                  <dl className="stack-map__metadata">
+                    {selected.facts.map((fact) => (
+                      <div key={fact.label}>
+                        <dt>{fact.label}</dt>
+                        <dd data-tone={fact.tone}>{fact.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <BrainLink />
+                </div>
+              ) : null}
               {snapshot.links?.grafana ? (
                 <a
                   className="stack-map__grafana"

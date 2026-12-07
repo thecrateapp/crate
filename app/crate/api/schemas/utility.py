@@ -117,6 +117,12 @@ class StackInventoryStackResponse(BaseModel):
     project: str
 
 
+class StackServiceFactResponse(BaseModel):
+    label: str
+    value: str
+    tone: Literal["neutral", "warning"]
+
+
 class StackInventoryServiceResponse(BaseModel):
     id: str
     stack_id: Literal["application", "observability"]
@@ -129,6 +135,7 @@ class StackInventoryServiceResponse(BaseModel):
     health: Literal["healthy", "unhealthy", "starting", "none"]
     status: str
     actions: list[Literal["restart", "stop", "start"]] = Field(default_factory=list)
+    facts: list[StackServiceFactResponse] = Field(default_factory=list)
 
 
 class StackInventoryLinksResponse(BaseModel):
