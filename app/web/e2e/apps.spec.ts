@@ -149,6 +149,34 @@ test.describe("apps page", () => {
   });
 });
 
+test("Get Crate on the home sends every device to its chapter on /apps", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const rows = page.locator("#get .apps .platform");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.locator("a.row-link")).toHaveCount(5);
+  const hrefs = await rows
+    .locator("a.row-link")
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  expect(hrefs).toEqual([
+    "/apps#macos",
+    "/apps#windows",
+    "/apps#linux",
+    "/apps#android",
+    "/apps#ios",
+  ]);
+  // The direct downloads moved to /apps, where the steps are.
+  await expect(
+    page.locator("#get a[href*='releases/latest/download']"),
+  ).toHaveCount(0);
+  await expect(page.locator("#get a[href='/apps']")).toHaveCount(1);
+
+  await rows.nth(0).locator("a.row-link").click();
+  await expect(page).toHaveURL(/\/apps#macos$/);
+});
+
 test("the Everywhere band on Listen keeps its five devices after sharing the drawings", async ({
   page,
 }) => {

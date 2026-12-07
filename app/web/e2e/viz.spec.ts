@@ -58,8 +58,19 @@ test("Listen points Jams and Crate Decks at the roadmap on /developers, which ke
   const roadmap = page.locator("#working-on");
   await expect(roadmap).toBeInViewport();
   await expect(roadmap.locator(".status-badge")).toHaveCount(2);
+  await expect(roadmap.locator(".status-badge").nth(0)).toHaveText(
+    "In development",
+  );
+  await expect(roadmap.locator(".status-badge").nth(1)).toHaveText(
+    "Public beta",
+  );
   await expect(roadmap).toContainText("Jams");
   await expect(roadmap).toContainText("Crate Decks");
+  await expect(roadmap).toContainText("Linux, macOS, Windows");
+  await expect(
+    roadmap.locator("a[href='https://decks.cratemusic.app/releases']"),
+  ).toHaveCount(1);
+  expect(await roadmap.textContent()).not.toMatch(/neither is released/i);
   expect(await roadmap.textContent()).not.toMatch(
     /smart mix|beatmatch|bass swap|automix|virtualdj/i,
   );

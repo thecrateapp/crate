@@ -56,8 +56,7 @@ export const en = {
     "Linux or macOS, x86_64 or arm64, with Docker. 8 GB RAM recommended.",
   "get.clients": "Apps",
   "get.docs": "See how the installer works",
-  "get.ios":
-    "On iPhone, open your server in Safari and add it to the Home Screen.",
+  "get.allApps": "Install steps for every device",
   "inside.title": "Inside Crate",
   "inside.lede":
     "Live pieces of the real thing: the same transitions, presets and checks the apps use.",
@@ -133,6 +132,7 @@ export const en = {
   "blog.sources": "Read the code",
   "why.eyebrow": "Manifesto",
   "status.inDevelopment": "In development",
+  "status.beta": "Public beta",
   "status.optionalLlm": "Optional: bring your own model",
   "status.optIn": "Available (opt-in)",
   "status.available": "Available",
@@ -155,7 +155,7 @@ export const en = {
   "paths.saved": "Saved · can be regenerated",
   "working.title": "What we're working on",
   "working.lede":
-    "Two things are being built in the open. Neither is released yet, and neither is promised a date.",
+    "Jams is being built in the open and has no date. Decks is in public beta, with builds for Linux, macOS and Windows.",
   "working.progress": "In development",
   "working.link": "What we're working on",
   "working.jams.title": "Jams",
@@ -165,9 +165,10 @@ export const en = {
     "rooms · shared queue · votes · DJ modes · behind a flag",
   "working.decks.title": "Crate Decks",
   "working.decks.body":
-    "A DJ app for Linux built on Mixxx. It uses your Crate server as its library: search, the original audio, track analysis and transition plans from Crate's planner. It signs in like Listen, without an access token.",
+    "DJ software built on Mixxx, for Linux, macOS and Windows. It uses your Crate server as its library: search, the original audio, track analysis and transition plans from Crate's planner. It signs in like Listen, without an access token.",
   "working.decks.facts":
-    "Mixxx fork · Linux · native sign-in · transition plans",
+    "Mixxx fork · Linux, macOS, Windows · native sign-in · transition plans",
+  "working.decks.link": "Get the beta",
 } as const;
 
 export type MessageKey = keyof typeof en;

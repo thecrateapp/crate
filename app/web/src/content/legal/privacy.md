@@ -1,7 +1,7 @@
 ---
 title: "Privacy policy"
 description: "What Crate's apps, installer and website send to the maintainer, what your server's operator can see, and how to export or delete your data."
-updated: 2026-12-06
+updated: 2026-12-07
 ---
 
 Crate is open-source software (AGPL-3.0) for running your own music server, plus the apps that connect to one. Two different parties handle data when you use it, and this policy keeps them apart.
@@ -10,7 +10,7 @@ Crate is open-source software (AGPL-3.0) for running your own music server, plus
 
 **The operator of your server** runs the instance you sign in to. They store your account, your listening history and everything in your library, and they decide who can sign up, which optional services are on and how long data is kept. If you run the server yourself, that is you. The Crate project does not receive this data.
 
-**Diego Rin Martín**, who maintains Crate, publishes the apps and the website at cratemusic.app and is responsible for the data described under [What the Crate project receives](#what-the-crate-project-receives). He is also the operator of the instances the project runs, such as `listen.lespedants.org`.
+**Diego Rin Martín**, who maintains Crate, publishes the apps and the website at cratemusic.app and is responsible for the data described under [What the Crate project receives](#what-the-crate-project-receives).
 
 Contact for privacy requests: **privacy@cratemusic.app**.
 
