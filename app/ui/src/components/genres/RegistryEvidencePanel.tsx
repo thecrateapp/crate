@@ -117,14 +117,19 @@ export function RegistryEvidencePanel({
       ) : null}
 
       {evidence.top_artists?.length ? (
-        <Block title="Artists with most albums">
+        <Block
+          title={
+            detail.kind === "scene" ? "Artists in the scene" : "Artists with most albums"
+          }
+        >
           <HairlineList as="ul" label="Top artists">
             {evidence.top_artists.map((artist, index) => (
               <HairlineRow
                 key={artist.id ?? `${artist.name}-${index}`}
                 trailing={
                   <span className="flex gap-1">
-                    {artist.albums != null ? (
+                    {/* A scene does not count albums; the catalog sends 0. */}
+                    {detail.kind === "label" && artist.albums != null ? (
                       <InfoBadge>
                         {artist.albums} {artist.albums === 1 ? "album" : "albums"}
                       </InfoBadge>

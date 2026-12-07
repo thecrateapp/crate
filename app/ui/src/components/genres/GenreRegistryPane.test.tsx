@@ -209,6 +209,28 @@ describe("GenreRegistryPane", () => {
     expect(screen.getByText("manual: 2")).toBeInTheDocument();
   });
 
+  it("does not show album counts for the artists of a scene", () => {
+    respond({
+      detail: {
+        ...labelDetail,
+        kind: "scene",
+        slug: "madchester",
+        entry_key: "madchester",
+        name: "Madchester",
+        mark: "fixed",
+        evidence: {
+          artists: 52,
+          top_artists: [{ id: "a1", name: "Oasis", albums: 0 }],
+        },
+      },
+    });
+    renderPane("scene", "/genres?view=scenes&scene=madchester");
+
+    expect(screen.getByText("Oasis")).toBeInTheDocument();
+    expect(screen.getByText("Artists in the scene")).toBeInTheDocument();
+    expect(screen.queryByText(/0 albums/)).toBeNull();
+  });
+
   it("facets link points to label:<slug>", () => {
     renderPane("label", "/genres?view=labels&label=factory");
 
