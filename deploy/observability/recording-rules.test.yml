@@ -208,6 +208,25 @@ tests:
         eval_time: 12m
         exp_samples: []
 
+  - name: crate-brain answering but without a readable catalog reads as down
+    interval: 30s
+    input_series:
+      - series: 'up{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200"}'
+        values: "1x20"
+      - series: 'crate_brain_catalog_available{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200"}'
+        values: "1x5 0x15"
+    promql_expr_test:
+      - expr: crate:brain_up:last2m
+        eval_time: 2m
+        exp_samples:
+          - labels: 'crate:brain_up:last2m{}'
+            value: 1
+      - expr: crate:brain_up:last2m
+        eval_time: 8m
+        exp_samples:
+          - labels: 'crate:brain_up:last2m{}'
+            value: 0
+
   - name: crate-brain with no data, a healthy activation and idle traffic stays empty or zero
     interval: 30s
     input_series:

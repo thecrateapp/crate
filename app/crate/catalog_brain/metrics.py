@@ -95,6 +95,22 @@ def sweep_samples(
     return samples
 
 
+def record_state_metrics(
+    states: Mapping[str, int], *, version: str, now: datetime | None = None
+) -> None:
+    """The gauges that describe what Crate holds, without claiming a sweep ran.
+
+    Gauges live in the container's own files and are gone after a restart, so a
+    day on which nothing changed still has to put them back.
+    """
+    moment = now or datetime.now(UTC)
+    for state in STATES:
+        _record("catalog_brain.artists", float(states.get(state, 0)), {"state": state})
+    age = _catalog_age_seconds(version, moment)
+    if age is not None:
+        _record("catalog_brain.catalog.age", age, {})
+
+
 def record_sweep_metrics(
     summary: Mapping[str, Any],
     states: Mapping[str, int],
@@ -110,4 +126,9 @@ def record_sweep_metrics(
     return samples
 
 
-__all__ = ["observed_request", "record_sweep_metrics", "sweep_samples"]
+__all__ = [
+    "observed_request",
+    "record_state_metrics",
+    "record_sweep_metrics",
+    "sweep_samples",
+]

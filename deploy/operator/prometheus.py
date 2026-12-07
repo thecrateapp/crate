@@ -87,7 +87,9 @@ QUERIES = {
         "crate:catalog_brain_client_errors:ratio15m",
         "max",
         "crate:catalog_brain_requests:increase15m",
-        20,
+        # A full sweep sends about five batches, and an outage stops the refresh after
+        # one health call: the outage itself is brain-down's, this rule reads sweeps.
+        3,
     ),
 }
 

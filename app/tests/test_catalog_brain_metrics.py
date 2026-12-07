@@ -274,6 +274,23 @@ def test_a_failing_recorder_never_breaks_a_sweep(monkeypatch):
 
 
 @pg_only
+def test_an_unchanged_refresh_still_records_the_state_gauges(
+    pg_db, service: FakeService, recorded: Recorded  # noqa: F811
+) -> None:
+    # The usual day: same version, nothing outstanding. A gauge recorded only after a
+    # sweep is gone after a restart and stays empty until the next catalog version.
+    _artists(2)
+    _set_last_version("2026-12-05")
+
+    result = tasks._handle_refresh_catalog_facets("task-1", {}, {})
+
+    assert result["status"] == "unchanged"
+    held = {t["state"]: v for n, v, t in recorded if n == "catalog_brain.artists"}
+    assert set(held) == set(metrics.STATES)
+    assert not any(n == "catalog_brain.last_sweep.timestamp" for n, _, _ in recorded)
+
+
+@pg_only
 def test_a_refresh_records_what_it_swept(
     pg_db, service: FakeService, recorded: Recorded  # noqa: F811
 ) -> None:

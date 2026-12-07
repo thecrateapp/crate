@@ -47,7 +47,7 @@ from crate.catalog_brain.client import (
     brain_client,
 )
 from crate.catalog_brain.engine import run_sweep
-from crate.catalog_brain.metrics import record_sweep_metrics
+from crate.catalog_brain.metrics import record_state_metrics, record_sweep_metrics
 from crate.catalog_brain.policy import load_policy
 from crate.db.cache_settings import get_setting, set_setting
 from crate.db.queries.catalog_facets import (
@@ -426,6 +426,10 @@ def _handle_refresh_catalog_facets(task_id: str, params: dict, config: dict) -> 
             )
         counts = status_counts()["states"]
         if not any(counts[status] for status in _OUTSTANDING_STATES):
+            try:
+                record_state_metrics(counts, version=version)
+            except Exception:
+                log.debug("Cannot record the state metrics", exc_info=True)
             return {"status": "unchanged", "catalog_version": version}
         return _sweep(
             task_id,

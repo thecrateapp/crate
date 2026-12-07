@@ -74,13 +74,15 @@ could prune its files.
 ## Where to see it
 
 - **Stack:** the nodes `crate-brain` and `crate-brain-activator` appear in the Stack
-  map. Without the URL they read "Not enabled" and cost nothing. The inspector of
+  map. When the stack does not run them (the `brain` profile is off, or the service runs
+  apart) the index lists them as "Not in this stack"; that says nothing about
+  `CRATE_BRAIN_URL`, which is what turns the feature on. The inspector of
   `crate-brain` shows the catalog version, its age, the last sweep, how many artists are
   pending and how many failed, read from the table Crate keeps. A catalog older than 45
   days is marked as a warning. "Open Crate Brain" goes to the admin page.
 - **Grafana:** the dashboard **Crate application · Crate Brain** (see below).
-- **Admin, Crate Brain:** connection, facets by artist, suppressions, featured labels and
-  scenes.
+- **Admin, Crate Brain:** the connection and the artist facets, with their suppressions.
+  Managing featured labels and scenes from Crate is not built yet.
 
 ## Metrics
 
@@ -97,10 +99,11 @@ Two sets of series, both closed lists:
   outcome, their duration, the artists by lookup state, the age of the catalog and the
   last sweep. They are listed in the [metrics reference](metrics-reference.md).
 
-Crate keeps a copy of the service's names and types in
-`app/crate/observability/external_families.py`. A rule can read only names in that
-copy, and `test_external_families_match_the_brain_contract` fails when it drifts. A
-change to the contract has to land in both repositories together.
+Crate keeps a hand-made copy of the service's names and types in
+`app/crate/observability/external_families.py`. A rule can read only names in that copy,
+and `test_external_families_match_the_brain_contract` pins the copy, so editing it by
+accident fails. Nothing compares it with the service itself and the label names are not in
+it: a change to the contract has to land in both repositories together, by hand.
 
 ## Dashboard and rules
 
@@ -119,9 +122,9 @@ Three Crate Operator rules ship disabled, in the `catalog` subsystem:
 
 | Rule | Reads | Triggers / clears |
 | --- | --- | --- |
-| `brain-down` | `min(crate:brain_up:last2m)` | ≤ 0 / ≥ 1 |
+| `brain-down` | `min(crate:brain_up:last2m)`: the listener answers and the catalog is readable | ≤ 0 / ≥ 1 |
 | `brain-catalog-stale` | `max(crate:brain_catalog_age_seconds:last5m)` | ≥ 45 days / ≤ 42 days, critical at 75 days |
-| `brain-client-errors` | Crate's client error ratio, at least 20 requests | ≥ 0.2 / ≤ 0.1, critical at 0.5 |
+| `brain-client-errors` | Crate's client error ratio, at least 3 requests | ≥ 0.2 / ≤ 0.1, critical at 0.5 |
 
 They follow the same shadow period as the other rules: 7 to 14 days of data and a review
 of the thresholds before enabling each one

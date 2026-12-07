@@ -1011,7 +1011,7 @@ export function StackMap({
                           />
                           {item.label}
                         </span>
-                        <span>Not enabled</span>
+                        <span>Not in this stack</span>
                       </div>
                     ))}
                   </div>

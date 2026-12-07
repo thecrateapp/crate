@@ -126,8 +126,12 @@ groups:
   - name: crate-brain
     interval: 30s
     rules:
+      # 1 only when the listener answers and the catalog can be read: a service that is
+      # up but returns 503 for lack of a catalog is not available. No target, no value.
       - record: crate:brain_up:last2m
-        expr: min(last_over_time(up{job="crate-brain"}[2m]))
+        expr: |
+          min(last_over_time(up{job="crate-brain"}[2m]))
+            * (min(last_over_time(crate_brain_catalog_available[2m])) or vector(1))
       - record: crate:brain_catalog_age_seconds:last5m
         expr: time() - max(last_over_time(crate_brain_catalog_version_timestamp_seconds[5m]))
       - record: crate:brain_catalog_entities:last5m

@@ -680,7 +680,7 @@ describe("StackMap 3D view", () => {
     ).toBeNull();
   });
 
-  it("lists optional absent services as Not enabled", async () => {
+  it("lists optional absent services as Not in this stack", async () => {
     const user = userEvent.setup();
     const data = snapshot();
     data.notEnabled = [
@@ -696,7 +696,8 @@ describe("StackMap 3D view", () => {
 
     const group = screen.getByRole("group", { name: "Crate services" });
     const row = within(group).getByText("crate-brain").closest("div")!;
-    expect(row).toHaveTextContent("Not enabled");
+    // Not "disabled": the service may run elsewhere, outside this stack's project.
+    expect(row).toHaveTextContent("Not in this stack");
     // No node and no button: there is nothing to inspect.
     expect(
       screen.queryByRole("button", { name: "Select crate-brain from index" }),

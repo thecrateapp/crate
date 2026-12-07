@@ -11,7 +11,7 @@ export interface StackMapServiceDeclaration {
   tier: StackMapTier;
   order: number;
   /** Runs only when the operator turns it on (a compose profile): when it is
-   * absent from the inventory the map lists it as «Not enabled», not as failing. */
+   * absent from the inventory the map lists it as «Not in this stack», not as failing. */
   optional?: boolean;
 }
 

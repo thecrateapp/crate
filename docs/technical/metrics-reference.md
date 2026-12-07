@@ -425,7 +425,7 @@ the sample they were computed from, and no rule turns missing data into zero.
 | `crate:backup_last_success_age_seconds:last2m` | crate-app-backups | `crate_backup_last_success_timestamp_seconds` |
 | `crate:backup_bytes:last2m` | crate-app-backups | `crate_backup_bytes` |
 | `crate:backup_run_duration_seconds:last2m` | crate-app-backups | `crate_backup_run_duration_seconds` |
-| `crate:brain_up:last2m` | crate-brain | Prometheus scrape metadata |
+| `crate:brain_up:last2m` | crate-brain | `crate_brain_catalog_available` |
 | `crate:brain_catalog_age_seconds:last5m` | crate-brain | `crate_brain_catalog_version_timestamp_seconds` |
 | `crate:brain_catalog_entities:last5m` | crate-brain | `crate_brain_catalog_entities` |
 | `crate:brain_requests:rate5m` | crate-brain | `crate_brain_http_requests_total` |

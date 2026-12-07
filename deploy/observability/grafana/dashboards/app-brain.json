@@ -24,7 +24,7 @@
     {
       "title": "Availability",
       "type": "stat",
-      "description": "Whether Prometheus reaches the crate-brain metrics listener. Without data the service is not deployed or has no target.",
+      "description": "Whether the crate-brain metrics listener answers and the service can read its catalog. A service that is up but has no readable catalog reads Down. Without data there is no target: the service is not deployed or not scraped.",
       "datasource": {
         "type": "prometheus",
         "uid": "crate-prometheus"
