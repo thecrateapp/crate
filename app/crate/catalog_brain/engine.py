@@ -257,7 +257,7 @@ def run_sweep(
     if mode not in MODES:
         raise ValueError(f"Invalid catalog batch mode: {mode!r}")
 
-    counts = dict.fromkeys(
+    counts: dict[str, int] = dict.fromkeys(
         (
             "processed",
             "skipped",

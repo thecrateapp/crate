@@ -9,6 +9,7 @@ confidences each dimension allows.
 
 import json
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -163,7 +164,7 @@ def _stored_owners(
 
 
 def _is_stale(
-    change: Mapping[str, object], owners: Mapping[tuple[int, str, str], int | None]
+    change: Mapping[Any, Any], owners: Mapping[tuple[int, str, str], int | None]
 ) -> bool:
     """Whether the stored row is no longer the one the change was planned on."""
     ident = (int(change["artist_id"]), str(change["dimension"]), str(change["slug"]))
@@ -230,13 +231,14 @@ def supersede_previewed(
         )
         if not older:
             return {"removed": 0, "closed": []}
-        removed = current.execute(
+        deleted = current.execute(
             text("""
                 DELETE FROM catalog_facet_batch_changes
                 WHERE batch_id = ANY(:batches) AND artist_id = ANY(:artists)
             """),
             {"batches": older, "artists": ids},
-        ).rowcount
+        )
+        removed = int(getattr(deleted, "rowcount", 0) or 0)
         closed = list(
             current.execute(
                 text("""
@@ -806,7 +808,7 @@ def clear_rejection(
             """),
             {"artist_id": artist_id, "dimension": dimension, "slug": slug},
         )
-        return int(result.rowcount) > 0
+        return int(getattr(result, "rowcount", 0) or 0) > 0
 
 
 def delete_values(
@@ -836,7 +838,7 @@ def delete_values(
                 "slugs": [slug for _dimension, slug in pairs],
             },
         )
-        return int(result.rowcount)
+        return int(getattr(result, "rowcount", 0) or 0)
 
 
 def set_state(
@@ -896,7 +898,7 @@ def reevaluate_active(
             """),
             {"allowed": allowed},
         )
-        return int(result.rowcount)
+        return int(getattr(result, "rowcount", 0) or 0)
 
 
 def recompute_value_active(

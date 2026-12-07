@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 9959,
-  "vitest": 7722,
-  "goTests": 445,
-  "rustTests": 459,
-  "taskTypes": 176,
-  "migrations": 178,
+  "pytest": 10326,
+  "vitest": 8018,
+  "goTests": 449,
+  "rustTests": 465,
+  "taskTypes": 179,
+  "migrations": 182,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
@@ -116,6 +116,9 @@
       "federation_fetch_peer_summaries",
       "global_catalog_reconcile_incremental",
       "global_catalog_reconcile_full",
+      "sync_catalog_artist_facets",
+      "refresh_catalog_facets",
+      "sync_catalog_registry",
       "backfill_instance_listening_rollups",
       "refresh_collection_insights",
       "sync_lyrics",

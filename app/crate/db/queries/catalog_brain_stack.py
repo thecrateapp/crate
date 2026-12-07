@@ -19,7 +19,7 @@ def brain_stack_facts(*, session: Session | None = None) -> dict | None:
     """
 
     def _impl(current: Session) -> dict | None:
-        by_status = dict.fromkeys(_STATUSES, 0)
+        by_status: dict[str, int] = dict.fromkeys(_STATUSES, 0)
         rows = current.execute(
             text(
                 "SELECT status, COUNT(*) AS total, MAX(checked_at) AS checked_at "

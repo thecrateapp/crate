@@ -29,6 +29,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import socket
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -217,7 +218,10 @@ def save_connection(
     if url is not _UNCHANGED:
         set_setting(URL_SETTING, str(url or ""))
     if timeout is not _UNCHANGED:
-        set_setting(TIMEOUT_SETTING, "" if timeout is None else repr(float(timeout)))
+        set_setting(
+            TIMEOUT_SETTING,
+            "" if timeout is None else repr(float(cast(float, timeout))),
+        )
 
 
 __all__ = [

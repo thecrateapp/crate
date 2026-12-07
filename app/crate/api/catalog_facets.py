@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from crate.api.openapi_responses import (
     AUTH_ERROR_RESPONSES,
+    OpenApiResponses,
     error_response,
     merge_responses,
 )
@@ -85,7 +86,7 @@ MAX_PAGE = 200
 _METADATA = "library.metadata.write"
 _SETTINGS = "settings.manage"
 
-_BATCH_NOT_FOUND = {404: error_response("The batch does not exist.")}
+_BATCH_NOT_FOUND: OpenApiResponses = {404: error_response("The batch does not exist.")}
 _BATCH_READ_RESPONSES = merge_responses(AUTH_ERROR_RESPONSES, _BATCH_NOT_FOUND)
 _BATCH_RESPONSES = merge_responses(
     AUTH_ERROR_RESPONSES,

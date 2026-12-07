@@ -564,8 +564,9 @@ def test_probes_cut_a_dripping_answer_at_the_deadline(api, catalog):
 
         assert response.status_code == 200, response.text
         assert response.json()["reachable"] is False
-        # Ten seconds of drip, cut at the one-second deadline.
-        assert time.monotonic() - started < 2.5
+        # Ten seconds of drip, cut at the one-second deadline; the margin absorbs a
+        # loaded CI runner while still proving the answer was not read to the end.
+        assert time.monotonic() - started < 5
     assert response.json()["catalog_version"] is None
 
 

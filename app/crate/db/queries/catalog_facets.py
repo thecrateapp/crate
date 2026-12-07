@@ -377,7 +377,7 @@ def status_counts(*, session: Session | None = None) -> dict:
                 "FROM library_artist_catalog_state GROUP BY status"
             )
         ).mappings()
-        by_status = dict.fromkeys(_STATUSES, 0)
+        by_status: dict[str, int] = dict.fromkeys(_STATUSES, 0)
         for row in state_rows:
             by_status[str(row["status"])] = int(row["total"])
         facets = (

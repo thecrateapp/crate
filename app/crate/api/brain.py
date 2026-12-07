@@ -26,6 +26,7 @@ from fastapi.routing import APIRoute
 
 from crate.api.openapi_responses import (
     AUTH_ERROR_RESPONSES,
+    OpenApiResponses,
     error_response,
     merge_responses,
 )
@@ -125,11 +126,15 @@ router = APIRouter(
     prefix="/api/admin/brain", tags=["enrichment"], route_class=_NoEchoRoute
 )
 
-_INVALID = {422: error_response("The URL or the timeout is not valid.")}
-_ENVIRONMENT = {
+_INVALID: OpenApiResponses = {
+    422: error_response("The URL or the timeout is not valid.")
+}
+_ENVIRONMENT: OpenApiResponses = {
     409: error_response("The value comes from the environment and wins over a save.")
 }
-_NOT_CONFIGURED = {409: error_response("No URL was given and none is configured.")}
+_NOT_CONFIGURED: OpenApiResponses = {
+    409: error_response("No URL was given and none is configured.")
+}
 
 
 # --- status ------------------------------------------------------------------
