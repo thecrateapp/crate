@@ -8,7 +8,13 @@ order: 123
 verified: 2026-12-07
 sources:
   [
+    docker-compose.yaml,
+    docker-compose.home.yaml,
     docker-compose.dev.yaml,
+    deploy/install/integrations.yaml,
+    deploy/observability/prometheus.yml,
+    deploy/observability/compose.app-metrics.yaml,
+    scripts/deploy-remote.sh,
     .env.example,
     app/crate/catalog_brain/client.py,
     app/crate/catalog_brain/metrics.py,
@@ -48,9 +54,16 @@ The feature is on only when Crate has a URL for the service. There is no default
   `CRATE_BRAIN_URL=http://crate-brain:8077`, or neither: the profile starts the
   container and the URL makes Crate use it. The image is local and never pulled
   (`make dev-brain-image CRATE_BRAIN_SRC=<checkout>` builds `crate-brain:local`).
-- **Production and home:** their compose files pass the three variables to the Crate
-  services, but they do not run the service. It is deployed apart, on the same private
-  network, and `CRATE_BRAIN_URL` points to it.
+- **Production and home:** their compose files declare `crate-brain` and
+  `crate-brain-activator` behind the same `brain` profile, with no published port and no
+  Traefik route. The image is pinned by digest in the file
+  (`CRATE_BRAIN_IMAGE` overrides it). Turn on `COMPOSE_PROFILES=brain` and
+  `CRATE_BRAIN_URL=http://crate-brain:8077`, or neither. The installer does the second
+  half for you: choosing the bundled URL turns the profile on, and any other URL, or none,
+  turns it off. The catalog directory is `CRATE_BRAIN_CATALOG_DIR`
+  (default `${DATA_DIR}/crate-brain/catalog`), and the activator runs as
+  `CRATE_BRAIN_UID:CRATE_BRAIN_GID`, which default to `PUID:PGID`. A service that runs
+  elsewhere is still possible: set only the URL.
 
 ## Catalog and permissions
 
@@ -63,7 +76,7 @@ could prune its files.
 
 ## First start
 
-1. Build or pull the image, and point the catalog directory at a published catalog.
+1. Put a published catalog in the catalog directory. The image is pulled on start.
 2. Start the service and check `/v1/health` from inside the network.
 3. Set `CRATE_BRAIN_URL` for Crate and open Admin, Crate Brain: the connection test
    probes the service.
@@ -92,8 +105,11 @@ Two sets of series, both closed lists:
   `src/service/metrics.py`): requests and durations by route template, lookups found and
   not found, batch sizes and mismatches, the catalog version, its date and entity
   counts, the activator's last result (`active`, `rejected`, `rolled_back`) and the miss
-  log. They come from a second listener, off by default (`--metrics-port`, 9200 by
-  convention), with no authentication, so it belongs on the private metrics network.
+  log. They come from a second listener, off by default (`--metrics-port`; the image
+  sets 9200), with no authentication, so it belongs on the private metrics network. The
+  monitoring overlay puts `crate-brain` on that network and the Prometheus job
+  `crate-brain` scrapes it every 30 seconds, keeping only `crate_brain_*`. While the
+  `brain` profile is off the name does not resolve and the job has no targets.
   Labels never carry a requested path, an identifier or a query.
 - **From Crate** (`crate_catalog_brain_*`): its requests to the service by endpoint and
   outcome, their duration, the artists by lookup state, the age of the catalog and the
@@ -149,7 +165,11 @@ previous copy, so the log never grows without bound. Its size is the gauge
 
 ## Pending
 
-Not done yet, and not part of this page's guarantees: the production and home compose
-service, the published image, the Prometheus scrape job for the service's listener (until
-then the service panels read "No data" and only Crate's own series have values), and the
-installer step that turns the integration on.
+Not done, and not part of this page's guarantees:
+
+- **Release automation for the image.** The digest in the compose files is bumped by
+  hand, in a reviewed commit (the contract test checks the form of the reference). A
+  deploy recreates the catalog services only where they already run. Adding the image to
+  the release manifest is not done.
+- **Managing featured labels and scenes from Crate.**
+- **The metrics contract copy** is checked by hand, not against the service.
