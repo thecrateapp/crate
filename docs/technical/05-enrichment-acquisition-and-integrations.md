@@ -121,6 +121,25 @@ person. The routes, all under `/api/admin/brain/registry`: `GET /status`,
 `GET /scenes/{entry_key}`; the lists take `q`, `state`, `mark`, `limit` (at
 most 200) and `offset`. A request never calls the catalog.
 
+A catalog value Crate should not show can be suppressed
+(`library.metadata.write`): from the entry's "Suppress in Crate…" button (a
+fixed or tag-only scene offers "Demote in Crate…" instead), or the Facets pane,
+and listed and undone in Crate Brain → Artist facets → Suppressions. Two modes:
+`hidden` (for every artist) and `min_confidence` (`medium` or `high`). A
+suppression needs a reason and is kept in `catalog_facet_suppressions` with its
+author and date. Whether a catalog row is `active` is a pure function of the
+policy, the suppressions and the row's confidence, so setting or clearing one
+recomputes only that value's rows and records a `policy` batch with the
+before and after; undoing a suppression clears it (the batch itself cannot be
+undone). Values added by hand and Hybrid Tags are never touched: a Hybrid Tag
+that gives the same value keeps it, and the dialog says so. The catalog's
+alias spellings are written under their canonical value, and a facet merge
+carries the catalog rows, rejections and suppression to the target
+(`registry_warning` in the merge response when the value is a registry entry).
+`label` is a canonical facet dimension. Routes under
+`/api/admin/brain/artist-facets/suppressions`: `GET`, `PUT` (`{dimension, slug,
+mode, min_confidence?, reason}`) and `DELETE ?dimension=&slug=`.
+
 The environment wins over the settings. With `CRATE_BRAIN_URL` empty, an
 admin with `settings.manage` can save the URL (`catalog_brain_url`) and the
 timeout (`catalog_brain_timeout_seconds`, 1 to 60 s) on that page; the workers
