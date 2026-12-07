@@ -119,14 +119,14 @@ const application = [
   ],
   [
     "crate-brain",
-    "Crate Brain",
+    "crate-brain",
     "Precomputed music catalog: artist, album and track facets.",
     0.3,
     96,
   ],
   [
     "crate-brain-activator",
-    "Catalog activator",
+    "crate-brain-activator",
     "Verifies and activates published catalogs, with rollback.",
     0,
     24,

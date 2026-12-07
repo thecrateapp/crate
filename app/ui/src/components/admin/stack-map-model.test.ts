@@ -301,7 +301,7 @@ describe("summarizeStack", () => {
       {
         service: "crate-brain",
         stackId: "app",
-        label: "Crate Brain",
+        label: "crate-brain",
         description: "Precomputed music catalog.",
       },
     ];

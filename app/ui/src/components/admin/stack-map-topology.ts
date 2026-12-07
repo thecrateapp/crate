@@ -191,7 +191,7 @@ export const STACK_SERVICE_CATALOG: Record<string, StackMapServiceDeclaration> =
       order: 22,
     },
     "crate-brain": {
-      label: "Crate Brain",
+      label: "crate-brain",
       description: "Precomputed music catalog: artist, album and track facets.",
       stack: "application",
       tier: "data",
@@ -199,7 +199,7 @@ export const STACK_SERVICE_CATALOG: Record<string, StackMapServiceDeclaration> =
       optional: true,
     },
     "crate-brain-activator": {
-      label: "Catalog activator",
+      label: "crate-brain-activator",
       description: "Verifies and activates published catalogs, with rollback.",
       stack: "application",
       tier: "service",

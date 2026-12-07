@@ -246,12 +246,12 @@ describe("crate-brain in the stack map", () => {
     )!;
 
     expect(brain).toMatchObject({
-      label: "Crate Brain",
+      label: "crate-brain",
       stackId: "application",
       tier: "data",
     });
     expect(activator).toMatchObject({
-      label: "Catalog activator",
+      label: "crate-brain-activator",
       stackId: "application",
       tier: "service",
     });
@@ -290,7 +290,7 @@ describe("crate-brain in the stack map", () => {
     ]);
     expect(map.notEnabled?.[0]).toMatchObject({
       stackId: "application",
-      label: "Crate Brain",
+      label: "crate-brain",
     });
   });
 

@@ -647,7 +647,7 @@ describe("StackMap 3D view", () => {
       {
         service: "crate-brain",
         stackId: "app",
-        label: "Crate Brain",
+        label: "crate-brain",
         description: "Precomputed music catalog.",
       },
     ];
@@ -655,14 +655,14 @@ describe("StackMap 3D view", () => {
     await user.click(screen.getByText("Service index"));
 
     const group = screen.getByRole("group", { name: "Crate services" });
-    const row = within(group).getByText("Crate Brain").closest("div")!;
+    const row = within(group).getByText("crate-brain").closest("div")!;
     expect(row).toHaveTextContent("Not enabled");
     // No node and no button: there is nothing to inspect.
     expect(
-      screen.queryByRole("button", { name: "Select Crate Brain from index" }),
+      screen.queryByRole("button", { name: "Select crate-brain from index" }),
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Inspect Crate Brain" }),
+      screen.queryByRole("button", { name: "Inspect crate-brain" }),
     ).toBeNull();
     // The index counts the services that exist.
     expect(screen.getByText("Service index").parentElement).toHaveTextContent(
