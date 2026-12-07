@@ -97,12 +97,11 @@ def test_brain_url_has_no_default(filename):
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker CLI")
-@pytest.mark.parametrize("filename", FILES)
-def test_compose_renders_without_any_brain_variable(filename):
+def test_dev_compose_renders_without_any_brain_variable():
     env = {k: v for k, v in os.environ.items() if not k.startswith("CRATE_BRAIN_")}
     env.pop("COMPOSE_PROFILES", None)
     result = subprocess.run(
-        ["docker", "compose", "-f", filename, "config", "-q"],
+        ["docker", "compose", "-f", "docker-compose.dev.yaml", "config", "-q"],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -111,6 +110,57 @@ def test_compose_renders_without_any_brain_variable(filename):
     )
 
     assert result.returncode == 0, result.stderr
+
+
+# What the production files require before they render at all, on top of the
+# defaults of `.env.example`. Dummy values: nothing here starts a container.
+REQUIRED_ENV = {
+    "DATA_DIR": "/data",
+    "MEDIA_DIR": "/media",
+    "MUSIC_DIR": "/music",
+    "DOWNLOADS_DIR": "/downloads",
+    "DOMAIN": "example.test",
+    "TZ": "UTC",
+    "PUID": "1000",
+    "PGID": "1000",
+    "REDIS_PASSWORD": "redis",
+    "JWT_SECRET": "jwt",
+    "CRATE_INSTANCE_NAME": "test",
+    "CRATE_PUBLIC_API_BASE_URL": "https://api.example.test",
+    "CRATE_FEDERATION_SUBJECT_SECRET": "subject",
+    "CRATE_FEDERATION_CURSOR_SECRET": "cursor",
+    "CRATE_READPLANE_SERVICE_TOKEN": "readplane",
+}
+
+
+def _services_rendered(filename: str, tmp_path: Path, profiles: str) -> set[str]:
+    env_file = tmp_path / "env"
+    lines = (ROOT / ".env.example").read_text().splitlines()
+    env_file.write_text("\n".join(lines + [f"{k}={v}" for k, v in REQUIRED_ENV.items()]))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("CRATE_BRAIN_") and k != "COMPOSE_PROFILES"
+    }
+    result = subprocess.run(
+        ["docker", "compose", "--env-file", str(env_file), "-f", filename]
+        + ([] if not profiles else ["--profile", profiles])
+        + ["config", "--services"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return set(result.stdout.split())
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker CLI")
+@pytest.mark.parametrize("filename", PROD_FILES)
+def test_production_brain_runs_only_with_its_profile(filename, tmp_path):
+    assert not set(BRAIN_SERVICES) & _services_rendered(filename, tmp_path, "")
+    assert set(BRAIN_SERVICES) <= _services_rendered(filename, tmp_path, "brain")
 
 
 @pytest.mark.parametrize("filename", PROD_FILES)
