@@ -631,6 +631,8 @@ cmd_preflight() {
     "${cache_dir}/download-cache"
   chown -R "${puid:-1000}:${pgid:-1000}" "$cache_dir" 2>/dev/null || true
 
+  prepare_brain_directories
+
   mkdir -p "$BACKUP_ROOT"
   dc config -q
   assert_compose_redis_auth
@@ -967,13 +969,43 @@ cmd_pull() {
   done
 }
 
+brain_profile_is_on() {
+  [[ ",$(env_value COMPOSE_PROFILES)," == *",brain,"* ]]
+}
+
+# The catalog directories must exist, owned by the right accounts, before docker
+# can create them as root: the activator moves files from incoming/ and writes
+# status/, and crate-brain writes its miss log under state/. Only where the brain
+# profile is on.
+prepare_brain_directories() {
+  local data_dir catalog_dir puid pgid uid gid
+  brain_profile_is_on || return 0
+  data_dir="$(env_value DATA_DIR)"
+  data_dir="${data_dir:-./data}"
+  catalog_dir="$(env_value CRATE_BRAIN_CATALOG_DIR)"
+  catalog_dir="${catalog_dir:-${data_dir}/crate-brain/catalog}"
+  puid="$(env_value PUID)"
+  pgid="$(env_value PGID)"
+  puid="${puid:-1000}"
+  pgid="${pgid:-1000}"
+  uid="$(env_value CRATE_BRAIN_UID)"
+  gid="$(env_value CRATE_BRAIN_GID)"
+  uid="${uid:-$puid}"
+  gid="${gid:-$pgid}"
+  mkdir -p "${catalog_dir}/incoming" "${catalog_dir}/status" "${data_dir}/crate-brain/state"
+  chown -R "${uid}:${gid}" "$catalog_dir" 2>/dev/null || true
+  chown -R "${puid}:${pgid}" "${data_dir}/crate-brain/state" 2>/dev/null || true
+}
+
 # crate-brain is not a release image: compose pins it by digest, so a new pin
-# arrives with the compose file. Follow it only where the services already run;
-# the brain profile is opt-in, and a failure here never fails the deploy.
+# arrives with the compose file. Where the brain profile is on in .env the
+# services are started (or recreated); elsewhere they are followed only if they
+# already run. A failure here never fails the deploy.
 refresh_running_brain() {
   local services=() service
   for service in crate-brain crate-brain-activator; do
-    if [[ -n "$(dc --profile brain ps -q --status running "$service" 2>/dev/null)" ]]; then
+    if brain_profile_is_on \
+      || [[ -n "$(dc --profile brain ps -q --status running "$service" 2>/dev/null)" ]]; then
       services+=("$service")
     fi
   done

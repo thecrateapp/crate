@@ -64,6 +64,12 @@ The feature is on only when Crate has a URL for the service. There is no default
   (default `${DATA_DIR}/crate-brain/catalog`), and the activator runs as
   `CRATE_BRAIN_UID:CRATE_BRAIN_GID`, which default to `PUID:PGID`. A service that runs
   elsewhere is still possible: set only the URL.
+  On a server deployed with `scripts/deploy.sh`, `COMPOSE_PROFILES` containing `brain` in
+  `.env` is what starts the services: the preflight creates `catalog/incoming`,
+  `catalog/status` and `state` with the right owners (before Docker can create them as
+  root), and the deploy starts or recreates both services. Add `brain` to the existing
+  list; do not replace it. Without the profile the deploy only follows the pinned image of
+  services that already run.
 
 ## Catalog and permissions
 
@@ -76,7 +82,11 @@ could prune its files.
 
 ## First start
 
-1. Put a published catalog in the catalog directory. The image is pulled on start.
+1. Put a published catalog in the catalog directory. The image does not carry one: it is
+   built apart (see the crate-brain repository, `make catalog`) and pushed to
+   `<catalog directory>/incoming`, where the activator checks and activates it. Until the
+   first one arrives the service answers 503, Crate reports the catalog as unavailable and
+   no artist is marked as failed.
 2. Start the service and check `/v1/health` from inside the network.
 3. Set `CRATE_BRAIN_URL` for Crate and open Admin, Crate Brain: the connection test
    probes the service.

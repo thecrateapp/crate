@@ -475,25 +475,41 @@ def test_deploy_recreates_running_agent_or_operator_on_the_release_image(
     ] == recreated
 
 
+BRAIN_BOTH = [["crate-brain", "crate-brain-activator"]]
+
+
 @pytest.mark.parametrize(
-    ("running", "recreated"),
+    ("running", "profiles", "recreated"),
     [
-        ("crate-api", []),
-        ("crate-brain", [["crate-brain"]]),
-        (
-            "crate-brain crate-brain-activator",
-            [["crate-brain", "crate-brain-activator"]],
-        ),
+        ("crate-api", "", []),
+        ("crate-api", "agent", []),
+        ("crate-brain", "", [["crate-brain"]]),
+        ("crate-brain crate-brain-activator", "", BRAIN_BOTH),
+        # The profile is on in .env but nothing runs yet: the deploy starts them.
+        ("crate-api", "brain", BRAIN_BOTH),
+        ("crate-api", "agent,brain", BRAIN_BOTH),
+        ("crate-brain crate-brain-activator", "brain", BRAIN_BOTH),
     ],
 )
-def test_deploy_follows_the_pinned_catalog_image_only_where_it_runs(
-    tmp_path: Path, running: str, recreated: list
+def test_deploy_runs_the_catalog_where_its_profile_is_on_or_it_already_runs(
+    tmp_path: Path, running: str, profiles: str, recreated: list
 ) -> None:
+    (tmp_path / ".env").write_text(f"COMPOSE_PROFILES={profiles}\n")
     env, log = _fake_docker(tmp_path)
     env["FAKE_RUNNING"] = running
     script = (
         "COMPOSE=(docker compose -f docker-compose.yaml)\n"
-        + "\n".join(_shell_function(name) for name in ("log", "dc", "refresh_running_brain"))
+        + "\n".join(
+            _shell_function(name)
+            for name in (
+                "log",
+                "dc",
+                "env_file_value",
+                "env_value",
+                "brain_profile_is_on",
+                "refresh_running_brain",
+            )
+        )
         + "\nrefresh_running_brain\n"
     )
     subprocess.run(
@@ -524,9 +540,20 @@ def test_a_failed_catalog_refresh_never_fails_the_deploy(tmp_path: Path) -> None
         "exit 1\n"
     )
     docker.chmod(0o755)
+    (tmp_path / ".env").write_text("COMPOSE_PROFILES=brain\n")
     script = (
         "COMPOSE=(docker compose -f docker-compose.yaml)\n"
-        + "\n".join(_shell_function(name) for name in ("log", "dc", "refresh_running_brain"))
+        + "\n".join(
+            _shell_function(name)
+            for name in (
+                "log",
+                "dc",
+                "env_file_value",
+                "env_value",
+                "brain_profile_is_on",
+                "refresh_running_brain",
+            )
+        )
         + "\nrefresh_running_brain\n"
     )
     result = subprocess.run(
@@ -539,6 +566,68 @@ def test_a_failed_catalog_refresh_never_fails_the_deploy(tmp_path: Path) -> None
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def _brain_directories(tmp_path: Path, env_lines: list[str]) -> Path:
+    (tmp_path / ".env").write_text("\n".join(env_lines) + "\n")
+    script = (
+        "\n".join(
+            _shell_function(name)
+            for name in (
+                "env_file_value",
+                "env_value",
+                "brain_profile_is_on",
+                "prepare_brain_directories",
+            )
+        )
+        + "\nprepare_brain_directories\n"
+    )
+    subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return tmp_path / "data/crate-brain"
+
+
+def test_the_catalog_directories_exist_before_docker_can_create_them_as_root(
+    tmp_path: Path,
+) -> None:
+    root = _brain_directories(
+        tmp_path, [f"DATA_DIR={tmp_path}/data", "COMPOSE_PROFILES=agent,brain"]
+    )
+
+    # The activator moves files from incoming/ and writes status/.
+    assert (root / "catalog/incoming").is_dir()
+    assert (root / "catalog/status").is_dir()
+    assert (root / "state").is_dir()
+
+
+def test_a_custom_catalog_directory_is_prepared_where_it_points(tmp_path: Path) -> None:
+    custom = tmp_path / "elsewhere"
+    _brain_directories(
+        tmp_path,
+        [
+            f"DATA_DIR={tmp_path}/data",
+            "COMPOSE_PROFILES=brain",
+            f"CRATE_BRAIN_CATALOG_DIR={custom}",
+        ],
+    )
+
+    assert (custom / "incoming").is_dir()
+    assert (custom / "status").is_dir()
+
+
+def test_no_catalog_directory_is_created_when_the_profile_is_off(tmp_path: Path) -> None:
+    root = _brain_directories(tmp_path, [f"DATA_DIR={tmp_path}/data", "COMPOSE_PROFILES=agent"])
+
+    assert not root.exists()
+
+
+def test_preflight_prepares_the_catalog_directories() -> None:
+    assert "prepare_brain_directories" in _shell_function("cmd_preflight")
 
 
 def test_cmd_up_refreshes_the_catalog_before_it_may_return_early() -> None:
