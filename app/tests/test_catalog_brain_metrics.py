@@ -136,7 +136,9 @@ def test_client_records_outcome_and_duration_per_endpoint(recorded: Recorded):
             }
             for item in asked
         ]
-        return httpx.Response(200, json={"catalog_version": "2026-12-05", "results": found})
+        return httpx.Response(
+            200, json={"catalog_version": "2026-12-05", "results": found}
+        )
 
     with _client(handler) as client:
         client.health()
@@ -275,7 +277,9 @@ def test_a_failing_recorder_never_breaks_a_sweep(monkeypatch):
 
 @pg_only
 def test_an_unchanged_refresh_still_records_the_state_gauges(
-    pg_db, service: FakeService, recorded: Recorded  # noqa: F811
+    pg_db,
+    service: FakeService,
+    recorded: Recorded,  # noqa: F811
 ) -> None:
     # The usual day: same version, nothing outstanding. A gauge recorded only after a
     # sweep is gone after a restart and stays empty until the next catalog version.
@@ -292,7 +296,9 @@ def test_an_unchanged_refresh_still_records_the_state_gauges(
 
 @pg_only
 def test_a_refresh_records_what_it_swept(
-    pg_db, service: FakeService, recorded: Recorded  # noqa: F811
+    pg_db,
+    service: FakeService,
+    recorded: Recorded,  # noqa: F811
 ) -> None:
     artist = _artists(1)[0]
     service.facets = {artist["mbid"]: [_facet("origin", "Irun")]}
@@ -322,7 +328,9 @@ def test_a_refresh_records_what_it_swept(
 
 @pg_only
 def test_a_refresh_with_nothing_to_do_records_no_sweep(
-    pg_db, service: FakeService, recorded: Recorded  # noqa: F811
+    pg_db,
+    service: FakeService,
+    recorded: Recorded,  # noqa: F811
 ) -> None:
     _artists(1)
     _set_last_version("2026-12-05")

@@ -136,7 +136,9 @@ REQUIRED_ENV = {
 def _services_rendered(filename: str, tmp_path: Path, profiles: str) -> set[str]:
     env_file = tmp_path / "env"
     lines = (ROOT / ".env.example").read_text().splitlines()
-    env_file.write_text("\n".join(lines + [f"{k}={v}" for k, v in REQUIRED_ENV.items()]))
+    env_file.write_text(
+        "\n".join(lines + [f"{k}={v}" for k, v in REQUIRED_ENV.items()])
+    )
     env = {
         k: v
         for k, v in os.environ.items()

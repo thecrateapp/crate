@@ -620,8 +620,12 @@ def test_a_custom_catalog_directory_is_prepared_where_it_points(tmp_path: Path) 
     assert (custom / "status").is_dir()
 
 
-def test_no_catalog_directory_is_created_when_the_profile_is_off(tmp_path: Path) -> None:
-    root = _brain_directories(tmp_path, [f"DATA_DIR={tmp_path}/data", "COMPOSE_PROFILES=agent"])
+def test_no_catalog_directory_is_created_when_the_profile_is_off(
+    tmp_path: Path,
+) -> None:
+    root = _brain_directories(
+        tmp_path, [f"DATA_DIR={tmp_path}/data", "COMPOSE_PROFILES=agent"]
+    )
 
     assert not root.exists()
 
@@ -633,7 +637,9 @@ def test_preflight_prepares_the_catalog_directories() -> None:
 def test_cmd_up_refreshes_the_catalog_before_it_may_return_early() -> None:
     body = _shell_function("cmd_up")
 
-    assert body.index("refresh_running_brain") < body.index("No application service changed")
+    assert body.index("refresh_running_brain") < body.index(
+        "No application service changed"
+    )
 
 
 def _agent_tooling(deploy: str) -> list[str]:
