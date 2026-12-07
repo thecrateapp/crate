@@ -130,8 +130,10 @@ follow-up that touches those readers one by one.
   attributes, description, aliases, broader and narrower scenes, anchor labels or anchored scenes, a
   page of member artists and their top albums. Registered under an existing OpenAPI tag, added to
   `_AUTH_REQUIRED_PREFIXES`, with assertions in `test_openapi_contract.py`.
-- The artist page payload replaces scene and label pills in `facet_profile` with `scenes` and
-  `labels` arrays (slug, name, kind, place; label role). The facet pills still render era and origin.
+- The read adapter is the `artist_facet_assignments` view, redefined in 183 to also yield `scene` and
+  `label` rows from the entity tables (alias-resolved tag membership included). Every reader of the view,
+  `facet_profile` among them, keeps working unchanged. The artist page payload also gains `scenes` and
+  `labels` arrays with the entity data (slug, name, kind, place; label role) for the admin UI.
   The overflow indicator and ordering fix already committed (`a86cd70fb`) stays.
 - No Listen scene or label page in this PR (phase 2). The artist hero still shows scenes and labels as
   plain chips, not links, so the original bug (an approved scene missing from the hero) is fixed here.
