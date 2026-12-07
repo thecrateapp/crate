@@ -81,6 +81,14 @@ QUERIES = {
         "crate:stream_transcodes:increase15m",
         10,
     ),
+    "brain-up-min": Query("crate:brain_up:last2m", "min"),
+    "brain-catalog-age-max": Query("crate:brain_catalog_age_seconds:last5m", "max"),
+    "brain-client-error-ratio-max": Query(
+        "crate:catalog_brain_client_errors:ratio15m",
+        "max",
+        "crate:catalog_brain_requests:increase15m",
+        20,
+    ),
 }
 
 

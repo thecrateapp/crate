@@ -35,6 +35,16 @@ for enabling them, one rule at a time, after the PR3B shadow period.
 | Playback      | `playback/startup-p95`             | startup p95, ≥ 20 startups               | ≥ 5 s / ≤ 3 s     |
 | Playback      | `playback/transcode-failure-ratio` | transcode failure ratio, ≥ 10 transcodes | ≥ 0.2 / ≤ 0.1     |
 | Playback      | `playback/summary-stalls`          | MCP `get_playback_quality`               | ≥ 0.3 / ≤ 0.15    |
+| Catalog       | `catalog/brain-down`               | `min(crate:brain_up:last2m)`             | ≤ 0 / ≥ 1         |
+| Catalog       | `catalog/brain-catalog-stale`      | `max(crate:brain_catalog_age_seconds:…)` | ≥ 45 d / ≤ 42 d   |
+| Catalog       | `catalog/brain-client-errors`      | Crate client error ratio, ≥ 20 requests  | ≥ 0.2 / ≤ 0.1     |
+
+The three `catalog/*` rules cover the crate-brain service (see
+`docs/technical/crate-brain.md`). They need the same 7 to 14 days of shadow data as the
+rest, and they only have data once the `crate-brain` scrape job exists. Known limits:
+`brain-down` does not fire for a container that was stopped or removed, because
+Prometheus then has no target to report as down; and a failed activation has no alert of
+its own, it is only visible on the Crate Brain dashboard.
 
 Projector lag has no recording rule yet; the existing `projector/worker-evidence`
 rule keeps covering it. Start failures from playback intents and results wait for
