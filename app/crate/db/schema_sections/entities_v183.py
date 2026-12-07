@@ -19,6 +19,7 @@ def create_entities_v183_schema(cur) -> None:
     create_entity_tables_v183(cur)
     migrate_entity_facets_v183(cur)
     create_entity_assignment_views_v183(cur)
+    _create_facet_read_adapter(cur)
     _set_dimension_checks(cur, legacy=False)
 
 
@@ -383,6 +384,9 @@ def create_entity_assignment_views_v183(cur) -> None:
             WHERE assignment.{kind}_id IS NOT NULL
             {catalog_rows}
         """)
+
+
+def _create_facet_read_adapter(cur) -> None:
     cur.execute("""
         CREATE OR REPLACE VIEW artist_facet_assignments AS
         SELECT artist_id, dimension, slug, name

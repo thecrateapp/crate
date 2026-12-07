@@ -33,10 +33,23 @@ Ruling: La fusión de sellos registra MBIDs secundarios en una tabla con FK al s
 
 Ruling: La fusión conserva la asignación del destino cuando el mismo artista ya pertenece a ambas entidades - la clave solo admite una pertenencia y el destino prevalece - se pierde la procedencia de la asignación duplicada del origen.
 
+Ruling: Se retiró el alias ambiguo `uk hardcore` de `new-wave-of-british-hardcore` y `uk-crust-punk` en la copia versionada - el CSV lo asignaba a ambas y el diseño exige rechazar colisiones - una búsqueda por ese alias no propondrá ninguna de las dos.
+
+Ruling: `genres.csv` incluye 52 referencias adicionales tomadas de la columna `genre` de las escenas - esas referencias no estaban ni entre las 36 filas originales ni en la taxonomía base y el vocabulario debe validar en una instalación limpia - una instalación sin esos géneros incorpora los nombres que la hoja de escenas ya referencia.
+
+Ruling: El subcomando vive en `./crate` y delega a `python -m crate.entities_seed` - `crate/crate_cli.py` invoca el binario Rust de audio y no despacha comandos de administración - los despliegues con otro binario `crate` deben usar el script del repositorio o invocar el módulo Python en el contenedor.
+
+Ruling: En revisión 182 el importador puede preparar las tablas y vistas auxiliares bajo el bloqueo de migración - el diseño pide sembrar antes de migrar las facetas y 182 todavía carece de tablas de entidades - un importador previo a 183 crea las tablas de destino, mientras la vista de facetas de 182 sigue mostrando los datos anteriores.
+
+Ruling: Los enlaces de género de la semilla usan el origen `seed` de la vía existente `artist_genres` y conservan los anteriores - la importación es aditiva y no debe borrar el trabajo manual - los enlaces de la semilla no se pueden retirar quitando una fila del CSV.
+
+Ruling: El registro de la tarea de importación se agrupa con el registro de los demás handlers en la tarea 11 - la orden CLI y el importador quedan disponibles en la tarea 6 - un operador que aplique solo el commit 6 debe usar la CLI.
+
 ## Tareas terminadas
 
 - Tarea 1 · `c40c6465e` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_rules.py -q` · RED por módulo ausente, GREEN 8 passed.
 - Tarea 2 · `12946c4fd` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py -q` · RED 8 failed, 16 passed por falta de 183 y sus tablas, GREEN 24 passed (PostgreSQL 15 local, 0 omitidas).
 - Tarea 3 · `e27626b51` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_artist_facets.py tests/test_catalog_facets_migration.py -q` · RED 5 failed, 8 passed en migración (el downgrade aún no tenía vistas nuevas que quitar), GREEN 67 passed (PostgreSQL 15 local, 0 omitidas).
 - Tarea 4 · `abf3c29ed` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py tests/test_artist_facets.py tests/test_catalog_facets_migration.py -q` · RED 10 failed, 13 passed en migración (colisión de alias reproducida también tras corregir su fixture), GREEN 94 passed (PostgreSQL 15 local, 0 omitidas).
-- Tarea 5 · commit que contiene esta fila (`feat: add the scene and label entity repository and queries`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_db.py tests/test_entities_migration.py tests/test_db_access_boundaries.py tests/test_db_facade_exports.py -q` · RED por módulo ausente y una regresión de escena padre reproducida, GREEN 42 passed (PostgreSQL 15 local, 0 omitidas).
+- Tarea 5 · `460c21970` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_db.py tests/test_entities_migration.py tests/test_db_access_boundaries.py tests/test_db_facade_exports.py -q` · RED por módulo ausente y una regresión de escena padre reproducida, GREEN 42 passed (PostgreSQL 15 local, 0 omitidas).
+- Tarea 6 · commit que contiene esta fila (`feat: import the scene and label vocabulary and memberships`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_seed.py tests/test_entities_migration.py tests/test_db_access_boundaries.py -q` · RED por módulo ausente y presembrado que ocultaba facetas, GREEN 38 passed (PostgreSQL 15 local, 0 omitidas). `./crate entities import-seed --help` salió 0. Se importaron las 163 escenas y 23 sellos versionados en una base de pruebas.
