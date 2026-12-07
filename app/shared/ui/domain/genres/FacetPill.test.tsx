@@ -51,4 +51,38 @@ describe("FacetPill", () => {
       1,
     );
   });
+
+  it("says how many facets it left out instead of cutting them silently", () => {
+    const { container } = render(
+      <FacetPillRow
+        max={2}
+        items={[
+          { dimension: "scene", slug: "madchester", name: "madchester" },
+          { dimension: "origin", slug: "uk", name: "UK" },
+          { dimension: "era", slug: "1990s", name: "1990s" },
+          { dimension: "label", slug: "factory", name: "Factory" },
+        ]}
+      />,
+    );
+    expect(container.querySelectorAll('[data-slot="facet-pill"]')).toHaveLength(
+      2,
+    );
+    const overflow = container.querySelector(
+      '[data-slot="facet-pill-overflow"]',
+    );
+    expect(overflow).toHaveTextContent("+2");
+    expect(overflow).toHaveTextContent("more facets");
+  });
+
+  it("shows no overflow marker when every facet fits", () => {
+    const { container } = render(
+      <FacetPillRow
+        max={6}
+        items={[{ dimension: "origin", slug: "uk", name: "UK" }]}
+      />,
+    );
+    expect(
+      container.querySelector('[data-slot="facet-pill-overflow"]'),
+    ).toBeNull();
+  });
 });

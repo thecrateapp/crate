@@ -22,3 +22,17 @@ export const FacetValues: Story = {
     />
   ),
 };
+export const Overflowing: Story = {
+  render: () => (
+    <FacetPillRow
+      max={3}
+      items={[
+        { dimension: "scene", slug: "madchester", name: "madchester" },
+        { dimension: "era", slug: "1990s", name: "1990s" },
+        { dimension: "origin", slug: "united-kingdom", name: "United Kingdom" },
+        { dimension: "label", slug: "factory", name: "Factory" },
+        { dimension: "label", slug: "creation", name: "Creation" },
+      ]}
+    />
+  ),
+};

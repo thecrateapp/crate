@@ -13,7 +13,7 @@ import { DocHeading } from "../components/DocHeading";
 
 - Shows a facet dimension and value in one rounded pill, separated with the same vertical divider as GenrePill.
 - Values use the warning amber (`--state-warning`) through the `.crate-facet-pill-value` recipe; do not restyle them in callers.
-- FacetPillRow wraps and bounds a list of deduplicated dimension/slug values.
+- FacetPillRow wraps and bounds a list of deduplicated dimension/slug values. When the list is longer than `max` it ends with a dashed "+N" marker (read as "N more facets") instead of cutting the rest silently; callers order the list by importance, since only the first `max` show.
 - The visible dimension and value are the accessible text: a visually hidden ": " joins them, so assistive technology reads "dimension: value". No aria-label, aria-hidden value or native title tooltip; interactive wrappers (buttons, links) supply their own action names.
 
 <DocHeading as="h2">Component</DocHeading>

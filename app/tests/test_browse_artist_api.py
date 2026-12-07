@@ -861,10 +861,9 @@ def test_build_genre_facet_profile_matches_original_hybrid_slug(
     if has_hybrid:
         expected = [
             {"dimension": "era", "slug": "1960s", "name": "1960s"},
+            {"dimension": "origin", "slug": "france", "name": "France"},
         ]
     expected.append({"dimension": "label", "slug": "dischord", "name": "Dischord"})
-    if has_hybrid:
-        expected.append({"dimension": "origin", "slug": "france", "name": "France"})
     assert (
         build_genre_facet_profile(
             catalog,
@@ -876,6 +875,51 @@ def test_build_genre_facet_profile_matches_original_hybrid_slug(
         )
         == expected
     )
+
+
+def test_build_genre_facet_profile_lists_the_scene_before_hybrid_facets():
+    """The artist hero shows only the first facets, so a scene must not sort last."""
+    from crate.api.browse_shared import build_genre_facet_profile
+
+    catalog = {
+        "punk": {
+            "facets": [],
+            "raw_tags": [
+                {
+                    "slug": "punk-1990s",
+                    "facets": [
+                        {"dimension": "era", "slug": "1990s", "name": "1990s"},
+                        {"dimension": "era", "slug": "2000s", "name": "2000s"},
+                        {"dimension": "era", "slug": "2010s", "name": "2010s"},
+                        {"dimension": "label", "slug": "epitaph", "name": "Epitaph"},
+                        {"dimension": "label", "slug": "reprise", "name": "Reprise"},
+                        {"dimension": "origin", "slug": "usa", "name": "USA"},
+                    ],
+                }
+            ],
+        }
+    }
+    scene = {"dimension": "scene", "slug": "east-bay-punk", "name": "east bay punk"}
+
+    profile = build_genre_facet_profile(
+        catalog,
+        {"punk-1990s": "punk"}.get,
+        artist_tags=["punk-1990s"],
+        artist_facets=[scene],
+    )
+
+    assert len(profile) == 7
+    assert profile[0] == scene
+    # ARTIST_FACET_DIMENSIONS is the display priority: scene, era, origin, label.
+    assert [item["dimension"] for item in profile] == [
+        "scene",
+        "era",
+        "era",
+        "era",
+        "origin",
+        "label",
+        "label",
+    ]
 
 
 @pytest.mark.parametrize(
