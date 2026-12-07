@@ -10,6 +10,7 @@ interface Props {
 const { kind = "in-development", locale = "en" } = Astro.props;
 const labels = {
   "in-development": "status.inDevelopment",
+  beta: "status.beta",
   "optional-llm": "status.optionalLlm",
   "opt-in": "status.optIn",
   available: "status.available",
@@ -58,6 +59,7 @@ const label = t(labels[kind], locale);
     background: var(--cyan-hi);
   }
 
+  .beta,
   .opt-in,
   .available {
     border-color: rgba(103, 232, 249, 0.35);

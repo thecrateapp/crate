@@ -36,6 +36,11 @@ describe("legal pages", () => {
     expect(Number.isNaN(Date.parse(data.updated))).toBe(false);
   });
 
+  it.each(pages)("%s names no private instance of the maintainer", (name) => {
+    const body = readFileSync(join(dir, name), "utf8");
+    expect(body).not.toMatch(/lespedants/i);
+  });
+
   it.each(pages)(
     "%s names a contact address and no streaming brands",
     (name) => {

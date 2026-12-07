@@ -1,6 +1,6 @@
 ---
 import { t } from "../i18n";
-import { downloads } from "../lib/downloads";
+import { apps } from "../content/apps/en";
 import InstallCommand from "./InstallCommand.astro";
 
 interface Props {
@@ -8,10 +8,13 @@ interface Props {
 }
 
 const { locale = "en" } = Astro.props;
-const platforms = [...new Set(downloads.map((download) => download.platform))].map((platform) => ({
-  platform,
-  builds: downloads.filter((download) => download.platform === platform),
-}));
+// Each device opens its own chapter on /apps, where the steps are. A direct
+// download would skip them, and Mac, Windows and Linux each need one.
+const ORDER = ["macos", "windows", "linux", "android", "ios"];
+const platforms = ORDER.flatMap((id) => {
+  const platform = apps.platforms.find((candidate) => candidate.id === id);
+  return platform ? [{ id, label: platform.device.label, sub: platform.device.sub }] : [];
+});
 ---
 
 <section class="get" id="get" data-reveal aria-labelledby="get-title">
@@ -28,24 +31,19 @@ const platforms = [...new Set(downloads.map((download) => download.platform))].m
     <p class="eyebrow">{t("get.clients", locale)}</p>
     <dl class="apps">
       {
-        platforms.map(({ platform, builds }) => (
+        platforms.map(({ id, label, sub }) => (
           <div class="platform">
-            <dt>{platform}</dt>
-            <dd>
-              {builds.map((build) => (
-                <a class="u-link" href={build.url}>
-                  {build.label}
-                </a>
-              ))}
-            </dd>
+            <dt>
+              <a class="row-link" href={`/apps#${id}`}>
+                {label}
+              </a>
+            </dt>
+            <dd class="note">{sub}</dd>
           </div>
         ))
       }
-      <div class="platform">
-        <dt>iOS</dt>
-        <dd class="note">{t("get.ios", locale)}</dd>
-      </div>
     </dl>
+    <a class="u-link" href="/apps">{t("get.allApps", locale)}</a>
   </div>
 </section>
 
@@ -89,12 +87,40 @@ const platforms = [...new Set(downloads.map((download) => download.platform))].m
   }
 
   .platform {
+    position: relative;
     display: grid;
     grid-template-columns: 110px 1fr;
     gap: 16px;
     align-items: baseline;
     padding: 16px 0;
     border-top: 1px solid var(--line);
+  }
+
+  /* The whole row is the link, so the target is the row, not the word. */
+  .row-link {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .row-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .row-link:focus-visible {
+    outline: none;
+  }
+
+  .row-link:focus-visible::after {
+    outline: 2px solid var(--cyan-hi);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  .platform:hover dt,
+  .platform:focus-within dt {
+    color: var(--cyan-hi);
   }
 
   dt {
