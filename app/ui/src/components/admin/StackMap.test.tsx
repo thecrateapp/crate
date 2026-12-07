@@ -640,6 +640,36 @@ describe("StackMap 3D view", () => {
     expect(screen.queryByTestId("stack-map-3d")).toBeNull();
   });
 
+  it("lists optional absent services as Not enabled", async () => {
+    const user = userEvent.setup();
+    const data = snapshot();
+    data.notEnabled = [
+      {
+        service: "crate-brain",
+        stackId: "app",
+        label: "Crate Brain",
+        description: "Precomputed music catalog.",
+      },
+    ];
+    render(<StackMap snapshot={data} />);
+    await user.click(screen.getByText("Service index"));
+
+    const group = screen.getByRole("group", { name: "Crate services" });
+    const row = within(group).getByText("Crate Brain").closest("div")!;
+    expect(row).toHaveTextContent("Not enabled");
+    // No node and no button: there is nothing to inspect.
+    expect(
+      screen.queryByRole("button", { name: "Select Crate Brain from index" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Inspect Crate Brain" }),
+    ).toBeNull();
+    // The index counts the services that exist.
+    expect(screen.getByText("Service index").parentElement).toHaveTextContent(
+      "6",
+    );
+  });
+
   it("falls back to 2D with a notice when the graphics context is lost", async () => {
     const user = userEvent.setup();
     window.localStorage.setItem(STACK_MAP_VIEW_STORAGE_KEY, "3d");

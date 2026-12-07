@@ -496,6 +496,25 @@
 .stack-map__relations button:focus-visible {
   color: var(--accent-action-hi);
 }
+/* An optional service the operator has not turned on: listed, not selectable. */
+.stack-map__list-off {
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-quiet);
+  color: var(--text-muted);
+  font-family: var(--font-brand);
+  font-size: 13px;
+}
+.stack-map__list-off > span:last-child {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-subtle);
+}
 .stack-map__list button > span:last-child,
 .stack-map__relation-kind {
   font-family: var(--font-mono);

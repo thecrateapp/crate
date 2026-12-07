@@ -917,7 +917,10 @@ export function StackMap({
               const members = inventory.services.filter(
                 (service) => service.stackId === stack.id,
               );
-              if (!members.length) return null;
+              const off = (snapshot.notEnabled ?? []).filter(
+                (item) => item.stackId === stack.id,
+              );
+              if (!members.length && !off.length) return null;
               return (
                 <section
                   key={stack.id}
@@ -957,6 +960,23 @@ export function StackMap({
                           {observed ? service.runtimeState : "unknown"}
                         </span>
                       </button>
+                    ))}
+                    {off.map((item) => (
+                      <div
+                        key={item.service}
+                        className="stack-map__list-off"
+                        title={item.description}
+                      >
+                        <span className="stack-map__list-name">
+                          <i
+                            className="stack-map__stack-mark"
+                            data-kind={stack.kind}
+                            aria-hidden="true"
+                          />
+                          {item.label}
+                        </span>
+                        <span>Not enabled</span>
+                      </div>
                     ))}
                   </div>
                 </section>

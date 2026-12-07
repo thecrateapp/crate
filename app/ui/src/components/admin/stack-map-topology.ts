@@ -10,6 +10,9 @@ export interface StackMapServiceDeclaration {
   stack: "application" | "observability";
   tier: StackMapTier;
   order: number;
+  /** Runs only when the operator turns it on (a compose profile): when it is
+   * absent from the inventory the map lists it as «Not enabled», not as failing. */
+  optional?: boolean;
 }
 
 export const STACK_SERVICE_CATALOG: Record<string, StackMapServiceDeclaration> =
@@ -187,6 +190,22 @@ export const STACK_SERVICE_CATALOG: Record<string, StackMapServiceDeclaration> =
       tier: "service",
       order: 22,
     },
+    "crate-brain": {
+      label: "Crate Brain",
+      description: "Precomputed music catalog: artist, album and track facets.",
+      stack: "application",
+      tier: "data",
+      order: 23,
+      optional: true,
+    },
+    "crate-brain-activator": {
+      label: "Catalog activator",
+      description: "Verifies and activates published catalogs, with rollback.",
+      stack: "application",
+      tier: "service",
+      order: 24,
+      optional: true,
+    },
   };
 
 export const STACK_HUBS: Record<"application" | "observability", string> = {
@@ -280,4 +299,10 @@ export const STACK_CONNECTIONS: [string, string, StackMapConnection["kind"]][] =
     ["crate-prometheus", "crate-analysis-worker", "telemetry"],
     ["crate-prometheus", "crate-playback-worker", "telemetry"],
     ["crate-prometheus", "crate-media-worker", "telemetry"],
+    // Crate Brain is optional: edges to a service that is absent are dropped.
+    ["crate-api", "crate-brain", "request"],
+    ["crate-worker", "crate-brain", "request"],
+    ["crate-maintenance-worker", "crate-brain", "request"],
+    ["crate-brain-activator", "crate-brain", "request"],
+    ["crate-prometheus", "crate-brain", "telemetry"],
   ];

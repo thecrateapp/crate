@@ -225,6 +225,82 @@ describe("applyStackResources", () => {
   });
 });
 
+describe("crate-brain in the stack map", () => {
+  const options = { stale: false, observedAt: "2026-12-07T12:00:00Z" };
+
+  it("decorates crate-brain and its activator as data and service nodes", () => {
+    const map = inventoryToStackMap(
+      inventory([
+        service("crate", "crate-api"),
+        service("crate", "crate-worker"),
+        service("crate", "crate-maintenance-worker"),
+        service("crate", "crate-brain"),
+        service("crate", "crate-brain-activator"),
+        service("crate-observability", "crate-prometheus"),
+      ]),
+      options,
+    );
+    const brain = map.services.find((item) => item.id === "crate/crate-brain")!;
+    const activator = map.services.find(
+      (item) => item.id === "crate/crate-brain-activator",
+    )!;
+
+    expect(brain).toMatchObject({
+      label: "Crate Brain",
+      stackId: "application",
+      tier: "data",
+    });
+    expect(activator).toMatchObject({
+      label: "Catalog activator",
+      stackId: "application",
+      tier: "service",
+    });
+    const into = map.connections
+      .filter((edge) => edge.target === brain.id)
+      .map((edge) => `${edge.source}:${edge.kind}`)
+      .sort();
+    expect(into).toEqual([
+      "crate-observability/crate-prometheus:telemetry",
+      "crate/crate-api:request",
+      "crate/crate-brain-activator:request",
+      "crate/crate-maintenance-worker:request",
+      "crate/crate-worker:request",
+    ]);
+    expect(map.notEnabled ?? []).toEqual([]);
+  });
+
+  it("drops brain edges when the profile is off", () => {
+    const map = inventoryToStackMap(
+      inventory([
+        service("crate", "crate-api"),
+        service("crate", "crate-worker"),
+        service("crate-observability", "crate-prometheus"),
+      ]),
+      options,
+    );
+
+    expect(
+      map.connections.filter((edge) =>
+        [edge.source, edge.target].some((id) => id.includes("brain")),
+      ),
+    ).toEqual([]);
+    expect(map.notEnabled?.map((item) => item.service)).toEqual([
+      "crate-brain",
+      "crate-brain-activator",
+    ]);
+    expect(map.notEnabled?.[0]).toMatchObject({
+      stackId: "application",
+      label: "Crate Brain",
+    });
+  });
+
+  it("lists nothing as not enabled when the inventory is unavailable", () => {
+    const map = inventoryToStackMap(null, { stale: false, observedAt: null });
+
+    expect(map.notEnabled ?? []).toEqual([]);
+  });
+});
+
 describe("stack activity roles", () => {
   it("gives every worker queue a consumer, so its tasks reach a worker", () => {
     const consumed = new Set(

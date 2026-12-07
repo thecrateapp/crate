@@ -294,6 +294,21 @@ describe("summarizeStack", () => {
     });
   });
 
+  it("optional services that are absent never count as failing", () => {
+    const data = snapshot();
+    const before = summarizeStack(data, "app");
+    data.notEnabled = [
+      {
+        service: "crate-brain",
+        stackId: "app",
+        label: "Crate Brain",
+        description: "Precomputed music catalog.",
+      },
+    ];
+
+    expect(summarizeStack(data, "app")).toEqual(before);
+  });
+
   it("never certifies health from a stale or unavailable snapshot", () => {
     for (const availability of ["stale", "unavailable"] as const) {
       const data = { ...snapshot(), availability };

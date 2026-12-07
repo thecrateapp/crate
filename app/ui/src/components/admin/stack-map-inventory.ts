@@ -2,7 +2,11 @@ import {
   RESOURCES_MAX_AGE_MS,
   type StackActivityResources,
 } from "./stack-map-activity";
-import type { StackMapService, StackMapSnapshot } from "./stack-map-model";
+import type {
+  StackMapNotEnabled,
+  StackMapService,
+  StackMapSnapshot,
+} from "./stack-map-model";
 import {
   STACK_ACTIVITY_ROLES,
   STACK_CONNECTIONS,
@@ -102,6 +106,25 @@ export function inventoryToStackMap(
       hubId: owned ? hub : undefined,
     };
   });
+  // Optional services the inventory does not list: the operator did not turn
+  // them on. Only an observed inventory can say so.
+  const running = new Set(entries.map((entry) => entry.service));
+  const notEnabled: StackMapNotEnabled[] = available
+    ? Object.entries(STACK_SERVICE_CATALOG)
+        .filter(
+          ([service, declaration]) =>
+            declaration.optional &&
+            !running.has(service) &&
+            inventory!.stacks.some((stack) => stack.id === declaration.stack),
+        )
+        .sort(([, first], [, second]) => first.order - second.order)
+        .map(([service, declaration]) => ({
+          service,
+          stackId: declaration.stack,
+          label: declaration.label,
+          description: declaration.description,
+        }))
+    : [];
   return {
     host: {
       id: inventory?.host.id ?? "unknown",
@@ -113,6 +136,7 @@ export function inventoryToStackMap(
     },
     stacks,
     services,
+    notEnabled,
     connections,
     availability: !available ? "unavailable" : stale ? "stale" : "available",
     observedAt,

@@ -35,6 +35,15 @@ export interface StackMapConnection {
   kind: "request" | "data" | "queue" | "telemetry";
 }
 
+/** An optional service the operator has not turned on: it has no node and no
+ * edges, and never counts as failing. */
+export interface StackMapNotEnabled {
+  service: string;
+  stackId: string;
+  label: string;
+  description: string;
+}
+
 export interface StackMapSnapshot {
   host: {
     id: string;
@@ -52,6 +61,7 @@ export interface StackMapSnapshot {
     hubId?: string;
   }[];
   services: StackMapService[];
+  notEnabled?: StackMapNotEnabled[];
   connections: StackMapConnection[];
   availability: "available" | "stale" | "unavailable";
   observedAt: string | null;
