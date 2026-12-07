@@ -313,6 +313,31 @@ describe("Genres page", () => {
     );
   });
 
+  it("prefills the Tags search and status from a link out of Labels", () => {
+    useApiMock.mockImplementation(() => empty());
+
+    renderGenreList("/genres?view=tags&tagStatus=hybrid&tagQuery=factory-sound");
+
+    expect(screen.getByRole("searchbox", { name: "Search tags" })).toHaveValue(
+      "factory-sound",
+    );
+    const urls = useApiMock.mock.calls
+      .map(([url]) => url as string | null)
+      .filter((url) => url?.startsWith("/api/genres/taxonomy/raw-tags?"));
+    const last = new URL(urls[urls.length - 1] ?? "", "http://admin.test");
+    expect(last.searchParams.get("q")).toBe("factory-sound");
+    expect(last.searchParams.get("status")).toBe("hybrid");
+  });
+
+  it("opens the Scenes and Labels tabs from the URL", () => {
+    useApiMock.mockImplementation(() => empty());
+
+    renderGenreList("/genres?view=labels");
+
+    expect(screen.getByRole("tab", { name: "Labels", selected: true })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Scenes" })).toBeVisible();
+  });
+
   it("keeps unmapped raw tags in the Tags tab without links to a genre page", () => {
     useApiMock.mockImplementation((url: string | null) =>
       url?.startsWith("/api/genres/taxonomy/raw-tags?")

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { AdminSelect } from "@crate/ui/composites/AdminSelect";
 import { FacetPill } from "@crate/ui/domain/genres/FacetPill";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
@@ -9,6 +9,7 @@ import { Button } from "@crate/ui/shadcn/button";
 import { OpsPanel, OpsRefreshNotice } from "@/components/admin/ops-surfaces";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
+import { registryUrls } from "@/lib/catalog-registry";
 import { FacetAssignmentsEditor } from "./FacetAssignmentsEditor";
 import { FacetDuplicateReviewDialog } from "./FacetDuplicateReviewDialog";
 import { FACET_PAGE_SIZE, FacetPageControls } from "./FacetPageControls";
@@ -63,6 +64,16 @@ export function GenreFacetsPane({
   const detail = useApi<SourcePage>(
     selection
       ? `${FACET_INVENTORY}/${selection[0]}/${selection[1]}/sources?limit=${FACET_PAGE_SIZE}&offset=${detailOffset}`
+      : null,
+  );
+  // Scene and label values the catalog publishes have a tab of their own.
+  const registryKind =
+    selection && (selection[0] === "scene" || selection[0] === "label")
+      ? selection[0]
+      : null;
+  const registryEntry = useApi<{ slug: string | null }>(
+    registryKind && selection?.[1]
+      ? registryUrls.detail(registryKind, selection[1])
       : null,
   );
   const values = inventory.data?.items ?? [];
@@ -232,6 +243,18 @@ export function GenreFacetsPane({
             </MonoLabel>
             {selected && <FacetPill item={selected} />}
           </div>
+          {registryKind &&
+          selection &&
+          registryEntry.data?.slug === selection[1] ? (
+            <p className="mb-4 mt-0 text-sm">
+              <Link
+                to={`/genres?view=${registryKind}s&${registryKind}=${selection[1]}`}
+                className="text-accent-action-hi underline"
+              >
+                {registryKind === "scene" ? "View in Scenes" : "View in Labels"}
+              </Link>
+            </p>
+          ) : null}
           {!selection ? (
             <p className="m-0 py-5 text-sm text-text-muted">
               Select a facet to see its assignments.

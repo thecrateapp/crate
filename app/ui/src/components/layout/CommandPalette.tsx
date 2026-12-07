@@ -264,6 +264,16 @@ export function CommandPalette() {
       capabilities: ["library.metadata.write"],
     },
     {
+      label: "Scenes",
+      path: "/genres?view=scenes",
+      capabilities: ["library.view"],
+    },
+    {
+      label: "Labels",
+      path: "/genres?view=labels",
+      capabilities: ["library.view"],
+    },
+    {
       label: "Bandcamp",
       path: "/bandcamp",
       capabilities: ["library.bandcamp.manage"],

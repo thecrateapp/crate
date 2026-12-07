@@ -116,6 +116,40 @@ describe("GenreFacetsPane", () => {
     });
   });
 
+  it("offers the registry tab when the catalog publishes the selected value", () => {
+    useApiMock.mockImplementation((url: string | null) => ({
+      data: !url
+        ? null
+        : url.includes("/registry/")
+          ? { slug: "madchester" }
+          : url.includes("/sources")
+            ? sources
+            : inventory,
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    }));
+    renderWithAdminProviders(<GenreFacetsPane canCurate />, {
+      route: "/genres?facet=scene:madchester",
+    });
+
+    expect(screen.getAllByRole("link", { name: "View in Scenes" })).toHaveLength(
+      1,
+    );
+    expect(screen.getByRole("link", { name: "View in Scenes" })).toHaveAttribute(
+      "href",
+      "/genres?view=scenes&scene=madchester",
+    );
+  });
+
+  it("does not offer the registry tab for an unpublished value", () => {
+    renderWithAdminProviders(<GenreFacetsPane canCurate />, {
+      route: "/genres?facet=scene:madchester",
+    });
+
+    expect(screen.queryByRole("link", { name: /View in/ })).toBeNull();
+  });
+
   it("keeps catalog assignments read-only while hybrid tags stay editable", () => {
     renderWithAdminProviders(<GenreFacetsPane canCurate />, {
       route: "/genres?facet=scene:madchester",
