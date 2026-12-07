@@ -73,13 +73,12 @@ export function CatalogStatusPanel({
                     <TableRow key={dimension}>
                       <TableHead scope="row">{dimension}</TableHead>
                       {FACET_CONFIDENCES.map((confidence) => (
-                        <TableCell
-                          key={confidence}
-                          className="text-right font-mono tabular-nums"
-                        >
-                          {formatNumber(
-                            countOf(status.counts, dimension, confidence),
-                          )}
+                        <TableCell key={confidence} className="text-right">
+                          <span className="font-mono tabular-nums">
+                            {formatNumber(
+                              countOf(status.counts, dimension, confidence),
+                            )}
+                          </span>
                         </TableCell>
                       ))}
                     </TableRow>

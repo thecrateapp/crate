@@ -152,14 +152,15 @@ function FacetRow({
           Remove
         </Button>
       ) : (
-        <Switch
-          aria-label={`Keep ${row.type} ${row.value}`}
-          aria-describedby={notes.length ? noteId : undefined}
-          checked={row.kept}
-          disabled={disabled}
-          onCheckedChange={(checked) => onKeep(row, checked)}
-          className="mt-0.5 shrink-0"
-        />
+        <div className="mt-0.5 shrink-0">
+          <Switch
+            aria-label={`Keep ${row.type} ${row.value}`}
+            aria-describedby={notes.length ? noteId : undefined}
+            checked={row.kept}
+            disabled={disabled}
+            onCheckedChange={(checked) => onKeep(row, checked)}
+          />
+        </div>
       )}
     </li>
   );

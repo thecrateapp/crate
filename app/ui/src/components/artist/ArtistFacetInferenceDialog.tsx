@@ -169,10 +169,7 @@ export function ArtistFacetInferenceDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        size="md"
-        className="flex max-h-[min(88dvh,860px)] flex-col overflow-hidden"
-      >
+      <DialogContent size="md" className="flex flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle className="font-display">
             Review facets for {artist.name}
@@ -182,7 +179,9 @@ export function ArtistFacetInferenceDialog({
             on, up to {MAX_ARTIST_FACETS}.
           </DialogDescription>
         </DialogHeader>
-        <div className="-ml-1 -mr-3 min-h-0 flex-1 overflow-y-auto pb-1 pl-1 pr-3">
+        {/* The body scrolls inside the dialog: the cap is the dialog's old 88dvh
+            (860px) less the header and footer. */}
+        <div className="-ml-1 -mr-3 max-h-[calc(min(88dvh,860px)-14rem)] min-h-0 flex-1 overflow-y-auto pb-1 pl-1 pr-3">
           {waiting ? (
             <div
               data-testid="artist-facet-waiting"

@@ -72,11 +72,10 @@ function CountsTable({ batch }: { batch: CatalogFacetBatch }) {
           <TableRow key={dimension}>
             <TableHead scope="row">{dimension}</TableHead>
             {CATALOG_FACET_CHANGE_ACTIONS.map((action) => (
-              <TableCell
-                key={action}
-                className="text-right font-mono tabular-nums"
-              >
-                {formatNumber(countOf(batch.counts, dimension, action))}
+              <TableCell key={action} className="text-right">
+                <span className="font-mono tabular-nums">
+                  {formatNumber(countOf(batch.counts, dimension, action))}
+                </span>
               </TableCell>
             ))}
           </TableRow>
@@ -102,14 +101,18 @@ function ChangesTable({ changes }: { changes: CatalogFacetChange[] }) {
           <TableRow
             key={`${change.artist_id}:${change.dimension}:${change.slug}`}
           >
-            <TableCell className="text-text-primary">
-              {change.artist_name ?? `Deleted artist ${change.artist_id}`}
+            <TableCell>
+              <span className="text-text-primary">
+                {change.artist_name ?? `Deleted artist ${change.artist_id}`}
+              </span>
             </TableCell>
-            <TableCell className="text-text-secondary">
-              {DIMENSION_LABEL[change.dimension] ?? change.dimension}
+            <TableCell>
+              <span className="text-text-secondary">
+                {DIMENSION_LABEL[change.dimension] ?? change.dimension}
+              </span>
             </TableCell>
-            <TableCell className="text-text-secondary">
-              {changeValue(change)}
+            <TableCell>
+              <span className="text-text-secondary">{changeValue(change)}</span>
             </TableCell>
             <TableCell>
               <InfoBadge

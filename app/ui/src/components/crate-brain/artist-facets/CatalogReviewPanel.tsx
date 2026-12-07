@@ -88,20 +88,28 @@ export function CatalogReviewPanel() {
                   <TableBody>
                     {review.items.map((item) => (
                       <TableRow key={item.artist_id}>
-                        <TableCell className="text-text-primary">
-                          {item.name}
+                        <TableCell>
+                          <span className="text-text-primary">{item.name}</span>
                         </TableCell>
-                        <TableCell className="min-w-[18rem] break-all font-mono text-xs">
-                          {item.mbid ?? "—"}
+                        <TableCell className="min-w-[18rem] break-all">
+                          <span className="font-mono text-xs">
+                            {item.mbid ?? "—"}
+                          </span>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {item.catalog_version ?? "—"}
+                        <TableCell>
+                          <span className="font-mono text-xs">
+                            {item.catalog_version ?? "—"}
+                          </span>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {item.error_code ?? "—"}
+                        <TableCell>
+                          <span className="font-mono text-xs">
+                            {item.error_code ?? "—"}
+                          </span>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap font-mono text-xs">
-                          {formatTime(item.checked_at)}
+                        <TableCell className="whitespace-nowrap">
+                          <span className="font-mono text-xs">
+                            {formatTime(item.checked_at)}
+                          </span>
                         </TableCell>
                       </TableRow>
                     ))}

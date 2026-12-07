@@ -81,8 +81,8 @@ export function CatalogSuppressionsPanel() {
               <TableBody>
                 {data.items.map((item) => (
                   <TableRow key={`${item.dimension}:${item.slug}`}>
-                    <TableCell className="text-text-primary">
-                      <span className="font-mono text-xs">
+                    <TableCell>
+                      <span className="font-mono text-xs text-text-primary">
                         {DIMENSION_LABEL[item.dimension]} · {item.slug}
                       </span>
                     </TableCell>
@@ -90,11 +90,15 @@ export function CatalogSuppressionsPanel() {
                     <TableCell className="min-w-[14rem]">
                       {item.reason}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {item.affected_artists}
+                    <TableCell>
+                      <span className="font-mono text-xs">
+                        {item.affected_artists}
+                      </span>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap font-mono text-xs">
-                      {formatTime(item.created_at)}
+                    <TableCell className="whitespace-nowrap">
+                      <span className="font-mono text-xs">
+                        {formatTime(item.created_at)}
+                      </span>
                     </TableCell>
                     {canManage ? (
                       <TableCell>
