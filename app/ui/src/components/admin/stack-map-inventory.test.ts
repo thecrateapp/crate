@@ -91,6 +91,21 @@ describe("inventoryToStackMap", () => {
     expect(map.metricsSource).toBeNull();
   });
 
+  it("keeps the API at the centre when the stack names services without the crate- prefix", () => {
+    const map = inventoryToStackMap(
+      inventory([
+        service("crate-dev", "crate-brain"),
+        service("crate-dev", "api"),
+        service("crate-dev", "worker"),
+      ]),
+      { stale: false, observedAt: "2026-11-01T12:00:00Z" },
+    );
+
+    expect(map.stacks.find((stack) => stack.id === "application")!.hubId).toBe(
+      "crate-dev/api",
+    );
+  });
+
   it("keeps undeclared services under their own name", () => {
     const map = inventoryToStackMap(inventory([service("crate", "slskd")]), {
       stale: false,
@@ -240,9 +255,9 @@ describe("crate-brain in the stack map", () => {
     );
     const byId = Object.fromEntries(map.services.map((item) => [item.id, item]));
 
-    expect(byId["crate/crate-brain"].facts).toEqual(facts);
-    expect(byId["crate/crate-api"].facts).toBeUndefined();
-    expect(byId["crate/crate-worker"].facts).toBeUndefined();
+    expect(byId["crate/crate-brain"]!.facts).toEqual(facts);
+    expect(byId["crate/crate-api"]!.facts).toBeUndefined();
+    expect(byId["crate/crate-worker"]!.facts).toBeUndefined();
   });
 
   it("decorates crate-brain and its activator as data and service nodes", () => {

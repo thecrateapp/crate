@@ -96,7 +96,10 @@ export function inventoryToStackMap(
     return from && to ? [{ source: from, target: to, kind }] : [];
   });
   const stacks = (available ? inventory!.stacks : []).map((stack) => {
-    const hub = idsByService.get(STACK_HUBS[stack.id]);
+    // The development stack names its services without the `crate-` prefix.
+    const hub =
+      idsByService.get(STACK_HUBS[stack.id]) ??
+      idsByService.get(STACK_HUBS[stack.id].replace(/^crate-/, ""));
     const owned = entries.some(
       (entry) => entry.id === hub && entry.stack_id === stack.id,
     );
