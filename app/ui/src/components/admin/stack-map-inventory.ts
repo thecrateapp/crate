@@ -66,8 +66,14 @@ export function inventoryToStackMap(
 ): StackMapSnapshot {
   const available = inventory?.availability === "available";
   const entries = available ? inventory!.services : [];
+  // The development stack names its services without the `crate-` prefix
+  // (`api`, `worker`): they are the same services the catalogue declares.
+  const canonical = (name: string) =>
+    name in STACK_SERVICE_CATALOG || !(`crate-${name}` in STACK_SERVICE_CATALOG)
+      ? name
+      : `crate-${name}`;
   const services: StackMapService[] = entries.map((entry) => {
-    const declaration = STACK_SERVICE_CATALOG[entry.service];
+    const declaration = STACK_SERVICE_CATALOG[canonical(entry.service)];
     return {
       id: entry.id,
       stackId: entry.stack_id,
@@ -80,15 +86,16 @@ export function inventoryToStackMap(
       memoryMiB: null,
       tier: declaration?.tier ?? "service",
       order: declaration?.order,
-      activity: STACK_ACTIVITY_ROLES[entry.service],
+      activity: STACK_ACTIVITY_ROLES[canonical(entry.service)],
       facts: entry.facts?.length ? entry.facts : undefined,
     };
   });
   const idsByService = new Map<string, string>();
   for (const entry of entries) {
-    const declared = STACK_SERVICE_CATALOG[entry.service]?.stack;
-    if (!idsByService.has(entry.service) || declared === entry.stack_id)
-      idsByService.set(entry.service, entry.id);
+    const name = canonical(entry.service);
+    const declared = STACK_SERVICE_CATALOG[name]?.stack;
+    if (!idsByService.has(name) || declared === entry.stack_id)
+      idsByService.set(name, entry.id);
   }
   const connections = STACK_CONNECTIONS.flatMap(([source, target, kind]) => {
     const from = idsByService.get(source);
@@ -96,10 +103,7 @@ export function inventoryToStackMap(
     return from && to ? [{ source: from, target: to, kind }] : [];
   });
   const stacks = (available ? inventory!.stacks : []).map((stack) => {
-    // The development stack names its services without the `crate-` prefix.
-    const hub =
-      idsByService.get(STACK_HUBS[stack.id]) ??
-      idsByService.get(STACK_HUBS[stack.id].replace(/^crate-/, ""));
+    const hub = idsByService.get(STACK_HUBS[stack.id]);
     const owned = entries.some(
       (entry) => entry.id === hub && entry.stack_id === stack.id,
     );
@@ -113,7 +117,7 @@ export function inventoryToStackMap(
   });
   // Optional services the inventory does not list: the operator did not turn
   // them on. Only an observed inventory can say so.
-  const running = new Set(entries.map((entry) => entry.service));
+  const running = new Set(entries.map((entry) => canonical(entry.service)));
   const notEnabled: StackMapNotEnabled[] = available
     ? Object.entries(STACK_SERVICE_CATALOG)
         .filter(

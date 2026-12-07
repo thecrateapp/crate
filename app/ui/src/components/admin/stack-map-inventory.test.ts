@@ -106,6 +106,28 @@ describe("inventoryToStackMap", () => {
     );
   });
 
+  it("connects services of a stack that names them without the crate- prefix", () => {
+    const map = inventoryToStackMap(
+      inventory([
+        service("crate-dev", "crate-brain"),
+        service("crate-dev", "api"),
+        service("crate-dev", "worker"),
+      ]),
+      { stale: false, observedAt: "2026-11-01T12:00:00Z" },
+    );
+
+    expect(map.connections).toContainEqual({
+      source: "crate-dev/api",
+      target: "crate-dev/crate-brain",
+      kind: "request",
+    });
+    expect(map.connections).toContainEqual({
+      source: "crate-dev/worker",
+      target: "crate-dev/crate-brain",
+      kind: "request",
+    });
+  });
+
   it("keeps undeclared services under their own name", () => {
     const map = inventoryToStackMap(inventory([service("crate", "slskd")]), {
       stale: false,
