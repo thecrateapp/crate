@@ -4,6 +4,8 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
+import pytest
+
 
 class TestSpotifySearchArtist:
     def test_search_artist_cached(self):
@@ -400,6 +402,106 @@ class TestMusicBrainzGetArtistDetails:
 
             result = get_artist_details("Unknown")
             assert result is None
+
+
+class TestLastfmAccessErrors:
+    @staticmethod
+    def _response(status: int, body: dict | None):
+        response = MagicMock()
+        response.status_code = status
+        response.json.return_value = body if body is not None else {}
+        if status >= 400:
+            from requests import HTTPError
+
+            response.raise_for_status.side_effect = HTTPError(f"{status}")
+        return response
+
+    @pytest.fixture(autouse=True)
+    def _reset_throttle(self):
+        from crate import lastfm
+
+        lastfm._access_alerted_at.clear()
+        yield
+        lastfm._access_alerted_at.clear()
+
+    def test_pro_required_is_logged_and_sent_to_sentry_but_returns_none(self, caplog):
+        pro_required = self._response(
+            403,
+            {"message": "Pro Required - the owner needs Pro", "error": 33},
+        )
+        with (
+            patch("crate.lastfm.get_cache", return_value=None),
+            patch("crate.lastfm._lastfm_key", return_value="test_key"),
+            patch("crate.lastfm.requests.get", return_value=pro_required),
+            patch("crate.lastfm.set_cache") as mock_set,
+            patch("crate.lastfm.capture_provider_access_error") as mock_capture,
+            caplog.at_level("ERROR", logger="crate.lastfm"),
+        ):
+            from crate.lastfm import get_artist_info
+
+            assert get_artist_info("Radiohead") is None
+
+        mock_set.assert_not_called()
+        mock_capture.assert_called_once_with(
+            "lastfm", "33", "Pro Required - the owner needs Pro"
+        )
+        assert "refused the API key" in caplog.text
+
+    def test_access_alert_is_throttled_per_error_code(self):
+        pro_required = self._response(403, {"message": "Pro Required", "error": 33})
+        with (
+            patch("crate.lastfm.get_cache", return_value=None),
+            patch("crate.lastfm._lastfm_key", return_value="test_key"),
+            patch("crate.lastfm.requests.get", return_value=pro_required),
+            patch("crate.lastfm.capture_provider_access_error") as mock_capture,
+        ):
+            from crate.lastfm import get_artist_info
+
+            for name in ("A", "B", "C"):
+                get_artist_info(name)
+
+        assert mock_capture.call_count == 1
+
+    def test_ordinary_failures_do_not_raise_an_access_alert(self):
+        not_found = self._response(404, {"message": "Artist not found", "error": 6})
+        server_error = self._response(500, None)
+        with (
+            patch("crate.lastfm.get_cache", return_value=None),
+            patch("crate.lastfm._lastfm_key", return_value="test_key"),
+            patch("crate.lastfm.requests.get", side_effect=[not_found, server_error]),
+            patch("crate.lastfm.capture_provider_access_error") as mock_capture,
+        ):
+            from crate.lastfm import get_artist_info
+
+            assert get_artist_info("Nobody") is None
+            assert get_artist_info("Nobody Else") is None
+
+        mock_capture.assert_not_called()
+
+    def test_successful_response_does_not_raise_an_access_alert(self):
+        ok = self._response(
+            200,
+            {
+                "artist": {
+                    "name": "Radiohead",
+                    "bio": {"content": "English rock band"},
+                    "tags": {"tag": []},
+                    "stats": {"listeners": "1", "playcount": "2"},
+                }
+            },
+        )
+        with (
+            patch("crate.lastfm.get_cache", return_value=None),
+            patch("crate.lastfm._lastfm_key", return_value="test_key"),
+            patch("crate.lastfm.requests.get", return_value=ok),
+            patch("crate.lastfm.set_cache"),
+            patch("crate.lastfm.capture_provider_access_error") as mock_capture,
+        ):
+            from crate.lastfm import get_artist_info
+
+            assert get_artist_info("Radiohead") is not None
+
+        mock_capture.assert_not_called()
 
 
 class TestLastfmGetArtistInfo:

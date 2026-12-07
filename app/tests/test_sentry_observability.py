@@ -762,6 +762,54 @@ def test_capture_handled_http_error_groups_by_route_without_query_data(monkeypat
     ]
 
 
+def test_capture_provider_access_error_groups_by_provider_and_code(monkeypatch):
+    from crate.observability import sentry
+
+    class FakeScope:
+        def __init__(self):
+            self.tags = []
+            self.fingerprint = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def set_tag(self, key, value):
+            self.tags.append((key, value))
+
+    scope = FakeScope()
+    messages: list[tuple[str, str]] = []
+    monkeypatch.setattr(sentry.sentry_sdk, "is_initialized", lambda: True)
+    monkeypatch.setattr(sentry.sentry_sdk, "push_scope", lambda: scope)
+    monkeypatch.setattr(
+        sentry.sentry_sdk,
+        "capture_message",
+        lambda message, level: messages.append((message, level)),
+    )
+
+    sentry.capture_provider_access_error("lastfm", "33", "Pro Required")
+
+    assert messages == [("lastfm rejected the API key: Pro Required", "error")]
+    assert scope.fingerprint == ["provider-access-error", "lastfm", "33"]
+    assert ("provider", "lastfm") in scope.tags
+    assert ("provider_error_code", "33") in scope.tags
+
+
+def test_capture_provider_access_error_is_a_noop_without_sentry(monkeypatch):
+    from crate.observability import sentry
+
+    monkeypatch.setattr(sentry.sentry_sdk, "is_initialized", lambda: False)
+    monkeypatch.setattr(
+        sentry.sentry_sdk,
+        "capture_message",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("must not capture")),
+    )
+
+    sentry.capture_provider_access_error("lastfm", "33", "Pro Required")
+
+
 def test_capture_background_exception_groups_by_operation_and_error_type(monkeypatch):
     from crate.observability import sentry
 

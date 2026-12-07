@@ -276,6 +276,20 @@ def capture_background_exception(error: BaseException, operation: str) -> None:
         sentry_sdk.capture_exception(error)
 
 
+def capture_provider_access_error(provider: str, code: str, message: str) -> None:
+    """Capture a provider rejecting our credentials, grouped per provider and code."""
+    if not sentry_sdk.is_initialized():
+        return
+
+    with sentry_sdk.push_scope() as scope:
+        scope.fingerprint = ["provider-access-error", provider, code]
+        scope.set_tag("provider", provider)
+        scope.set_tag("provider_error_code", code)
+        sentry_sdk.capture_message(
+            f"{provider} rejected the API key: {message}", "error"
+        )
+
+
 def _mark_current_span_failed() -> None:
     get_current_span = getattr(sentry_sdk, "get_current_span", None)
     span = get_current_span() if callable(get_current_span) else None
