@@ -307,6 +307,10 @@ def test_real_downgrade_and_idempotent_upgrade(pg_db, monkeypatch):
         "crate.db.migrations.versions.180_artist_facet_assignments_catalog"
     )
     table_migration = import_module("crate.db.migrations.versions.179_catalog_facets")
+    # Its table points at the batches, so it goes down first and comes up last.
+    suppression_migration = import_module(
+        "crate.db.migrations.versions.182_catalog_suppressions"
+    )
 
     def exists(connection, name):
         return (
@@ -326,10 +330,14 @@ def test_real_downgrade_and_idempotent_upgrade(pg_db, monkeypatch):
             operations = Operations(MigrationContext.configure(connection))
             monkeypatch.setattr(view_migration, "op", operations)
             monkeypatch.setattr(table_migration, "op", operations)
+            monkeypatch.setattr(suppression_migration, "op", operations)
 
             assert exists(connection, "library_artist_catalog_facets")
+            assert exists(connection, "catalog_facet_suppressions")
             assert view_reads_catalog(connection)
 
+            suppression_migration.downgrade()
+            assert not exists(connection, "catalog_facet_suppressions")
             view_migration.downgrade()
             assert not view_reads_catalog(connection)
             table_migration.downgrade()
@@ -339,6 +347,8 @@ def test_real_downgrade_and_idempotent_upgrade(pg_db, monkeypatch):
             for _ in range(2):
                 table_migration.upgrade()
                 view_migration.upgrade()
+                suppression_migration.upgrade()
+            assert exists(connection, "catalog_facet_suppressions")
             assert exists(connection, "library_artist_catalog_state")
             assert view_reads_catalog(connection)
         finally:
