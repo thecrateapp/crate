@@ -1743,7 +1743,12 @@ def api_artist_info(request: Request, name: str):
 
 def api_artist_shows(request: Request, name: str, limit: int = 10, country: str = ""):
     user = _require_auth(request)
-    from crate.ticketmaster import get_upcoming_shows, is_configured
+    from crate.provider_rate_limits import provider_cooldown_remaining
+    from crate.ticketmaster import (
+        get_upcoming_shows,
+        interactive_requests,
+        is_configured,
+    )
     from crate import setlistfm
 
     artist_ref = _library_artist_ref(name)
@@ -1796,7 +1801,16 @@ def api_artist_shows(request: Request, name: str, limit: int = 10, country: str 
     if not is_configured():
         return {"events": [], "configured": False, "source": "none"}
 
-    events = get_upcoming_shows(name, country_code=country, limit=limit)
+    # A cache miss reaches Ticketmaster while the caller waits. While the
+    # provider is cooling down after a 429, answer at once instead of holding
+    # the request open; the scheduled show sync fills the cache later.
+    if provider_cooldown_remaining("ticketmaster") > 0:
+        return {"events": [], "configured": True, "source": "rate_limited"}
+
+    with interactive_requests():
+        events = get_upcoming_shows(name, country_code=country, limit=limit)
+    if not events and provider_cooldown_remaining("ticketmaster") > 0:
+        return {"events": [], "configured": True, "source": "rate_limited"}
     normalized = []
     for show in events:
         normalized.append(

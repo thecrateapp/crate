@@ -2002,6 +2002,9 @@ def _handle_refresh_probable_setlist(task_id: str, params: dict, config: dict) -
         artist_name,
         force=bool(params.get("force", False)),
     )
+    if result.get("status") == "deferred":
+        # Nothing changed, so there is nothing for clients to refetch.
+        return result
     broadcast_invalidation("upcoming", f"artist:{build_artist_slug(artist_name)}")
     return result
 
