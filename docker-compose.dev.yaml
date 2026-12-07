@@ -100,6 +100,32 @@ services:
     networks:
       - crate-dev
 
+  # Precomputed music catalog (crate-brain). Off unless the `brain` profile is on
+  # AND CRATE_BRAIN_URL points here (see .env.example): both, or neither.
+  # The image is local: `make dev-brain-image CRATE_BRAIN_SRC=<checkout>`.
+  # No activator: the dev catalog is static, and a writer could prune its files.
+  crate-brain:
+    image: ${CRATE_BRAIN_IMAGE:-crate-brain:local}
+    pull_policy: never
+    container_name: crate-dev-crate-brain
+    profiles: [brain]
+    restart: unless-stopped
+    volumes:
+      # Read-only: catalog.sqlite may be a relative symlink inside the directory.
+      - ${CRATE_BRAIN_CATALOG_DIR:-./data/crate-brain/catalog}:/catalog:ro
+      - dev_crate_brain_state:/state
+    # Loopback only, for curl checks from the host. Containers use crate-brain:8077.
+    ports:
+      - "127.0.0.1:${CRATE_BRAIN_DEV_PORT:-8077}:8077"
+    networks:
+      - crate-dev
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8077/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
   api:
     build:
       context: ./app
@@ -778,5 +804,6 @@ volumes:
   dev_data:
   dev_cache:
   dev_slskd:
+  dev_crate_brain_state:
   dev_caddy_data:
   dev_caddy_config:
