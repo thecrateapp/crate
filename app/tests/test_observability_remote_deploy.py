@@ -27,6 +27,7 @@ BUNDLE_FILES = (
     "grafana/dashboards/app-overview.json",
     "grafana/dashboards/app-playback.json",
     "grafana/dashboards/app-workers.json",
+    "grafana/dashboards/app-brain.json",
     "grafana/dashboards/app-telemetry.json",
 )
 SCRIPTS = (

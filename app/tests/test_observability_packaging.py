@@ -67,6 +67,7 @@ def test_application_dashboards_read_only_recorded_series_from_prometheus():
         "app-overview",
         "app-playback",
         "app-workers",
+        "app-brain",
         "app-telemetry",
     }
     used = set()
@@ -104,6 +105,7 @@ def test_every_recorded_series_has_a_reader_and_a_bounded_window():
 
 
 def test_recording_rules_read_only_exported_families():
+    from crate.observability.external_families import external_series_names
     from crate.observability.prometheus import EXPORTED_FAMILIES
 
     exported = {family.name for family in EXPORTED_FAMILIES.values()}
@@ -118,11 +120,43 @@ def test_recording_rules_read_only_exported_families():
         if family.kind == "histogram"
         for suffix in HISTOGRAM_SUFFIXES
     }
-    known = exported | counters | histograms
+    known = exported | counters | histograms | external_series_names()
     for group in _rules()["groups"]:
         for rule in group["rules"]:
             unknown = set(FAMILY.findall(rule["expr"])) - known
             assert not unknown, (rule["record"], unknown)
+
+
+def test_external_families_match_the_brain_contract():
+    # Copy of METRIC_NAMES and their types in crate-brain's src/service/metrics.py.
+    # Changing a name or type there means changing this copy and the rules at once.
+    from crate.observability.external_families import EXTERNAL_FAMILIES
+
+    assert EXTERNAL_FAMILIES == {
+        "crate_brain_http_requests_total": "counter",
+        "crate_brain_http_request_duration_seconds": "histogram",
+        "crate_brain_batch_items": "histogram",
+        "crate_brain_lookups_total": "counter",
+        "crate_brain_batch_mismatches_total": "counter",
+        "crate_brain_catalog_available": "gauge",
+        "crate_brain_catalog_info": "gauge",
+        "crate_brain_catalog_version_timestamp_seconds": "gauge",
+        "crate_brain_catalog_loaded_timestamp_seconds": "gauge",
+        "crate_brain_catalog_entities": "gauge",
+        "crate_brain_activation_state": "gauge",
+        "crate_brain_activation_timestamp_seconds": "gauge",
+        "crate_brain_miss_log_bytes": "gauge",
+        "crate_brain_miss_log_write_errors_total": "counter",
+    }
+
+
+def test_external_series_names_add_histogram_suffixes_only():
+    from crate.observability.external_families import external_series_names
+
+    names = external_series_names()
+    assert "crate_brain_http_request_duration_seconds_bucket" in names
+    assert "crate_brain_http_requests_total" in names
+    assert "crate_brain_http_requests_total_bucket" not in names
 
 
 def test_rule_tests_cover_resets_missing_data_idle_traffic_and_lost_collectors():

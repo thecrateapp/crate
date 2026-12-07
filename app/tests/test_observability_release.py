@@ -34,6 +34,7 @@ FILES = (
     "deploy/observability/grafana/dashboards/app-overview.json",
     "deploy/observability/grafana/dashboards/app-playback.json",
     "deploy/observability/grafana/dashboards/app-workers.json",
+    "deploy/observability/grafana/dashboards/app-brain.json",
     "deploy/observability/grafana/dashboards/app-telemetry.json",
 )
 

@@ -120,3 +120,50 @@ groups:
         expr: max by (destination) (last_over_time(crate_backup_bytes[2m]))
       - record: crate:backup_run_duration_seconds:last2m
         expr: max by (destination, kind) (last_over_time(crate_backup_run_duration_seconds[2m]))
+
+  # crate-brain's own metrics (job crate-brain) and what Crate records about using it.
+  # With the profile off the job has no target: every series here stays empty.
+  - name: crate-brain
+    interval: 30s
+    rules:
+      - record: crate:brain_up:last2m
+        expr: min(last_over_time(up{job="crate-brain"}[2m]))
+      - record: crate:brain_catalog_age_seconds:last5m
+        expr: time() - max(last_over_time(crate_brain_catalog_version_timestamp_seconds[5m]))
+      - record: crate:brain_catalog_entities:last5m
+        expr: max by (kind) (last_over_time(crate_brain_catalog_entities[5m]))
+      - record: crate:brain_requests:rate5m
+        expr: sum by (route, status_class) (rate(crate_brain_http_requests_total[5m]))
+      - record: crate:brain_request_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, sum by (route, le) (rate(crate_brain_http_request_duration_seconds_bucket[5m])))
+            and on (route) (sum by (route) (rate(crate_brain_http_request_duration_seconds_count[5m])) > 0)
+      - record: crate:brain_lookups_not_found:ratio15m
+        expr: |
+          (
+            sum by (kind) (increase(crate_brain_lookups_total{outcome="not_found"}[15m]))
+              or 0 * sum by (kind) (increase(crate_brain_lookups_total[15m]))
+          )
+            / (sum by (kind) (increase(crate_brain_lookups_total[15m])) > 0)
+      - record: crate:brain_batch_mismatches:ratio15m
+        expr: |
+          (
+            sum by (kind) (increase(crate_brain_batch_mismatches_total[15m]))
+              or 0 * sum by (kind) (increase(crate_brain_batch_items_sum[15m]))
+          )
+            / (sum by (kind) (increase(crate_brain_batch_items_sum[15m])) > 0)
+      - record: crate:brain_activation_failed:last5m
+        expr: |
+          sum(last_over_time(crate_brain_activation_state{state=~"rejected|rolled_back"}[5m]))
+            or 0 * sum(last_over_time(crate_brain_activation_state[5m]))
+      - record: crate:catalog_brain_requests:increase15m
+        expr: sum by (endpoint, outcome) (increase(crate_catalog_brain_requests_total[15m]))
+      - record: crate:catalog_brain_client_errors:ratio15m
+        expr: |
+          (
+            sum by (endpoint) (increase(crate_catalog_brain_requests_total{outcome!="ok"}[15m]))
+              or 0 * sum by (endpoint) (increase(crate_catalog_brain_requests_total[15m]))
+          )
+            / (sum by (endpoint) (increase(crate_catalog_brain_requests_total[15m])) > 0)
+      - record: crate:catalog_brain_artists:last5m
+        expr: max by (state) (last_over_time(crate_catalog_brain_artists[5m]))
