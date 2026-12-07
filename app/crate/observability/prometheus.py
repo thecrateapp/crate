@@ -24,6 +24,7 @@ EXPORTED_PREFIXES = (
     "artwork.",
     "backup.",
     "catalog.search.",
+    "catalog_brain.",
     "db.",
     "federation.playback.",
     "home.",

@@ -25,6 +25,7 @@ from typing import Any, Literal, NamedTuple, Self
 
 import httpx
 
+from crate.catalog_brain.metrics import observed_request
 from crate.catalog_brain.registry import (
     check_confidence,
     check_role,
@@ -301,6 +302,10 @@ class BrainClient:
 
         A small answer (at most `MAX_HEALTH_BYTES`) within the client's timeout
         as a total deadline, not only per phase."""
+        with observed_request("health"):
+            return self._health_info()
+
+    def _health_info(self) -> CatalogHealth:
         answer = self._call(
             "GET", "/v1/health", max_bytes=MAX_HEALTH_BYTES, deadline=self.timeout
         )
@@ -411,6 +416,10 @@ class BrainClient:
             raise ValueError(f"A batch holds at most {MAX_BATCH_ITEMS} items")
         if not items:
             return BatchResult("", ())
+        with observed_request("artists_batch"):
+            return self._artists_batch(items)
+
+    def _artists_batch(self, items: Sequence[tuple[str, str]]) -> BatchResult:
         answer = self._call(
             "POST",
             "/v1/artists/batch",

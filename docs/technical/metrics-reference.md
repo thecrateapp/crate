@@ -37,7 +37,7 @@ bytes and ratios. **Prometheus** is the exported family name, without the
 not exported is still in System Health or the PostgreSQL history. See
 [Observability](observability.md) for what each surface shows.
 
-The catalogue defines 849 metrics; 84 are exported to Prometheus.
+The catalogue defines 855 metrics; 90 are exported to Prometheus.
 
 ## Metrics by family
 
@@ -109,6 +109,19 @@ Which serving mode answered a catalog search.
 | Metric | Type | Unit | Labels | Prometheus | Shown in |
 | --- | --- | --- | --- | --- | --- |
 | `catalog.search.serving_mode` | counter | 1 | `mode` | `crate_catalog_search_serving_mode` | PostgreSQL history only |
+
+### Crate Brain
+
+Crate's own use of the crate-brain catalog service: its requests to the two sweep endpoints with their outcome and duration, the artists each sweep moved by lookup state, the artists held per state, the age of the catalog swept and when the last sweep ended. The service's own metrics (crate_brain_*) are scraped from its listener, not recorded here.
+
+| Metric | Type | Unit | Labels | Prometheus | Shown in |
+| --- | --- | --- | --- | --- | --- |
+| `catalog_brain.artists` | gauge | 1 | `state` | `crate_catalog_brain_artists` | PostgreSQL history only |
+| `catalog_brain.catalog.age` | gauge | seconds | none | `crate_catalog_brain_catalog_age_seconds` | PostgreSQL history only |
+| `catalog_brain.last_sweep.timestamp` | gauge | seconds | none | `crate_catalog_brain_last_sweep_timestamp_seconds` | PostgreSQL history only |
+| `catalog_brain.request.duration` | histogram | seconds | `endpoint` | `crate_catalog_brain_request_duration_seconds` | PostgreSQL history only |
+| `catalog_brain.requests` | counter | 1 | `endpoint`, `outcome` | `crate_catalog_brain_requests` | PostgreSQL history only |
+| `catalog_brain.sweep.artists` | counter | 1 | `state` | `crate_catalog_brain_sweep_artists` | PostgreSQL history only |
 
 ### Crate MCP
 

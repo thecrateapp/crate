@@ -47,6 +47,7 @@ from crate.catalog_brain.client import (
     brain_client,
 )
 from crate.catalog_brain.engine import run_sweep
+from crate.catalog_brain.metrics import record_sweep_metrics
 from crate.catalog_brain.policy import load_policy
 from crate.db.cache_settings import get_setting, set_setting
 from crate.db.queries.catalog_facets import (
@@ -203,6 +204,14 @@ def _is_transient(error: BrainError) -> bool:
     )
 
 
+def _record_sweep(summary: dict[str, Any], version: str) -> None:
+    """The sweep's metrics; what cannot be recorded never fails the sweep."""
+    try:
+        record_sweep_metrics(summary, status_counts()["states"], version=version)
+    except Exception:
+        log.debug("Cannot record the sweep metrics", exc_info=True)
+
+
 def _sweep(
     task_id: str,
     client: BrainClient,
@@ -281,6 +290,7 @@ def _sweep(
     progress.done = progress.total
     progress.errors = summary["pending"] + summary["error"]
     emit_progress(task_id, progress, force=True)
+    _record_sweep(summary, version)
     return {
         "status": "cancelled" if summary["stopped"] else "completed",
         "kind": kind,
