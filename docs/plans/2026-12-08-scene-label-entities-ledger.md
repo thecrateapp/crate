@@ -19,7 +19,14 @@
 
 Ruling: La fila final de cada commit identifica al commit que la contiene por su asunto y el siguiente commit rellena su hash - el contenido del commit forma parte del cálculo de su propio hash - la última fila requiere consultar el historial o el informe de entrega para resolver el hash.
 
+Ruling: La tarea 3 añade los CHECK con NOT VALID hasta que la tarea 4 migra las filas históricas y valida los CHECK - las escrituras nuevas deben respetar las restricciones y el commit intermedio debe conservar los datos antiguos - el estado intermedio conserva filas antiguas que la vista ya no muestra.
+
+Ruling: Las pruebas de los escritores antiguos de escenas y sellos usan temporalmente el esquema 182 y el downgrade de 179 baja primero 183 - las tareas 7 y 9 cambian esos escritores después del cambio de esquema - estas pruebas siguen cubriendo el comportamiento anterior hasta que se sustituyan sus fixtures por entidades.
+
+Ruling: La vista conserva un registro de sello del catálogo con su slug original si el MBID no tiene correspondencia - el plan mantiene la lectura histórica y la vista de entidades solo incluye identidades resueltas - un sello no resuelto puede aparecer como lectura compatible sin ficha de entidad.
+
 ## Tareas terminadas
 
 - Tarea 1 · `c40c6465e` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_rules.py -q` · RED por módulo ausente, GREEN 8 passed.
-- Tarea 2 · commit que contiene esta fila (`feat: add the scene and label entity tables (migration 183)`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py -q` · RED 8 failed, 16 passed por falta de 183 y sus tablas, GREEN 24 passed (PostgreSQL 15 local, 0 omitidas).
+- Tarea 2 · `12946c4fd` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py -q` · RED 8 failed, 16 passed por falta de 183 y sus tablas, GREEN 24 passed (PostgreSQL 15 local, 0 omitidas).
+- Tarea 3 · commit que contiene esta fila (`feat: serve scenes and labels to the facet readers from the entity tables`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_artist_facets.py tests/test_catalog_facets_migration.py -q` · RED 5 failed, 8 passed en migración (el downgrade aún no tenía vistas nuevas que quitar), GREEN 67 passed (PostgreSQL 15 local, 0 omitidas).

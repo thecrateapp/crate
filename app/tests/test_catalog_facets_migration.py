@@ -169,7 +169,7 @@ def test_view_includes_only_active_catalog_rows(pg_db):
             {"a": artist_id},
         )
         _insert_catalog_facet(session, artist_id, "irun", "irun", True)
-        _insert_catalog_facet(session, artist_id, "motown", "motown", False, "scene")
+        _insert_catalog_facet(session, artist_id, "motown", "motown", False, "label")
         _insert_catalog_facet(session, other_id, "bilbao", "bilbao", True)
 
         assert _view_rows(session, artist_id) == [
@@ -303,6 +303,9 @@ def test_real_downgrade_and_idempotent_upgrade(pg_db, monkeypatch):
     from alembic.operations import Operations
     from crate.db.engine import get_engine
 
+    entities_migration = import_module(
+        "crate.db.migrations.versions.183_scene_label_entities"
+    )
     view_migration = import_module(
         "crate.db.migrations.versions.180_artist_facet_assignments_catalog"
     )
@@ -328,6 +331,8 @@ def test_real_downgrade_and_idempotent_upgrade(pg_db, monkeypatch):
         transaction = connection.begin()
         try:
             operations = Operations(MigrationContext.configure(connection))
+            monkeypatch.setattr(entities_migration, "op", operations)
+            entities_migration.downgrade()
             monkeypatch.setattr(view_migration, "op", operations)
             monkeypatch.setattr(table_migration, "op", operations)
             monkeypatch.setattr(suppression_migration, "op", operations)

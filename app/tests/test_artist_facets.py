@@ -5,10 +5,9 @@ from copy import deepcopy
 from typing import get_args
 
 import pytest
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from fastapi import HTTPException
 from sqlalchemy import text
-
-from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 
 
 def _insert_artist(session, name: str, slug: str) -> int:
@@ -28,6 +27,18 @@ def _approve(artist_id: int, facets: list[dict], **kwargs) -> list[dict]:
         [{"confidence": "high", "rationale": "fixture", **facet} for facet in facets],
         **kwargs,
     )
+
+
+@pytest.fixture
+def legacy_facet_storage(pg_db):
+    """Exercise the legacy writers until their entity replacements land."""
+    from crate.db.schema_sections.entities_v183 import drop_entities_v183_schema
+    from crate.db.tx import transaction_scope
+
+    from tests.test_catalog_suppressions_migration import SessionExecutor
+
+    with transaction_scope() as session:
+        drop_entities_v183_schema(SessionExecutor(session))
 
 
 # --- constants -------------------------------------------------------------
@@ -349,6 +360,7 @@ def _facet_rows(session, artist_id: int) -> list[tuple]:
     ]
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch):
     from crate.db.queries import tasks as task_queries
     from crate.db.tx import read_scope, transaction_scope
@@ -484,6 +496,7 @@ def test_view_only_exposes_artist_dimensions_from_hybrid_tags(pg_db):
     assert [(seed["dimension"], seed["slug"]) for seed in seeds] == [("era", "1980s")]
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_facet_lookups_match_non_ascii_names_and_resolve_aliases(pg_db):
     from crate.db.queries.artist_facets import (
         get_artist_facets_by_names,
@@ -696,7 +709,6 @@ class FakeCatalog:
 
     def client(self, **_kwargs):
         import httpx
-
         from crate.catalog_brain.client import BrainClient
 
         return BrainClient(
@@ -842,7 +854,6 @@ def test_unusable_catalog_answer_behaves_as_before(monkeypatch, catalog):
 
 def test_unreachable_catalog_behaves_as_before(monkeypatch):
     import httpx
-
     from crate.catalog_brain.client import BrainClient
 
     def refuse(_request):
@@ -1113,6 +1124,7 @@ def test_refine_with_unknown_dimension_is_rejected(monkeypatch, test_app):
 def test_refine_is_queued_with_its_own_dedup_key(monkeypatch):
     from crate.api import artist_research
     from crate.api.schemas.artist_facets import ArtistFacetInferRequest
+
     from tests.ai_consumer_fakes import pin_actions
 
     pin_actions(monkeypatch)
@@ -1258,6 +1270,7 @@ def test_nothing_saved_without_approval(pg_db, monkeypatch):
         assert _catalog_tables(session, artist_id) == before
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approve_records_rejections_for_removed_catalog_values(
     pg_db, test_app, monkeypatch
 ):
@@ -1309,6 +1322,7 @@ def test_approve_records_rejections_for_removed_catalog_values(
     ]
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
     pg_db, test_app, monkeypatch
 ):
@@ -1405,6 +1419,7 @@ def test_approve_refuses_an_origin_the_review_did_not_propose(
     assert tables["curated"] == [] and tables["rejected"] == []
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approval_writes_nothing_when_the_facets_are_invalid(
     pg_db, test_app, monkeypatch
 ):
@@ -1480,6 +1495,7 @@ def _curated_rows(artist_id: int) -> list[tuple]:
         ]
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_infer_result_lists_the_curated_facets(pg_db, monkeypatch):
     artist_id = _catalog_artist("Curated Infer Artist", "curated-infer-artist")
     _curate_rows(
@@ -1550,6 +1566,7 @@ def test_infer_result_of_an_artist_snapshot_has_no_curated_facets(monkeypatch):
     assert result["curated"] == []
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approve_keeps_curated_facets_ticked_and_their_provenance(
     pg_db, test_app, monkeypatch
 ):
@@ -1618,6 +1635,7 @@ def test_approve_keeps_curated_facets_ticked_and_their_provenance(
     ]
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approve_over_the_cap_with_curated_facets_is_refused(
     pg_db, test_app, monkeypatch
 ):
@@ -1659,6 +1677,7 @@ def test_approve_over_the_cap_with_curated_facets_is_refused(
     assert len(_curated_rows(artist_id)) == 12
 
 
+@pytest.mark.usefixtures("legacy_facet_storage")
 def test_curated_facet_with_a_long_rationale_can_be_kept(pg_db, test_app, monkeypatch):
     """Merged facets join their rationales unclipped; the review offers them
     clipped to what an approval accepts, and the stored one is kept."""
