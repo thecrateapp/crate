@@ -1,7 +1,8 @@
 # Scenes and labels as first-class entities
 
-Status: draft for owner review (2026-12-08). No code is written until this spec and the
-implementation plan are approved. One PR in Crate, UI and LLM enrichment included.
+Status: decisions of 2026-12-08 applied (owner answered all six open points). No code is written
+until the implementation plan is approved. One PR in Crate: model, importer, read API, admin UI and
+LLM enrichment. The Listen scene and label pages are phase 2 (see section 2).
 
 ## 1. Understanding (what was asked, what is assumed)
 
@@ -36,7 +37,9 @@ Assumed (correct me):
 ## 2. Non-goals
 
 - Changing crate-brain. Calling Gemini for real. Scraping the web for bios.
-- A public scene or label page redesign beyond a first page with hero, bio, members and anchors.
+- Listen pages for scenes and labels (hero, bio, members, anchors, routes, Listen caching and search).
+  Phase 2, once the admin is done and the design can be reviewed; it will probably come with a revamp
+  of the genre pages. The data this PR adds (descriptions, anchors, members) is what those pages read.
 - Moving eras and origins out of facets. They stay facets.
 
 ## 3. Data model (migration 183, schema section `entities_v183`)
@@ -121,7 +124,7 @@ follow-up that touches those readers one by one.
 - Genres from `genres.csv` become taxonomy nodes when missing; `artist_genres.csv` is applied through the
   existing artist-genre path (to be located in the plan).
 
-## 6. Read API and pages
+## 6. Read API and artist page
 
 - `GET /api/scenes`, `/api/scenes/{slug}`, `/api/labels`, `/api/labels/{slug}`. Detail returns
   attributes, description, aliases, broader and narrower scenes, anchor labels or anchored scenes, a
@@ -130,10 +133,9 @@ follow-up that touches those readers one by one.
 - The artist page payload replaces scene and label pills in `facet_profile` with `scenes` and
   `labels` arrays (slug, name, kind, place; label role). The facet pills still render era and origin.
   The overflow indicator and ordering fix already committed (`a86cd70fb`) stays.
-- Listen routes `scenes/:slug` and `labels/:slug` (hero, bio, members, anchors), in
-  `listen/src/app-shell/route-table.tsx`. Artist hero chips link to them.
-- Cache: scopes `scene:<slug>` and `label:<slug>` added to `_SCOPE_CACHE_PREFIXES` and to Listen's
-  `scopesForUrl`. Writes call `broadcast_invalidation("library", "browse:artists", "artist:<id>",
+- No Listen scene or label page in this PR (phase 2). The artist hero still shows scenes and labels as
+  plain chips, not links, so the original bug (an approved scene missing from the hero) is fixed here.
+- Cache: scopes `scene:<slug>` and `label:<slug>` added to `_SCOPE_CACHE_PREFIXES`. Writes call `broadcast_invalidation("library", "browse:artists", "artist:<id>",
   "scene:<slug>"...)` then wait, as the facet writes do. The `listen:artist_page:` cache is cleared by
   any `artist:` scope already.
 - Search: `/api/search` gains `scenes` and `labels` arrays by `ILIKE` over names and aliases (small
@@ -182,7 +184,9 @@ through a connection; the key is read from `GEMINI_API_KEY`. No new transport.
 
 - A step after `_process_new_content_catalog_facets` queues the entity inference on the `ai_bulk` lane,
   deduplicated per artist. A setting `entities.ai_apply_mode` takes `off | review | auto`, default
-  `off`. `review` leaves the proposal for a person. `auto` applies only candidates that match the
+  `review` (owner decision). Gemini is already configured as a connection in production; enabling it
+  for the new actions is assigning them to a profile in the AI settings, a configuration step the owner
+  does, not code in this PR. `review` leaves the proposal for a person. `auto` applies only candidates that match the
   vocabulary, as `source='ai'`; new entities are never auto-created. It honours the connection's daily
   limits and stops cleanly with `AI_DAILY_*_LIMIT` rather than failing the new-content pipeline.
 - A manual backfill sweep (like `start_catalog_facets_sweep`) walks the library on the `ai_bulk` lane. It
@@ -221,16 +225,17 @@ Gemini connection, so nothing is sent until the owner configures one.
   path endpoint and a radio facet seed still return the same artists as before the migration.
 - LLM: vocabulary validator rejects hallucinated slugs; new entity never created without approval;
   `auto` mode applies only vocabulary matches; budget exhaustion leaves the new-content pipeline green.
-- UI: Vitest for the artist hero chips, scene and label pages, admin drawer, review dialog sections;
-  showcase check.
+- UI: Vitest for the artist hero chips (plain chips, scene first, overflow marker), admin drawer, merge
+  dialog, review dialog sections; showcase check. No Listen scene or label page tests (phase 2).
 
-## 11. Open decisions for the owner
+## 11. Decisions (owner, 2026-12-08)
 
-1. Read-compat adapter (section 3) or a clean break that rewrites the 25 readers now.
-2. `entities.ai_apply_mode` default `off`; is `review` the better default once Gemini is configured?
-3. Vocabulary CSVs in the repo (recommended) or kept as instance data only.
-4. Unresolved legacy scene and label facets become stub entities (recommended) or are dropped with a
-   report.
-5. Era waves as translocal scenes (assumed) or as genre refinements.
-6. One PR as asked. The natural cut lines, if review gets heavy, are: (a) model, migration, importer;
-   (b) read API and pages; (c) admin; (d) enrichment.
+1. Read-compat adapter: approved.
+2. `entities.ai_apply_mode` defaults to `review`. Gemini is already in production; assigning it to the new
+   AI actions is a settings step for the owner.
+3. Vocabulary CSVs ship in the repo.
+4. Unresolved legacy facets become stub entities.
+5. Era waves stay as translocal scenes.
+6. One PR. If it becomes unmanageable it can be split at: (a) model, migration, importer; (b) read API and
+   artist page; (c) admin; (d) enrichment. The preference is to land everything together.
+7. Listen scene and label pages are phase 2, after the admin is done and reviewed.
