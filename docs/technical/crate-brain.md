@@ -1,0 +1,152 @@
+---
+title: Crate Brain
+summary: The precomputed music catalog service next to Crate, how to turn it on and off, what it exposes to Prometheus and Grafana, and what is still pending.
+section: operations
+audience: [operator, developer]
+status: canonical
+order: 123
+verified: 2026-12-07
+sources:
+  [
+    docker-compose.dev.yaml,
+    .env.example,
+    app/crate/catalog_brain/client.py,
+    app/crate/catalog_brain/metrics.py,
+    app/crate/stack_inventory.py,
+    app/crate/db/queries/catalog_brain_stack.py,
+    app/crate/observability/external_families.py,
+    deploy/observability/recording-rules.yml,
+    deploy/observability/grafana/dashboards/app-brain.json,
+    deploy/operator/config.operator.example.json,
+    app/tests/test_stack_inventory.py,
+    app/tests/test_catalog_brain_metrics.py,
+  ]
+---
+
+# Crate Brain
+
+Crate Brain is a separate service, `crate-brain`, with a precomputed music catalog:
+facets of artists, albums and tracks answered from a SQLite file in milliseconds, with
+no GPU and no calls to an AI model. Crate asks it for artist facets during enrichment,
+in "Infer facets" and in a periodic sweep. It is optional. Without it Crate behaves as
+it did before and asks only the AI model.
+
+The service has its own repository and its own release. This page covers the Crate side
+and what the two sides agree on.
+
+## Turning it on
+
+The feature is on only when Crate has a URL for the service. There is no default.
+
+- **Environment:** `CRATE_BRAIN_URL` (and `CRATE_BRAIN_TIMEOUT_SECONDS`) go to
+  `crate-api`, `crate-worker` and `crate-maintenance-worker`. `CRATE_BRAIN_TOKEN` goes
+  only to the two workers; the API only calls `/v1/health`.
+- **Admin:** left empty in the environment, an admin can save the URL and timeout in
+  Admin, Crate Brain. When the environment sets them, the page shows them read-only.
+- **Development stack:** `docker-compose.dev.yaml` has the service `crate-brain` behind
+  the `brain` compose profile. Turn on both `COMPOSE_PROFILES=brain` and
+  `CRATE_BRAIN_URL=http://crate-brain:8077`, or neither: the profile starts the
+  container and the URL makes Crate use it. The image is local and never pulled
+  (`make dev-brain-image CRATE_BRAIN_SRC=<checkout>` builds `crate-brain:local`).
+- **Production and home:** their compose files pass the three variables to the Crate
+  services, but they do not run the service. It is deployed apart, on the same private
+  network, and `CRATE_BRAIN_URL` points to it.
+
+## Catalog and permissions
+
+The service reads a published catalog directory, mounted read-only at `/catalog`
+(`catalog.sqlite` may be a relative symlink inside it). It never writes there. It
+writes only its miss log, in its own state volume (`/state`). In production the
+activator, a second container from the same image, is the only writer of the catalog
+directory. The development stack has no activator: its catalog is static and a writer
+could prune its files.
+
+## First start
+
+1. Build or pull the image, and point the catalog directory at a published catalog.
+2. Start the service and check `/v1/health` from inside the network.
+3. Set `CRATE_BRAIN_URL` for Crate and open Admin, Crate Brain: the connection test
+   probes the service.
+4. Sweeps run from the scheduler (`refresh_catalog_facets`, every 24 hours, and only
+   when the catalog changed) or from the page. A sweep records the lookup state of each
+   artist; the numbers appear in the Stack inspector and in the dashboard.
+
+## Where to see it
+
+- **Stack:** the nodes `crate-brain` and `crate-brain-activator` appear in the Stack
+  map. Without the URL they read "Not enabled" and cost nothing. The inspector of
+  `crate-brain` shows the catalog version, its age, the last sweep, how many artists are
+  pending and how many failed, read from the table Crate keeps. A catalog older than 45
+  days is marked as a warning. "Open Crate Brain" goes to the admin page.
+- **Grafana:** the dashboard **Crate application · Crate Brain** (see below).
+- **Admin, Crate Brain:** connection, facets by artist, suppressions, featured labels and
+  scenes.
+
+## Metrics
+
+Two sets of series, both closed lists:
+
+- **From the service** (`crate_brain_*`, contract `METRIC_NAMES` in its
+  `src/service/metrics.py`): requests and durations by route template, lookups found and
+  not found, batch sizes and mismatches, the catalog version, its date and entity
+  counts, the activator's last result (`active`, `rejected`, `rolled_back`) and the miss
+  log. They come from a second listener, off by default (`--metrics-port`, 9200 by
+  convention), with no authentication, so it belongs on the private metrics network.
+  Labels never carry a requested path, an identifier or a query.
+- **From Crate** (`crate_catalog_brain_*`): its requests to the service by endpoint and
+  outcome, their duration, the artists by lookup state, the age of the catalog and the
+  last sweep. They are listed in the [metrics reference](metrics-reference.md).
+
+Crate keeps a copy of the service's names and types in
+`app/crate/observability/external_families.py`. A rule can read only names in that
+copy, and `test_external_families_match_the_brain_contract` fails when it drifts. A
+change to the contract has to land in both repositories together.
+
+## Dashboard and rules
+
+The dashboard has three stats (availability, catalog age, last activation) and eight
+panels (catalog coverage, artists by lookup state, requests, request p95, not found,
+mismatches, Crate's requests and Crate's error ratio). It reads only recorded series:
+the `crate-brain` rule group (eight rules over the service's series and three over
+Crate's own). Missing data stays "No data"; no rule turns it into zero.
+
+Duration by task type is not here: Prometheus does not export the `type` label, so it
+stays in System Health.
+
+## Alerts
+
+Three Crate Operator rules ship disabled, in the `catalog` subsystem:
+
+| Rule | Reads | Triggers / clears |
+| --- | --- | --- |
+| `brain-down` | `min(crate:brain_up:last2m)` | ≤ 0 / ≥ 1 |
+| `brain-catalog-stale` | `max(crate:brain_catalog_age_seconds:last5m)` | ≥ 45 days / ≤ 42 days, critical at 75 days |
+| `brain-client-errors` | Crate's client error ratio, at least 20 requests | ≥ 0.2 / ≤ 0.1, critical at 0.5 |
+
+They follow the same shadow period as the other rules: 7 to 14 days of data and a review
+of the thresholds before enabling each one
+(`docs/technical/evidence/observability/alert-acceptance.md`). Two limits: a container
+that was stopped or removed has no scrape target, so `brain-down` stays silent for it; and
+a failed activation has no alert of its own, it shows in the dashboard and the inspector.
+
+## Rolling back
+
+- **Turn it off in Crate:** unset `CRATE_BRAIN_URL` (and, in development, drop the `brain`
+  profile). Nothing is scheduled, enrichment skips the catalog step and "Infer facets" asks
+  only the AI model. Facets already stored stay.
+- **A bad catalog:** the activator reports `rejected` or `rolled_back` as the activation
+  state, which the dashboard shows as failed.
+
+## Miss log
+
+The service appends the lookups it could not answer to `/state/misses.jsonl`. Beyond
+64 MiB (`--miss-log-max-bytes`) it moves the file once to `misses.jsonl.1`, replacing the
+previous copy, so the log never grows without bound. Its size is the gauge
+`crate_brain_miss_log_bytes`, and failed writes are counted. Neither changes an answer.
+
+## Pending
+
+Not done yet, and not part of this page's guarantees: the production and home compose
+service, the published image, the Prometheus scrape job for the service's listener (until
+then the service panels read "No data" and only Crate's own series have values), and the
+installer step that turns the integration on.

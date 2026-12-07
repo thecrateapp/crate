@@ -137,6 +137,8 @@ See [Agents and MCP](11-crate-mcp.md) for the architecture and reading paths.
 - Caddy in local dev
 - Bandcamp user-owned purchase sync/imports and support links
 - Tidal acquisition through `tiddl`
+- Crate Brain, an optional separate catalog service for artist facets
+  ([Crate Brain](crate-brain.md))
 - Last.fm, MusicBrainz, Fanart.tv, Ticketmaster, Discogs, Spotify, Setlist.fm,
   `lrclib`, and others
 

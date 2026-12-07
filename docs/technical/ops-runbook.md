@@ -242,3 +242,11 @@ recreates services and interrupts broker/stream users; schedule it as a
 maintenance event. Update `.env`, recreate the profile's services, then verify
 API/readplane/projector/workers before accepting traffic. Do not describe the
 result as a harmless cache clear.
+
+## Crate Brain
+
+Crate Brain is optional and Crate keeps working without it. To stop using it, unset
+`CRATE_BRAIN_URL` and recreate `crate-api`, `crate-worker` and
+`crate-maintenance-worker`: nothing is scheduled and "Infer facets" asks only the AI
+model. Facets already stored stay. A bad catalog is handled by its activator, which
+reports `rejected` or `rolled_back`; see [Crate Brain](crate-brain.md#rolling-back).
