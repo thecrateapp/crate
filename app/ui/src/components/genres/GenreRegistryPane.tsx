@@ -224,7 +224,11 @@ export function GenreRegistryPane({ kind }: { kind: RegistryKind }) {
             </p>
           )}
           {list.data ? (
-            <FacetPageControls offset={offset} next={next} onChange={setOffset} />
+            <FacetPageControls
+              offset={offset}
+              next={next}
+              onChange={setOffset}
+            />
           ) : null}
         </section>
 
@@ -255,6 +259,10 @@ export function GenreRegistryPane({ kind }: { kind: RegistryKind }) {
             <RegistryEvidencePanel
               detail={detail.data}
               catalogVersion={list.data?.catalog_version ?? null}
+              onChanged={() => {
+                detail.refetch();
+                list.refetch();
+              }}
             />
           )}
         </section>

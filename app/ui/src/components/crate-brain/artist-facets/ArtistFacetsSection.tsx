@@ -15,6 +15,7 @@ import { CatalogPolicyPanel } from "./CatalogPolicyPanel";
 import { CatalogRejectionsPanel } from "./CatalogRejectionsPanel";
 import { CatalogReviewPanel } from "./CatalogReviewPanel";
 import { CatalogStatusPanel } from "./CatalogStatusPanel";
+import { CatalogSuppressionsPanel } from "./CatalogSuppressionsPanel";
 import { CatalogSweepsPanel } from "./CatalogSweepsPanel";
 
 /** The artist facets section of the Crate Brain page: counts, sweeps,
@@ -54,6 +55,7 @@ export function ArtistFacetsSection() {
       ) : null}
       <CatalogReviewPanel />
       <CatalogRejectionsPanel />
+      <CatalogSuppressionsPanel />
       {canManagePolicy ? <CatalogPolicyPanel onSaved={status.refetch} /> : null}
     </div>
   );

@@ -9,11 +9,12 @@ import { Button } from "@crate/ui/shadcn/button";
 import { OpsPanel, OpsRefreshNotice } from "@/components/admin/ops-surfaces";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
-import { registryUrls } from "@/lib/catalog-registry";
+import { registryUrls, type RegistryEntryDetail } from "@/lib/catalog-registry";
 import { FacetAssignmentsEditor } from "./FacetAssignmentsEditor";
 import { FacetDuplicateReviewDialog } from "./FacetDuplicateReviewDialog";
 import { FACET_PAGE_SIZE, FacetPageControls } from "./FacetPageControls";
 import { FacetSourceSections } from "./FacetSourceSections";
+import { SuppressValueButton } from "./SuppressValueButton";
 import { FacetValueList } from "./FacetValueList";
 import {
   FACET_INVENTORY,
@@ -71,7 +72,7 @@ export function GenreFacetsPane({
     selection && (selection[0] === "scene" || selection[0] === "label")
       ? selection[0]
       : null;
-  const registryEntry = useApi<{ slug: string | null }>(
+  const registryEntry = useApi<RegistryEntryDetail>(
     registryKind && selection?.[1]
       ? registryUrls.detail(registryKind, selection[1])
       : null,
@@ -241,7 +242,21 @@ export function GenreFacetsPane({
             <MonoLabel as="h3" tone="accent" size="eyebrow">
               Assignments
             </MonoLabel>
-            {selected && <FacetPill item={selected} />}
+            <div className="flex flex-wrap items-center gap-2">
+              {registryEntry.data &&
+              registryEntry.data.slug === selection?.[1] ? (
+                <SuppressValueButton
+                  detail={registryEntry.data}
+                  onChanged={() => {
+                    registryEntry.refetch();
+                    inventory.refetch();
+                    onInventoryChanged?.();
+                    detail.refetch();
+                  }}
+                />
+              ) : null}
+              {selected && <FacetPill item={selected} />}
+            </div>
           </div>
           {registryKind &&
           selection &&

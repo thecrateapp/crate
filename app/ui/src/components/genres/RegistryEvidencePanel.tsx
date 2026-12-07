@@ -8,6 +8,7 @@ import {
   type RegistryEntryDetail,
 } from "@/lib/catalog-registry";
 import { formatNumber } from "@/lib/utils";
+import { SuppressValueButton } from "./SuppressValueButton";
 
 const ACCURACY_NOTE =
   "194 of 199 relations correct (97.5 %), judged by a model against MusicBrainz and Discogs, not by a person.";
@@ -51,9 +52,12 @@ function Block({
 export function RegistryEvidencePanel({
   detail,
   catalogVersion,
+  onChanged,
 }: {
   detail: RegistryEntryDetail;
   catalogVersion: string | null;
+  /** Called after a suppression changed what Crate uses of this entry. */
+  onChanged?: () => void;
 }) {
   const evidence = detail.evidence;
   const usage = detail.crate_usage;
@@ -119,7 +123,9 @@ export function RegistryEvidencePanel({
       {evidence.top_artists?.length ? (
         <Block
           title={
-            detail.kind === "scene" ? "Artists in the scene" : "Artists with most albums"
+            detail.kind === "scene"
+              ? "Artists in the scene"
+              : "Artists with most albums"
           }
         >
           <HairlineList as="ul" label="Top artists">
@@ -131,7 +137,8 @@ export function RegistryEvidencePanel({
                     {/* A scene does not count albums; the catalog sends 0. */}
                     {detail.kind === "label" && artist.albums != null ? (
                       <InfoBadge>
-                        {artist.albums} {artist.albums === 1 ? "album" : "albums"}
+                        {artist.albums}{" "}
+                        {artist.albums === 1 ? "album" : "albums"}
                       </InfoBadge>
                     ) : null}
                     {artist.confidence ? (
@@ -156,10 +163,7 @@ export function RegistryEvidencePanel({
               tiles={[
                 ["Catalog, active", count(usage.catalog_active)],
                 ["Catalog, below threshold", count(usage.catalog_inactive)],
-                [
-                  "Curated",
-                  curatedTotal ? count(curatedTotal) : count(0),
-                ],
+                ["Curated", curatedTotal ? count(curatedTotal) : count(0)],
                 ["Hybrid tags", count(usage.hybrid_tag)],
               ]}
             />
@@ -179,7 +183,13 @@ export function RegistryEvidencePanel({
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          {detail.facets_href && detail.slug && REGISTRY_SLUG.test(detail.slug) ? (
+          <SuppressValueButton
+            detail={detail}
+            onChanged={() => onChanged?.()}
+          />
+          {detail.facets_href &&
+          detail.slug &&
+          REGISTRY_SLUG.test(detail.slug) ? (
             <Link
               to={detail.facets_href}
               className="text-accent-action-hi underline"

@@ -31,10 +31,7 @@ export const CATALOG_FACET_TRIGGERS: readonly CatalogFacetTrigger[] = [
 ];
 export type CatalogFacetPolicyMode = "auto" | "review";
 export type CatalogFacetReviewStatus =
-  | "mismatch"
-  | "not_found"
-  | "pending"
-  | "error";
+  "mismatch" | "not_found" | "pending" | "error";
 export const CATALOG_FACET_REVIEW_STATUSES: readonly CatalogFacetReviewStatus[] =
   ["mismatch", "not_found", "pending", "error"];
 export type CatalogFacetChangeAction = "add" | "update" | "remove";
@@ -73,15 +70,9 @@ export interface CatalogFacetPolicyUpdateResponse extends CatalogFacetPolicy {
 }
 
 export type CatalogFacetBatchKind =
-  | "sweep"
-  | "refresh"
-  | "enrichment"
-  | "policy";
+  "sweep" | "refresh" | "enrichment" | "policy";
 export type CatalogFacetBatchStatus =
-  | "previewed"
-  | "applied"
-  | "undone"
-  | "failed";
+  "previewed" | "applied" | "undone" | "failed";
 
 export interface CatalogFacetBatch {
   id: number;
@@ -156,6 +147,36 @@ export interface CatalogFacetRejection {
   slug: string;
 }
 
+export type CatalogFacetSuppressionMode = "hidden" | "min_confidence";
+
+export interface CatalogFacetSuppressionRequest {
+  dimension: FacetDimension;
+  slug: string;
+  mode: CatalogFacetSuppressionMode;
+  min_confidence?: "medium" | "high";
+  reason: string;
+}
+
+/** A catalog value Crate hides, or shows only above a confidence. */
+export interface CatalogFacetSuppression {
+  dimension: FacetDimension;
+  slug: string;
+  mode: CatalogFacetSuppressionMode;
+  min_confidence: "medium" | "high" | null;
+  reason: string;
+  created_by: number | null;
+  created_at: string;
+  /** Artists carrying the value from the catalog, whatever its confidence. */
+  affected_artists: number;
+}
+
+/** The policy batch a suppression change recorded, and what it turned. */
+export interface CatalogFacetSuppressionChange {
+  batch_id: number;
+  turned_active: number;
+  turned_inactive: number;
+}
+
 export const CATALOG_FACETS_PAGE_SIZE = 50;
 
 function pageQuery(offset: number, limit = CATALOG_FACETS_PAGE_SIZE): string {
@@ -169,6 +190,7 @@ export const catalogFacetsUrls = {
     `${CATALOG_FACETS_API}/batches?${pageQuery(offset)}`,
   batch: (id: number, offset: number) =>
     `${CATALOG_FACETS_API}/batches/${id}?${pageQuery(offset)}`,
+  suppressions: `${CATALOG_FACETS_API}/suppressions`,
   review: (status: CatalogFacetReviewStatus, offset: number) =>
     `${CATALOG_FACETS_API}/review?status=${status}&${pageQuery(offset)}`,
 };
@@ -215,6 +237,27 @@ export function clearCatalogFacetRejection(
     `${CATALOG_FACETS_API}/rejections`,
     "DELETE",
     rejection,
+  );
+}
+
+export function suppressCatalogFacet(
+  request: CatalogFacetSuppressionRequest,
+): Promise<CatalogFacetSuppressionChange> {
+  return api<CatalogFacetSuppressionChange>(
+    catalogFacetsUrls.suppressions,
+    "PUT",
+    request,
+  );
+}
+
+/** Undo a suppression: the value comes back exactly as the policy allows. */
+export function clearCatalogFacetSuppression(
+  dimension: FacetDimension,
+  slug: string,
+): Promise<CatalogFacetSuppressionChange> {
+  return api<CatalogFacetSuppressionChange>(
+    `${catalogFacetsUrls.suppressions}?dimension=${encodeURIComponent(dimension)}&slug=${encodeURIComponent(slug)}`,
+    "DELETE",
   );
 }
 
