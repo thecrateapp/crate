@@ -21,4 +21,5 @@ Ruling: La fila final de cada commit identifica al commit que la contiene por su
 
 ## Tareas terminadas
 
-- Tarea 1 · commit que contiene esta fila (`feat: add the pure rules of scene and label entities`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_rules.py -q` · RED por módulo ausente, GREEN 8 passed.
+- Tarea 1 · `c40c6465e` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_rules.py -q` · RED por módulo ausente, GREEN 8 passed.
+- Tarea 2 · commit que contiene esta fila (`feat: add the scene and label entity tables (migration 183)`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py -q` · RED 8 failed, 16 passed por falta de 183 y sus tablas, GREEN 24 passed (PostgreSQL 15 local, 0 omitidas).
