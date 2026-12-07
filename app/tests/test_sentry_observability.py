@@ -859,3 +859,105 @@ def test_capture_task_exception_keeps_original_exception_and_task_context(monkey
             },
         )
     ]
+
+
+def _asgi_context(path: str, *, accept: str = "*/*", parent_sampled=None) -> dict:
+    return {
+        "asgi_scope": {
+            "type": "http",
+            "path": path,
+            "headers": [(b"accept", accept.encode())],
+        },
+        "parent_sampled": parent_sampled,
+    }
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/cache/events",
+        "/api/events",
+        "/api/events/task/5f2c",
+        "/api/admin/ops-stream",
+        "/api/admin/tasks-stream",
+        "/api/admin/stack-stream",
+        "/api/admin/logs-stream",
+        "/api/me/home/discovery-stream",
+        "/api/me/connect/events",
+        "/api/catalog/search-stream",
+        "/api/acquisition/new-releases/stream",
+        "/api/acquisition/search/soulseek/abc123/stream",
+        "/api/tracks/42/stream",
+        "/api/stream/Artist/Album/01.flac",
+        "/api/federation/remote/streams/ticket-1",
+    ],
+)
+def test_streaming_requests_are_never_traced(path):
+    from crate.observability.sentry import build_traces_sampler
+
+    sampler = build_traces_sampler(1.0)
+
+    assert sampler(_asgi_context(path)) == 0.0
+    # Even a parent that was sampled upstream cannot turn a stream into a
+    # multi-hour "slow request".
+    assert sampler(_asgi_context(path, parent_sampled=True)) == 0.0
+
+
+def test_event_stream_accept_header_is_never_traced_whatever_the_path():
+    from crate.observability.sentry import build_traces_sampler
+
+    sampler = build_traces_sampler(1.0)
+
+    assert sampler(_asgi_context("/api/anything", accept="text/event-stream")) == 0.0
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/artists/by-entity/abc/shows",
+        "/api/albums/7",
+        "/api/me/home",
+        "/api/events-calendar",
+        "/api/artists/3/events",
+    ],
+)
+def test_ordinary_requests_keep_the_configured_sample_rate(path):
+    from crate.observability.sentry import build_traces_sampler
+
+    assert build_traces_sampler(0.1)(_asgi_context(path)) == 0.1
+
+
+def test_sampler_follows_the_parent_decision_for_ordinary_requests():
+    from crate.observability.sentry import build_traces_sampler
+
+    sampler = build_traces_sampler(0.1)
+
+    assert sampler(_asgi_context("/api/albums/7", parent_sampled=True)) == 1.0
+    assert sampler(_asgi_context("/api/albums/7", parent_sampled=False)) == 0.0
+
+
+def test_sampler_keeps_the_rate_for_non_http_transactions():
+    from crate.observability.sentry import build_traces_sampler
+
+    sampler = build_traces_sampler(0.25)
+
+    assert sampler({"transaction_context": {"name": "library_sync"}}) == 0.25
+    assert sampler({}) == 0.25
+
+
+def test_init_sentry_installs_the_sampler_instead_of_a_flat_rate(monkeypatch):
+    from crate.observability import sentry as sentry_module
+
+    monkeypatch.setenv("SENTRY_DSN", "https://public@example.ingest.sentry.io/1")
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "0.3")
+    monkeypatch.setattr(sentry_module.sentry_sdk, "is_initialized", lambda: False)
+    monkeypatch.setattr(sentry_module.sentry_sdk, "set_tag", lambda *_a: None)
+    monkeypatch.setattr(sentry_module, "_entry_point_service", None)
+
+    with patch.object(sentry_module.sentry_sdk, "init") as init:
+        sentry_module.init_sentry("api")
+
+    kwargs = init.call_args.kwargs
+    assert "traces_sample_rate" not in kwargs
+    assert kwargs["traces_sampler"](_asgi_context("/api/albums/7")) == 0.3
+    assert kwargs["traces_sampler"](_asgi_context("/api/cache/events")) == 0.0

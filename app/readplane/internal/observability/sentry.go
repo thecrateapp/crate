@@ -104,7 +104,7 @@ func InitSentry(service string) (bool, func(), error) {
 		Environment:           settings.Environment,
 		Release:               settings.Release,
 		EnableTracing:         settings.TracesSampleRate > 0,
-		TracesSampleRate:      settings.TracesSampleRate,
+		TracesSampler:         newTracesSampler(settings.TracesSampleRate),
 		SampleRate:            1,
 		SendDefaultPII:        false,
 		BeforeSend:            beforeSend,
@@ -119,6 +119,70 @@ func InitSentry(service string) (bool, func(), error) {
 	})
 
 	return true, func() { sentry.Flush(2 * time.Second) }, nil
+}
+
+// Streaming responses stay open for as long as the client listens, so their
+// transaction duration measures how long someone kept a tab open rather than
+// server latency, and they bury real slow requests under multi-hour entries.
+// They are never traced. The same rules apply to the Python API.
+var streamingPaths = map[string]struct{}{
+	"/api/events":            {},
+	"/api/cache/events":      {},
+	"/api/me/connect/events": {},
+}
+
+var streamingPathPrefixes = []string{
+	"/api/events/task/",
+	"/api/stream/",
+	"/api/federation/remote/streams/",
+}
+
+var streamingPathSuffixes = []string{"-stream", "/stream"}
+
+func isStreamingPath(path string) bool {
+	for _, prefix := range streamingPathPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	path = strings.TrimRight(path, "/")
+	if _, ok := streamingPaths[path]; ok {
+		return true
+	}
+	for _, suffix := range streamingPathSuffixes {
+		if strings.HasSuffix(path, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// transactionPath extracts the path from an HTTP transaction name such as
+// "GET /api/cache/events". Names without a method are returned unchanged.
+func transactionPath(name string) string {
+	if method, rest, found := strings.Cut(name, " "); found && !strings.HasPrefix(method, "/") {
+		return rest
+	}
+	return name
+}
+
+// newTracesSampler samples transactions at rate, except streams, which are
+// never traced. A sampled parent is honoured for everything else.
+func newTracesSampler(rate float64) sentry.TracesSampler {
+	return func(ctx sentry.SamplingContext) float64 {
+		if ctx.Span != nil && isStreamingPath(transactionPath(ctx.Span.Name)) {
+			return 0
+		}
+		if ctx.Parent != nil {
+			switch ctx.Parent.Sampled {
+			case sentry.SampledTrue:
+				return 1
+			case sentry.SampledFalse:
+				return 0
+			}
+		}
+		return rate
+	}
 }
 
 // WrapHTTP adds request transactions and panic recovery to a net/http handler.
