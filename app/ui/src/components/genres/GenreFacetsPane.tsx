@@ -13,6 +13,7 @@ import { registryUrls, type RegistryEntryDetail } from "@/lib/catalog-registry";
 import { FacetAssignmentsEditor } from "./FacetAssignmentsEditor";
 import { FacetDuplicateReviewDialog } from "./FacetDuplicateReviewDialog";
 import { FACET_PAGE_SIZE, FacetPageControls } from "./FacetPageControls";
+import { FilterChipGroup } from "./FilterChipGroup";
 import { FacetSourceSections } from "./FacetSourceSections";
 import { SuppressValueButton } from "./SuppressValueButton";
 import { FacetValueList } from "./FacetValueList";
@@ -171,17 +172,15 @@ export function GenreFacetsPane({
               allowClear={false}
               triggerClassName="w-full"
             />
-            <AdminSelect
-              ariaLabel="Filter by source"
+            <FilterChipGroup
+              className="sm:col-span-2"
+              label="Filter by source"
               value={provenance}
               onChange={(value) => {
                 setProvenance(value);
                 setOffset(0);
               }}
               options={PROVENANCE_OPTIONS}
-              placeholder="All sources"
-              allowClear={false}
-              triggerClassName="w-full"
             />
           </div>
           <div className="mb-2 flex items-center justify-between gap-2">

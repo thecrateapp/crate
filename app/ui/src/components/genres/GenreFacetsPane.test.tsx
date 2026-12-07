@@ -104,10 +104,13 @@ describe("GenreFacetsPane", () => {
     renderWithAdminProviders(<GenreFacetsPane canCurate />);
     expect(lastInventoryUrl()).not.toContain("provenance=");
 
+    const sourceFilter = screen.getByRole("group", { name: "Filter by source" });
+    expect(
+      within(sourceFilter).getByRole("button", { name: "All sources" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await user.click(
-      screen.getByRole("combobox", { name: "Filter by source" }),
+      within(sourceFilter).getByRole("button", { name: "Catalog" }),
     );
-    await user.click(await screen.findByRole("option", { name: "Catalog" }));
 
     await waitFor(() => {
       const url = new URL(lastInventoryUrl() ?? "", "http://admin.test");

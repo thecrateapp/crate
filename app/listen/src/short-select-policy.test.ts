@@ -98,6 +98,12 @@ const DYNAMIC_SELECTS: Record<string, string> = {
     "Locales are obtained from translation bundle metadata; the wrapper is checked per caller.",
   "app/ui/src/pages/I18nReview.tsx:FilterSelect:sourceFilter":
     "Source versions are obtained from translation bundles; the wrapper is checked per caller.",
+  "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:AdminSelect:dimension":
+    "Categorical form field of the add-facet dialog; its choices are the four typed FACET_DIMENSIONS of the catalog contract, mapped once.",
+  "app/ui/src/components/crate-brain/artist-facets/CatalogRejectionsPanel.tsx:AdminSelect:dimension":
+    "Categorical form field of the clear-rejection form; its choices are the four typed FACET_DIMENSIONS of the catalog contract, mapped once.",
+  'app/ui/src/components/crate-brain/artist-facets/CatalogPolicyPanel.tsx:AdminSelect:policy.min_confidence[dimension] ?? "medium"':
+    "Per-dimension minimum confidence: one form field per catalog dimension over the three typed FACET_CONFIDENCES; the row is rendered once per dimension.",
 };
 
 type FormSelect = { choices: number; sites: number; reason: string };
@@ -203,6 +209,19 @@ const FORM_SELECTS: Record<string, FormSelect> = {
     reason:
       "Search scope form field;1AQ search-layout feedback, same rules/library values.",
   },
+  "app/ui/src/components/genres/SuppressValueDialog.tsx:AdminSelect:mode": {
+    choices: 2,
+    sites: 1,
+    reason:
+      "What a suppression does (hide or lower confidence) is a categorical form field of the dialog, not a filter.",
+  },
+  "app/ui/src/components/genres/SuppressValueDialog.tsx:AdminSelect:minConfidence":
+    {
+      choices: 2,
+      sites: 1,
+      reason:
+        "Minimum confidence a suppression keeps is a categorical form field of the dialog, not a filter.",
+    },
 };
 
 function unwrap(node: ts.Expression): ts.Expression {

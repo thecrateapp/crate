@@ -179,7 +179,7 @@ describe("GenreRegistryPane", () => {
 
     expect(screen.getByText("fixed")).toBeInTheDocument();
     expect(
-      screen.getByRole("combobox", { name: "Filter by mark" }),
+      screen.getByRole("group", { name: "Filter by mark" }),
     ).toBeInTheDocument();
   });
 

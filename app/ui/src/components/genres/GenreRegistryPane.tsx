@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { AdminSelect } from "@crate/ui/composites/AdminSelect";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { SearchInput } from "@crate/ui/primitives/SearchInput";
@@ -20,6 +19,7 @@ import {
   type RegistryStatus,
 } from "@/lib/catalog-registry";
 import { FacetPageControls } from "./FacetPageControls";
+import { FilterChipGroup } from "./FilterChipGroup";
 import { RegistryEntryList } from "./RegistryEntryList";
 import { RegistryEvidencePanel } from "./RegistryEvidencePanel";
 import { RegistryStatusHeader } from "./RegistryStatusHeader";
@@ -163,30 +163,26 @@ export function GenreRegistryPane({ kind }: { kind: RegistryKind }) {
                 setOffset(0);
               }}
             />
-            <AdminSelect
-              ariaLabel="Filter by state"
+            <FilterChipGroup
+              className="sm:col-span-2"
+              label="Filter by state"
               value={state}
               onChange={(value) => {
                 setState(value as typeof state);
                 setOffset(0);
               }}
               options={STATE_OPTIONS}
-              placeholder="All entries"
-              allowClear={false}
-              triggerClassName="w-full"
             />
             {kind === "scene" ? (
-              <AdminSelect
-                ariaLabel="Filter by mark"
+              <FilterChipGroup
+                className="sm:col-span-2"
+                label="Filter by mark"
                 value={mark}
                 onChange={(value) => {
                   setMark(value as typeof mark);
                   setOffset(0);
                 }}
                 options={MARK_OPTIONS}
-                placeholder="All marks"
-                allowClear={false}
-                triggerClassName="w-full"
               />
             ) : null}
           </div>
