@@ -99,6 +99,28 @@ batches, review, rejections and policy described here. The API follows the
 same split: `/api/admin/brain/status` and `/api/admin/brain/connection` for
 the integration, `/api/admin/brain/artist-facets/...` for the facets.
 
+Genres → **Scenes** and **Labels** (`/genres?view=scenes`, `?view=labels`,
+`library.view`) show what the catalog publishes about featured scenes and
+labels, read from a mirror in Postgres, never from the catalog itself. The
+background task `sync_catalog_registry` (queue `maintenance`, one at a time,
+deduplicated by `catalog-registry:sync`) fills `catalog_registry_entries` for
+the catalog's version, keeps the two newest versions and records its outcome
+in the `catalog_registry.last_sync` setting: `ok`, `unconfigured`,
+`unsupported` (a catalog older than the featured labels), `error` or
+`cancelled`. A failed or unsupported sync keeps the last good version on
+screen and says so. The task also runs after each `refresh_catalog_facets`
+that sees a new catalog version, and "Sync now" queues it (it needs
+`curation.genres.write`; with no catalog configured it answers 409). Each
+entry keeps the catalog's evidence (albums by role, relations by confidence,
+top artists, years) and a mark: scenes are `reviewed`, `draft`, `fixed`,
+`fixed_unreviewed` or `tag_only`; every entry is `published` or a
+`candidate`. The relation accuracy shown (194 of 199
+correct) was judged by a model against MusicBrainz and Discogs, not by a
+person. The routes, all under `/api/admin/brain/registry`: `GET /status`,
+`POST /sync`, `GET /labels`, `GET /labels/{entry_key}`, `GET /scenes` and
+`GET /scenes/{entry_key}`; the lists take `q`, `state`, `mark`, `limit` (at
+most 200) and `offset`. A request never calls the catalog.
+
 The environment wins over the settings. With `CRATE_BRAIN_URL` empty, an
 admin with `settings.manage` can save the URL (`catalog_brain_url`) and the
 timeout (`catalog_brain_timeout_seconds`, 1 to 60 s) on that page; the workers
