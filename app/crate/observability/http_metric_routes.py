@@ -344,6 +344,7 @@ HTTP_ROUTES = frozenset(
         "/api/auth/users",
         "/api/auth/users/:param",
         "/api/auth/users/:param/avatar",
+        "/api/auth/users/:param/purge",
         "/api/auth/users/:param/role",
         "/api/auth/users/:param/sessions",
         "/api/auth/users/:param/sessions/:param",

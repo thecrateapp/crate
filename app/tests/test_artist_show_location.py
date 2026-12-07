@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -201,3 +202,25 @@ def test_failed_ip_lookups_are_cached_so_requests_do_not_retry_the_provider(
     assert geolocation.detect_location_from_ip("203.0.113.7") is None
     assert len(calls) == 1
     assert store["geo:ip:203.0.113.7"] == {"failed": True}
+
+
+@pytest.mark.parametrize("value", ["off", "OFF", "false", "0", "no", "disabled"])
+def test_ip_lookup_sends_nothing_when_the_operator_turns_it_off(monkeypatch, value):
+    from crate import geolocation
+
+    monkeypatch.setenv("IP_GEOLOCATION", value)
+
+    def forbidden(url, **kwargs):
+        raise AssertionError("no request may leave the server")
+
+    monkeypatch.setattr(geolocation.requests, "get", forbidden)
+
+    assert geolocation.ip_geolocation_enabled() is False
+    assert geolocation.detect_location_from_ip("203.0.113.7") is None
+
+
+def test_ip_lookup_is_on_by_default(monkeypatch):
+    from crate import geolocation
+
+    monkeypatch.delenv("IP_GEOLOCATION", raising=False)
+    assert geolocation.ip_geolocation_enabled() is True

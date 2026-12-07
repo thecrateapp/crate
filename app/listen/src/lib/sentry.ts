@@ -1,4 +1,5 @@
 import {
+  crashReportsEnabled,
   createApiErrorReporter,
   createSentryBeforeSend,
   createSentryFrameNormalizer,
@@ -98,7 +99,7 @@ type SentryModule = typeof import("@sentry/react");
  */
 function getSentryConfig(): { dsn: string; environment: string } | null {
   const dsn = import.meta.env.VITE_SENTRY_DSN?.trim() || "";
-  if (!dsn) return null;
+  if (!dsn || !crashReportsEnabled()) return null;
   const environment = resolveSentryEnvironment(
     import.meta.env.VITE_SENTRY_ENVIRONMENT,
     typeof window === "undefined" ? undefined : window.location,

@@ -1,11 +1,11 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 9959,
-  "vitest": 7722,
+  "pytest": 9995,
+  "vitest": 7919,
   "goTests": 445,
-  "rustTests": 459,
-  "taskTypes": 176,
+  "rustTests": 465,
+  "taskTypes": 177,
   "migrations": 178,
   "taskQueues": {
     "ai": [
@@ -186,7 +186,8 @@
       "warmup_stream_variants",
       "cleanup_stream_variants",
       "refresh_system_smart_playlists",
-      "cleanup_user_data_exports"
+      "cleanup_user_data_exports",
+      "erase_deleted_users"
     ],
     "heavy": [
       "generate_cast_spectrum",

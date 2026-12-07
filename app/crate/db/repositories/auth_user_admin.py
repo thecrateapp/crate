@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from sqlalchemy import text
+
 from crate.db.queries.auth_presence import (
     get_users_presence as query_get_users_presence,
 )
@@ -203,7 +205,10 @@ def delete_user(user_id: int, *, session=None):
         user = s.get(User, user_id)
         if user is not None:
             queue_instance_listening_backfill_for_removed_user(s, user_id)
-            s.delete(user)
+            # A SQL delete lets the database cascade. ``s.delete(user)`` would make
+            # the ORM null out relationship columns such as ``sessions.user_id``.
+            s.expunge(user)
+            s.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
 
     with optional_scope(session) as s:
         _impl(s)

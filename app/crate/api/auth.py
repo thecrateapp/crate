@@ -163,7 +163,7 @@ from crate.db.repositories.library_contributions import list_user_album_contribu
 from crate.db.instance_stats_dashboard_surface import (
     schedule_instance_stats_dashboard_refresh,
 )
-from crate.db.repositories.tasks import create_task
+from crate.db.repositories.tasks import create_task, create_task_dedup
 from crate.db.repositories.user_library_aggregate_runner import (
     schedule_user_listening_refresh,
 )
@@ -3929,6 +3929,37 @@ def admin_revoke_all_user_sessions(request: Request, user_id: int):
         user_id=admin_user.get("id"),
     )
     return {"ok": True, "revoked": revoked}
+
+
+@router.post(
+    "/users/{user_id}/purge",
+    response_model=OkResponse,
+    responses=merge_responses(
+        _AUTH_ADMIN_RESPONSES,
+        {409: error_response("The account is not marked as deleted.")},
+    ),
+    summary="Erase a deleted user now instead of after the retention window",
+)
+def admin_purge_user(request: Request, user_id: int):
+    admin_user = _require_users_delete(request)
+    user = get_user_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if _user_status(user) != "deleted":
+        raise HTTPException(status_code=409, detail="Delete the user before purging")
+    create_task_dedup(
+        "erase_deleted_users",
+        {"user_id": user_id},
+        dedup_key=f"erase_deleted_users:{user_id}",
+    )
+    log_audit(
+        "purge_user",
+        "user",
+        user["email"],
+        details={"source": "admin"},
+        user_id=admin_user.get("id"),
+    )
+    return {"ok": True}
 
 
 @router.delete(
