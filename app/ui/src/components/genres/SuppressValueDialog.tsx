@@ -63,7 +63,9 @@ export function SuppressValueDialog({
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const verb = demote ? "Demote in Crate" : "Suppress in Crate";
+  // The action follows the mode picked: hiding suppresses, a minimum demotes.
+  const demoting = mode === "min_confidence";
+  const verb = demoting ? "Demote in Crate" : "Suppress in Crate";
   const trimmed = reason.trim();
 
   async function save() {
@@ -96,7 +98,7 @@ export function SuppressValueDialog({
       closeDisabled={saving}
       closeOnEscape={!saving}
       closeOnOverlay={!saving}
-      title={`${demote ? "Demote" : "Suppress"} ${name}`}
+      title={`${demoting ? "Demote" : "Suppress"} ${name}`}
       eyebrow={`Catalog ${dimension}`}
       description="Crate stops showing the value the catalog gave. Values added by hand and Hybrid Tags stay, and you can undo this from Crate Brain."
       size="sm"

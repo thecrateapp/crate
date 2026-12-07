@@ -87,6 +87,24 @@ describe("SuppressValueDialog", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
+  it("names the action after the chosen mode", async () => {
+    const user = userEvent.setup();
+    renderDialog({ demote: true });
+    expect(
+      screen.getByRole("button", { name: "Demote in Crate" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "What to do" }));
+    await user.click(
+      await screen.findByRole("option", { name: "Hide for every artist" }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Suppress in Crate" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Suppress Madchester")).toBeInTheDocument();
+  });
+
   it("demote starts at a minimum confidence", async () => {
     const user = userEvent.setup();
     renderDialog({ demote: true });
