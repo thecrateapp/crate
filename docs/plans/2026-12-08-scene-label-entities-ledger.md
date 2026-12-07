@@ -29,9 +29,14 @@ Ruling: Los valores históricos de un tag sin entidad conocida se quedan como ta
 
 Ruling: Los sellos con MBID nuevo reutilizan un slug o alias sin MBID si hay una única coincidencia y reciben un sufijo estable si ese nombre ya está ocupado - se conserva una entidad por MBID sin fusionar sellos homónimos - un nombre nuevo puede verse con un sufijo hasta que se revise.
 
+Ruling: La fusión de sellos registra MBIDs secundarios en una tabla con FK al sello destino - las filas y el historial de crate-brain conservan el MBID recibido y una importación posterior sigue resolviendo al destino - una edición de la identidad del sello debe considerar también sus MBIDs secundarios.
+
+Ruling: La fusión conserva la asignación del destino cuando el mismo artista ya pertenece a ambas entidades - la clave solo admite una pertenencia y el destino prevalece - se pierde la procedencia de la asignación duplicada del origen.
+
 ## Tareas terminadas
 
 - Tarea 1 · `c40c6465e` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_rules.py -q` · RED por módulo ausente, GREEN 8 passed.
 - Tarea 2 · `12946c4fd` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py -q` · RED 8 failed, 16 passed por falta de 183 y sus tablas, GREEN 24 passed (PostgreSQL 15 local, 0 omitidas).
 - Tarea 3 · `e27626b51` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_artist_facets.py tests/test_catalog_facets_migration.py -q` · RED 5 failed, 8 passed en migración (el downgrade aún no tenía vistas nuevas que quitar), GREEN 67 passed (PostgreSQL 15 local, 0 omitidas).
-- Tarea 4 · commit que contiene esta fila (`feat: migrate scene and label facets into entities`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py tests/test_artist_facets.py tests/test_catalog_facets_migration.py -q` · RED 10 failed, 13 passed en migración (colisión de alias reproducida también tras corregir su fixture), GREEN 94 passed (PostgreSQL 15 local, 0 omitidas).
+- Tarea 4 · `abf3c29ed` · `cd app && ../.venv/bin/python -m pytest tests/test_entities_migration.py tests/test_crate_schema_definition.py tests/test_artist_facets.py tests/test_catalog_facets_migration.py -q` · RED 10 failed, 13 passed en migración (colisión de alias reproducida también tras corregir su fixture), GREEN 94 passed (PostgreSQL 15 local, 0 omitidas).
+- Tarea 5 · commit que contiene esta fila (`feat: add the scene and label entity repository and queries`) · `cd app && ../.venv/bin/python -m pytest tests/test_entities_db.py tests/test_entities_migration.py tests/test_db_access_boundaries.py tests/test_db_facade_exports.py -q` · RED por módulo ausente y una regresión de escena padre reproducida, GREEN 42 passed (PostgreSQL 15 local, 0 omitidas).

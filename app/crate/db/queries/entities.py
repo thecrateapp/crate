@@ -1,0 +1,272 @@
+"""Read scenes and labels from the local library."""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+from typing import Literal
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from crate.db.tx import read_scope
+from crate.entities import slugify_entity
+
+EntityKind = Literal["scene", "label"]
+_KINDS: tuple[EntityKind, ...] = ("scene", "label")
+_PRIORITY = "CASE assignment.source WHEN 'manual' THEN 0 WHEN 'seed' THEN 1 WHEN 'ai' THEN 2 WHEN 'tag' THEN 3 ELSE 4 END"
+
+
+def _entity_table(kind: EntityKind) -> str:
+    if kind not in _KINDS:
+        raise ValueError(f"Unknown entity kind: {kind}")
+    return f"{kind}s"
+
+
+def _read(session: Session | None):
+    return nullcontext(session) if session is not None else read_scope()
+
+
+def _find(kind: EntityKind) -> str:
+    table = _entity_table(kind)
+    return f"""
+        SELECT entity.* FROM {table} entity
+        LEFT JOIN {kind}_aliases alias
+          ON alias.{kind}_id = entity.id AND alias.alias_slug = :slug
+        WHERE entity.slug = :slug OR lower(entity.name) = lower(:name)
+           OR alias.alias_slug IS NOT NULL
+        ORDER BY (entity.slug = :slug) DESC, entity.id
+        LIMIT 1
+    """
+
+
+def _alias_names(kind: EntityKind) -> str:
+    return f"""ARRAY(SELECT alias.alias_name FROM {kind}_aliases alias
+                     WHERE alias.{kind}_id = entity.id ORDER BY alias.alias_slug)"""
+
+
+def _like(q: str | None) -> str | None:
+    if q is None or not q.strip():
+        return None
+    return (
+        "%"
+        + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        + "%"
+    )
+
+
+def list_entities(
+    kind: EntityKind,
+    *,
+    q: str | None = None,
+    scene_kind: str | None = None,
+    reviewed: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    session: Session | None = None,
+) -> tuple[list[dict], int]:
+    table = _entity_table(kind)
+    kind_filter = (
+        "AND (:scene_kind IS NULL OR entity.kind = :scene_kind)"
+        if kind == "scene"
+        else ""
+    )
+    with _read(session) as current:
+        row = (
+            current.execute(
+                text(f"""
+                WITH matches AS (
+                    SELECT entity.* FROM {table} entity
+                    WHERE (CAST(:q AS text) IS NULL OR entity.name ILIKE :q OR EXISTS (
+                          SELECT 1 FROM {kind}_aliases alias
+                          WHERE alias.{kind}_id = entity.id AND alias.alias_name ILIKE :q
+                    ))
+                    AND (CAST(:reviewed AS boolean) IS NULL OR entity.reviewed = :reviewed)
+                    {kind_filter}
+                ), page AS (
+                    SELECT * FROM matches
+                    ORDER BY lower(name), slug LIMIT :limit OFFSET :offset
+                )
+                SELECT
+                    (SELECT count(*) FROM matches) AS total,
+                    COALESCE(jsonb_agg(to_jsonb(entity) || jsonb_build_object(
+                        'aliases', {_alias_names(kind)}, 'artist_count', (
+                            SELECT count(DISTINCT artist_id) FROM artist_{kind}_assignments a
+                            WHERE a.{kind}_id = entity.id
+                        )
+                    ) ORDER BY lower(entity.name), entity.slug), '[]'::jsonb) AS items
+                FROM page entity
+            """),
+                {
+                    "q": _like(q),
+                    "scene_kind": scene_kind,
+                    "reviewed": reviewed,
+                    "limit": limit,
+                    "offset": offset,
+                },
+            )
+            .mappings()
+            .one()
+        )
+    return row["items"], row["total"]
+
+
+def get_entity(
+    kind: EntityKind, slug: str, *, session: Session | None = None
+) -> dict | None:
+    related = (
+        """
+        , (SELECT jsonb_build_object('slug', parent.slug, 'name', parent.name)
+           FROM scenes parent WHERE parent.id = entity.broader_id) AS broader
+        , ARRAY(SELECT jsonb_build_object('slug', narrower.slug, 'name', narrower.name)
+                FROM scenes narrower WHERE narrower.broader_id = entity.id
+                ORDER BY narrower.name, narrower.slug) AS narrower
+        , ARRAY(SELECT jsonb_build_object('slug', label.slug, 'name', label.name)
+                FROM scene_labels anchor JOIN labels label ON label.id = anchor.label_id
+                WHERE anchor.scene_id = entity.id ORDER BY label.name, label.slug) AS anchors
+    """
+        if kind == "scene"
+        else """
+        , ARRAY(SELECT jsonb_build_object('slug', scene.slug, 'name', scene.name)
+                FROM scene_labels anchor JOIN scenes scene ON scene.id = anchor.scene_id
+                WHERE anchor.label_id = entity.id ORDER BY scene.name, scene.slug) AS anchored_scenes
+    """
+    )
+    with _read(session) as current:
+        row = (
+            current.execute(
+                text(f"""
+                WITH entity AS ({_find(kind)})
+                SELECT entity.*, {_alias_names(kind)} AS aliases,
+                       (SELECT count(DISTINCT artist_id) FROM artist_{kind}_assignments assignment
+                        WHERE assignment.{kind}_id = entity.id) AS artist_count
+                       {related}
+                FROM entity
+            """),
+                {"slug": slugify_entity(slug), "name": slug},
+            )
+            .mappings()
+            .one_or_none()
+        )
+    return dict(row) if row is not None else None
+
+
+def list_entity_members(
+    kind: EntityKind,
+    slug: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    session: Session | None = None,
+) -> list[dict]:
+    role = ", assignment.role" if kind == "label" else ", NULL::text AS role"
+    role_order = ", assignment.role NULLS LAST" if kind == "label" else ""
+    with _read(session) as current:
+        rows = (
+            current.execute(
+                text(f"""
+                WITH entity AS ({_find(kind)}), best AS (
+                    SELECT DISTINCT ON (assignment.artist_id)
+                           assignment.artist_id, assignment.source, assignment.model,
+                           assignment.evidence {role}
+                    FROM artist_{kind}_assignments assignment
+                    JOIN entity ON entity.id = assignment.{kind}_id
+                    ORDER BY assignment.artist_id, {_PRIORITY}{role_order}
+                ), page AS (
+                    SELECT best.*, artist.name, artist.slug, artist.album_count
+                    FROM best JOIN library_artists artist ON artist.id = best.artist_id
+                    ORDER BY artist.album_count DESC NULLS LAST, artist.name, artist.id
+                    LIMIT :limit OFFSET :offset
+                )
+                SELECT page.*, ARRAY(
+                    SELECT jsonb_build_object('id', album.id, 'slug', album.slug,
+                                              'name', album.name, 'year', album.year)
+                    FROM library_albums album WHERE album.artist = page.name
+                    ORDER BY album.popularity DESC NULLS LAST, album.year DESC NULLS LAST, album.id
+                    LIMIT 3
+                ) AS top_albums
+                FROM page ORDER BY album_count DESC NULLS LAST, name, artist_id
+            """),
+                {
+                    "slug": slugify_entity(slug),
+                    "name": slug,
+                    "limit": limit,
+                    "offset": offset,
+                },
+            )
+            .mappings()
+            .all()
+        )
+    return [dict(row) for row in rows]
+
+
+def get_artist_entities(artist_id: int, *, session: Session | None = None) -> dict:
+    result = {}
+    with _read(session) as current:
+        for kind in _KINDS:
+            fields = (
+                ", entity.kind, entity.place"
+                if kind == "scene"
+                else ", assignment.role"
+            )
+            rows = (
+                current.execute(
+                    text(f"""
+                    SELECT DISTINCT ON (entity.slug) entity.slug, entity.name,
+                           assignment.source, assignment.model, assignment.evidence {fields}
+                    FROM artist_{kind}_assignments assignment
+                    JOIN {kind}s entity ON entity.id = assignment.{kind}_id
+                    WHERE assignment.artist_id = :artist
+                    ORDER BY entity.slug, {_PRIORITY}
+                """),
+                    {"artist": artist_id},
+                )
+                .mappings()
+                .all()
+            )
+            result[f"{kind}s"] = [dict(row) for row in rows]
+    return result
+
+
+def search_entities(q: str, *, limit: int = 8, session: Session | None = None) -> dict:
+    if not q.strip():
+        return {"scenes": [], "labels": []}
+    with _read(session) as current:
+        return {
+            f"{kind}s": list_entities(kind, q=q, limit=limit, session=current)[0]
+            for kind in _KINDS
+        }
+
+
+def vocabulary(*, session: Session | None = None) -> dict:
+    result = {}
+    with _read(session) as current:
+        for kind in _KINDS:
+            fields = (
+                ", entity.kind, entity.place, entity.genre_slug AS genre, entity.first_year, entity.last_year"
+                if kind == "scene"
+                else ""
+            )
+            rows = (
+                current.execute(
+                    text(f"""
+                    SELECT entity.slug, entity.name, entity.country,
+                           {_alias_names(kind)} AS aliases {fields}
+                    FROM {kind}s entity ORDER BY entity.slug
+                """)
+                )
+                .mappings()
+                .all()
+            )
+            result[f"{kind}s"] = [dict(row) for row in rows]
+    return result
+
+
+__all__ = [
+    "EntityKind",
+    "get_artist_entities",
+    "get_entity",
+    "list_entities",
+    "list_entity_members",
+    "search_entities",
+    "vocabulary",
+]

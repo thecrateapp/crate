@@ -1,0 +1,590 @@
+"""Transactional scene and label writes."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from hashlib import md5
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from crate.db.queries.entities import EntityKind, _entity_table, get_entity
+from crate.db.tx import optional_scope
+from crate.entities import (
+    ASSIGNMENT_SOURCES,
+    ENTITY_SOURCES,
+    EntityValidationError,
+    slugify_entity,
+    validate_label,
+    validate_scene,
+)
+
+_FIELDS = {
+    "scene": (
+        "name",
+        "country",
+        "kind",
+        "place",
+        "genre_slug",
+        "first_year",
+        "last_year",
+        "broader_id",
+        "reviewed",
+    ),
+    "label": ("name", "country", "musicbrainz_mbid", "discogs_ids", "reviewed"),
+}
+
+
+class EntityConflictError(ValueError):
+    """The proposed change conflicts with an existing entity."""
+
+
+class EntityInUseError(EntityConflictError):
+    """The entity still has members."""
+
+
+class EntityNotFoundError(LookupError):
+    """An entity or artist does not exist."""
+
+
+def _lock(session: Session) -> None:
+    # Operations can write both namespaces in a single transaction. One lock
+    # protects cross-table alias checks and keeps lock acquisition ordered.
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtext('entities:write'))"))
+
+
+def _require(session: Session, kind: EntityKind, slug: str) -> dict:
+    entity = get_entity(kind, slug, session=session)
+    if entity is None:
+        raise EntityNotFoundError(f"Unknown {kind}: {slug}")
+    return entity
+
+
+def _check_names(
+    session: Session, kind: EntityKind, values: Sequence[str], entity_id: int = 0
+) -> None:
+    table = _entity_table(kind)
+    slugs = {slugify_entity(value) for value in values}
+    rows = session.execute(
+        text(f"""
+        SELECT id, slug, name FROM {table}
+        UNION ALL
+        SELECT {kind}_id, alias_slug, alias_name FROM {kind}_aliases
+    """)
+    ).all()
+    for owner, slug, name in rows:
+        if owner != entity_id and (slug in slugs or slugify_entity(name) in slugs):
+            raise EntityConflictError(f"Name or alias already in use: {name}")
+
+
+def _below(session: Session, child: int, ancestor: int) -> bool:
+    return session.execute(
+        text("""
+            WITH RECURSIVE lineage AS (
+                SELECT id, broader_id FROM scenes WHERE id = :child
+                UNION
+                SELECT scene.id, scene.broader_id FROM scenes scene
+                JOIN lineage ON scene.id = lineage.broader_id
+            )
+            SELECT EXISTS (SELECT 1 FROM lineage WHERE id = :ancestor)
+        """),
+        {"child": child, "ancestor": ancestor},
+    ).scalar_one()
+
+
+def _prepare(session: Session, kind: EntityKind, attrs: Mapping[str, Any]) -> dict:
+    entity = validate_scene(attrs) if kind == "scene" else validate_label(attrs)
+    entity.setdefault("reviewed", False)
+    if kind == "scene":
+        if "broader" in attrs:
+            broader_slug = attrs["broader"]
+            entity["broader_id"] = (
+                _require(session, "scene", broader_slug)["id"] if broader_slug else None
+            )
+        if genre := entity.get("genre_slug") or entity.get("genre"):
+            entity["genre_slug"] = slugify_entity(genre)
+        else:
+            entity["genre_slug"] = None
+    else:
+        entity["discogs_ids"] = json.dumps(entity.get("discogs_ids") or [])
+        mbid = (entity.get("musicbrainz_mbid") or "").strip().lower()
+        entity["musicbrainz_mbid"] = mbid or None
+    return entity
+
+
+def _field_parameter(field: str) -> str:
+    return f"CAST(:{field} AS jsonb)" if field == "discogs_ids" else f":{field}"
+
+
+def _add_alias(session: Session, kind: EntityKind, entity: Mapping, alias: str) -> None:
+    alias = " ".join(alias.split())
+    slug = slugify_entity(alias)
+    if not slug:
+        raise EntityValidationError("alias must produce a nonempty slug")
+    if slug in (entity["slug"], slugify_entity(entity["name"])):
+        return
+    _check_names(session, kind, [alias], entity["id"])
+    session.execute(
+        text(f"""
+            INSERT INTO {kind}_aliases (alias_slug, alias_name, {kind}_id)
+            VALUES (:slug, :name, :id) ON CONFLICT DO NOTHING
+        """),
+        {"slug": slug, "name": alias, "id": entity["id"]},
+    )
+
+
+def _check_mbid(session: Session, mbid: str | None, entity_id: int = 0) -> None:
+    if (
+        mbid is not None
+        and session.execute(
+            text(
+                "SELECT label_id FROM entity_label_mbids WHERE musicbrainz_mbid = :mbid AND label_id <> :id"
+            ),
+            {"mbid": mbid, "id": entity_id},
+        ).first()
+        is not None
+    ):
+        raise EntityConflictError("MusicBrainz MBID already in use")
+
+
+def create_entity(
+    kind: EntityKind,
+    attrs: Mapping[str, Any],
+    *,
+    source: str,
+    session: Session | None = None,
+) -> dict:
+    table = _entity_table(kind)
+    if source not in ENTITY_SOURCES:
+        raise EntityValidationError("unknown entity source")
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _prepare(current, kind, attrs)
+        _check_names(
+            current, kind, [entity["name"], entity["slug"], *entity["aliases"]]
+        )
+        if kind == "label":
+            _check_mbid(current, entity["musicbrainz_mbid"])
+        fields = ("slug", "source", *_FIELDS[kind])
+        params = {field: entity.get(field) for field in fields} | {"source": source}
+        try:
+            with current.begin_nested():
+                current.execute(
+                    text(f"""
+                    INSERT INTO {table} ({", ".join(fields)})
+                    VALUES ({", ".join(map(_field_parameter, fields))})
+                """),
+                    params,
+                )
+        except IntegrityError as error:
+            _write_error(error)
+        saved = _require(current, kind, entity["slug"])
+        for alias in entity["aliases"]:
+            _add_alias(current, kind, saved, alias)
+        return _require(current, kind, entity["slug"])
+
+
+def _write_error(error: IntegrityError) -> None:
+    code = getattr(error.orig, "pgcode", None)
+    if code == "23505":
+        raise EntityConflictError("Entity name, slug or MBID already in use") from error
+    if code in ("23503", "23514"):
+        raise EntityValidationError(
+            "Invalid entity reference or field value"
+        ) from error
+    raise error
+
+
+def update_entity(
+    kind: EntityKind,
+    slug: str,
+    attrs: Mapping[str, Any],
+    *,
+    session: Session | None = None,
+) -> dict:
+    table = _entity_table(kind)
+    with optional_scope(session) as current:
+        _lock(current)
+        before = _require(current, kind, slug)
+        entity = _prepare(
+            current,
+            kind,
+            {
+                **{field: before[field] for field in _FIELDS[kind]},
+                **attrs,
+                "slug": before["slug"],
+                "aliases": attrs.get("aliases", ()),
+            },
+        )
+        _check_names(current, kind, [entity["name"], *entity["aliases"]], before["id"])
+        if (
+            kind == "scene"
+            and entity["broader_id"]
+            and _below(current, entity["broader_id"], before["id"])
+        ):
+            raise EntityConflictError("A broader scene would create a cycle")
+        if kind == "label":
+            _check_mbid(current, entity["musicbrainz_mbid"], before["id"])
+        fields = _FIELDS[kind]
+        try:
+            with current.begin_nested():
+                current.execute(
+                    text(f"""
+                    UPDATE {table}
+                    SET {", ".join(f"{field} = {_field_parameter(field)}" for field in fields)}
+                    WHERE id = :id
+                """),
+                    {field: entity.get(field) for field in fields}
+                    | {"id": before["id"]},
+                )
+        except IntegrityError as error:
+            _write_error(error)
+        for alias in entity["aliases"]:
+            _add_alias(current, kind, entity, alias)
+        return _require(current, kind, before["slug"])
+
+
+def delete_entity(
+    kind: EntityKind, slug: str, *, session: Session | None = None
+) -> None:
+    table = _entity_table(kind)
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _require(current, kind, slug)
+        if entity["artist_count"]:
+            raise EntityInUseError(f"{kind.capitalize()} still has members")
+        current.execute(
+            text(f"DELETE FROM {table} WHERE id = :id"), {"id": entity["id"]}
+        )
+
+
+def add_alias(
+    kind: EntityKind, slug: str, alias: str, *, session: Session | None = None
+) -> dict:
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _require(current, kind, slug)
+        _add_alias(current, kind, entity, alias)
+        return _require(current, kind, slug)
+
+
+def remove_alias(
+    kind: EntityKind, slug: str, alias: str, *, session: Session | None = None
+) -> dict:
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _require(current, kind, slug)
+        current.execute(
+            text(
+                f"DELETE FROM {kind}_aliases WHERE {kind}_id = :id AND alias_slug = :alias"
+            ),
+            {"id": entity["id"], "alias": slugify_entity(alias)},
+        )
+        return _require(current, kind, entity["slug"])
+
+
+def merge_entities(
+    kind: EntityKind,
+    source_slug: str,
+    target_slug: str,
+    *,
+    session: Session | None = None,
+) -> dict:
+    table = _entity_table(kind)
+    with optional_scope(session) as current:
+        _lock(current)
+        source = _require(current, kind, source_slug)
+        target = _require(current, kind, target_slug)
+        ids = {"source": source["id"], "target": target["id"]}
+        if source["id"] == target["id"]:
+            raise EntityConflictError("Choose a different destination")
+        role = ", role" if kind == "label" else ""
+        current.execute(
+            text(f"""
+            INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, model, evidence, created_at{role})
+            SELECT artist_id, :target, source, model, evidence, created_at{role}
+            FROM artist_{kind}s WHERE {kind}_id = :source
+            ON CONFLICT DO NOTHING
+        """),
+            ids,
+        )
+        other = "label_id" if kind == "scene" else "scene_id"
+        current.execute(
+            text(f"""
+            INSERT INTO scene_labels ({kind}_id, {other})
+            SELECT :target, {other} FROM scene_labels WHERE {kind}_id = :source
+            ON CONFLICT DO NOTHING
+        """),
+            ids,
+        )
+        current.execute(
+            text(f"""
+            INSERT INTO genre_raw_tag_entities (genre_id, {kind}_id)
+            SELECT genre_id, :target FROM genre_raw_tag_entities WHERE {kind}_id = :source
+            ON CONFLICT DO NOTHING
+        """),
+            ids,
+        )
+        if kind == "scene":
+            if _below(current, target["id"], source["id"]):
+                current.execute(
+                    text("""
+                    UPDATE scenes SET broader_id = :parent WHERE id = :target
+                """),
+                    {**ids, "parent": source["broader_id"]},
+                )
+            current.execute(
+                text("""
+                UPDATE scenes SET broader_id = :target WHERE broader_id = :source
+            """),
+                ids,
+            )
+        else:
+            _move_label_mbids(current, source, target)
+        current.execute(
+            text(
+                f"UPDATE {kind}_aliases SET {kind}_id = :target WHERE {kind}_id = :source"
+            ),
+            ids,
+        )
+        current.execute(text(f"DELETE FROM {table} WHERE id = :source"), ids)
+        current.execute(
+            text(f"""
+            INSERT INTO {kind}_aliases (alias_slug, alias_name, {kind}_id)
+            VALUES (:slug, :name, :target) ON CONFLICT DO NOTHING
+        """),
+            {**ids, "slug": source["slug"], "name": source["name"]},
+        )
+        _add_alias(current, kind, target, source["name"])
+        return _require(current, kind, target["slug"])
+
+
+def _move_label_mbids(session: Session, source: dict, target: dict) -> None:
+    ids = {"source": source["id"], "target": target["id"]}
+    session.execute(
+        text("""
+        UPDATE label_mbid_aliases SET label_id = :target WHERE label_id = :source
+    """),
+        ids,
+    )
+    if mbid := source["musicbrainz_mbid"]:
+        session.execute(
+            text("""
+            INSERT INTO label_mbid_aliases (musicbrainz_mbid, label_id)
+            VALUES (:mbid, :target) ON CONFLICT DO NOTHING
+        """),
+            {**ids, "mbid": mbid},
+        )
+
+
+def _assign(
+    session: Session, kind: EntityKind, artist_id: int, entity: dict, options: Mapping
+) -> None:
+    if options["source"] not in ASSIGNMENT_SOURCES:
+        raise EntityValidationError("unknown assignment source")
+    role_cols = ", role" if kind == "label" else ""
+    role_values = ", :role" if kind == "label" else ""
+    role_update = ", role = EXCLUDED.role" if kind == "label" else ""
+    session.execute(
+        text(f"""
+        INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, model, evidence{role_cols})
+        VALUES (:artist, :entity, :source, :model, :evidence{role_values})
+        ON CONFLICT (artist_id, {kind}_id) DO UPDATE SET
+            source = EXCLUDED.source, model = EXCLUDED.model, evidence = EXCLUDED.evidence
+            {role_update}
+        WHERE artist_{kind}s.source <> 'manual' OR EXCLUDED.source = 'manual'
+    """),
+        {
+            "artist": artist_id,
+            "entity": entity["id"],
+            "source": options["source"],
+            "model": options.get("model"),
+            "evidence": options.get("evidence") or "",
+            "role": options.get("role"),
+        },
+    )
+
+
+def _require_artist(session: Session, artist_id: int) -> None:
+    found = session.execute(
+        text("SELECT id FROM library_artists WHERE id = :id"),
+        {"id": artist_id},
+    ).first()
+    if found is None:
+        raise EntityNotFoundError(f"Unknown artist: {artist_id}")
+
+
+def assign_artist(
+    kind: EntityKind,
+    artist_id: int,
+    slug: str,
+    *,
+    source: str,
+    model: str | None = None,
+    evidence: str = "",
+    role: str | None = None,
+    session: Session | None = None,
+) -> None:
+    with optional_scope(session) as current:
+        _lock(current)
+        _require_artist(current, artist_id)
+        entity = _require(current, kind, slug)
+        _assign(
+            current,
+            kind,
+            artist_id,
+            entity,
+            {"source": source, "model": model, "evidence": evidence, "role": role},
+        )
+
+
+def unassign_artist(
+    kind: EntityKind, artist_id: int, slug: str, *, session: Session | None = None
+) -> None:
+    with optional_scope(session) as current:
+        _lock(current)
+        _require_artist(current, artist_id)
+        entity = _require(current, kind, slug)
+        current.execute(
+            text(
+                f"DELETE FROM artist_{kind}s WHERE artist_id = :artist AND {kind}_id = :entity"
+            ),
+            {"artist": artist_id, "entity": entity["id"]},
+        )
+
+
+def replace_artist_assignments(
+    kind: EntityKind,
+    artist_id: int,
+    items: Sequence[Mapping],
+    *,
+    session: Session | None = None,
+) -> None:
+    with optional_scope(session) as current:
+        _lock(current)
+        _require_artist(current, artist_id)
+        resolved = [(_require(current, kind, item["slug"]), item) for item in items]
+        for entity, item in resolved:
+            _assign(current, kind, artist_id, entity, item)
+        current.execute(
+            text(f"""
+            DELETE FROM artist_{kind}s WHERE artist_id = :artist AND NOT ({kind}_id = ANY(:ids))
+        """),
+            {"artist": artist_id, "ids": [entity["id"] for entity, _item in resolved]},
+        )
+
+
+def set_description(
+    kind: EntityKind,
+    slug: str,
+    description: str,
+    *,
+    source: str,
+    model: str | None = None,
+    session: Session | None = None,
+) -> dict:
+    table = _entity_table(kind)
+    if source not in ("seed", "manual", "ai"):
+        raise EntityValidationError("unknown description source")
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _require(current, kind, slug)
+        current.execute(
+            text(f"""
+            UPDATE {table} SET description = :description, description_source = :source,
+                description_model = :model, description_updated_at = now()
+            WHERE id = :id
+        """),
+            {
+                "description": description,
+                "source": source,
+                "model": model,
+                "id": entity["id"],
+            },
+        )
+        return _require(current, kind, entity["slug"])
+
+
+def set_anchors(
+    scene_slug: str, label_slugs: Sequence[str], *, session: Session | None = None
+) -> dict:
+    with optional_scope(session) as current:
+        _lock(current)
+        scene = _require(current, "scene", scene_slug)
+        labels = sorted(
+            {_require(current, "label", slug)["id"] for slug in label_slugs}
+        )
+        current.execute(
+            text(
+                "DELETE FROM scene_labels WHERE scene_id = :scene AND NOT (label_id = ANY(:ids))"
+            ),
+            {"scene": scene["id"], "ids": labels},
+        )
+        if labels:
+            current.execute(
+                text("""
+                INSERT INTO scene_labels (scene_id, label_id)
+                SELECT :scene, unnest(CAST(:ids AS integer[])) ON CONFLICT DO NOTHING
+            """),
+                {"scene": scene["id"], "ids": labels},
+            )
+        return _require(current, "scene", scene["slug"])
+
+
+def get_or_create_label_by_mbid(
+    mbid: str, name: str, *, session: Session | None = None
+) -> dict:
+    mbid = mbid.strip().lower()
+    if not mbid:
+        raise EntityValidationError("MusicBrainz MBID is required")
+    with optional_scope(session) as current:
+        _lock(current)
+        canonical = current.execute(
+            text("""
+            SELECT label.slug FROM entity_label_mbids identity
+            JOIN labels label ON label.id = identity.label_id
+            WHERE identity.musicbrainz_mbid = :mbid
+        """),
+            {"mbid": mbid},
+        ).scalar_one_or_none()
+        if canonical:
+            return _require(current, "label", canonical)
+        same_name = get_entity("label", name, session=current)
+        if same_name and not same_name["musicbrainz_mbid"]:
+            return update_entity(
+                "label", same_name["slug"], {"musicbrainz_mbid": mbid}, session=current
+            )
+        base = slugify_entity(name)
+        attrs = {"name": name, "musicbrainz_mbid": mbid}
+        try:
+            return create_entity("label", attrs, source="migrated", session=current)
+        except EntityConflictError:
+            suffix = md5(mbid.encode(), usedforsecurity=False).hexdigest()
+            return create_entity(
+                "label",
+                {**attrs, "name": f"{name} ({mbid})", "slug": f"{base}-{suffix}"},
+                source="migrated",
+                session=current,
+            )
+
+
+__all__ = [
+    "EntityConflictError",
+    "EntityInUseError",
+    "EntityNotFoundError",
+    "add_alias",
+    "assign_artist",
+    "create_entity",
+    "delete_entity",
+    "get_or_create_label_by_mbid",
+    "merge_entities",
+    "remove_alias",
+    "replace_artist_assignments",
+    "set_anchors",
+    "set_description",
+    "unassign_artist",
+    "update_entity",
+]

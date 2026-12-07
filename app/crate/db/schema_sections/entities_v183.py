@@ -69,6 +69,12 @@ def create_entity_tables_v183(cur) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS labels_musicbrainz_mbid
         ON labels (musicbrainz_mbid) WHERE musicbrainz_mbid IS NOT NULL
     """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS label_mbid_aliases (
+            musicbrainz_mbid TEXT PRIMARY KEY,
+            label_id INTEGER NOT NULL REFERENCES labels(id) ON DELETE CASCADE
+        )
+    """)
     for kind in ("scene", "label"):
         cur.execute(f"""
             CREATE TABLE IF NOT EXISTS {kind}_aliases (
@@ -251,7 +257,8 @@ def _migrate_catalog_label_entities(cur) -> None:
             SELECT label.label_mbid, entity.id, count(*) OVER (PARTITION BY entity.id) AS claims
             FROM entity_v183_catalog_labels label
             JOIN LATERAL ({_entity_match("label", "label.slug")}) entity ON TRUE
-            WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = label.label_mbid)
+            WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = label.label_mbid
+            UNION ALL SELECT 1 FROM label_mbid_aliases WHERE musicbrainz_mbid = label.label_mbid)
         )
         UPDATE labels entity SET musicbrainz_mbid = matches.label_mbid
         FROM matches
@@ -268,7 +275,8 @@ def _migrate_catalog_label_entities(cur) -> None:
             INSERT INTO labels (slug, name, musicbrainz_mbid, source)
             SELECT {slug}, {name}, label_mbid, 'migrated'
             FROM entity_v183_catalog_labels catalog
-            WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid)
+            WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid
+                UNION ALL SELECT 1 FROM label_mbid_aliases WHERE musicbrainz_mbid = catalog.label_mbid)
               AND NOT EXISTS (SELECT 1 FROM label_aliases WHERE alias_slug = {slug})
             ORDER BY label_mbid
             ON CONFLICT DO NOTHING
@@ -277,7 +285,8 @@ def _migrate_catalog_label_entities(cur) -> None:
         INSERT INTO entity_migration_report (kind, detail)
         SELECT 'unresolved_catalog_label', to_jsonb(catalog)
         FROM entity_v183_catalog_labels catalog
-        WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid)
+        WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid
+                UNION ALL SELECT 1 FROM label_mbid_aliases WHERE musicbrainz_mbid = catalog.label_mbid)
         ON CONFLICT DO NOTHING
     """)
     cur.execute("DROP TABLE entity_v183_catalog_labels")
@@ -338,15 +347,21 @@ def create_entity_assignment_views_v183(cur) -> None:
         FROM artist_genres assignment
         JOIN library_artists artist ON artist.name = assignment.artist_name
     """)
+    cur.execute("""
+        CREATE OR REPLACE VIEW entity_label_mbids AS
+        SELECT musicbrainz_mbid, id AS label_id FROM labels WHERE musicbrainz_mbid IS NOT NULL
+        UNION
+        SELECT musicbrainz_mbid, label_id FROM label_mbid_aliases
+    """)
     for kind in ("scene", "label"):
         role = ", assignment.role" if kind == "label" else ""
         tag_role = ", NULL::text" if kind == "label" else ""
         catalog_rows = (
             """
             UNION ALL
-            SELECT catalog.artist_id, entity.id, 'catalog', NULL::text, ''::text, catalog.role
+            SELECT catalog.artist_id, entity.label_id, 'catalog', NULL::text, ''::text, catalog.role
             FROM library_artist_catalog_facets catalog
-            JOIN labels entity ON entity.musicbrainz_mbid = catalog.label_mbid
+            JOIN entity_label_mbids entity ON entity.musicbrainz_mbid = catalog.label_mbid
             WHERE catalog.dimension = 'label' AND catalog.active
         """
             if kind == "label"
@@ -379,7 +394,7 @@ def create_entity_assignment_views_v183(cur) -> None:
         WHERE catalog.active AND (
             catalog.dimension IN ('era','origin')
             OR (catalog.dimension = 'label' AND NOT EXISTS (
-                SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid
+                SELECT 1 FROM entity_label_mbids WHERE musicbrainz_mbid = catalog.label_mbid
             ))
         )
         UNION
@@ -409,6 +424,7 @@ def drop_entities_v183_schema(cur) -> None:
     for view in (
         "artist_label_assignments",
         "artist_scene_assignments",
+        "entity_label_mbids",
         "artist_raw_tag_assignments_v183",
     ):
         cur.execute(f"DROP VIEW IF EXISTS {view}")
@@ -418,6 +434,7 @@ def drop_entities_v183_schema(cur) -> None:
         "scene_labels",
         "artist_labels",
         "artist_scenes",
+        "label_mbid_aliases",
         "label_aliases",
         "scene_aliases",
         "labels",
