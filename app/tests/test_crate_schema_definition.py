@@ -171,7 +171,8 @@ def test_crate_migration_follows_the_current_main_head() -> None:
     assert scripts.get_revision("179").down_revision == "178"
     assert scripts.get_revision("180").down_revision == "179"
     assert scripts.get_revision("181").down_revision == "180"
-    assert scripts.get_heads() == ["181"]
+    assert scripts.get_revision("182").down_revision == "181"
+    assert scripts.get_heads() == ["182"]
 
 
 def test_metric_minute_migration_uses_immutable_schema_definition(monkeypatch):

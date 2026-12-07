@@ -267,3 +267,9 @@ def create_schema(cur):
     )
 
     create_catalog_registry_v181_schema(cur)
+
+    from crate.db.schema_sections.catalog_suppressions_v182 import (
+        create_catalog_suppressions_v182_schema,
+    )
+
+    create_catalog_suppressions_v182_schema(cur)
