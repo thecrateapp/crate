@@ -17,6 +17,7 @@ _TAXONOMY_DIMENSIONS = (
 
 def create_entities_v183_schema(cur) -> None:
     create_entity_tables_v183(cur)
+    migrate_entity_facets_v183(cur)
     create_entity_assignment_views_v183(cur)
     _set_dimension_checks(cur, legacy=False)
 
@@ -113,6 +114,191 @@ def create_entity_tables_v183(cur) -> None:
         ON genre_raw_tag_entities (genre_id, scene_id, label_id) NULLS NOT DISTINCT
     """)
 
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS entity_migration_report (
+            kind TEXT NOT NULL,
+            detail JSONB NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (kind, detail)
+        )
+    """)
+
+
+def _entity_match(kind: str, column: str) -> str:
+    return f"""
+        SELECT entity.id, entity.slug
+        FROM {kind}s entity
+        LEFT JOIN {kind}_aliases entity_alias
+          ON entity_alias.{kind}_id = entity.id AND entity_alias.alias_slug = {column}
+        WHERE entity.slug = {column} OR entity_alias.alias_slug IS NOT NULL
+        ORDER BY (entity.slug = {column}) DESC, entity.id
+        LIMIT 1
+    """
+
+
+def _migrate_approved_facets(cur, kind: str) -> None:
+    kind_col = ", kind" if kind == "scene" else ""
+    kind_value = ", 'translocal'" if kind == "scene" else ""
+    cur.execute(f"""
+        WITH approved AS (
+            SELECT DISTINCT ON (slug) slug, name
+            FROM library_artist_facets
+            WHERE dimension = '{kind}'
+            ORDER BY slug, updated_at DESC, artist_id
+        ), missing AS (
+            SELECT approved.*, row_number() OVER (PARTITION BY approved.name ORDER BY approved.slug) AS name_rank
+            FROM approved
+            LEFT JOIN LATERAL ({_entity_match(kind, "approved.slug")}) entity ON TRUE
+            WHERE entity.id IS NULL
+        ), stubs AS (
+            INSERT INTO {kind}s (slug, name, source{kind_col})
+            SELECT missing.slug,
+                   CASE WHEN missing.name_rank > 1 OR EXISTS (
+                        SELECT 1 FROM {kind}s entity WHERE entity.name = missing.name
+                   ) THEN missing.name || ' (' || missing.slug || ')' ELSE missing.name END,
+                   'migrated'{kind_value}
+            FROM missing ORDER BY missing.slug
+            ON CONFLICT DO NOTHING
+            RETURNING slug, name
+        )
+        INSERT INTO entity_migration_report (kind, detail)
+        SELECT 'stub', jsonb_build_object('dimension', '{kind}', 'slug', slug, 'name', name)
+        FROM stubs
+        ON CONFLICT DO NOTHING
+    """)
+    cur.execute(f"""
+        WITH approved AS (
+            SELECT DISTINCT ON (facet.artist_id, entity.id)
+                   facet.artist_id, entity.id, facet.rationale, facet.updated_at
+            FROM library_artist_facets facet
+            JOIN LATERAL ({_entity_match(kind, "facet.slug")}) entity ON TRUE
+            WHERE facet.dimension = '{kind}'
+            ORDER BY facet.artist_id, entity.id,
+                     (facet.slug = entity.slug) DESC, facet.updated_at DESC, facet.slug
+        )
+        INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, evidence, created_at)
+        SELECT artist_id, id, 'manual', rationale, updated_at
+        FROM approved
+        ON CONFLICT DO NOTHING
+    """)
+    cur.execute(f"""
+        INSERT INTO entity_migration_report (kind, detail)
+        SELECT 'unresolved_facet', jsonb_build_object(
+            'dimension', '{kind}', 'artist_id', facet.artist_id, 'slug', facet.slug,
+            'name', facet.name, 'rationale', facet.rationale
+        )
+        FROM library_artist_facets facet
+        LEFT JOIN LATERAL ({_entity_match(kind, "facet.slug")}) entity ON TRUE
+        WHERE facet.dimension = '{kind}' AND entity.id IS NULL
+        ON CONFLICT DO NOTHING
+    """)
+
+
+def _migrate_tag_links(cur, kind: str) -> None:
+    # Resolve each legacy taxonomy value before importing its aliases, so a
+    # newly imported alias cannot change another value's migration target.
+    cur.execute(f"""
+        CREATE TEMP TABLE entity_v183_{kind}_facets ON COMMIT DROP AS
+        SELECT facet.id AS facet_id, facet.slug, entity.id AS entity_id
+        FROM genre_taxonomy_facet_values facet
+        LEFT JOIN LATERAL ({_entity_match(kind, "facet.slug")}) entity ON TRUE
+        WHERE facet.dimension = '{kind}'
+    """)
+    cur.execute(f"""
+        INSERT INTO {kind}_aliases (alias_slug, alias_name, {kind}_id)
+        SELECT alias.alias_slug, alias.alias_name, mapping.entity_id
+        FROM genre_taxonomy_facet_aliases alias
+        JOIN entity_v183_{kind}_facets mapping ON mapping.facet_id = alias.facet_id
+        WHERE mapping.entity_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM {kind}s entity WHERE entity.slug = alias.alias_slug
+        )
+        ORDER BY alias.alias_slug
+        ON CONFLICT DO NOTHING
+    """)
+    cur.execute(f"""
+        INSERT INTO entity_migration_report (kind, detail)
+        SELECT 'alias_conflict', jsonb_build_object(
+            'dimension', '{kind}', 'slug', mapping.slug,
+            'alias_slug', alias.alias_slug, 'alias_name', alias.alias_name
+        )
+        FROM genre_taxonomy_facet_aliases alias
+        JOIN entity_v183_{kind}_facets mapping ON mapping.facet_id = alias.facet_id
+        LEFT JOIN LATERAL ({_entity_match(kind, "alias.alias_slug")}) owner ON TRUE
+        WHERE mapping.entity_id IS NOT NULL AND owner.id IS DISTINCT FROM mapping.entity_id
+        ON CONFLICT DO NOTHING
+    """)
+    cur.execute(f"""
+        INSERT INTO genre_raw_tag_entities (genre_id, {kind}_id)
+        SELECT assignment.genre_id, mapping.entity_id
+        FROM genre_taxonomy_raw_tag_facets assignment
+        JOIN entity_v183_{kind}_facets mapping ON mapping.facet_id = assignment.facet_id
+        WHERE mapping.entity_id IS NOT NULL
+        ON CONFLICT DO NOTHING
+    """)
+    cur.execute(f"DROP TABLE entity_v183_{kind}_facets")
+
+
+def _migrate_catalog_label_entities(cur) -> None:
+    cur.execute("""
+        CREATE TEMP TABLE entity_v183_catalog_labels ON COMMIT DROP AS
+        SELECT DISTINCT ON (label_mbid) label_mbid, slug, name
+        FROM library_artist_catalog_facets
+        WHERE dimension = 'label' AND NULLIF(btrim(label_mbid), '') IS NOT NULL
+        ORDER BY label_mbid, active DESC, slug, artist_id
+    """)
+    cur.execute(f"""
+        WITH matches AS (
+            SELECT label.label_mbid, entity.id, count(*) OVER (PARTITION BY entity.id) AS claims
+            FROM entity_v183_catalog_labels label
+            JOIN LATERAL ({_entity_match("label", "label.slug")}) entity ON TRUE
+            WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = label.label_mbid)
+        )
+        UPDATE labels entity SET musicbrainz_mbid = matches.label_mbid
+        FROM matches
+        WHERE matches.id = entity.id AND matches.claims = 1 AND entity.musicbrainz_mbid IS NULL
+    """)
+    for slug, name in (
+        ("catalog.slug", "catalog.name"),
+        (
+            "catalog.slug || '-' || md5(catalog.label_mbid)",
+            "catalog.name || ' (' || catalog.label_mbid || ')'",
+        ),
+    ):
+        cur.execute(f"""
+            INSERT INTO labels (slug, name, musicbrainz_mbid, source)
+            SELECT {slug}, {name}, label_mbid, 'migrated'
+            FROM entity_v183_catalog_labels catalog
+            WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid)
+              AND NOT EXISTS (SELECT 1 FROM label_aliases WHERE alias_slug = {slug})
+            ORDER BY label_mbid
+            ON CONFLICT DO NOTHING
+        """)
+    cur.execute("""
+        INSERT INTO entity_migration_report (kind, detail)
+        SELECT 'unresolved_catalog_label', to_jsonb(catalog)
+        FROM entity_v183_catalog_labels catalog
+        WHERE NOT EXISTS (SELECT 1 FROM labels WHERE musicbrainz_mbid = catalog.label_mbid)
+        ON CONFLICT DO NOTHING
+    """)
+    cur.execute("DROP TABLE entity_v183_catalog_labels")
+
+
+def migrate_entity_facets_v183(cur) -> None:
+    for kind in ("scene", "label"):
+        _migrate_approved_facets(cur, kind)
+    _migrate_catalog_label_entities(cur)
+    for kind in ("scene", "label"):
+        _migrate_tag_links(cur, kind)
+
+    for table in _CATALOG_TABLES:
+        cur.execute(f"DELETE FROM {table} WHERE dimension = 'scene'")
+    cur.execute(
+        "DELETE FROM library_artist_facets WHERE dimension IN ('scene','label')"
+    )
+    cur.execute(
+        "DELETE FROM genre_taxonomy_facet_values WHERE dimension IN ('scene','label')"
+    )
+
 
 def _set_dimension_checks(cur, *, legacy: bool) -> None:
     artist = "'era','origin'"
@@ -127,14 +313,12 @@ def _set_dimension_checks(cur, *, legacy: bool) -> None:
         **dict.fromkeys(_CATALOG_TABLES, catalog),
         "genre_taxonomy_facet_values": taxonomy,
     }
-    # The next data step removes the legacy rows before validating the checks.
-    validation = "" if legacy else " NOT VALID"
     for table, dimensions in specifications.items():
         constraint = f"{table}_dimension_check"
         cur.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {constraint}")
         cur.execute(f"""
             ALTER TABLE {table} ADD CONSTRAINT {constraint}
-            CHECK (dimension IN ({dimensions})){validation}
+            CHECK (dimension IN ({dimensions}))
         """)
 
 
@@ -229,6 +413,7 @@ def drop_entities_v183_schema(cur) -> None:
     ):
         cur.execute(f"DROP VIEW IF EXISTS {view}")
     for table in (
+        "entity_migration_report",
         "genre_raw_tag_entities",
         "scene_labels",
         "artist_labels",
