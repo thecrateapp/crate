@@ -56,8 +56,10 @@ export function GenreTagsPane({
   onDelete: (tag: GenreRawTag) => void;
 }) {
   const [params, setParams] = useSearchParams();
-  const [searchText, setSearchText] = useState("");
-  const [query, setQuery] = useState("");
+  // A link from Scenes or Labels opens the tab with the tag already searched.
+  const linkedQuery = params.get("tagQuery") ?? "";
+  const [searchText, setSearchText] = useState(linkedQuery);
+  const [query, setQuery] = useState(linkedQuery);
   const [offset, setOffset] = useState(0);
   const requestedStatus = params.get("tagStatus") ?? "all";
   const status = STATUSES.some((item) => item.value === requestedStatus)

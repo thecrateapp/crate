@@ -5,22 +5,39 @@ call on the ``ai`` queue and returns the validated proposal as the task result,
 which the admin reads through the task events. Applying a proposal rechecks the
 actor and the accepted configuration first. Raw prompts and responses are never
 stored.
+
+Artist facets ask the catalog (crate-brain) first, from this task and never
+from the request: when it answers, its values are the proposal and the model is
+asked only for the dimensions the curator wants refined.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
+
+import httpx
 
 from crate.ai.contracts import AIConfigurationError
+from crate.catalog_brain.client import BrainError, brain_client
+from crate.db.queries.artist_facets import get_curated_artist_facets
+from crate.db.queries.catalog_facets import rejected_values
 from crate.db.repositories.genres_taxonomy_metadata import set_genre_eq_gains
 from crate.db.repositories.library import get_library_artist_by_id
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.storage_layout import resolve_artist_dir
 from crate.worker_handlers import TaskHandler
 
 log = logging.getLogger(__name__)
 
 _EQ_GAIN_LIMIT = 12.0
+# The facet inference runs on the `ai` queue (180 s); the catalog gets less.
+_CATALOG_TIMEOUT_SECONDS = 10.0
+# The service refuses a batch whose item exceeds these (see catalog_brain.engine).
+_MAX_CATALOG_ID = 200
+_MAX_CATALOG_NAME = 2000
 
 
 def _failed(error: AIConfigurationError) -> dict:
@@ -232,14 +249,131 @@ def _handle_analyze_artist_hero_candidate(
     return analysis.model_dump(mode="json")
 
 
+def _refine_dimensions(raw: object) -> list[str] | None:
+    """The dimensions to refine, in display order; None for a plain inference.
+
+    Raises ValueError unless `raw` is None or a non-empty list of dimensions.
+    """
+    from crate.artist_facet_inference import DIMENSION_ORDER
+
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, list)
+        or not raw
+        or any(dimension not in ARTIST_FACET_DIMENSIONS for dimension in raw)
+    ):
+        raise ValueError("Unknown facet dimension")
+    return [dimension for dimension in DIMENSION_ORDER if dimension in raw]
+
+
+def _catalog_answer(artist: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The catalog's review block for a library artist, or None when there is no
+    usable answer: no artist id or MBID, no catalog configured, the catalog
+    failed or could not be reached, the artist was not found or was found under
+    another name, or the answer had no catalog version or no facet data.
+
+    One `POST /v1/artists/batch` for this artist only. Values a curator
+    rejected before are left out.
+    """
+    from crate.artist_facet_inference import catalog_review
+
+    artist_id = artist.get("id")
+    mbid = str(artist.get("mbid") or "").strip()
+    name = str(artist.get("name") or "")
+    if (
+        not isinstance(artist_id, int)
+        or not mbid
+        or len(mbid) > _MAX_CATALOG_ID
+        or not name.strip()
+        or len(name) > _MAX_CATALOG_NAME
+    ):
+        return None
+    try:
+        client = brain_client(timeout=_CATALOG_TIMEOUT_SECONDS)
+        if client is None:
+            return None
+        with client:
+            answer = client.artists_batch([(mbid, name)])
+    except (BrainError, httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
+        # The model is asked instead, as before the catalog existed.
+        log.info(
+            "Catalog not used for artist %s facets: %s",
+            artist_id,
+            getattr(error, "code", type(error).__name__),
+        )
+        return None
+    result = answer.results[0] if answer.results else None
+    if (
+        result is None
+        or not result.found
+        or result.name_match is False
+        or not result.has_facet_data
+        or not answer.catalog_version
+    ):
+        return None
+    rejected = rejected_values([artist_id]).get(artist_id, set())
+    return catalog_review(
+        result.facet_values, version=answer.catalog_version, rejected=rejected
+    )
+
+
+# `ArtistFacetApproval.rationale` max length.
+_MAX_RATIONALE = 240
+
+
+def _curated(artist: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The facets a person already approved for a library artist, as the review
+    shows them (`type`/`value`, like the candidates); none for a snapshot.
+
+    The review lists them so that approving, which replaces the artist's whole
+    facet set, never drops one the curator did not see.
+    """
+    artist_id = artist.get("id")
+    if not isinstance(artist_id, int):
+        return []
+    return [
+        {
+            "type": row["dimension"],
+            "value": row["name"],
+            "slug": row["slug"],
+            "confidence": row["confidence"],
+            # Merged facets join rationales unclipped; an approval takes at
+            # most 240 characters, and keeps the stored rationale anyway.
+            "rationale": (row["rationale"] or "")[:_MAX_RATIONALE],
+            "provenance": row["provenance"],
+            "provenance_model": row["provenance_model"],
+        }
+        for row in get_curated_artist_facets(artist_id)
+    ]
+
+
 def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dict:
+    """Propose facets for one artist; nothing is saved until a curator approves.
+
+    The catalog is asked first. When it answers and no `refine` dimensions were
+    asked for, its values are the proposal and the model is not called (nor the
+    AI action resumed). With `refine`, the model is asked for those dimensions
+    only, with the catalog's values as data. Without a catalog answer the model
+    is asked as before, narrowed to `refine` when given. `curated` lists the
+    facets the artist already has, so the review can show and keep them.
+    """
     del config
     from crate.ai.consumers import resume_action
-    from crate.artist_facet_inference import infer_artist_facets
+    from crate.artist_facet_inference import (
+        ai_candidates,
+        catalog_candidates,
+        infer_artist_facets,
+        no_catalog,
+    )
     from crate.db.queries.browse_artist_genres import (
         get_artist_canonical_genres_by_name,
     )
 
+    try:
+        refine = _refine_dimensions(params.get("refine"))
+    except ValueError:
+        return {"status": "failed", "error": "Unknown facet dimension to refine"}
     artist_snapshot = params.get("artist_snapshot")
     if isinstance(artist_snapshot, dict):
         artist = {
@@ -269,6 +403,23 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
         genres = None
     if not artist:
         return {"status": "failed", "error": "Artist not found"}
+    name = str(artist.get("name") or "")
+    # A snapshot has no library id, so it never reaches the catalog.
+    catalog = _catalog_answer(artist) or no_catalog()
+    from_catalog = catalog_candidates(catalog)
+    curated = _curated(artist)
+    if catalog["available"] and refine is None:
+        return {
+            "artist_name": name,
+            "facets": from_catalog,
+            "summary": "",
+            "abstained": False,
+            "model": None,
+            "catalog": catalog,
+            "curated": curated,
+            "refine": None,
+            "saved": False,
+        }
     try:
         ai_call = resume_action(
             "artists.facets.infer",
@@ -276,7 +427,6 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
             actor_id=params.get("actor_user_id"),
             job_id=task_id,
         )
-        name = str(artist.get("name") or "")
         tags = artist.get("tags_json") or []
         if isinstance(tags, str):
             try:
@@ -304,10 +454,21 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
             genres=[str(value) for value in genres],
             tags=[str(value) for value in tags if isinstance(value, (str, int, float))],
             ai_call=ai_call,
+            dimensions=refine,
+            catalog_values=catalog["values"] if catalog["available"] else None,
         )
     except AIConfigurationError as error:
         return _failed(error)
-    return {"artist_name": name, **proposal, "saved": False}
+    return {
+        "artist_name": name,
+        **proposal,
+        "facets": from_catalog
+        + ai_candidates(proposal.get("facets") or [], catalog=catalog),
+        "catalog": catalog,
+        "curated": curated,
+        "refine": refine,
+        "saved": False,
+    }
 
 
 AI_PROPOSAL_TASK_HANDLERS: dict[str, TaskHandler] = {

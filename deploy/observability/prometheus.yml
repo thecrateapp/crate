@@ -86,3 +86,22 @@ scrape_configs:
         regex: crate_.+
         action: keep
     sample_limit: 20000
+
+  # crate-brain runs only with the brain profile. While it is absent the name
+  # does not resolve and the job has no targets, which is not an alert.
+  - job_name: crate-brain
+    scrape_interval: 30s
+    dns_sd_configs:
+      - names:
+          - crate-brain
+        type: A
+        port: 9200
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        target_label: service
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: crate_brain_.+
+        action: keep
+    sample_limit: 2000

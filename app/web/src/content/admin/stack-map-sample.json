@@ -25,6 +25,8 @@
     ["crate-postgres", "postgres:15", "healthy", 5.2, 606],
     ["crate-redis", "redis:7", "healthy", 0.9, 22],
     ["crate-redis-durable", "redis:7", "healthy", 0.6, 32],
+    ["crate-brain", "crate-brain", "healthy", 0.3, 96],
+    ["crate-brain-activator", "crate-brain", "none", 0.0, 24],
     ["crate-site", "crate-site", "none", 0.1, 6],
     ["crate-docs", "crate-docs", "none", 0.1, 9]
   ],

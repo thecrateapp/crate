@@ -232,6 +232,10 @@ const loaders: Record<string, MarkdownLoader> = {
     import("../../../docs/technical/crate-operator.md?raw").then(
       (module) => module.default,
     ),
+  "docs/technical/crate-brain.md": () =>
+    import("../../../docs/technical/crate-brain.md?raw").then(
+      (module) => module.default,
+    ),
   "docs/technical/upgrade-v2-to-v3.md": () =>
     import("../../../docs/technical/upgrade-v2-to-v3.md?raw").then(
       (module) => module.default,

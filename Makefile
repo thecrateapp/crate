@@ -29,7 +29,7 @@ NC     := \033[0m
 # ===========================================================================
 
 DC_DEV := $(DC) -f docker-compose.dev.yaml -f docker-compose.readplane.dev.yaml
-DEV_CONTAINERS := crate-dev-api crate-dev-readplane crate-dev-worker crate-dev-fast-worker crate-dev-projector crate-dev-maintenance-worker crate-dev-analysis-worker crate-dev-playback-worker crate-dev-media-worker crate-dev-cast-receiver crate-dev-postgres crate-dev-redis crate-dev-redis-durable crate-dev-slskd crate-dev-caddy crate-dev-readplane-proxy
+DEV_CONTAINERS := crate-dev-api crate-dev-readplane crate-dev-worker crate-dev-fast-worker crate-dev-projector crate-dev-maintenance-worker crate-dev-analysis-worker crate-dev-playback-worker crate-dev-media-worker crate-dev-cast-receiver crate-dev-postgres crate-dev-redis crate-dev-redis-durable crate-dev-slskd crate-dev-caddy crate-dev-readplane-proxy crate-dev-crate-brain
 
 .PHONY: visual-baselines
 visual-baselines: ## Record Playwright visual baselines in the CI image via Docker (SUITE=admin|listen|all)
@@ -92,6 +92,15 @@ dev-back: ## Start only the backend (Postgres + Redis + API + Worker + Readplane
 	@echo "$(GREEN)Backend is up$(NC)"
 	@echo "  API: http://localhost:8585"
 	@echo "  Readplane: http://localhost:8686"
+
+.PHONY: dev-brain-image
+dev-brain-image: ## Build the local crate-brain image for the `brain` profile (CRATE_BRAIN_SRC=<crate-brain checkout>)
+	@if [ -z "$(CRATE_BRAIN_SRC)" ]; then \
+		echo "$(RED)Set CRATE_BRAIN_SRC to a crate-brain checkout: make dev-brain-image CRATE_BRAIN_SRC=<path>$(NC)"; \
+		exit 1; \
+	fi
+	@docker build -t crate-brain:local "$(CRATE_BRAIN_SRC)"
+	@echo "$(GREEN)crate-brain:local built (local only, never pushed)$(NC)"
 
 .PHONY: dev-admin
 dev-admin: ## Start only the Admin UI dev server (:5173)

@@ -1,4 +1,10 @@
-"""Read the curated facet inventory without loading the genre graph."""
+"""Read the curated facet inventory without loading the genre graph.
+
+Four sources feed it: curated artist facets, hybrid tags on an artist, hybrid
+tag mappings and the active rows of the catalog-derived artist facets. Catalog
+rows keep the spelling the catalog wrote, so an old spelling that a curator has
+merged resolves to its canonical value here (merges only rewrite curated rows).
+"""
 
 from sqlalchemy import text
 
@@ -54,12 +60,51 @@ _SOURCES = """
     JOIN genre_taxonomy_raw_tag_facets assignment ON assignment.genre_id = raw.id
     JOIN genre_taxonomy_facet_values facet ON facet.id = assignment.facet_id
     WHERE classification.classification = 'hybrid'
+    UNION ALL
+    SELECT 'artist', artist.id, artist.slug, artist.name,
+           NULL::text, NULL::text, artist.id, artist.slug,
+           catalog.dimension, COALESCE(canonical.slug, catalog.slug),
+           COALESCE(canonical.name, catalog.name), 'catalog', NULL::text,
+           catalog.confidence, 'catalog:' || catalog.catalog_version, NULL::text
+    FROM library_artist_catalog_facets catalog
+    JOIN library_artists artist ON artist.id = catalog.artist_id
+    LEFT JOIN genre_taxonomy_facet_aliases alias
+      ON alias.dimension = catalog.dimension AND alias.alias_slug = catalog.slug
+    LEFT JOIN genre_taxonomy_facet_values canonical ON canonical.id = alias.facet_id
+    WHERE catalog.active
 """
+
+# Provenance filter groups: everything that is neither hybrid nor catalog is a
+# curated row of ``library_artist_facets`` (legacy, manual or AI approved).
+_PROVENANCE_GROUP = """
+    CASE source.provenance
+        WHEN 'catalog' THEN 'catalog'
+        WHEN 'hybrid_tag' THEN 'hybrid'
+        WHEN 'hybrid_mapping' THEN 'hybrid'
+        ELSE 'curated'
+    END
+"""
+_PROVENANCE_FILTERS = ("curated", "hybrid", "catalog")
 
 
 def list_facet_inventory(
-    *, query: str, dimension: str | None, limit: int, offset: int, session=None
+    *,
+    query: str,
+    dimension: str | None,
+    limit: int,
+    offset: int,
+    provenance: str | None = None,
+    include_catalog: bool = True,
+    session=None,
 ) -> list[dict]:
+    """List facet values with distinct artist and hybrid-tag counts.
+
+    ``provenance`` (curated, hybrid or catalog) keeps only the sources of that
+    group, so the counts follow the filter. ``include_catalog=False`` leaves
+    catalog rows out entirely (duplicate review merges curated values only).
+    """
+    if provenance is not None and provenance not in _PROVENANCE_FILTERS:
+        raise ValueError(f"Unknown facet provenance filter: {provenance}")
     if session is None:
         with read_scope() as current:
             return list_facet_inventory(
@@ -67,6 +112,8 @@ def list_facet_inventory(
                 dimension=dimension,
                 limit=limit,
                 offset=offset,
+                provenance=provenance,
+                include_catalog=include_catalog,
                 session=current,
             )
 
@@ -94,6 +141,9 @@ def list_facet_inventory(
                        ), '[]'::jsonb) AS aliases
                 FROM sources source
                 WHERE (CAST(:dimension AS text) IS NULL OR source.dimension = :dimension)
+                  AND (CAST(:provenance AS text) IS NULL
+                       OR {_PROVENANCE_GROUP} = :provenance)
+                  AND (:include_catalog OR source.provenance <> 'catalog')
                   AND (strpos(lower(source.facet_name), :query) > 0
                        OR strpos(source.dimension || ':' || source.facet_slug, :query) > 0
                        OR EXISTS (
@@ -113,6 +163,8 @@ def list_facet_inventory(
             {
                 "query": query.casefold().strip(),
                 "dimension": dimension,
+                "provenance": provenance,
+                "include_catalog": include_catalog,
                 "limit": limit,
                 "offset": offset,
             },

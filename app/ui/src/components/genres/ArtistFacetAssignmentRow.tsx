@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { Link } from "react-router";
 import { ChevronRight } from "@crate/ui/icons";
 import { ActionButton } from "@crate/ui/primitives/ActionGroup";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
@@ -11,6 +12,7 @@ const PROVENANCE_BADGES: Record<FacetAssignment["provenance"], string> = {
   manual: "Manual",
   hybrid_tag: "Hybrid",
   hybrid_mapping: "Hybrid",
+  catalog: "Catalog",
   legacy: "Legacy",
 };
 
@@ -19,6 +21,7 @@ const PROVENANCE_DESCRIPTIONS: Record<FacetAssignment["provenance"], string> = {
   manual: "Manually assigned",
   hybrid_tag: "Derived from the artist’s original hybrid tag",
   hybrid_mapping: "Derived from a mapped hybrid tag",
+  catalog: "Derived from the music catalog",
   legacy: "Original source not recorded",
 };
 
@@ -27,11 +30,14 @@ export function ArtistFacetAssignmentRow({
   artistId,
   artistSlug,
   facets,
+  canManageCatalog = false,
 }: {
   name: string;
   artistId?: number;
   artistSlug?: string;
   facets: FacetAssignment[];
+  /** Links catalog values to the Crate Brain page, which needs metadata write. */
+  canManageCatalog?: boolean;
 }) {
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const detailsId = useId();
@@ -64,7 +70,9 @@ export function ArtistFacetAssignmentRow({
                     {PROVENANCE_BADGES[facet.provenance]}
                   </InfoBadge>
                   <ActionButton
-                    label={`${expanded ? "Hide" : "Show"} provenance details for ${name}`}
+                    label={`${
+                      expanded ? "Hide" : "Show"
+                    } provenance details for ${name}`}
                     aria-expanded={expanded}
                     aria-controls={`${detailsId}-${index}`}
                     onClick={() => {
@@ -75,7 +83,9 @@ export function ArtistFacetAssignmentRow({
                   >
                     <ChevronRight
                       aria-hidden="true"
-                      className={`transition-transform ${expanded ? "rotate-90" : ""}`}
+                      className={`transition-transform ${
+                        expanded ? "rotate-90" : ""
+                      }`}
                     />
                   </ActionButton>
                 </span>
@@ -90,6 +100,7 @@ export function ArtistFacetAssignmentRow({
             key={assignmentKey(facet)}
             facet={facet}
             id={`${detailsId}-${index}`}
+            canManageCatalog={canManageCatalog}
           />
         ) : null,
       )}
@@ -100,9 +111,11 @@ export function ArtistFacetAssignmentRow({
 function FacetProvenanceDetails({
   facet,
   id,
+  canManageCatalog,
 }: {
   facet: FacetAssignment;
   id: string;
+  canManageCatalog: boolean;
 }) {
   return (
     <dl
@@ -143,6 +156,27 @@ function FacetProvenanceDetails({
             Rationale
           </MonoLabel>
           <dd className="m-0">{facet.rationale}</dd>
+        </>
+      ) : null}
+      {facet.provenance === "catalog" ? (
+        <>
+          <MonoLabel as="dt" size="label">
+            Changes
+          </MonoLabel>
+          <dd className="m-0">
+            Read-only here. Change catalog values from{" "}
+            {canManageCatalog ? (
+              <Link
+                to="/brain?view=artist-facets"
+                className="underline decoration-border-quiet underline-offset-4 hover:decoration-accent-action-hi"
+              >
+                Crate Brain
+              </Link>
+            ) : (
+              "Crate Brain"
+            )}{" "}
+            or the artist’s facet review.
+          </dd>
         </>
       ) : null}
     </dl>

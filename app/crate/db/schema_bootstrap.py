@@ -249,3 +249,27 @@ def create_schema(cur):
     )
 
     create_artist_facet_value_alias_dimensions_v178_schema(cur)
+
+    from crate.db.schema_sections.catalog_facets_v179 import (
+        create_catalog_facets_v179_schema,
+    )
+
+    create_catalog_facets_v179_schema(cur)
+
+    from crate.db.schema_sections.artist_facet_assignments_v180 import (
+        create_artist_facet_assignments_v180_schema,
+    )
+
+    create_artist_facet_assignments_v180_schema(cur)
+
+    from crate.db.schema_sections.catalog_registry_v181 import (
+        create_catalog_registry_v181_schema,
+    )
+
+    create_catalog_registry_v181_schema(cur)
+
+    from crate.db.schema_sections.catalog_suppressions_v182 import (
+        create_catalog_suppressions_v182_schema,
+    )
+
+    create_catalog_suppressions_v182_schema(cur)

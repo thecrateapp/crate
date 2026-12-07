@@ -1,4 +1,6 @@
+import { useId, useRef, useState, type RefObject } from "react";
 import { Loader2 } from "@crate/ui/icons";
+import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Button } from "@crate/ui/shadcn/button";
 import {
@@ -9,20 +11,117 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@crate/ui/shadcn/dialog";
+import { Input } from "@crate/ui/shadcn/input";
+import { AdminSelect } from "@/components/ui/AdminSelect";
 import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
+import { useActionLLMStatus } from "@/hooks/use-llm";
+import { FACET_DIMENSIONS, type FacetDimension } from "@/lib/catalog-facets";
+import { ArtistFacetReviewList } from "./ArtistFacetReviewList";
+import {
+  DIMENSION_LABEL,
+  MAX_ARTIST_FACETS,
+  catalogCoverageLine,
+  normalizeFacetValue,
+  useArtistFacetReview,
+  type ArtistFacetApprovalItem,
+  type ArtistFacetProposalResult,
+} from "./artistFacetReview";
 import type { ArtistData } from "./artistPageTypes";
 
-export interface ArtistFacetProposal {
-  type: "scene" | "era" | "origin" | "label";
-  value: string;
-  confidence: "high" | "medium" | "low";
-  rationale: string;
+export {
+  MAX_ARTIST_FACETS,
+  type ArtistFacetApprovalItem,
+  type ArtistFacetCatalogBlock,
+  type ArtistFacetCatalogValue,
+  type ArtistFacetCuratedValue,
+  type ArtistFacetOrigin,
+  type ArtistFacetProposal,
+  type ArtistFacetProposalResult,
+} from "./artistFacetReview";
+
+const DIMENSION_OPTIONS = FACET_DIMENSIONS.map((dimension) => ({
+  value: dimension,
+  label: DIMENSION_LABEL[dimension],
+}));
+
+const NOTICE_CLASS =
+  "rounded-md border border-state-warning/25 bg-state-warning/5 p-3 text-sm text-state-warning-text";
+
+/** A value of the curator's own: a dimension, a value and Add. */
+function AddFacetForm({
+  disabled,
+  onAdd,
+  valueInput,
+}: {
+  disabled: boolean;
+  onAdd: (type: FacetDimension, value: string) => void;
+  valueInput: RefObject<HTMLInputElement | null>;
+}) {
+  const headingId = useId();
+  const [dimension, setDimension] = useState("");
+  const [value, setValue] = useState("");
+  const type = FACET_DIMENSIONS.find((item) => item === dimension);
+  const ready = !!type && !!normalizeFacetValue(value);
+  return (
+    <section aria-labelledby={headingId} className="space-y-2">
+      <MonoLabel as="h3" tone="accent" id={headingId}>
+        Add a facet
+      </MonoLabel>
+      <form
+        className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_auto]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!type || !ready) return;
+          onAdd(type, value);
+          setValue("");
+        }}
+      >
+        <AdminSelect
+          value={dimension}
+          onChange={setDimension}
+          options={DIMENSION_OPTIONS}
+          placeholder="Dimension"
+          ariaLabel="New facet dimension"
+          allowClear={false}
+          disabled={disabled}
+          triggerClassName="w-full max-w-none"
+        />
+        <Input
+          ref={valueInput}
+          aria-label="New facet value"
+          placeholder="Value"
+          maxLength={100}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => setValue(event.target.value)}
+          className="min-w-0"
+        />
+        <Button type="submit" variant="outline" disabled={disabled || !ready}>
+          Add facet
+        </Button>
+      </form>
+    </section>
+  );
 }
 
-export interface ArtistFacetProposalResult {
-  facets?: ArtistFacetProposal[];
-  summary?: string;
-  abstained?: boolean;
+function SelectionCount({ count }: { count: number }) {
+  const over = count - MAX_ARTIST_FACETS;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="order-last flex flex-wrap items-center gap-2 sm:order-first sm:mr-auto"
+    >
+      <InfoBadge variant="counter" tone={over > 0 ? "warning" : "neutral"}>
+        {count} of {MAX_ARTIST_FACETS} selected
+      </InfoBadge>
+      {over > 0 ? (
+        <span className="text-xs text-state-warning-text">
+          An artist holds at most {MAX_ARTIST_FACETS}: turn off {over}.
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function ArtistFacetInferenceDialog({
@@ -31,9 +130,12 @@ export function ArtistFacetInferenceDialog({
   artist,
   proposal,
   waiting = false,
+  waitingFor = "inference",
   error = null,
+  approveError = null,
   saving,
   onApprove,
+  onRefine,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -41,91 +143,135 @@ export function ArtistFacetInferenceDialog({
   proposal: ArtistFacetProposalResult | null;
   /** The inference task is queued or running; the proposal is not ready yet. */
   waiting?: boolean;
+  /** What the wait is for: a first inference or an AI refinement. */
+  waitingFor?: "inference" | "refinement";
   /** The inference failed; shown in place of the proposal. */
   error?: string | null;
+  /** The approval failed; shown above the reviewed values. */
+  approveError?: string | null;
   saving: boolean;
-  onApprove: () => void;
+  onApprove: (facets: ArtistFacetApprovalItem[]) => void;
+  /** Ask the AI for the given dimensions. Never called without a click. */
+  onRefine?: (dimensions: FacetDimension[]) => void;
 }) {
-  const facets = proposal?.facets ?? [];
+  const model = useActionLLMStatus("artists.facets.infer");
+  const review = useArtistFacetReview(proposal);
+  const valueInput = useRef<HTMLInputElement>(null);
+  const catalog = proposal?.catalog;
   const reviewing = !waiting && !error && proposal !== null;
+  const missing = catalog?.available ? catalog.missing : [];
+  const canRefine =
+    !!onRefine &&
+    !!model?.available &&
+    missing.length > 0 &&
+    !proposal?.refine?.length;
+  const { selection, overCap } = review;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md">
+      <DialogContent size="md" className="flex flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle className="font-display">
             Review facets for {artist.name}
           </DialogTitle>
           <DialogDescription>
-            Review the proposed facets. Approval replaces this artist’s
-            previously approved AI facets.
+            Saving replaces this artist&apos;s facets with the values turned
+            on, up to {MAX_ARTIST_FACETS}.
           </DialogDescription>
         </DialogHeader>
-        {waiting ? (
-          <div
-            data-testid="artist-facet-waiting"
-            aria-live="polite"
-            className="grid justify-items-center gap-3 py-6 text-center"
-          >
-            <AiThinkingOrb
-              kind="facet-inference"
-              size={64}
-              label={`Inferring facets for ${artist.name}`}
-            />
-            <p className="m-0 text-sm text-text-secondary">
-              Waiting for the model. This can take up to 3 minutes.
-            </p>
-            <p className="m-0 text-xs text-text-muted">
-              You can close this dialog; Crate will let you know when the
-              proposal is ready.
-            </p>
-          </div>
-        ) : null}
-        {error && !waiting ? (
-          <div
-            role="alert"
-            className="rounded-md border border-state-warning/25 bg-state-warning/5 p-4 text-sm text-state-warning-text"
-          >
-            {error}
-          </div>
-        ) : null}
-        {reviewing ? (
-          <div className="space-y-4 py-2" data-testid="artist-facet-proposal">
-            {proposal?.summary ? (
-              <p className="text-sm text-text-secondary">{proposal.summary}</p>
-            ) : null}
-            {facets.length ? (
-              <ul className="divide-y divide-border-quiet">
-                {facets.map((facet) => (
-                  <li
-                    key={`${facet.type}:${facet.value}`}
-                    className="flex items-baseline gap-3 py-3 first:pt-0"
-                  >
-                    <MonoLabel tone="accent" className="shrink-0">
-                      {facet.type}
-                    </MonoLabel>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-text-primary">
-                        {facet.value}
-                      </p>
-                      <p className="mt-1 text-xs text-text-muted">
-                        {facet.rationale}
-                      </p>
-                      <p className="mt-1 text-[11px] text-text-muted">
-                        {facet.confidence} confidence
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-text-muted">
-                No facets had enough support for a proposal.
+        {/* The body scrolls inside the dialog: the cap is the dialog's old 88dvh
+            (860px) less the header and footer. */}
+        <div className="-ml-1 -mr-3 max-h-[calc(min(88dvh,860px)-14rem)] min-h-0 flex-1 overflow-y-auto pb-1 pl-1 pr-3">
+          {waiting ? (
+            <div
+              data-testid="artist-facet-waiting"
+              aria-live="polite"
+              className="grid justify-items-center gap-3 py-6 text-center"
+            >
+              <AiThinkingOrb
+                kind="facet-inference"
+                size={64}
+                label={
+                  waitingFor === "refinement"
+                    ? `Refining facets for ${artist.name}`
+                    : `Inferring facets for ${artist.name}`
+                }
+              />
+              <p className="m-0 text-sm text-text-secondary">
+                {waitingFor === "refinement"
+                  ? "Refining with the model. This can take up to 3 minutes."
+                  : "Asking the catalog first, then the model if needed. This can take up to 3 minutes."}
               </p>
-            )}
-          </div>
-        ) : null}
-        <DialogFooter>
+              <p className="m-0 text-xs text-text-muted">
+                You can close this dialog; Crate will let you know when the
+                proposal is ready.
+              </p>
+            </div>
+          ) : null}
+          {error && !waiting ? (
+            <div role="alert" className={NOTICE_CLASS}>
+              {error}
+            </div>
+          ) : null}
+          {reviewing ? (
+            <div className="space-y-5" data-testid="artist-facet-proposal">
+              {approveError ? (
+                <div role="alert" className={NOTICE_CLASS}>
+                  {approveError}
+                </div>
+              ) : null}
+              <div className="space-y-2">
+                {proposal?.summary ? (
+                  <p className="m-0 text-sm text-text-secondary">
+                    {proposal.summary}
+                  </p>
+                ) : null}
+                {catalog ? (
+                  <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                    <p className="m-0 min-w-0 text-sm text-text-secondary">
+                      {catalogCoverageLine(catalog)}
+                    </p>
+                    {canRefine ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={saving}
+                        onClick={() => onRefine?.(missing)}
+                      >
+                        Refine with AI
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {review.hasCatalogValues ? (
+                  <p className="m-0 text-xs text-text-muted">
+                    Turning off a medium or high catalog value rejects it for
+                    this artist. New low-confidence catalog values start off.
+                  </p>
+                ) : null}
+              </div>
+              <ArtistFacetReviewList
+                groups={review.groups}
+                disabled={saving}
+                onKeep={review.setKept}
+                onRemove={(row) => {
+                  review.removeAdded(row);
+                  // The Remove button leaves with its row: keep focus in
+                  // the dialog, where the next value would be typed.
+                  valueInput.current?.focus();
+                }}
+              />
+              <AddFacetForm
+                disabled={saving}
+                onAdd={review.addFacet}
+                valueInput={valueInput}
+              />
+            </div>
+          ) : null}
+        </div>
+        <DialogFooter className="sm:items-center">
+          {reviewing ? <SelectionCount count={selection.length} /> : null}
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}
@@ -133,8 +279,11 @@ export function ArtistFacetInferenceDialog({
           >
             Close
           </Button>
-          {reviewing && facets.length > 0 ? (
-            <Button onClick={onApprove} disabled={saving}>
+          {reviewing ? (
+            <Button
+              onClick={() => onApprove(selection)}
+              disabled={saving || overCap || selection.length === 0}
+            >
               {saving ? (
                 <Loader2
                   data-admin-ux="artist-infer-facets-loading"

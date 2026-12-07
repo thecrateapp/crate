@@ -19,8 +19,12 @@ from crate.api.schemas.artist_facets import (
     ArtistFacetApproval,
     ArtistFacetApprovalRequest,
     ArtistFacetApprovalResponse,
+    ArtistFacetInferRequest,
 )
 from crate.api.schemas import backups as backups
+from crate.api.schemas import brain as brain
+from crate.api.schemas import catalog_facets as catalog_facets
+from crate.api.schemas import catalog_registry as catalog_registry
 from crate.api.schemas import error_inbox as error_inbox
 from crate.api.schemas.decks import (
     DecksContainerNodeResponse,
@@ -924,6 +928,7 @@ __all__ = [
     "ArtistFacetApproval",
     "ArtistFacetApprovalRequest",
     "ArtistFacetApprovalResponse",
+    "ArtistFacetInferRequest",
     "ArtistAnalysisTrackResponse",
     "ArtistSmartMixProfileResponse",
     "ArtistBlissReferenceResponse",

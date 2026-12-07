@@ -450,6 +450,10 @@ services:
       - TICKETMASTER_API_KEY=${TICKETMASTER_API_KEY:-}
       - CRATE_MEDIA_WORKER_URL=http://crate-media-worker:8687
       - CRATE_MEDIA_WORKER_MAX_ACTIVE=${CRATE_MEDIA_WORKER_MAX_ACTIVE:-1}
+      # Catalog facets (crate-brain): the admin status probe and the sweep gate read
+      # the URL. No token here: the API only calls /v1/health. Empty means unset.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - CRATE_READPLANE_SERVICE_TOKEN=${CRATE_READPLANE_SERVICE_TOKEN:?CRATE_READPLANE_SERVICE_TOKEN must be set}
       - CRATE_FEDERATION_IMPORT_MAX_BYTES=${CRATE_FEDERATION_IMPORT_MAX_BYTES:-100000000000}
       - CRATE_FEDERATION_IMPORT_PEER_RESERVED_BYTES=${CRATE_FEDERATION_IMPORT_PEER_RESERVED_BYTES:-100000000000}
@@ -648,6 +652,12 @@ services:
       # The engine's backup directory: empty keeps ${DATA_DIR}/crate/backups (/data);
       # /backups uses the mount below, crate-postgres-backup's volume (BK6).
       - CRATE_BACKUP_DIR=${CRATE_BACKUP_DIR:-}
+      # Catalog facets (crate-brain): unset, the feature is off. The scheduler, the
+      # enrichment step and "Infer facets" read it in crate-worker, the sweeps in
+      # crate-maintenance-worker. Empty means unset; the token is a secret.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TOKEN=${CRATE_BRAIN_TOKEN:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - SENTRY_SERVICE=worker-default
       - SENTRY_DSN=${SENTRY_WORKERS_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
@@ -887,6 +897,12 @@ services:
       # The engine's backup directory: empty keeps ${DATA_DIR}/crate/backups (/data);
       # /backups writes dumps/ and drills/ into crate-postgres-backup's volume (BK6).
       - CRATE_BACKUP_DIR=${CRATE_BACKUP_DIR:-}
+      # Catalog facets (crate-brain): unset, the feature is off. The scheduler, the
+      # enrichment step and "Infer facets" read it in crate-worker, the sweeps in
+      # crate-maintenance-worker. Empty means unset; the token is a secret.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TOKEN=${CRATE_BRAIN_TOKEN:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - SENTRY_SERVICE=worker-maintenance
       - SENTRY_DSN=${SENTRY_WORKERS_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
@@ -1308,6 +1324,70 @@ services:
       traefik.http.services.cast-receiver.loadbalancer.server.port: 80
       traefik.http.routers.cast-receiver.tls: true
       traefik.http.routers.cast-receiver.tls.certresolver: letsencrypt
+
+  # Crate — precomputed music catalog (crate-brain). Opt-in: `COMPOSE_PROFILES=brain`
+  # AND CRATE_BRAIN_URL=http://crate-brain:8077 (both, or neither). Nothing depends on it:
+  # without the service Crate keeps working and the catalog facets stay empty.
+  # The API has no authentication, so it publishes no port and has no Traefik route.
+  crate-brain:
+    logging: *default-logging
+    profiles: [brain]
+    image: ${CRATE_BRAIN_IMAGE:-ghcr.io/thecrateapp/crate-brain:38d700aaec848b4ff445ecef30f60761dd5cb4f7@sha256:d80baa8fac0d369fe26d717ebfe3a0be6bc380bde3a239a0483d91d73d43b4fe}
+    container_name: crate-brain
+    restart: unless-stopped
+    user: ${PUID:-1000}:${PGID:-1000}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 768m
+    mem_reservation: 128m
+    cpus: 1.0
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    volumes:
+      # Read-only: catalog.sqlite may be a relative symlink inside the directory.
+      - ${CRATE_BRAIN_CATALOG_DIR:-${DATA_DIR}/crate-brain/catalog}:/catalog:ro
+      - ${DATA_DIR}/crate-brain/state:/state
+    networks:
+      - crate
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8077/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Until the first catalog arrives the API answers 503, so allow it time.
+      start_period: 30s
+    labels:
+      traefik.enable: false
+
+  # Crate — the only writer of the catalog directory: it adjusts and moves the files
+  # that arrive, then swaps the active catalog once crate-brain reports healthy.
+  crate-brain-activator:
+    logging: *default-logging
+    profiles: [brain]
+    image: ${CRATE_BRAIN_IMAGE:-ghcr.io/thecrateapp/crate-brain:38d700aaec848b4ff445ecef30f60761dd5cb4f7@sha256:d80baa8fac0d369fe26d717ebfe3a0be6bc380bde3a239a0483d91d73d43b4fe}
+    container_name: crate-brain-activator
+    restart: unless-stopped
+    # The account that receives the files: only their owner may adjust and move them.
+    user: ${CRATE_BRAIN_UID:-${PUID:-1000}}:${CRATE_BRAIN_GID:-${PGID:-1000}}
+    command: ["python", "-m", "src.publish.activate", "--root", "/catalog", "--health-url", "http://crate-brain:8077/v1/health", "--interval", "30"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+    volumes:
+      - ${CRATE_BRAIN_CATALOG_DIR:-${DATA_DIR}/crate-brain/catalog}:/catalog
+    networks:
+      - crate
+    labels:
+      traefik.enable: false
 
 volumes:
   crate_redis:

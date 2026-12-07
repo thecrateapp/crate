@@ -69,6 +69,11 @@ const navItems = [
     label: "Staged Imports",
     capabilities: ["library.import.manage"],
   },
+  {
+    to: "/brain",
+    label: "Crate Brain",
+    capabilities: ["library.metadata.write"],
+  },
   { section: "Music" },
   {
     to: "/upcoming",

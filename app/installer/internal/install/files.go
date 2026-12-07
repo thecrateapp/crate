@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/thecrateapp/crate/app/installer/internal/assets"
@@ -64,6 +65,26 @@ func Plan(cfg Config) []Action {
 	}
 }
 
+// brainDirs are the catalog directories of the brain profile, made before docker
+// can create them as root: the activator moves files from incoming/ and writes
+// status/, and crate-brain keeps its miss log under state/. Nothing without the
+// profile; nil Profiles keeps what the existing .env says, so it adds nothing.
+func brainDirs(cfg Config) []string {
+	if !slices.Contains(cfg.Profiles, "brain") {
+		return nil
+	}
+	root := filepath.Join(cfg.DataDir, "crate-brain")
+	catalog := cfg.Integrations["CRATE_BRAIN_CATALOG_DIR"]
+	if catalog == "" {
+		catalog = filepath.Join(root, "catalog")
+	}
+	return []string{
+		filepath.Join(catalog, "incoming"),
+		filepath.Join(catalog, "status"),
+		filepath.Join(root, "state"),
+	}
+}
+
 // Apply writes every file of the installation.
 func Apply(m *manifest.Manifest, cfg Config, existing *envfile.Values) error {
 	traefik := filepath.Join(cfg.DataDir, "traefik")
@@ -75,6 +96,7 @@ func Apply(m *manifest.Manifest, cfg Config, existing *envfile.Values) error {
 		filepath.Join(traefik, "conf"),
 		filepath.Join(traefik, "logs"),
 	}
+	dirs = append(dirs, brainDirs(cfg)...)
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)

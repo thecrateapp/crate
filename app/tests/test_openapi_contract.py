@@ -2080,3 +2080,86 @@ def test_openapi_facet_inventory_routes(test_app):
         assert operation["responses"]["200"]["content"]["application/json"]["schema"][
             "$ref"
         ].endswith(f"/{response_type}")
+
+
+def test_openapi_types_crate_brain_admin_routes(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    base = "/api/admin/brain"
+    expected = {
+        (f"{base}/status", "get"): "BrainStatusResponse",
+        (f"{base}/connection", "get"): "BrainConnectionResponse",
+        (f"{base}/connection", "put"): "BrainConnectionResponse",
+        (f"{base}/connection/test", "post"): "BrainConnectionTestResponse",
+    }
+    for (path, method), model in expected.items():
+        operation = paths[path][method]
+        assert operation["tags"] == ["enrichment"]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{model}")
+    assert "409" in paths[f"{base}/connection"]["put"]["responses"]
+    assert "422" in paths[f"{base}/connection"]["put"]["responses"]
+    assert "409" in paths[f"{base}/connection/test"]["post"]["responses"]
+    assert "422" in paths[f"{base}/connection/test"]["post"]["responses"]
+
+
+def test_openapi_types_catalog_registry_routes(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    base = "/api/admin/brain/registry"
+    expected = {
+        (f"{base}/status", "get"): ("200", "RegistryStatusResponse"),
+        (f"{base}/sync", "post"): ("202", "TaskEnqueueResponse"),
+        (f"{base}/labels", "get"): ("200", "RegistryEntryPage"),
+        (f"{base}/labels/{{entry_key}}", "get"): ("200", "RegistryEntryDetail"),
+        (f"{base}/scenes", "get"): ("200", "RegistryEntryPage"),
+        (f"{base}/scenes/{{entry_key}}", "get"): ("200", "RegistryEntryDetail"),
+    }
+    for (path, method), (status, model) in expected.items():
+        operation = paths[path][method]
+        assert operation["tags"] == ["genres"]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        assert operation["responses"][status]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{model}")
+    assert "409" in paths[f"{base}/sync"]["post"]["responses"]
+    assert "404" in paths[f"{base}/labels/{{entry_key}}"]["get"]["responses"]
+
+
+def test_openapi_types_catalog_facet_admin_routes(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    base = "/api/admin/brain/artist-facets"
+    expected = {
+        (f"{base}/status", "get"): ("200", "CatalogFacetsStatusResponse"),
+        (f"{base}/policy", "get"): ("200", "CatalogFacetPolicyResponse"),
+        (f"{base}/policy", "put"): ("200", "CatalogFacetPolicyUpdateResponse"),
+        (f"{base}/sweeps", "post"): ("202", "TaskEnqueueResponse"),
+        (f"{base}/batches", "get"): ("200", "CatalogFacetBatchPage"),
+        (f"{base}/batches/{{batch_id}}", "get"): ("200", "CatalogFacetBatchDetail"),
+        (f"{base}/batches/{{batch_id}}/apply", "post"): (
+            "200",
+            "CatalogFacetApplyResponse",
+        ),
+        (f"{base}/batches/{{batch_id}}/undo", "post"): (
+            "200",
+            "CatalogFacetUndoResponse",
+        ),
+        (f"{base}/review", "get"): ("200", "CatalogFacetReviewPage"),
+        (f"{base}/rejections", "delete"): (
+            "200",
+            "CatalogFacetRejectionClearResponse",
+        ),
+        (f"{base}/suppressions", "get"): ("200", "CatalogFacetSuppressionPage"),
+        (f"{base}/suppressions", "put"): ("200", "CatalogFacetSuppressionChange"),
+        (f"{base}/suppressions", "delete"): ("200", "CatalogFacetSuppressionChange"),
+    }
+    assert "404" in paths[f"{base}/suppressions"]["delete"]["responses"]
+    assert "409" not in paths[f"{base}/batches/{{batch_id}}"]["get"]["responses"]
+    assert "409" in paths[f"{base}/batches/{{batch_id}}/apply"]["post"]["responses"]
+    for (path, method), (status, model) in expected.items():
+        operation = paths[path][method]
+        assert operation["tags"] == ["enrichment"]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        assert operation["responses"][status]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{model}")

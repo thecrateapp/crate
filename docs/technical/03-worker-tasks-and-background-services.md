@@ -277,6 +277,8 @@ Default schedules cover things such as:
 - new releases
 - incomplete download cleanup
 - show sync
+- the catalog facets sweep, only when Crate Brain is configured
+  (`refresh_catalog_facets`, see [Crate Brain](crate-brain.md))
 
 It checks both elapsed time and whether a same-type task is already
 pending/running to avoid schedule storms.

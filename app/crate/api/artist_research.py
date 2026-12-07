@@ -1,22 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import NamedTuple
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from crate.api.auth import _require_auth
 from crate.api.openapi_responses import (
     AUTH_ERROR_RESPONSES,
     error_response,
     merge_responses,
 )
 from crate.api.permissions import require_permission
-from crate.api.auth import _require_auth
-from crate.api.schemas.common import TaskEnqueueResponse
 from crate.api.schemas.artist_facets import (
     ArtistFacetApprovalRequest,
     ArtistFacetApprovalResponse,
+    ArtistFacetInferRequest,
 )
+from crate.api.schemas.common import TaskEnqueueResponse
 from crate.artist_bio_research import (
     configured_web_search_providers,
     web_search_provider_label,
@@ -136,9 +138,14 @@ def artist_bio_research_status(request: Request):
 
 
 def _queue_facet_inference(
-    actor: Mapping[str, object], artist: Mapping[str, object]
+    actor: Mapping[str, object],
+    artist: Mapping[str, object],
+    *,
+    refine: Sequence[str] | None = None,
 ) -> dict:
+    """Queue the infer task; the catalog is read by the task, never here."""
     from crate.ai.consumers import accept_action
+    from crate.artist_facet_inference import DIMENSION_ORDER
 
     identity = str(artist.get("entity_uid") or artist.get("id") or artist.get("name"))
     dedup_key = f"artist-facet-inference:{identity}"
@@ -149,6 +156,11 @@ def _queue_facet_inference(
         "actor_user_id": actor.get("id"),
         "ai_acceptance": accept_action("artists.facets.infer"),
     }
+    if refine:
+        dimensions = [dimension for dimension in DIMENSION_ORDER if dimension in refine]
+        params["refine"] = dimensions
+        # A refinement is not the plain inference that may be running.
+        dedup_key += ":refine:" + ",".join(dimensions)
     task_id = create_task_dedup("infer_artist_facets", params, dedup_key=dedup_key)
     if task_id is None:
         task_id = find_active_task_by_type_params(
@@ -167,12 +179,16 @@ def _queue_facet_inference(
     responses=_RESPONSES,
     summary="Infer reviewable facets for an artist",
 )
-def infer_artist_facets_by_entity(request: Request, artist_entity_uid: str):
+def infer_artist_facets_by_entity(
+    request: Request,
+    artist_entity_uid: str,
+    body: ArtistFacetInferRequest | None = None,
+):
     actor = require_permission(request, "library.metadata.write")
     artist = get_library_artist_by_entity_uid(artist_entity_uid)
     if not artist:
         raise HTTPException(status_code=404, detail="Artist not found")
-    return _queue_facet_inference(actor, artist)
+    return _queue_facet_inference(actor, artist, refine=body.refine if body else None)
 
 
 @router.post(
@@ -181,12 +197,14 @@ def infer_artist_facets_by_entity(request: Request, artist_entity_uid: str):
     responses=_RESPONSES,
     summary="Infer reviewable facets for an artist",
 )
-def infer_artist_facets_by_id(request: Request, artist_id: int):
+def infer_artist_facets_by_id(
+    request: Request, artist_id: int, body: ArtistFacetInferRequest | None = None
+):
     actor = require_permission(request, "library.metadata.write")
     artist = get_library_artist_by_id(artist_id)
     if not artist:
         raise HTTPException(status_code=404, detail="Artist not found")
-    return _queue_facet_inference(actor, artist)
+    return _queue_facet_inference(actor, artist, refine=body.refine if body else None)
 
 
 def _facet_key(facet_type: object, value: object) -> tuple[str, str]:
@@ -196,10 +214,29 @@ def _facet_key(facet_type: object, value: object) -> tuple[str, str]:
     return str(facet_type or "").strip().lower(), slugify_facet(normalized)
 
 
+class _ReviewedProposal(NamedTuple):
+    """What a completed infer task proposed: AI keys, catalog keys and their
+    source, and which catalog keys were below the covering confidence."""
+
+    ai: set[tuple[str, str]]
+    model: str | None
+    catalog: set[tuple[str, str]]
+    catalog_version: str | None
+    catalog_low: set[tuple[str, str]]
+
+
+_NO_PROPOSAL = _ReviewedProposal(set(), None, set(), None, set())
+
+
 def _reviewed_inference(
     task_id: str, artist: Mapping[str, object]
-) -> tuple[set[tuple[str, str]], str | None]:
-    """Return the proposal's facet keys and model for a task about this artist."""
+) -> _ReviewedProposal:
+    """Return what a completed infer task about this artist proposed.
+
+    Catalog keys come from the result's `catalog` block (only when it was
+    available with a version); AI keys from its `facets` whose origin is not
+    `catalog` (results from before the catalog carry no origin: all AI).
+    """
     from crate.db.queries.tasks import get_task
 
     task = get_task(task_id)
@@ -223,13 +260,32 @@ def _reviewed_inference(
         )
     raw_result = task.get("result")
     result: dict = raw_result if isinstance(raw_result, dict) else {}
-    proposed = {
+    ai = {
         _facet_key(item.get("type"), item.get("value"))
         for item in result.get("facets") or []
-        if isinstance(item, dict)
+        if isinstance(item, dict) and item.get("origin") != "catalog"
     }
     model = result.get("model")
-    return proposed, str(model) if model else None
+    raw_catalog = result.get("catalog")
+    catalog_block: dict = raw_catalog if isinstance(raw_catalog, dict) else {}
+    version = catalog_block.get("version")
+    catalog: set[tuple[str, str]] = set()
+    low: set[tuple[str, str]] = set()
+    if catalog_block.get("available") is True and isinstance(version, str) and version:
+        for item in catalog_block.get("values") or []:
+            if not isinstance(item, dict):
+                continue
+            key = _facet_key(item.get("dimension"), item.get("name"))
+            catalog.add(key)
+            if item.get("low_confidence") is True:
+                low.add(key)
+    return _ReviewedProposal(
+        ai - catalog,
+        str(model) if model else None,
+        catalog,
+        version if catalog else None,
+        low,
+    )
 
 
 def _approve_artist_facets(
@@ -238,22 +294,53 @@ def _approve_artist_facets(
     artist_id = artist.get("id")
     if not isinstance(artist_id, int):
         raise HTTPException(status_code=409, detail="Artist cannot store facets")
-    proposed: set[tuple[str, str]] = set()
-    model: str | None = None
+    proposal = _NO_PROPOSAL
     if body.task_id:
-        proposed, model = _reviewed_inference(body.task_id, artist)
+        proposal = _reviewed_inference(body.task_id, artist)
     facets = []
+    kept: set[tuple[str, str]] = set()
     for item in body.facets:
-        facet = item.model_dump()
-        if _facet_key(item.type, item.value) in proposed:
-            facet.update(provenance="ai_inference", provenance_model=model)
+        key = _facet_key(item.type, item.value)
+        kept.add(key)
+        facet = item.model_dump(exclude={"origin"})
+        if key in proposal.catalog:
+            if item.origin == "ai":
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{item.type} '{item.value}' was proposed by the catalog",
+                )
+            facet.update(
+                provenance="manual",
+                provenance_model=None,
+                rationale=f"catalog:{proposal.catalog_version}",
+            )
+        elif key in proposal.ai:
+            if item.origin == "catalog":
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{item.type} '{item.value}' was proposed by AI",
+                )
+            facet.update(provenance="ai_inference", provenance_model=proposal.model)
         else:
+            if item.origin != "manual":
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"{item.type} '{item.value}' is not a {item.origin} value "
+                        "of the reviewed proposal"
+                    ),
+                )
             facet.update(provenance="manual", provenance_model=None)
         facets.append(facet)
-    from crate.db.repositories.artist_facets import replace_artist_facets
+    from crate.db.repositories.artist_facets import approve_reviewed_artist_facets
 
+    # A catalog value left out is rejected for good, unless it was below the
+    # covering confidence: left unticked, it just stays an inactive catalog row.
+    rejected = proposal.catalog - kept - proposal.catalog_low
     try:
-        saved = replace_artist_facets(artist_id, facets)
+        saved = approve_reviewed_artist_facets(
+            artist_id, facets, rejected=sorted(rejected)
+        )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     from crate.api.cache_events import (

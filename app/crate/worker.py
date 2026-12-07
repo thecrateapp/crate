@@ -893,6 +893,19 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "crate.worker_handlers.catalog_facets",
+        "CATALOG_FACETS_TASK_HANDLERS",
+        (
+            "sync_catalog_artist_facets",
+            "refresh_catalog_facets",
+        ),
+    ),
+    (
+        "crate.worker_handlers.catalog_registry",
+        "CATALOG_REGISTRY_TASK_HANDLERS",
+        ("sync_catalog_registry",),
+    ),
+    (
         "crate.worker_handlers.global_catalog",
         "GLOBAL_CATALOG_TASK_HANDLERS",
         (

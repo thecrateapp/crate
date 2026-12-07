@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { AdminSelect } from "@crate/ui/composites/AdminSelect";
 import { FacetPill } from "@crate/ui/domain/genres/FacetPill";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
@@ -7,11 +7,15 @@ import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { SearchInput } from "@crate/ui/primitives/SearchInput";
 import { Button } from "@crate/ui/shadcn/button";
 import { OpsPanel, OpsRefreshNotice } from "@/components/admin/ops-surfaces";
+import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
+import { registryUrls, type RegistryEntryDetail } from "@/lib/catalog-registry";
 import { FacetAssignmentsEditor } from "./FacetAssignmentsEditor";
 import { FacetDuplicateReviewDialog } from "./FacetDuplicateReviewDialog";
 import { FACET_PAGE_SIZE, FacetPageControls } from "./FacetPageControls";
+import { FilterChipGroup } from "./FilterChipGroup";
 import { FacetSourceSections } from "./FacetSourceSections";
+import { SuppressValueButton } from "./SuppressValueButton";
 import { FacetValueList } from "./FacetValueList";
 import {
   FACET_INVENTORY,
@@ -20,6 +24,13 @@ import {
   type InventoryPage,
   type SourcePage,
 } from "./facet-types";
+
+const PROVENANCE_OPTIONS = [
+  { value: "all", label: "All sources" },
+  { value: "curated", label: "Curated" },
+  { value: "hybrid", label: "Hybrid tags" },
+  { value: "catalog", label: "Catalog" },
+];
 
 export function GenreFacetsPane({
   canCurate,
@@ -32,6 +43,8 @@ export function GenreFacetsPane({
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [dimension, setDimension] = useState("all");
+  const [provenance, setProvenance] = useState("all");
+  const canManageCatalog = useAuth().hasCapability("library.metadata.write");
   const [offset, setOffset] = useState(0);
   const [detailOffset, setDetailOffset] = useState(0);
   const [editor, setEditor] = useState<FacetSource | "add" | null>(null);
@@ -48,10 +61,21 @@ export function GenreFacetsPane({
     offset: String(offset),
   });
   if (dimension !== "all") filters.set("dimension", dimension);
+  if (provenance !== "all") filters.set("provenance", provenance);
   const inventory = useApi<InventoryPage>(`${FACET_INVENTORY}?${filters}`);
   const detail = useApi<SourcePage>(
     selection
       ? `${FACET_INVENTORY}/${selection[0]}/${selection[1]}/sources?limit=${FACET_PAGE_SIZE}&offset=${detailOffset}`
+      : null,
+  );
+  // Scene and label values the catalog publishes have a tab of their own.
+  const registryKind =
+    selection && (selection[0] === "scene" || selection[0] === "label")
+      ? selection[0]
+      : null;
+  const registryEntry = useApi<RegistryEntryDetail>(
+    registryKind && selection?.[1]
+      ? registryUrls.detail(registryKind, selection[1])
       : null,
   );
   const values = inventory.data?.items ?? [];
@@ -79,6 +103,7 @@ export function GenreFacetsPane({
       setSearchText("");
       setQuery("");
       setDimension("all");
+      setProvenance("all");
       setOffset(0);
     }
     selectFacet(facet);
@@ -99,7 +124,7 @@ export function GenreFacetsPane({
   return (
     <OpsPanel
       title="Facets"
-      description="Review approved artist facets and manage hybrid tags that add a canonical genre and facet when the original tag is present."
+      description="Review approved and catalog artist facets and manage hybrid tags that add a canonical genre and facet when the original tag is present."
       action={
         canCurate && (
           <div className="flex flex-wrap gap-2">
@@ -115,8 +140,10 @@ export function GenreFacetsPane({
     >
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.15fr)]">
         <section aria-label="Facet values" className="min-w-0">
-          <div className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          {/* Search gets its own row: the column is narrow beside the assignments. */}
+          <div className="mb-4 grid gap-2 sm:grid-cols-2">
             <SearchInput
+              containerClassName="sm:col-span-2"
               label="Search facets"
               placeholder="Search facets…"
               maxLength={128}
@@ -143,7 +170,17 @@ export function GenreFacetsPane({
               ]}
               placeholder="All dimensions"
               allowClear={false}
-              triggerClassName="w-full sm:w-auto"
+              triggerClassName="w-full"
+            />
+            <FilterChipGroup
+              className="sm:col-span-2"
+              label="Filter by source"
+              value={provenance}
+              onChange={(value) => {
+                setProvenance(value);
+                setOffset(0);
+              }}
+              options={PROVENANCE_OPTIONS}
             />
           </div>
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -181,7 +218,7 @@ export function GenreFacetsPane({
                 role="status"
                 className="border-t border-border-quiet py-5 text-sm text-text-muted"
               >
-                {query || dimension !== "all"
+                {query || dimension !== "all" || provenance !== "all"
                   ? "No facets match these filters."
                   : "No facets assigned yet."}
               </p>
@@ -204,8 +241,34 @@ export function GenreFacetsPane({
             <MonoLabel as="h3" tone="accent" size="eyebrow">
               Assignments
             </MonoLabel>
-            {selected && <FacetPill item={selected} />}
+            <div className="flex flex-wrap items-center gap-2">
+              {registryEntry.data &&
+              registryEntry.data.slug === selection?.[1] ? (
+                <SuppressValueButton
+                  detail={registryEntry.data}
+                  onChanged={() => {
+                    registryEntry.refetch();
+                    inventory.refetch();
+                    onInventoryChanged?.();
+                    detail.refetch();
+                  }}
+                />
+              ) : null}
+              {selected && <FacetPill item={selected} />}
+            </div>
           </div>
+          {registryKind &&
+          selection &&
+          registryEntry.data?.slug === selection[1] ? (
+            <p className="mb-4 mt-0 text-sm">
+              <Link
+                to={`/genres?view=${registryKind}s&${registryKind}=${selection[1]}`}
+                className="text-accent-action-hi underline"
+              >
+                {registryKind === "scene" ? "View in Scenes" : "View in Labels"}
+              </Link>
+            </p>
+          ) : null}
           {!selection ? (
             <p className="m-0 py-5 text-sm text-text-muted">
               Select a facet to see its assignments.
@@ -243,6 +306,7 @@ export function GenreFacetsPane({
                 sources={sources}
                 selectedKey={selectedKey}
                 canCurate={canCurate}
+                canManageCatalog={canManageCatalog}
                 onEdit={setEditor}
               />
               <FacetPageControls

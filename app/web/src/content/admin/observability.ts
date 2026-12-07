@@ -224,9 +224,9 @@ export const REJECTED = {
 };
 
 export const FIGURES: ScaleFigure[] = [
-  { value: 84, label: "Metric families in Prometheus" },
-  { value: 32, label: "Recording rules" },
-  { value: 6, label: "Grafana dashboards" },
+  { value: 90, label: "Metric families in Prometheus" },
+  { value: 43, label: "Recording rules" },
+  { value: 7, label: "Grafana dashboards" },
 ];
 
 export const FIGURES_NOTE =

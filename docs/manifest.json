@@ -262,6 +262,22 @@
     "order": 122
   },
   {
+    "sourcePath": "docs/technical/crate-brain.md",
+    "route": "/operations/crate-brain",
+    "section": "operations",
+    "title": "Crate Brain",
+    "summary": "The precomputed music catalog service next to Crate, how to turn it on and off, what it exposes to Prometheus and Grafana, and what is still pending.",
+    "keywords": [
+      "crate brain",
+      "catalog",
+      "facets",
+      "metrics",
+      "grafana",
+      "activator"
+    ],
+    "order": 123
+  },
+  {
     "sourcePath": "docs/technical/crate-agent.md",
     "route": "/operations/crate-agent",
     "section": "operations",

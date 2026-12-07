@@ -397,10 +397,13 @@ def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch)
             ("scene", "edited-scene", "manual", None),
         ]
 
+    # Approving again an already curated value keeps how it was curated.
     without_task = test_app.post(url, json={"facets": payload["facets"][:1]})
     assert without_task.status_code == 200
     with read_scope() as session:
-        assert _facet_rows(session, artist_id) == [("era", "1980s", "manual", None)]
+        assert _facet_rows(session, artist_id) == [
+            ("era", "1980s", "ai_inference", "fixture-model")
+        ]
 
     task["params"] = {"artist_id": artist_id + 1}
     assert test_app.post(url, json=payload).status_code == 422
@@ -621,3 +624,1071 @@ def test_facet_playlist_rules_match_literally(pg_db):
     assert count({"field": "title", "op": "contains", "value": "100%"}) == 1
     assert count({"field": "title", "op": "eq", "value": "100%"}) == 0
     assert count({"field": "title", "op": "eq", "value": "100% song"}) == 1
+
+
+# --- catalog-first inference --------------------------------------------------
+
+CATALOG_VERSION = "2026-12-05"
+CATALOG_MBID = "5b11f4ce-a62d-471e-81fc-a69a8278c7da"
+
+
+def _catalog_value(dimension, name, confidence="high", **extra) -> dict:
+    return {
+        "dimension": dimension,
+        "slug": name,
+        "name": name,
+        "confidence": confidence,
+        "sources": ["discogs", "mb"],
+        **extra,
+    }
+
+
+class FakeCatalog:
+    """crate-brain's batch API through `httpx.MockTransport`."""
+
+    def __init__(
+        self,
+        facet_values=(),
+        *,
+        status: str = "found",
+        name_match=True,
+        http_status: int = 200,
+        version: str = CATALOG_VERSION,
+        facet_data: bool = True,
+    ) -> None:
+        self.facet_values = list(facet_values)
+        # False: answers lack `meta.facet_values` (facet tables absent).
+        self.facet_data = facet_data
+        self.status = status
+        self.name_match = name_match
+        self.http_status = http_status
+        self.version = version
+        self.requests: list[dict] = []
+
+    def handler(self, request):
+        import httpx
+
+        assert request.url.path == "/v1/artists/batch"
+        body = json.loads(request.content)
+        self.requests.append(body)
+        if self.http_status != 200:
+            return httpx.Response(self.http_status, text="down")
+        return httpx.Response(
+            200,
+            json={
+                "catalog_version": self.version,
+                "results": [
+                    {
+                        "id": item["id"],
+                        "status": self.status,
+                        "name_match": self.name_match,
+                        "profile": {"name": item["name"]},
+                        "meta": (
+                            {"facet_values": self.facet_values}
+                            if self.facet_data
+                            else {}
+                        ),
+                    }
+                    for item in body["items"]
+                ],
+            },
+        )
+
+    def client(self, **_kwargs):
+        import httpx
+
+        from crate.catalog_brain.client import BrainClient
+
+        return BrainClient(
+            "http://brain.test", transport=httpx.MockTransport(self.handler)
+        )
+
+
+class FakeModel:
+    """`ask_structured` that records each prompt and answers fixed facets."""
+
+    def __init__(self, facets=()) -> None:
+        self.facets = list(facets)
+        self.prompts: list[str] = []
+
+    def __call__(self, response_model, prompt, **_kwargs):
+        self.prompts.append(prompt)
+        proposal = response_model.model_validate(
+            {"facets": self.facets, "summary": "model summary"}
+        )
+        object.__setattr__(proposal, "_ai_model_id", "fixture-model")
+        return proposal
+
+
+def _ai_facet(facet_type, value, confidence="high") -> dict:
+    return {
+        "type": facet_type,
+        "value": value,
+        "confidence": confidence,
+        "rationale": "model rationale",
+    }
+
+
+def _facts(prompt: str) -> dict:
+    return json.loads(prompt.split("(JSON):\n", 1)[1])
+
+
+def _no_model():
+    def fail(*_args, **_kwargs):
+        pytest.fail("the model was called")
+
+    return fail
+
+
+def _infer(
+    monkeypatch,
+    *,
+    catalog=None,
+    model=None,
+    artist=None,
+    rejected=None,
+    refine=None,
+    resume=True,
+    curated=None,
+) -> dict:
+    """Run the infer task for one library artist with the catalog and model faked."""
+    from crate.worker_handlers import ai_proposals
+
+    artist = artist or {"id": 7, "name": "Fixture Artist", "mbid": CATALOG_MBID}
+    monkeypatch.setattr(ai_proposals, "get_library_artist_by_id", lambda _id: artist)
+    monkeypatch.setattr(
+        ai_proposals, "get_curated_artist_facets", lambda _id: list(curated or [])
+    )
+    monkeypatch.setattr(
+        ai_proposals,
+        "brain_client",
+        catalog.client if catalog is not None else (lambda **_kwargs: None),
+    )
+    monkeypatch.setattr(
+        ai_proposals,
+        "rejected_values",
+        lambda ids: {ids[0]: set(rejected)} if rejected else {},
+    )
+    if resume:
+        monkeypatch.setattr(
+            "crate.ai.consumers.resume_action", lambda *_a, **_k: {"accepted": True}
+        )
+    else:
+        monkeypatch.setattr(
+            "crate.ai.consumers.resume_action",
+            lambda *_a, **_k: pytest.fail("the AI action was resumed"),
+        )
+    monkeypatch.setattr(
+        "crate.db.queries.browse_artist_genres.get_artist_canonical_genres_by_name",
+        lambda *_a, **_k: ["punk rock"],
+    )
+    monkeypatch.setattr(
+        "crate.llm.ask_structured",
+        model if model is not None else FakeModel([_ai_facet("era", "1980s")]),
+    )
+    params = {"artist_id": artist["id"], "ai_acceptance": {"action_id": "x"}}
+    if refine is not None:
+        params["refine"] = refine
+    return ai_proposals._handle_infer_artist_facets("infer-task", params, {})
+
+
+def test_without_catalog_behaves_as_before(monkeypatch):
+    model = FakeModel([_ai_facet("era", "1980s"), _ai_facet("scene", "east bay")])
+
+    result = _infer(monkeypatch, catalog=None, model=model)
+
+    assert len(model.prompts) == 1
+    assert "catalog_facets" not in _facts(model.prompts[0])
+    assert "Only propose" not in model.prompts[0]
+    assert [(f["type"], f["value"], f["origin"]) for f in result["facets"]] == [
+        ("era", "1980s", "ai"),
+        ("scene", "east bay", "ai"),
+    ]
+    assert not any(facet["unsupported"] for facet in result["facets"])
+    assert result["model"] == "fixture-model"
+    assert result["summary"] == "model summary"
+    assert result["saved"] is False
+    assert result["catalog"] == {
+        "available": False,
+        "version": None,
+        "values": [],
+        "covered": [],
+        "missing": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "catalog",
+    [
+        FakeCatalog([_catalog_value("origin", "irun")], http_status=503),
+        FakeCatalog([_catalog_value("origin", "irun")], status="not_found"),
+        FakeCatalog([_catalog_value("origin", "irun")], name_match=False),
+        FakeCatalog([_catalog_value("origin", "irun")], version=""),
+        FakeCatalog([], facet_data=False),
+    ],
+    ids=["unreachable", "not-found", "other-name", "no-version", "no-facet-data"],
+)
+def test_unusable_catalog_answer_behaves_as_before(monkeypatch, catalog):
+    model = FakeModel([_ai_facet("era", "1980s")])
+
+    result = _infer(monkeypatch, catalog=catalog, model=model)
+
+    assert len(catalog.requests) == 1
+    assert len(model.prompts) == 1
+    assert "catalog_facets" not in _facts(model.prompts[0])
+    assert result["catalog"]["available"] is False
+    assert [(f["type"], f["origin"]) for f in result["facets"]] == [("era", "ai")]
+
+
+def test_unreachable_catalog_behaves_as_before(monkeypatch):
+    import httpx
+
+    from crate.catalog_brain.client import BrainClient
+
+    def refuse(_request):
+        raise httpx.ConnectError("refused")
+
+    def client(**_kwargs):
+        return BrainClient("http://brain.test", transport=httpx.MockTransport(refuse))
+
+    catalog = FakeCatalog()
+    catalog.client = client
+    model = FakeModel([_ai_facet("era", "1980s")])
+
+    result = _infer(monkeypatch, catalog=catalog, model=model)
+
+    assert len(model.prompts) == 1
+    assert result["catalog"]["available"] is False
+
+
+def test_malformed_catalog_url_behaves_as_before(monkeypatch):
+    from crate.catalog_brain.client import BrainClient
+
+    catalog = FakeCatalog()
+    catalog.client = lambda **_kwargs: BrainClient("http://x:abc")
+    model = FakeModel([_ai_facet("era", "1980s")])
+
+    result = _infer(monkeypatch, catalog=catalog, model=model)
+
+    assert len(model.prompts) == 1
+    assert result["catalog"]["available"] is False
+
+
+def test_artist_without_mbid_behaves_as_before(monkeypatch):
+    catalog = FakeCatalog([_catalog_value("origin", "irun")])
+    model = FakeModel([_ai_facet("era", "1980s")])
+
+    result = _infer(
+        monkeypatch,
+        catalog=catalog,
+        model=model,
+        artist={"id": 7, "name": "No Mbid", "mbid": None},
+    )
+
+    assert catalog.requests == []
+    assert len(model.prompts) == 1
+    assert result["catalog"]["available"] is False
+
+
+def test_with_catalog_returns_values_and_does_not_call_llm(monkeypatch):
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "Irun"),
+            _catalog_value("label", "SST", "medium", role="original", label_mbid="l1"),
+            _catalog_value("version", "remaster"),
+        ]
+    )
+
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
+
+    assert catalog.requests == [
+        {"items": [{"id": CATALOG_MBID, "name": "Fixture Artist"}]}
+    ]
+    assert result["catalog"]["available"] is True
+    assert result["catalog"]["version"] == CATALOG_VERSION
+    assert result["catalog"]["values"] == [
+        {
+            "dimension": "origin",
+            "slug": "irun",
+            "name": "irun",
+            "confidence": "high",
+            "sources": ["discogs", "mb"],
+            "origin": "catalog",
+            "low_confidence": False,
+        },
+        {
+            "dimension": "label",
+            "slug": "sst",
+            "name": "sst",
+            "confidence": "medium",
+            "sources": ["discogs", "mb"],
+            "origin": "catalog",
+            "low_confidence": False,
+            "role": "original",
+            "label_mbid": "l1",
+        },
+    ]
+    assert result["facets"] == [
+        {
+            "type": "origin",
+            "value": "irun",
+            "slug": "irun",
+            "confidence": "high",
+            "rationale": f"catalog:{CATALOG_VERSION}",
+            "sources": ["discogs", "mb"],
+            "origin": "catalog",
+            "low_confidence": False,
+        },
+        {
+            "type": "label",
+            "value": "sst",
+            "slug": "sst",
+            "confidence": "medium",
+            "rationale": f"catalog:{CATALOG_VERSION}",
+            "sources": ["discogs", "mb"],
+            "origin": "catalog",
+            "low_confidence": False,
+        },
+    ]
+    assert result["model"] is None
+    assert result["abstained"] is False
+    assert result["saved"] is False
+    assert result["refine"] is None
+
+
+def test_covered_and_missing_dimensions(monkeypatch):
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun", "high"),
+            _catalog_value("scene", "basque rock", "medium"),
+            _catalog_value("era", "1980s", "low"),
+        ]
+    )
+
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
+
+    assert result["catalog"]["covered"] == ["origin", "scene"]
+    # No label value at all is not a gap: an artist may have no label.
+    assert result["catalog"]["missing"] == ["era"]
+
+
+def test_low_value_is_marked_and_does_not_cover(monkeypatch):
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun", "low"),
+            _catalog_value("label", "oihuka", "low"),
+        ]
+    )
+
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
+
+    assert [
+        (value["dimension"], value["low_confidence"])
+        for value in result["catalog"]["values"]
+    ] == [("origin", True), ("label", True)]
+    assert [facet["low_confidence"] for facet in result["facets"]] == [True, True]
+    assert result["catalog"]["covered"] == []
+    # A label the catalog only gives as low is a gap; scene and era are missing.
+    assert result["catalog"]["missing"] == ["origin", "scene", "label", "era"]
+
+
+def test_found_artist_without_values_is_an_available_catalog(monkeypatch):
+    result = _infer(
+        monkeypatch, catalog=FakeCatalog([]), model=_no_model(), resume=False
+    )
+
+    assert result["catalog"]["available"] is True
+    assert result["facets"] == []
+    assert result["catalog"]["missing"] == ["origin", "scene", "era"]
+
+
+def test_previously_rejected_value_is_not_offered(monkeypatch):
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun"),
+            _catalog_value("scene", "basque rock", "medium"),
+        ]
+    )
+
+    result = _infer(
+        monkeypatch,
+        catalog=catalog,
+        model=_no_model(),
+        resume=False,
+        rejected={("scene", "basque-rock")},
+    )
+
+    assert [value["slug"] for value in result["catalog"]["values"]] == ["irun"]
+    assert [facet["value"] for facet in result["facets"]] == ["irun"]
+    assert result["catalog"]["missing"] == ["scene", "era"]
+
+
+def test_refine_calls_llm_only_for_requested_dimensions_with_catalog_values_as_data(
+    monkeypatch,
+):
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun"),
+            _catalog_value("era", "1990s", "low"),
+        ]
+    )
+    model = FakeModel(
+        [
+            _ai_facet("era", "1980s"),
+            _ai_facet("scene", "basque radical rock"),
+            _ai_facet("origin", "irun"),
+        ]
+    )
+
+    result = _infer(monkeypatch, catalog=catalog, model=model, refine=["era", "scene"])
+
+    assert len(model.prompts) == 1
+    prompt = model.prompts[0]
+    assert "Only propose facets of these dimensions: scene, era." in prompt
+    facts = _facts(prompt)
+    assert facts["catalog_facets"] == [
+        {
+            "dimension": "origin",
+            "name": "irun",
+            "confidence": "high",
+            "sources": ["discogs", "mb"],
+        },
+        {
+            "dimension": "era",
+            "name": "1990s",
+            "confidence": "low",
+            "sources": ["discogs", "mb"],
+        },
+    ]
+    assert facts["name"] == "Fixture Artist"
+    assert [(f["type"], f["value"], f["origin"]) for f in result["facets"]] == [
+        ("origin", "irun", "catalog"),
+        ("era", "1990s", "catalog"),
+        ("era", "1980s", "ai"),
+        ("scene", "basque radical rock", "ai"),
+    ]
+    assert result["catalog"]["available"] is True
+    assert result["catalog"]["missing"] == ["scene", "era"]
+    assert result["refine"] == ["scene", "era"]
+    assert result["model"] == "fixture-model"
+
+
+def test_unsupported_label_is_flagged(monkeypatch):
+    catalog = FakeCatalog([_catalog_value("label", "sst", "medium")])
+    model = FakeModel([_ai_facet("label", "SST"), _ai_facet("label", "dischord")])
+
+    result = _infer(monkeypatch, catalog=catalog, model=model, refine=["label"])
+
+    assert [
+        (f["value"], f["origin"], f.get("unsupported")) for f in result["facets"]
+    ] == [
+        ("sst", "catalog", None),
+        ("dischord", "ai", True),
+    ]
+
+
+def test_refine_without_catalog_narrows_the_llm_call(monkeypatch):
+    model = FakeModel([_ai_facet("era", "1980s"), _ai_facet("label", "dischord")])
+
+    result = _infer(monkeypatch, catalog=None, model=model, refine=["label"])
+
+    assert "Only propose facets of these dimensions: label." in model.prompts[0]
+    assert "catalog_facets" not in _facts(model.prompts[0])
+    assert [(f["type"], f["unsupported"]) for f in result["facets"]] == [
+        ("label", False)
+    ]
+    assert result["catalog"]["available"] is False
+
+
+def test_refine_with_unknown_dimension_is_rejected(monkeypatch, test_app):
+    for refine in (["mood"], "era", []):
+        result = _infer(monkeypatch, catalog=None, model=_no_model(), refine=refine)
+        assert result["status"] == "failed", refine
+
+    for body in ({"refine": ["mood"]}, {"refine": []}, {"other": 1}):
+        response = test_app.post("/api/artists/7/facets/infer", json=body)
+        assert response.status_code == 422, body
+
+
+def test_refine_is_queued_with_its_own_dedup_key(monkeypatch):
+    from crate.api import artist_research
+    from crate.api.schemas.artist_facets import ArtistFacetInferRequest
+    from tests.ai_consumer_fakes import pin_actions
+
+    pin_actions(monkeypatch)
+    artist = {"id": 7, "entity_uid": "artist-uid", "name": "High Vis"}
+    monkeypatch.setattr(artist_research, "get_library_artist_by_id", lambda _id: artist)
+    monkeypatch.setattr(
+        artist_research, "require_permission", lambda *_args: {"id": 42}
+    )
+    queued = {}
+
+    def create_task(task_type, params, *, dedup_key):
+        queued.update(task_type=task_type, params=params, dedup_key=dedup_key)
+        return "facet-task"
+
+    monkeypatch.setattr(artist_research, "create_task_dedup", create_task)
+
+    artist_research.infer_artist_facets_by_id(
+        object(), 7, ArtistFacetInferRequest(refine=["era", "scene", "era"])
+    )
+
+    assert queued["params"]["refine"] == ["scene", "era"]
+    assert queued["dedup_key"] == "artist-facet-inference:artist-uid:refine:scene,era"
+    assert queued["params"]["ai_acceptance"]["action_id"] == "artists.facets.infer"
+
+    artist_research.infer_artist_facets_by_id(object(), 7)
+    assert "refine" not in queued["params"]
+    assert queued["dedup_key"] == "artist-facet-inference:artist-uid"
+
+
+# --- catalog-first approval (database-backed) --------------------------------
+
+
+def _insert_catalog_row(session, artist_id: int, dimension: str, slug: str) -> None:
+    session.execute(
+        text(
+            "INSERT INTO library_artist_catalog_facets (artist_id, dimension, slug, "
+            "name, confidence, sources, active, catalog_version) VALUES "
+            "(:a, :d, :s, :s, 'high', '[]', true, :v)"
+        ),
+        {"a": artist_id, "d": dimension, "s": slug, "v": CATALOG_VERSION},
+    )
+
+
+def _catalog_tables(session, artist_id: int) -> dict:
+    def rows(sql):
+        return sorted(
+            tuple(row) for row in session.execute(text(sql), {"id": artist_id})
+        )
+
+    return {
+        "curated": rows(
+            "SELECT dimension, slug, provenance, rationale FROM library_artist_facets "
+            "WHERE artist_id = :id"
+        ),
+        "catalog": rows(
+            "SELECT dimension, slug FROM library_artist_catalog_facets "
+            "WHERE artist_id = :id"
+        ),
+        "rejected": rows(
+            "SELECT dimension, slug FROM library_artist_catalog_rejections "
+            "WHERE artist_id = :id"
+        ),
+        "state": rows(
+            "SELECT status FROM library_artist_catalog_state WHERE artist_id = :id"
+        ),
+        "batches": rows(
+            "SELECT id FROM catalog_facet_batches WHERE CAST(:id AS bigint) > 0"
+        ),
+    }
+
+
+def _catalog_artist(name: str, slug: str) -> int:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        artist_id = _insert_artist(session, name, slug)
+        session.execute(
+            text("UPDATE library_artists SET mbid = :mbid WHERE id = :id"),
+            {"mbid": CATALOG_MBID, "id": artist_id},
+        )
+    return artist_id
+
+
+def _infer_library_artist(monkeypatch, artist_id: int, catalog, **kwargs) -> dict:
+    """Run the infer task against the stored artist; only the services are faked."""
+    from crate.worker_handlers import ai_proposals
+
+    monkeypatch.setattr(ai_proposals, "brain_client", catalog.client)
+    monkeypatch.setattr(
+        "crate.ai.consumers.resume_action", lambda *_a, **_k: {"accepted": True}
+    )
+    monkeypatch.setattr(
+        "crate.db.queries.browse_artist_genres.get_artist_canonical_genres_by_name",
+        lambda *_a, **_k: [],
+    )
+    monkeypatch.setattr("crate.llm.ask_structured", kwargs.pop("model", _no_model()))
+    params = {"artist_id": artist_id, "ai_acceptance": {"action_id": "x"}, **kwargs}
+    return ai_proposals._handle_infer_artist_facets("infer-task", params, {})
+
+
+def _completed_task(monkeypatch, artist_id: int, result: dict) -> None:
+    from crate.db.queries import tasks as task_queries
+
+    task = {
+        "id": "catalog-task",
+        "type": "infer_artist_facets",
+        "status": "completed",
+        "params": {"artist_id": artist_id},
+        "result": result,
+    }
+    monkeypatch.setattr(
+        task_queries,
+        "get_task",
+        lambda task_id: task if task_id == "catalog-task" else None,
+    )
+
+
+def test_nothing_saved_without_approval(pg_db, monkeypatch):
+    from crate.db.tx import read_scope, transaction_scope
+
+    artist_id = _catalog_artist("Unsaved Artist", "unsaved-artist")
+    with transaction_scope() as session:
+        _insert_catalog_row(session, artist_id, "era", "1980s")
+    with read_scope() as session:
+        before = _catalog_tables(session, artist_id)
+
+    catalog = FakeCatalog(
+        [_catalog_value("origin", "irun"), _catalog_value("era", "1990s", "low")]
+    )
+    result = _infer_library_artist(monkeypatch, artist_id, catalog)
+    refined = _infer_library_artist(
+        monkeypatch,
+        artist_id,
+        catalog,
+        refine=["scene"],
+        model=FakeModel([_ai_facet("scene", "basque rock")]),
+    )
+
+    assert result["catalog"]["available"] is True
+    assert refined["facets"][-1]["origin"] == "ai"
+    assert result["saved"] is False and refined["saved"] is False
+    with read_scope() as session:
+        assert _catalog_tables(session, artist_id) == before
+
+
+def test_approve_records_rejections_for_removed_catalog_values(
+    pg_db, test_app, monkeypatch
+):
+    from crate.db.tx import read_scope, transaction_scope
+
+    artist_id = _catalog_artist("Rejecting Artist", "rejecting-artist")
+    with transaction_scope() as session:
+        _insert_catalog_row(session, artist_id, "scene", "basque-rock")
+        _insert_catalog_row(session, artist_id, "era", "1990s")
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun"),
+            _catalog_value("scene", "basque rock", "medium"),
+            _catalog_value("era", "1990s", "low"),
+        ]
+    )
+    _completed_task(
+        monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
+    )
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                {
+                    "type": "origin",
+                    "value": "irun",
+                    "confidence": "high",
+                    "origin": "catalog",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    with read_scope() as session:
+        tables = _catalog_tables(session, artist_id)
+    # Only the medium value left out is rejected; the low one left unticked
+    # stays an (inactive) catalog row and may be offered again.
+    assert tables["rejected"] == [("scene", "basque-rock")]
+    assert tables["catalog"] == [("era", "1990s")]
+
+    # A later inference does not offer the rejected value again.
+    again = _infer_library_artist(monkeypatch, artist_id, catalog)
+    assert [value["slug"] for value in again["catalog"]["values"]] == [
+        "irun",
+        "1990s",
+    ]
+
+
+def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
+    pg_db, test_app, monkeypatch
+):
+    from crate.db.tx import read_scope, transaction_scope
+
+    artist_id = _catalog_artist("Curating Artist", "curating-artist")
+    with transaction_scope() as session:
+        _insert_catalog_row(session, artist_id, "origin", "irun")
+        _insert_catalog_row(session, artist_id, "label", "oihuka")
+        _insert_catalog_row(session, artist_id, "era", "1980s")
+    catalog = FakeCatalog(
+        [_catalog_value("origin", "irun"), _catalog_value("label", "oihuka", "low")]
+    )
+    result = _infer_library_artist(
+        monkeypatch,
+        artist_id,
+        catalog,
+        refine=["scene"],
+        model=FakeModel([_ai_facet("scene", "basque radical rock")]),
+    )
+    _completed_task(monkeypatch, artist_id, result)
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                {
+                    "type": "origin",
+                    "value": "irun",
+                    "confidence": "high",
+                    "rationale": "typed by the curator",
+                    "origin": "catalog",
+                },
+                # An old client sends no origin; the kept value is still the catalog's.
+                {"type": "label", "value": "Oihuka", "confidence": "low"},
+                {
+                    "type": "scene",
+                    "value": "basque radical rock",
+                    "confidence": "high",
+                    "origin": "ai",
+                },
+                {"type": "era", "value": "1980s", "confidence": "medium"},
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    with read_scope() as session:
+        tables = _catalog_tables(session, artist_id)
+        assert _facet_rows(session, artist_id) == [
+            ("era", "1980s", "manual", None),
+            ("label", "oihuka", "manual", None),
+            ("origin", "irun", "manual", None),
+            ("scene", "basque-radical-rock", "ai_inference", "fixture-model"),
+        ]
+    rationale = f"catalog:{CATALOG_VERSION}"
+    assert ("origin", "irun", "manual", rationale) in tables["curated"]
+    assert ("label", "oihuka", "manual", rationale) in tables["curated"]
+    # Curated values never keep a catalog row, whatever their origin.
+    assert tables["catalog"] == []
+    assert tables["rejected"] == []
+
+
+def test_approve_refuses_an_origin_the_review_did_not_propose(
+    pg_db, test_app, monkeypatch
+):
+    from crate.db.tx import read_scope
+
+    artist_id = _catalog_artist("Claiming Artist", "claiming-artist")
+    catalog = FakeCatalog([_catalog_value("origin", "irun")])
+    _completed_task(
+        monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
+    )
+    url = f"/api/artists/{artist_id}/facets/approve"
+    claims = (
+        {
+            "type": "origin",
+            "value": "bilbao",
+            "confidence": "high",
+            "origin": "catalog",
+        },
+        {"type": "origin", "value": "irun", "confidence": "high", "origin": "ai"},
+    )
+
+    for facet in claims:
+        response = test_app.post(
+            url, json={"task_id": "catalog-task", "facets": [facet]}
+        )
+        assert response.status_code == 422, response.text
+    assert test_app.post(url, json={"facets": [claims[0]]}).status_code == 422
+    with read_scope() as session:
+        tables = _catalog_tables(session, artist_id)
+    assert tables["curated"] == [] and tables["rejected"] == []
+
+
+def test_approval_writes_nothing_when_the_facets_are_invalid(
+    pg_db, test_app, monkeypatch
+):
+    from crate.db.tx import read_scope, transaction_scope
+
+    artist_id = _catalog_artist("Atomic Artist", "atomic-artist")
+    with transaction_scope() as session:
+        _insert_catalog_row(session, artist_id, "scene", "basque-rock")
+    catalog = FakeCatalog(
+        [_catalog_value("origin", "irun"), _catalog_value("scene", "basque rock")]
+    )
+    _completed_task(
+        monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
+    )
+    with read_scope() as session:
+        before = _catalog_tables(session, artist_id)
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [{"type": "era", "value": "日本語", "confidence": "high"}],
+        },
+    )
+
+    assert response.status_code == 422
+    with read_scope() as session:
+        assert _catalog_tables(session, artist_id) == before
+
+
+# --- curated facets in the review (database-backed) --------------------------
+
+
+def _curate_rows(artist_id: int, rows: list[tuple]) -> None:
+    """Curated rows: (dimension, slug, confidence, provenance, model, rationale)."""
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        for dimension, slug, confidence, provenance, model, rationale in rows:
+            session.execute(
+                text(
+                    "INSERT INTO library_artist_facets (artist_id, dimension, slug, "
+                    "name, confidence, rationale, provenance, provenance_model) "
+                    "VALUES (:a, :d, :s, :n, :c, :r, :p, :m)"
+                ),
+                {
+                    "a": artist_id,
+                    "d": dimension,
+                    "s": slug,
+                    "n": slug.replace("-", " "),
+                    "c": confidence,
+                    "r": rationale,
+                    "p": provenance,
+                    "m": model,
+                },
+            )
+
+
+def _curated_rows(artist_id: int) -> list[tuple]:
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return [
+            tuple(row)
+            for row in session.execute(
+                text(
+                    "SELECT dimension, slug, confidence, provenance, "
+                    "provenance_model, rationale FROM library_artist_facets "
+                    "WHERE artist_id = :id ORDER BY dimension, slug"
+                ),
+                {"id": artist_id},
+            )
+        ]
+
+
+def test_infer_result_lists_the_curated_facets(pg_db, monkeypatch):
+    artist_id = _catalog_artist("Curated Infer Artist", "curated-infer-artist")
+    _curate_rows(
+        artist_id,
+        [
+            ("label", "sst", "high", "manual", None, "typed by a curator"),
+            ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
+        ],
+    )
+    expected = [
+        {
+            "type": "era",
+            "value": "1980s",
+            "slug": "1980s",
+            "confidence": "medium",
+            "rationale": "model said",
+            "provenance": "ai_inference",
+            "provenance_model": "old-model",
+        },
+        {
+            "type": "label",
+            "value": "sst",
+            "slug": "sst",
+            "confidence": "high",
+            "rationale": "typed by a curator",
+            "provenance": "manual",
+            "provenance_model": None,
+        },
+    ]
+
+    from_catalog = _infer_library_artist(
+        monkeypatch, artist_id, FakeCatalog([_catalog_value("origin", "irun")])
+    )
+    from_model = _infer_library_artist(
+        monkeypatch,
+        artist_id,
+        FakeCatalog([_catalog_value("origin", "irun")]),
+        refine=["scene"],
+        model=FakeModel([_ai_facet("scene", "basque rock")]),
+    )
+
+    assert from_catalog["curated"] == expected
+    assert from_model["curated"] == expected
+
+
+def test_infer_result_of_an_artist_snapshot_has_no_curated_facets(monkeypatch):
+    from crate.worker_handlers import ai_proposals
+
+    monkeypatch.setattr(
+        ai_proposals,
+        "get_curated_artist_facets",
+        lambda _id: pytest.fail("a snapshot has no library facets"),
+    )
+    monkeypatch.setattr(
+        "crate.ai.consumers.resume_action", lambda *_a, **_k: {"accepted": True}
+    )
+    monkeypatch.setattr("crate.llm.ask_structured", FakeModel([]))
+
+    result = ai_proposals._handle_infer_artist_facets(
+        "infer-task",
+        {
+            "artist_snapshot": {"name": "Snapshot Artist"},
+            "ai_acceptance": {"action_id": "x"},
+        },
+        {},
+    )
+
+    assert result["curated"] == []
+
+
+def test_approve_keeps_curated_facets_ticked_and_their_provenance(
+    pg_db, test_app, monkeypatch
+):
+    artist_id = _catalog_artist("Kept Curated Artist", "kept-curated-artist")
+    _curate_rows(
+        artist_id,
+        [
+            ("label", "sst", "high", "manual", None, "typed by a curator"),
+            ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
+            ("origin", "irun", "medium", "legacy", None, "from tags"),
+            ("scene", "c86", "high", "manual", None, ""),
+        ],
+    )
+    # The catalog offers a value already curated (origin irun) and a new one.
+    catalog = FakeCatalog(
+        [_catalog_value("origin", "irun"), _catalog_value("scene", "basque rock")]
+    )
+    result = _infer_library_artist(monkeypatch, artist_id, catalog)
+    _completed_task(monkeypatch, artist_id, result)
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                # Curated values the dialog showed, kept ticked (as manual).
+                {"type": "label", "value": "sst", "confidence": "high"},
+                {
+                    "type": "era",
+                    "value": "1980s",
+                    "confidence": "medium",
+                    "rationale": "model said",
+                    "origin": "manual",
+                },
+                # The catalog's copy of a curated value, kept ticked.
+                {
+                    "type": "origin",
+                    "value": "irun",
+                    "confidence": "high",
+                    "origin": "catalog",
+                },
+                {
+                    "type": "scene",
+                    "value": "basque rock",
+                    "confidence": "high",
+                    "origin": "catalog",
+                },
+                # scene c86 was unticked.
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert _curated_rows(artist_id) == [
+        ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
+        ("label", "sst", "high", "manual", None, "typed by a curator"),
+        ("origin", "irun", "medium", "legacy", None, "from tags"),
+        (
+            "scene",
+            "basque-rock",
+            "high",
+            "manual",
+            None,
+            f"catalog:{CATALOG_VERSION}",
+        ),
+    ]
+
+
+def test_approve_over_the_cap_with_curated_facets_is_refused(
+    pg_db, test_app, monkeypatch
+):
+    artist_id = _catalog_artist("Capped Curated Artist", "capped-curated-artist")
+    curated = [
+        ("scene", f"scene-{index}", "high", "manual", None, "") for index in range(10)
+    ]
+    _curate_rows(artist_id, curated)
+    catalog = FakeCatalog(
+        [
+            _catalog_value("origin", "irun"),
+            _catalog_value("label", "sst"),
+            _catalog_value("era", "1980s"),
+        ]
+    )
+    _completed_task(
+        monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
+    )
+    kept = [
+        {"type": "scene", "value": f"scene {index}", "confidence": "high"}
+        for index in range(10)
+    ]
+    offered = [
+        {"type": dimension, "value": value, "confidence": "high", "origin": "catalog"}
+        for dimension, value in (("origin", "irun"), ("label", "sst"), ("era", "1980s"))
+    ]
+    url = f"/api/artists/{artist_id}/facets/approve"
+
+    over = test_app.post(
+        url, json={"task_id": "catalog-task", "facets": kept + offered}
+    )
+
+    assert over.status_code == 422
+    assert _curated_rows(artist_id) == sorted(curated)
+    within = test_app.post(
+        url, json={"task_id": "catalog-task", "facets": kept + offered[:2]}
+    )
+    assert within.status_code == 200, within.text
+    assert len(_curated_rows(artist_id)) == 12
+
+
+def test_curated_facet_with_a_long_rationale_can_be_kept(pg_db, test_app, monkeypatch):
+    """Merged facets join their rationales unclipped; the review offers them
+    clipped to what an approval accepts, and the stored one is kept."""
+    artist_id = _catalog_artist("Long Rationale Artist", "long-rationale-artist")
+    long_rationale = "merged reason " * 30
+    _curate_rows(artist_id, [("scene", "c86", "high", "manual", None, long_rationale)])
+    result = _infer_library_artist(
+        monkeypatch, artist_id, FakeCatalog([_catalog_value("origin", "irun")])
+    )
+    _completed_task(monkeypatch, artist_id, result)
+    curated = result["curated"][0]
+    assert len(curated["rationale"]) <= 240
+
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                {
+                    "type": curated["type"],
+                    "value": curated["value"],
+                    "confidence": curated["confidence"],
+                    "rationale": curated["rationale"],
+                    "origin": "manual",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert _curated_rows(artist_id) == [
+        ("scene", "c86", "high", "manual", None, long_rationale)
+    ]

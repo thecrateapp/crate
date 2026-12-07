@@ -730,6 +730,30 @@ describe("command palette helpers", () => {
   });
 });
 
+it("offers Scenes and Labels to library viewers only", async () => {
+  mockAuth(["library.view"]);
+  const first = render(
+    <MemoryRouter>
+      <CommandPalette />
+    </MemoryRouter>,
+  );
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  expect(await screen.findByText("Scenes")).toBeVisible();
+  expect(screen.getByText("Labels")).toBeVisible();
+  first.unmount();
+
+  mockAuth(["settings.manage"]);
+  render(
+    <MemoryRouter>
+      <CommandPalette />
+    </MemoryRouter>,
+  );
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  await screen.findByRole("dialog", { name: "Command palette" });
+  expect(screen.queryByText("Scenes")).not.toBeInTheDocument();
+  expect(screen.queryByText("Labels")).not.toBeInTheDocument();
+});
+
 it("offers the AI models page to configuration readers", async () => {
   mockAuth(["ai.config.read"]);
   render(

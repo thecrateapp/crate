@@ -3,6 +3,7 @@ from __future__ import annotations
 import socketserver
 import tempfile
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -329,6 +330,248 @@ def test_inventory_links_grafana_only_when_configured(inventory_docker, monkeypa
     assert inventory_docker.build_inventory()["links"] == {
         "grafana": "https://grafana.example"
     }
+
+
+def _brain_inventory(*services):
+    return {
+        "services": [
+            {"id": f"crate/{name}", "service": name, "project": "crate"}
+            for name in services
+        ]
+    }
+
+
+def _store_catalog_state(rows):
+    """Store ``(status, catalog_version, checked_at)`` rows for as many artists."""
+    from sqlalchemy import text
+
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        for number, (status, version, checked_at) in enumerate(rows, 1):
+            artist_id = session.execute(
+                text(
+                    "INSERT INTO library_artists (name, slug) "
+                    "VALUES (:name, :slug) RETURNING id"
+                ),
+                {"name": f"Artist {number}", "slug": f"artist-{number}"},
+            ).scalar_one()
+            session.execute(
+                text(
+                    "INSERT INTO library_artist_catalog_state "
+                    "(artist_id, status, catalog_version, checked_at) "
+                    "VALUES (:id, :status, :version, :checked_at)"
+                ),
+                {
+                    "id": artist_id,
+                    "status": status,
+                    "version": version,
+                    "checked_at": checked_at,
+                },
+            )
+
+
+def _facts(inventory, service="crate-brain"):
+    entry = next(item for item in inventory["services"] if item["service"] == service)
+    return {fact["label"]: fact for fact in entry.get("facts", [])}
+
+
+NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+
+def test_brain_facts_come_from_stored_state_without_http(pg_db, monkeypatch):
+    import httpx
+
+    from crate import stack_inventory
+    from crate.db.queries.catalog_brain_stack import brain_stack_facts
+
+    def no_http(*_args, **_kwargs):
+        raise AssertionError("the stack snapshot must not call crate-brain")
+
+    monkeypatch.setattr(httpx.Client, "send", no_http)
+    _store_catalog_state(
+        [
+            ("found", "2026-11-01", datetime(2026, 11, 2, 9, 0, tzinfo=UTC)),
+            ("found", "2026-12-04-2", datetime(2026, 12, 5, 8, 30, tzinfo=UTC)),
+            ("pending", None, datetime(2026, 12, 1, 8, 0, tzinfo=UTC)),
+            ("error", "2026-12-04-2", datetime(2026, 12, 4, 8, 0, tzinfo=UTC)),
+        ]
+    )
+    inventory = _brain_inventory("crate-brain", "crate-api")
+
+    stack_inventory.attach_brain_facts(inventory, brain_stack_facts, now=NOW)
+
+    facts = _facts(inventory)
+    assert facts["Catalog version"]["value"] == "2026-12-04-2"
+    assert facts["Catalog age"] == {
+        "label": "Catalog age",
+        "value": "2 days",
+        "tone": "neutral",
+    }
+    assert facts["Last sweep"]["value"] == "2026-12-05 08:30 UTC"
+    assert facts["Pending"]["value"] == "1"
+    assert facts["Errors"] == {"label": "Errors", "value": "1", "tone": "warning"}
+    assert "facts" not in inventory["services"][1]
+
+
+def test_brain_facts_are_none_before_any_sweep(pg_db):
+    from crate.db.queries.catalog_brain_stack import brain_stack_facts
+
+    assert brain_stack_facts() is None
+
+
+def test_brain_facts_absent_when_service_not_deployed():
+    from crate import stack_inventory
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("no query for a service that is not deployed")
+
+    inventory = _brain_inventory("crate-api", "crate-worker")
+
+    stack_inventory.attach_brain_facts(inventory, never, now=NOW)
+
+    assert all("facts" not in service for service in inventory["services"])
+
+
+@pytest.mark.parametrize(
+    ("version", "age", "tone"),
+    [
+        ("2026-10-23", "44 days", "neutral"),
+        ("2026-10-22", "45 days", "neutral"),
+        ("2026-10-21", "46 days", "warning"),
+    ],
+)
+def test_a_catalog_older_than_45_days_is_marked_as_a_warning(version, age, tone):
+    from crate import stack_inventory
+
+    inventory = _brain_inventory("crate-brain")
+    facts = {
+        "catalog_version": version,
+        "last_checked_at": datetime(2026, 12, 5, tzinfo=UTC),
+        "by_status": {"pending": 0, "error": 0},
+    }
+
+    stack_inventory.attach_brain_facts(inventory, lambda: facts, now=NOW)
+
+    assert _facts(inventory)["Catalog age"] == {
+        "label": "Catalog age",
+        "value": age,
+        "tone": tone,
+    }
+    assert _facts(inventory)["Errors"]["tone"] == "neutral"
+
+
+def test_a_version_without_a_date_has_no_age():
+    from crate import stack_inventory
+
+    inventory = _brain_inventory("crate-brain")
+    facts = {
+        "catalog_version": "first",
+        "last_checked_at": None,
+        "by_status": {"pending": 2, "error": 0},
+    }
+
+    stack_inventory.attach_brain_facts(inventory, lambda: facts, now=NOW)
+
+    assert set(_facts(inventory)) == {"Catalog version", "Pending", "Errors"}
+
+
+def test_unreadable_state_leaves_the_inventory_without_facts(caplog):
+    from crate import stack_inventory
+
+    def broken():
+        raise RuntimeError("database is down")
+
+    inventory = _brain_inventory("crate-brain")
+
+    stack_inventory.attach_brain_facts(inventory, broken, now=NOW)
+
+    assert "facts" not in inventory["services"][0]
+    assert "crate-brain" in caplog.text
+
+
+def test_stack_surface_attaches_the_brain_facts(pg_db, monkeypatch):
+    from crate.db import admin_stack_surface
+
+    _store_catalog_state(
+        [("found", "2026-12-04", datetime(2026, 12, 5, 8, 0, tzinfo=UTC))]
+    )
+    monkeypatch.setattr(admin_stack_surface, "is_available", lambda: True)
+    monkeypatch.setattr(admin_stack_surface, "list_containers", lambda **_kw: [])
+    monkeypatch.setattr(
+        admin_stack_surface,
+        "build_inventory",
+        lambda: _brain_inventory("crate-brain", "crate-api"),
+    )
+
+    payload = admin_stack_surface.build_stack_surface_payload()
+
+    assert _facts(payload["inventory"])["Catalog version"]["value"] == "2026-12-04"
+
+
+def test_the_stack_response_carries_the_service_facts(test_app, monkeypatch):
+    from crate.api import stack
+
+    payload = {
+        "snapshot": {
+            "scope": "ops:stack",
+            "subject_key": "global",
+            "version": 1,
+            "built_at": "2026-11-01T12:00:00+00:00",
+            "stale_after": "2026-11-01T12:00:30+00:00",
+            "stale": False,
+            "generation_ms": 3,
+        },
+        "stack": {"available": True, "total": 0, "running": 0, "containers": []},
+        "inventory": {
+            "schema_version": 1,
+            "availability": "available",
+            "reason": None,
+            "host": {"id": "h", "name": "Host"},
+            "stacks": [
+                {"id": "application", "kind": "application", "project": "crate"}
+            ],
+            "services": [
+                {
+                    "id": "crate/crate-brain",
+                    "stack_id": "application",
+                    "service": "crate-brain",
+                    "project": "crate",
+                    "container_id": "b" * 64,
+                    "container_name": "crate-brain",
+                    "image": "crate-brain:local",
+                    "runtime_state": "running",
+                    "health": "healthy",
+                    "status": "Up 1 hour (healthy)",
+                    "actions": [],
+                    "facts": [
+                        {"label": "Errors", "value": "3", "tone": "warning"},
+                    ],
+                },
+                {
+                    "id": "crate/traefik",
+                    "stack_id": "application",
+                    "service": "traefik",
+                    "project": "crate",
+                    "container_id": "a" * 64,
+                    "container_name": "traefik",
+                    "image": "traefik:v3",
+                    "runtime_state": "running",
+                    "health": "none",
+                    "status": "Up 1 hour",
+                    "actions": [],
+                },
+            ],
+        },
+    }
+    monkeypatch.setattr(stack, "get_cached_stack_surface", lambda fresh=False: payload)
+
+    services = test_app.get("/api/admin/stack-snapshot").json()["inventory"]["services"]
+
+    assert services[0]["facts"] == [
+        {"label": "Errors", "value": "3", "tone": "warning"}
+    ]
+    assert services[1]["facts"] == []
 
 
 def test_daemon_name_reads_the_docker_host_and_tolerates_failures(monkeypatch):

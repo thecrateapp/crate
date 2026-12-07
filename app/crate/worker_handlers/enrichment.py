@@ -1561,6 +1561,47 @@ def _process_new_content_audio_fingerprints(
         result["steps"]["audio_fingerprints"] = "failed"
 
 
+def _process_new_content_catalog_facets(
+    task_id: str, result: dict, artist_name: str
+) -> None:
+    """Queue a catalog facet sync for the artist; never asks the catalog inline.
+
+    Runs after artist enrichment, which may have learned the MBID.
+    """
+    step = "failed"
+    try:
+        artist_row = get_library_artist(artist_name)
+        if not artist_row or not artist_row.get("id"):
+            step = "no_artist"
+            return
+        if not artist_row.get("mbid"):
+            step = "no_mbid"
+            return
+        from crate.worker_handlers import catalog_facets
+
+        if not catalog_facets.catalog_configured():
+            step = "not_configured"
+            return
+        child_task_id = catalog_facets.queue_artist_sync(int(artist_row["id"]))
+        step = "queued" if child_task_id else "deduplicated"
+        if child_task_id:
+            emit_task_event(
+                task_id,
+                "info",
+                {
+                    "message": "Queued catalog facet sync",
+                    "child_task_id": child_task_id,
+                },
+            )
+    except Exception:
+        log.debug(
+            "Failed to queue the catalog facet sync for %s", artist_name, exc_info=True
+        )
+        step = "failed"
+    finally:
+        result["steps"]["catalog_facets"] = step
+
+
 def _process_new_content_update_artist_hash(artist_dir: Path, artist_name: str) -> None:
     if not artist_dir.is_dir():
         return
@@ -1653,6 +1694,7 @@ def _process_new_content_inner(
     _process_new_content_enrich_artist(
         task_id, result, artist_name, config, p, force=bool(force)
     )
+    _process_new_content_catalog_facets(task_id, result, artist_name)
     albums = _process_new_content_album_genres(
         task_id, result, artist_name, album_folder, p
     )

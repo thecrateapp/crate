@@ -40,6 +40,7 @@ crate-listen-desktop     (Tauri 2)               → desktop shell around app/li
 crate-cast-receiver      (Vite, CAF v3)          → Google Cast receiver
 crate-site               (Astro)                 → cratemusic.app (app/web)
 crate-docs               (React 19 + Vite)       → technical docs
+crate-brain              (FastAPI, separate repo) → optional precomputed catalog of artist facets, read-only; its activator is the only writer of the catalog (docs/technical/crate-brain.md)
 crate-postgres           (PostgreSQL 15)         → data
 crate-redis / redis-durable (Redis 7)            → cache, broker, invalidation replay, metrics, domain-event streams
 ```

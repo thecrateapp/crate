@@ -253,7 +253,7 @@ class GenreFacetInventoryResponse(BaseModel):
 
 class GenreFacetAssignmentProvenance(GenreTaxonomyFacetValue):
     provenance: Literal[
-        "legacy", "manual", "ai_inference", "hybrid_tag", "hybrid_mapping"
+        "legacy", "manual", "ai_inference", "hybrid_tag", "hybrid_mapping", "catalog"
     ]
     provenance_model: str | None = None
     confidence: str | None = None
@@ -283,9 +283,14 @@ class GenreFacetMergeResponse(BaseModel):
     dimension: str
     source: GenreTaxonomyFacetValue
     target: GenreTaxonomyFacetValue
+    # Set when the merged spelling is a scene or label the catalog still
+    # publishes: Crate only translates it, the catalog does not change.
+    registry_warning: str | None = None
 
 
 GenreFacetSourceKind = Literal["artist", "hybrid"]
+# Inventory filter groups: curated (legacy, manual, AI), hybrid tags, catalog.
+GenreFacetProvenanceFilter = Literal["curated", "hybrid", "catalog"]
 
 
 class GenreFacetSourceResponse(BaseModel):

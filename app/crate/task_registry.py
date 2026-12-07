@@ -166,6 +166,9 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
         "Full Global Catalog Reconciliation", "federation"
     ),
     "enrich_artist": TaskTypeInfo("Artist Enrichment", "enrichment"),
+    "sync_catalog_artist_facets": TaskTypeInfo("Catalog Artist Facets", "enrichment"),
+    "refresh_catalog_facets": TaskTypeInfo("Catalog Facets Refresh", "enrichment"),
+    "sync_catalog_registry": TaskTypeInfo("Catalog Registry Sync", "enrichment"),
     "enrich_artists": TaskTypeInfo("Artist Enrichment", "enrichment"),
     "sync_lyrics": TaskTypeInfo("Lyrics Sync", "enrichment"),
     "reset_enrichment": TaskTypeInfo("Reset Enrichment", "enrichment"),

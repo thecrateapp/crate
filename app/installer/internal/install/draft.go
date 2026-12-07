@@ -31,11 +31,19 @@ func (d Draft) Value(env string) string {
 	return ""
 }
 
+// BundledBrainURL is how Crate reaches the crate-brain of the brain profile.
+const BundledBrainURL = "http://crate-brain:8077"
+
 func (d Draft) Set(env, value string) {
 	if d.Config.Integrations == nil {
 		d.Config.Integrations = map[string]string{}
 	}
-	d.Config.Integrations[env] = strings.TrimSpace(value)
+	value = strings.TrimSpace(value)
+	d.Config.Integrations[env] = value
+	if env == "CRATE_BRAIN_URL" {
+		// The catalog service runs here only when Crate is pointed at it.
+		d.SetProfile("brain", value == BundledBrainURL)
+	}
 }
 
 func (d Draft) Enabled(in manifest.Integration) bool {

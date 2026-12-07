@@ -3,7 +3,12 @@ import type { GenreFacetProfileItem } from "@crate/ui/domain/genres/FacetPill";
 export type Facet = GenreFacetProfileItem;
 export type FacetAssignment = Facet & {
   provenance:
-    "legacy" | "manual" | "ai_inference" | "hybrid_tag" | "hybrid_mapping";
+    | "legacy"
+    | "manual"
+    | "ai_inference"
+    | "hybrid_tag"
+    | "hybrid_mapping"
+    | "catalog";
   provenance_model: string | null;
   confidence: string | null;
   rationale: string | null;

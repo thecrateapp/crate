@@ -31,6 +31,7 @@ import { GridSkeleton } from "@/components/ui/grid-skeleton";
 import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { GenreTaxonomyExplorer } from "@/components/genres/GenreTaxonomyExplorer";
 import { GenreFacetsPane } from "@/components/genres/GenreFacetsPane";
+import { GenreRegistryPane } from "@/components/genres/GenreRegistryPane";
 import { GenreTaxonomyGrid } from "@/components/genres/GenreTaxonomyGrid";
 import { GenreTagsPane } from "@/components/genres/GenreTagsPane";
 import { RawTagFacetDialog } from "@/components/genres/RawTagFacetDialog";
@@ -285,7 +286,7 @@ function GenreList() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [tagRefresh, setTagRefresh] = useState(0);
-  const activeView = ["taxonomy", "facets", "tags"].includes(
+  const activeView = ["taxonomy", "facets", "tags", "scenes", "labels"].includes(
     searchParams.get("view") ?? "taxonomy",
   )
     ? (searchParams.get("view") ?? "taxonomy")
@@ -870,6 +871,8 @@ function GenreList() {
           <TabsTrigger value="taxonomy">Taxonomy</TabsTrigger>
           <TabsTrigger value="facets">Facets</TabsTrigger>
           <TabsTrigger value="tags">Tags</TabsTrigger>
+          <TabsTrigger value="scenes">Scenes</TabsTrigger>
+          <TabsTrigger value="labels">Labels</TabsTrigger>
         </TabsList>
         <TabsContent value="taxonomy" className="space-y-8">
           {error && !genres ? (
@@ -1036,6 +1039,12 @@ function GenreList() {
             onDelete={(tag) => setDeleteTarget(tag as Genre)}
             key={tagRefresh}
           />
+        </TabsContent>
+        <TabsContent value="scenes">
+          <GenreRegistryPane kind="scene" />
+        </TabsContent>
+        <TabsContent value="labels">
+          <GenreRegistryPane kind="label" />
         </TabsContent>
       </Tabs>
 

@@ -29,6 +29,18 @@ LABEL_VALUES = {
         "verify",
         "restore_drill",
     ),
+    # Crate's use of the catalog service (``catalog_brain.*``): the two endpoints
+    # the sweep calls, the client's error codes, and the lookup states. Never a URL.
+    "brain_endpoint": ("health", "artists_batch"),
+    "brain_outcome": (
+        "ok",
+        "timeout",
+        "connection",
+        "http_status",
+        "too_large",
+        "bad_response",
+    ),
+    "brain_artist_state": ("found", "not_found", "mismatch", "pending", "error"),
     "cast_format_version": ("1",),
     "catalog_serving_mode": (
         "global-ready",
@@ -268,6 +280,7 @@ LABEL_VALUES = {
         "import_queue_item",
         "import_queue_remove",
         "index_genres",
+        "infer_artist_facets",
         "infer_genre_taxonomy",
         "investigate_error_issue",
         "library_album_merge",
@@ -308,6 +321,7 @@ LABEL_VALUES = {
         "rebuild_library",
         "recompose_artist_hero",
         "refine_music_path",
+        "refresh_catalog_facets",
         "refresh_collection_insights",
         "refresh_dirty_listening_stats",
         "refresh_home_discovery_snapshot",
@@ -333,6 +347,7 @@ LABEL_VALUES = {
         "scan_missing_covers",
         "show_extract",
         "soulseek_download",
+        "sync_catalog_artist_facets",
         "sync_lyrics",
         "sync_musicbrainz_genre_graph",
         "sync_error_issues",
@@ -441,6 +456,24 @@ METRIC_SPECS = {
         "counter_delta",
         "1",
         {"mode": "catalog_serving_mode"},
+    ),
+    "catalog_brain.artists": ("gauge", "1", {"state": "brain_artist_state"}),
+    "catalog_brain.catalog.age": ("gauge", "seconds", {}),
+    "catalog_brain.last_sweep.timestamp": ("gauge", "seconds", {}),
+    "catalog_brain.request.duration": (
+        "distribution",
+        "milliseconds",
+        {"endpoint": "brain_endpoint"},
+    ),
+    "catalog_brain.requests": (
+        "counter_delta",
+        "1",
+        {"endpoint": "brain_endpoint", "outcome": "brain_outcome"},
+    ),
+    "catalog_brain.sweep.artists": (
+        "counter_delta",
+        "1",
+        {"state": "brain_artist_state"},
     ),
     "federation.playback.prepare.fallback_original": (
         "counter_delta",
