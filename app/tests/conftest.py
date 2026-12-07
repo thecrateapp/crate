@@ -228,6 +228,31 @@ def test_runtime_data_dir(tmp_path_factory):
             os.environ["DATA_DIR"] = previous
 
 
+@pytest.fixture(autouse=True)
+def isolated_provider_cooldowns():
+    """A 429 in one test must not leave a provider in cooldown for the next.
+
+    This restores by hand instead of requesting ``monkeypatch``: an autouse
+    fixture that instantiates ``monkeypatch`` first changes the teardown order
+    that ``test_auth_fixture_isolation`` guards.
+    """
+    from crate import provider_rate_limits
+
+    previous = (
+        provider_rate_limits._FALLBACK_COOLDOWN_UNTIL,
+        provider_rate_limits.get_redis,
+    )
+    provider_rate_limits._FALLBACK_COOLDOWN_UNTIL = {}
+    provider_rate_limits.get_redis = lambda: None
+    try:
+        yield
+    finally:
+        (
+            provider_rate_limits._FALLBACK_COOLDOWN_UNTIL,
+            provider_rate_limits.get_redis,
+        ) = previous
+
+
 @pytest.fixture
 def pg_db(pg_database_factory):
     """Provide an isolated clone of the migrated and seeded test template."""

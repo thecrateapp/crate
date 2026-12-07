@@ -101,6 +101,98 @@ def test_refresh_invalidates_aggregate_enrichment_only_after_success(monkeypatch
     assert deleted == ["enrichment:placebo"]
 
 
+def test_refresh_is_deferred_not_failed_when_setlistfm_is_rate_limited(monkeypatch):
+    from crate import setlistfm
+
+    deleted: list[str] = []
+    saved: list[str] = []
+
+    def rate_limited(name, *, force=False):
+        raise setlistfm.SetlistProviderRateLimited(90)
+
+    monkeypatch.setattr(setlistfm, "get_probable_setlist", rate_limited)
+    monkeypatch.setattr(
+        setlistfm, "set_cache", lambda key, *_args, **_kwargs: saved.append(key)
+    )
+    monkeypatch.setattr(setlistfm, "delete_cache", lambda key: deleted.append(key))
+
+    result = setlistfm.refresh_probable_setlist(" Placebo ")
+
+    assert result == {
+        "status": "deferred",
+        "artist_name": "Placebo",
+        "songs": 0,
+        "retry_after_seconds": 90.0,
+    }
+    # The pending marker goes away so a later request can queue it again, and
+    # the artist is not recorded as "missing": that would be a false negative.
+    assert deleted == [setlistfm._probable_status_key("Placebo")]
+    assert saved == []
+
+
+def test_refresh_still_fails_loudly_when_setlistfm_is_down(monkeypatch):
+    from crate import setlistfm
+
+    def down(name, *, force=False):
+        raise setlistfm.SetlistProviderUnavailable("Setlist.fm returned HTTP 503")
+
+    monkeypatch.setattr(setlistfm, "get_probable_setlist", down)
+    monkeypatch.setattr(setlistfm, "set_cache", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(setlistfm, "delete_cache", lambda _key: None)
+
+    with pytest.raises(setlistfm.SetlistProviderUnavailable):
+        setlistfm.refresh_probable_setlist("Placebo")
+
+
+def test_refreshes_are_not_queued_while_setlistfm_is_in_cooldown(monkeypatch):
+    from crate import setlistfm
+    from crate.provider_rate_limits import set_provider_cooldown
+
+    created: list[str] = []
+    cached: list[str] = []
+    monkeypatch.setattr(setlistfm, "get_cached_probable_setlist", lambda _name: None)
+    monkeypatch.setattr(setlistfm, "get_cache", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        setlistfm, "set_cache", lambda key, *_args, **_kwargs: cached.append(key)
+    )
+    monkeypatch.setattr(
+        "crate.db.repositories.tasks.create_task_dedup",
+        lambda task_type, params, dedup_key: created.append(dedup_key) or "task-1",
+    )
+    set_provider_cooldown("setlistfm", 60)
+
+    assert setlistfm.queue_probable_setlist_refreshes(["Placebo", "Biznaga"]) == []
+    assert setlistfm.queue_probable_setlist_refreshes(["Placebo"], force=True) == []
+    assert created == []
+    assert cached == []
+
+
+def test_worker_does_not_invalidate_surfaces_for_a_deferred_refresh(monkeypatch):
+    from crate.worker_handlers import enrichment
+
+    invalidations: list[tuple[str, ...]] = []
+    deferred = {
+        "status": "deferred",
+        "artist_name": "High Vis",
+        "songs": 0,
+        "retry_after_seconds": 90.0,
+    }
+    monkeypatch.setattr(
+        "crate.setlistfm.refresh_probable_setlist", lambda *_a, **_k: deferred
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: invalidations.append(scopes),
+    )
+
+    result = enrichment._handle_refresh_probable_setlist(
+        "task-1", {"artist_name": "High Vis"}, {}
+    )
+
+    assert result == deferred
+    assert invalidations == []
+
+
 def test_setlist_worker_refreshes_and_invalidates_dependent_surfaces(monkeypatch):
     from crate.worker_handlers import enrichment
 

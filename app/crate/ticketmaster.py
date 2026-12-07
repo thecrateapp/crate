@@ -6,12 +6,20 @@ Docs: https://developer.ticketmaster.com/products-and-docs/apis/discovery-api/v2
 
 import os
 import logging
-import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import requests
 
 from crate.db.cache_settings import get_setting
 from crate.db.cache_store import get_cache, set_cache
+from crate.provider_rate_limits import (
+    provider_cooldown_remaining,
+    set_provider_cooldown,
+    wait_for_provider_slot,
+)
 from crate.show_filters import is_tribute_candidate, normalize_show_name
 
 log = logging.getLogger(__name__)
@@ -22,8 +30,29 @@ MIN_REQUEST_INTERVAL_SECONDS = float(
     os.environ.get("CRATE_TICKETMASTER_MIN_REQUEST_INTERVAL_SECONDS", "0.25")
 )
 MAX_RETRIES = 2
-_REQUEST_LOCK = threading.Lock()
-_LAST_REQUEST_AT = 0.0
+WORKER_TIMEOUT_SECONDS = 10.0
+# A person is waiting on an interactive lookup: one short attempt, no sleeping.
+INTERACTIVE_TIMEOUT_SECONDS = 5.0
+# After a 429 Ticketmaster is left alone at least this long, for every process.
+RATE_LIMIT_COOLDOWN_FLOOR_SECONDS = 30.0
+
+_INTERACTIVE: ContextVar[bool] = ContextVar(
+    "crate_ticketmaster_interactive", default=False
+)
+
+
+@contextmanager
+def interactive_requests() -> Iterator[None]:
+    """Mark Ticketmaster calls made inside the block as latency-sensitive.
+
+    Request handlers use it so a rate-limited provider costs one short attempt
+    instead of retry sleeps. Workers do not, and keep their patient retries.
+    """
+    token = _INTERACTIVE.set(True)
+    try:
+        yield
+    finally:
+        _INTERACTIVE.reset(token)
 
 
 def _api_key() -> str:
@@ -37,31 +66,43 @@ def is_configured() -> bool:
 
 
 def _throttle_ticketmaster_request() -> None:
-    global _LAST_REQUEST_AT
+    # The slot is reserved in Redis (shared by the API and every worker) and the
+    # sleep happens after the reservation, so no process-wide lock is held while
+    # a caller waits for its turn.
     if MIN_REQUEST_INTERVAL_SECONDS <= 0:
         return
-    with _REQUEST_LOCK:
-        now = time.monotonic()
-        wait_seconds = MIN_REQUEST_INTERVAL_SECONDS - (now - _LAST_REQUEST_AT)
-        if wait_seconds > 0:
-            time.sleep(wait_seconds)
-            now = time.monotonic()
-        _LAST_REQUEST_AT = now
+    wait_for_provider_slot("ticketmaster", MIN_REQUEST_INTERVAL_SECONDS)
+
+
+def _retry_after_seconds(response: requests.Response, attempt: int) -> float:
+    fallback = 2.0 * (attempt + 1)
+    retry_after = (getattr(response, "headers", {}) or {}).get("Retry-After")
+    try:
+        return float(retry_after) if retry_after else fallback
+    except (TypeError, ValueError):
+        return fallback
 
 
 def _ticketmaster_get(path: str, params: dict) -> requests.Response | None:
+    if provider_cooldown_remaining("ticketmaster") > 0:
+        return None
+
+    interactive = _INTERACTIVE.get()
+    attempts = 1 if interactive else MAX_RETRIES + 1
+    timeout = INTERACTIVE_TIMEOUT_SECONDS if interactive else WORKER_TIMEOUT_SECONDS
     last_response: requests.Response | None = None
-    for attempt in range(MAX_RETRIES + 1):
+    for attempt in range(attempts):
         _throttle_ticketmaster_request()
-        response = requests.get(f"{API_BASE}/{path}", params=params, timeout=10)
+        response = requests.get(f"{API_BASE}/{path}", params=params, timeout=timeout)
         last_response = response
         if response.status_code != 429:
             return response
-        retry_after = (getattr(response, "headers", {}) or {}).get("Retry-After")
-        try:
-            wait_seconds = float(retry_after) if retry_after else 2.0 * (attempt + 1)
-        except ValueError:
-            wait_seconds = 2.0 * (attempt + 1)
+        wait_seconds = _retry_after_seconds(response, attempt)
+        if attempt == attempts - 1:
+            cooldown = max(wait_seconds, RATE_LIMIT_COOLDOWN_FLOOR_SECONDS)
+            set_provider_cooldown("ticketmaster", cooldown)
+            log.warning("Ticketmaster rate limited; backing off for %.0fs", cooldown)
+            break
         log.warning("Ticketmaster rate limited; retrying in %.1fs", wait_seconds)
         time.sleep(min(wait_seconds, 10.0))
     return last_response
