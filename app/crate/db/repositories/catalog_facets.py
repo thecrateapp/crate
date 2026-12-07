@@ -32,6 +32,78 @@ _SNAPSHOT_KEYS = (
 )
 
 
+_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+
+
+def _suppressed_sql(dimension: str, slug: str, confidence: str) -> str:
+    """SQL for "a suppression hides this value at this confidence".
+
+    The three arguments are SQL expressions for the row being decided (column
+    references or bind parameters), never user text.
+    """
+    return f"""EXISTS (
+        SELECT 1 FROM catalog_facet_suppressions suppression
+        WHERE suppression.dimension = {dimension}
+          AND suppression.slug = {slug}
+          AND (
+              suppression.mode = 'hidden'
+              OR CASE {confidence}
+                     WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END
+                 < CASE suppression.min_confidence WHEN 'high' THEN 3 ELSE 2 END
+          )
+    )"""
+
+
+_ROW_SUPPRESSED_SQL = _suppressed_sql(
+    "library_artist_catalog_facets.dimension",
+    "library_artist_catalog_facets.slug",
+    "library_artist_catalog_facets.confidence",
+)
+# The same test for a row an undo is about to restore (values arrive as binds).
+_RESTORED_SUPPRESSED_SQL = _suppressed_sql(
+    ":dimension", ":slug", "CAST(:confidence AS text)"
+)
+# The one SQL definition of ``active`` for a stored row: the policy allows its
+# confidence and no suppression hides it.
+_ACTIVE_SQL = f"""(
+    (library_artist_catalog_facets.dimension || ':'
+        || library_artist_catalog_facets.confidence)
+        = ANY(CAST(:allowed AS text[]))
+    AND NOT {_ROW_SUPPRESSED_SQL}
+)"""
+
+
+def _suppressions(current: Session) -> dict[tuple[str, str], tuple[str, str | None]]:
+    rows = current.execute(
+        text(
+            "SELECT dimension, slug, mode, min_confidence "
+            "FROM catalog_facet_suppressions"
+        )
+    ).all()
+    return {(row.dimension, row.slug): (row.mode, row.min_confidence) for row in rows}
+
+
+def _is_active(
+    dimension: str,
+    slug: str,
+    confidence: str | None,
+    allowed: Mapping[str, set[str]],
+    suppressed: Mapping[tuple[str, str], tuple[str, str | None]],
+) -> bool:
+    """Whether a row is shown: the policy allows it and no suppression hides it."""
+    if confidence not in allowed.get(dimension, ()):
+        return False
+    rule = suppressed.get((dimension, slug))
+    if rule is None:
+        return True
+    mode, minimum = rule
+    if mode == "hidden":
+        return False
+    return _CONFIDENCE_RANK.get(confidence or "", 1) >= _CONFIDENCE_RANK.get(
+        minimum or "", 2
+    )
+
+
 def _json(value: object) -> str | None:
     return None if value is None else json.dumps(value, default=str)
 
@@ -353,6 +425,7 @@ def apply_batch(
         rejected = _rejected_keys(current, artist_ids)
         curated = _curated_keys(current, artist_ids)
         owners = _stored_owners(current, artist_ids)
+        suppressed = _suppressions(current)
 
         by_dimension: dict[str, dict[str, int]] = {}
         upserts: list[dict] = []
@@ -396,7 +469,13 @@ def apply_batch(
                 continue
             after = change["after"] or {}
             confidence = after.get("confidence")
-            active = confidence in active_by_dimension.get(change["dimension"], ())
+            active = _is_active(
+                change["dimension"],
+                change["slug"],
+                confidence,
+                active_by_dimension,
+                suppressed,
+            )
             active_count += active
             inactive_count += not active
             upserts.append(
@@ -639,14 +718,15 @@ def undo_batch(
                 )
             if restores:
                 current.execute(
-                    text("""
+                    text(f"""
                         INSERT INTO library_artist_catalog_facets
                             (artist_id, dimension, slug, name, confidence, sources,
                              role, label_mbid, active, catalog_version, batch_id,
                              updated_at)
                         VALUES
                             (:artist_id, :dimension, :slug, :name, :confidence,
-                             CAST(:sources AS jsonb), :role, :label_mbid, :active,
+                             CAST(:sources AS jsonb), :role, :label_mbid,
+                             (:active AND NOT {_RESTORED_SUPPRESSED_SQL}),
                              :catalog_version, :batch_id,
                              COALESCE(CAST(:updated_at AS timestamptz), NOW()))
                         ON CONFLICT (artist_id, dimension, slug) DO UPDATE
@@ -808,16 +888,48 @@ def reevaluate_active(
     )
     with optional_scope(session) as current:
         result = current.execute(
-            text("""
+            text(f"""
                 UPDATE library_artist_catalog_facets
-                SET active = ((dimension || ':' || confidence) = ANY(CAST(:allowed AS text[]))),
+                SET active = {_ACTIVE_SQL},
                     updated_at = NOW()
-                WHERE active IS DISTINCT FROM
-                    ((dimension || ':' || confidence) = ANY(CAST(:allowed AS text[])))
+                WHERE active IS DISTINCT FROM {_ACTIVE_SQL}
             """),
             {"allowed": allowed},
         )
         return int(result.rowcount)
+
+
+def recompute_value_active(
+    dimension: str,
+    slug: str,
+    active_by_dimension: Mapping[str, set[str]],
+    *,
+    session: Session,
+) -> list[bool]:
+    """Recompute ``active`` for the rows of one value; return the flags that changed.
+
+    The suppressions change one value at a time, so only its rows are touched.
+    """
+    allowed = sorted(
+        f"{dim}:{confidence}"
+        for dim, confidences in active_by_dimension.items()
+        for confidence in confidences
+    )
+    return list(
+        session.execute(
+            text(f"""
+                UPDATE library_artist_catalog_facets
+                SET active = {_ACTIVE_SQL},
+                    updated_at = NOW()
+                WHERE dimension = :dimension AND slug = :slug
+                  AND active IS DISTINCT FROM {_ACTIVE_SQL}
+                RETURNING active
+            """),
+            {"allowed": allowed, "dimension": dimension, "slug": slug},
+        )
+        .scalars()
+        .all()
+    )
 
 
 def record_policy_change(
@@ -843,13 +955,11 @@ def record_policy_change(
     with optional_scope(session) as current:
         turned = (
             current.execute(
-                text("""
+                text(f"""
                     UPDATE library_artist_catalog_facets
-                    SET active = ((dimension || ':' || confidence)
-                                  = ANY(CAST(:allowed AS text[]))),
+                    SET active = {_ACTIVE_SQL},
                         updated_at = NOW()
-                    WHERE active IS DISTINCT FROM
-                        ((dimension || ':' || confidence) = ANY(CAST(:allowed AS text[])))
+                    WHERE active IS DISTINCT FROM {_ACTIVE_SQL}
                     RETURNING active
                 """),
                 {"allowed": allowed},
@@ -876,6 +986,7 @@ __all__ = [
     "clear_rejection",
     "create_batch",
     "delete_values",
+    "recompute_value_active",
     "record_changes",
     "record_policy_change",
     "reevaluate_active",
