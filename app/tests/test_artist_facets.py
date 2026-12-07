@@ -29,18 +29,6 @@ def _approve(artist_id: int, facets: list[dict], **kwargs) -> list[dict]:
     )
 
 
-@pytest.fixture
-def legacy_facet_storage(pg_db):
-    """Exercise the legacy writers until their entity replacements land."""
-    from crate.db.schema_sections.entities_v183 import drop_entities_v183_schema
-    from crate.db.tx import transaction_scope
-
-    from tests.test_catalog_suppressions_migration import SessionExecutor
-
-    with transaction_scope() as session:
-        drop_entities_v183_schema(SessionExecutor(session))
-
-
 # --- constants -------------------------------------------------------------
 
 
@@ -360,7 +348,6 @@ def _facet_rows(session, artist_id: int) -> list[tuple]:
     ]
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch):
     from crate.db.queries import tasks as task_queries
     from crate.db.tx import read_scope, transaction_scope
@@ -375,7 +362,7 @@ def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch)
         "result": {
             "facets": [
                 {"type": "era", "value": "1980s"},
-                {"type": "scene", "value": "Original Scene"},
+                {"type": "origin", "value": "Original Scene"},
             ],
             "model": "fixture-model",
         },
@@ -390,8 +377,8 @@ def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch)
         "task_id": "facet-task",
         "facets": [
             {"type": "era", "value": "1980s", "confidence": "high"},
-            {"type": "scene", "value": "Edited Scene", "confidence": "medium"},
-            {"type": "label", "value": "SST", "confidence": "low"},
+            {"type": "origin", "value": "Edited Scene", "confidence": "medium"},
+            {"type": "era", "value": "1990s", "confidence": "low"},
         ],
     }
 
@@ -400,13 +387,13 @@ def test_approval_records_provenance_and_can_clear(pg_db, test_app, monkeypatch)
     assert [item["slug"] for item in response.json()["facets"]] == [
         "1980s",
         "edited-scene",
-        "sst",
+        "1990s",
     ]
     with read_scope() as session:
         assert _facet_rows(session, artist_id) == [
             ("era", "1980s", "ai_inference", "fixture-model"),
-            ("label", "sst", "manual", None),
-            ("scene", "edited-scene", "manual", None),
+            ("era", "1990s", "manual", None),
+            ("origin", "edited-scene", "manual", None),
         ]
 
     # Approving again an already curated value keeps how it was curated.
@@ -496,7 +483,6 @@ def test_view_only_exposes_artist_dimensions_from_hybrid_tags(pg_db):
     assert [(seed["dimension"], seed["slug"]) for seed in seeds] == [("era", "1980s")]
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_facet_lookups_match_non_ascii_names_and_resolve_aliases(pg_db):
     from crate.db.queries.artist_facets import (
         get_artist_facets_by_names,
@@ -509,38 +495,38 @@ def test_facet_lookups_match_non_ascii_names_and_resolve_aliases(pg_db):
     _seed_hybrid_tag(
         "alias-seed-tag",
         [
-            {"dimension": "scene", "name": "East Bay"},
-            {"dimension": "scene", "name": "Eastbay"},
+            {"dimension": "origin", "name": "East Bay"},
+            {"dimension": "origin", "name": "Eastbay"},
         ],
     )
     with transaction_scope() as session:
         strasse = _insert_artist(session, "Straße", "strasse")
         other = _insert_artist(session, "Eastbay Band", "eastbay-band")
-    _approve(strasse, [{"type": "scene", "value": "east bay"}])
+    _approve(strasse, [{"type": "origin", "value": "east bay"}])
     _approve(
         other,
-        [{"type": "scene", "value": "eastbay"}, {"type": "era", "value": "1980s"}],
+        [{"type": "origin", "value": "eastbay"}, {"type": "era", "value": "1980s"}],
         provenance="ai_inference",
         provenance_model="fixture-model",
     )
 
     profiles = get_artist_facets_by_names(["Straße", "Missing"])
     assert profiles == {
-        "straße": [{"dimension": "scene", "slug": "east-bay", "name": "east bay"}]
+        "straße": [{"dimension": "origin", "slug": "east-bay", "name": "east bay"}]
     }
-    assert resolve_artist_facet_slug("scene", "eastbay") == "eastbay"
+    assert resolve_artist_facet_slug("origin", "eastbay") == "eastbay"
 
-    result = merge_artist_facet_values("scene", "eastbay", "east-bay")
+    result = merge_artist_facet_values("origin", "eastbay", "east-bay")
     assert result["target"]["slug"] == "east-bay"
-    assert resolve_artist_facet_slug("scene", "eastbay") == "east-bay"
-    assert resolve_artist_facet_slug("scene", "unknown") == "unknown"
-    names = [row["artist_name"] for row in get_artists_for_facet("scene", "eastbay")]
+    assert resolve_artist_facet_slug("origin", "eastbay") == "east-bay"
+    assert resolve_artist_facet_slug("origin", "unknown") == "unknown"
+    names = [row["artist_name"] for row in get_artists_for_facet("origin", "eastbay")]
     assert names == ["Eastbay Band", "Straße"]
-    assert get_artists_for_facet("scene", "nothing") == []
+    assert get_artists_for_facet("origin", "nothing") == []
     with transaction_scope() as session:
         assert _facet_rows(session, other) == [
             ("era", "1980s", "ai_inference", "fixture-model"),
-            ("scene", "east-bay", "ai_inference", "fixture-model"),
+            ("origin", "east-bay", "ai_inference", "fixture-model"),
         ]
 
 
@@ -551,10 +537,10 @@ def test_merge_artist_facet_values_rejects_invalid_merges(pg_db):
     )
 
     with pytest.raises(FacetValueMergeConflict):
-        merge_artist_facet_values("scene", "same", "same")
+        merge_artist_facet_values("origin", "same", "same")
     with pytest.raises(FacetValueMergeConflict):
         merge_artist_facet_values("bogus", "a", "b")
-    assert merge_artist_facet_values("scene", "missing-a", "missing-b") is None
+    assert merge_artist_facet_values("origin", "missing-a", "missing-b") is None
 
 
 def test_artist_page_genre_data_reads_facets_in_one_scope(pg_db):
@@ -978,9 +964,9 @@ def test_covered_and_missing_dimensions(monkeypatch):
 
     result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
 
-    assert result["catalog"]["covered"] == ["origin", "scene"]
+    assert result["catalog"]["covered"] == ["origin"]
     # No label value at all is not a gap: an artist may have no label.
-    assert result["catalog"]["missing"] == ["era"]
+    assert result["catalog"]["missing"] == ["scene", "era"]
 
 
 def test_low_value_is_marked_and_does_not_cover(monkeypatch):
@@ -1270,7 +1256,6 @@ def test_nothing_saved_without_approval(pg_db, monkeypatch):
         assert _catalog_tables(session, artist_id) == before
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approve_records_rejections_for_removed_catalog_values(
     pg_db, test_app, monkeypatch
 ):
@@ -1278,12 +1263,12 @@ def test_approve_records_rejections_for_removed_catalog_values(
 
     artist_id = _catalog_artist("Rejecting Artist", "rejecting-artist")
     with transaction_scope() as session:
-        _insert_catalog_row(session, artist_id, "scene", "basque-rock")
+        _insert_catalog_row(session, artist_id, "origin", "bilbao")
         _insert_catalog_row(session, artist_id, "era", "1990s")
     catalog = FakeCatalog(
         [
             _catalog_value("origin", "irun"),
-            _catalog_value("scene", "basque rock", "medium"),
+            _catalog_value("origin", "bilbao", "medium"),
             _catalog_value("era", "1990s", "low"),
         ]
     )
@@ -1311,7 +1296,7 @@ def test_approve_records_rejections_for_removed_catalog_values(
         tables = _catalog_tables(session, artist_id)
     # Only the medium value left out is rejected; the low one left unticked
     # stays an (inactive) catalog row and may be offered again.
-    assert tables["rejected"] == [("scene", "basque-rock")]
+    assert tables["rejected"] == [("origin", "bilbao")]
     assert tables["catalog"] == [("era", "1990s")]
 
     # A later inference does not offer the rejected value again.
@@ -1322,7 +1307,6 @@ def test_approve_records_rejections_for_removed_catalog_values(
     ]
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
     pg_db, test_app, monkeypatch
 ):
@@ -1331,17 +1315,17 @@ def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
     artist_id = _catalog_artist("Curating Artist", "curating-artist")
     with transaction_scope() as session:
         _insert_catalog_row(session, artist_id, "origin", "irun")
-        _insert_catalog_row(session, artist_id, "label", "oihuka")
+        _insert_catalog_row(session, artist_id, "era", "1990s")
         _insert_catalog_row(session, artist_id, "era", "1980s")
     catalog = FakeCatalog(
-        [_catalog_value("origin", "irun"), _catalog_value("label", "oihuka", "low")]
+        [_catalog_value("origin", "irun"), _catalog_value("era", "1990s", "low")]
     )
     result = _infer_library_artist(
         monkeypatch,
         artist_id,
         catalog,
-        refine=["scene"],
-        model=FakeModel([_ai_facet("scene", "basque radical rock")]),
+        refine=["origin"],
+        model=FakeModel([_ai_facet("origin", "vitoria")]),
     )
     _completed_task(monkeypatch, artist_id, result)
 
@@ -1358,10 +1342,10 @@ def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
                     "origin": "catalog",
                 },
                 # An old client sends no origin; the kept value is still the catalog's.
-                {"type": "label", "value": "Oihuka", "confidence": "low"},
+                {"type": "era", "value": "1990s", "confidence": "low"},
                 {
-                    "type": "scene",
-                    "value": "basque radical rock",
+                    "type": "origin",
+                    "value": "vitoria",
                     "confidence": "high",
                     "origin": "ai",
                 },
@@ -1375,13 +1359,13 @@ def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
         tables = _catalog_tables(session, artist_id)
         assert _facet_rows(session, artist_id) == [
             ("era", "1980s", "manual", None),
-            ("label", "oihuka", "manual", None),
+            ("era", "1990s", "manual", None),
             ("origin", "irun", "manual", None),
-            ("scene", "basque-radical-rock", "ai_inference", "fixture-model"),
+            ("origin", "vitoria", "ai_inference", "fixture-model"),
         ]
     rationale = f"catalog:{CATALOG_VERSION}"
     assert ("origin", "irun", "manual", rationale) in tables["curated"]
-    assert ("label", "oihuka", "manual", rationale) in tables["curated"]
+    assert ("era", "1990s", "manual", rationale) in tables["curated"]
     # Curated values never keep a catalog row, whatever their origin.
     assert tables["catalog"] == []
     assert tables["rejected"] == []
@@ -1419,7 +1403,6 @@ def test_approve_refuses_an_origin_the_review_did_not_propose(
     assert tables["curated"] == [] and tables["rejected"] == []
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approval_writes_nothing_when_the_facets_are_invalid(
     pg_db, test_app, monkeypatch
 ):
@@ -1427,9 +1410,9 @@ def test_approval_writes_nothing_when_the_facets_are_invalid(
 
     artist_id = _catalog_artist("Atomic Artist", "atomic-artist")
     with transaction_scope() as session:
-        _insert_catalog_row(session, artist_id, "scene", "basque-rock")
+        _insert_catalog_row(session, artist_id, "origin", "basque-rock")
     catalog = FakeCatalog(
-        [_catalog_value("origin", "irun"), _catalog_value("scene", "basque rock")]
+        [_catalog_value("origin", "irun"), _catalog_value("origin", "basque rock")]
     )
     _completed_task(
         monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
@@ -1495,13 +1478,12 @@ def _curated_rows(artist_id: int) -> list[tuple]:
         ]
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_infer_result_lists_the_curated_facets(pg_db, monkeypatch):
     artist_id = _catalog_artist("Curated Infer Artist", "curated-infer-artist")
     _curate_rows(
         artist_id,
         [
-            ("label", "sst", "high", "manual", None, "typed by a curator"),
+            ("origin", "bilbao", "high", "manual", None, "typed by a curator"),
             ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
         ],
     )
@@ -1516,9 +1498,9 @@ def test_infer_result_lists_the_curated_facets(pg_db, monkeypatch):
             "provenance_model": "old-model",
         },
         {
-            "type": "label",
-            "value": "sst",
-            "slug": "sst",
+            "type": "origin",
+            "value": "bilbao",
+            "slug": "bilbao",
             "confidence": "high",
             "rationale": "typed by a curator",
             "provenance": "manual",
@@ -1566,7 +1548,6 @@ def test_infer_result_of_an_artist_snapshot_has_no_curated_facets(monkeypatch):
     assert result["curated"] == []
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approve_keeps_curated_facets_ticked_and_their_provenance(
     pg_db, test_app, monkeypatch
 ):
@@ -1574,15 +1555,15 @@ def test_approve_keeps_curated_facets_ticked_and_their_provenance(
     _curate_rows(
         artist_id,
         [
-            ("label", "sst", "high", "manual", None, "typed by a curator"),
+            ("era", "1990s", "high", "manual", None, "typed by a curator"),
             ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
             ("origin", "irun", "medium", "legacy", None, "from tags"),
-            ("scene", "c86", "high", "manual", None, ""),
+            ("origin", "c86", "high", "manual", None, ""),
         ],
     )
     # The catalog offers a value already curated (origin irun) and a new one.
     catalog = FakeCatalog(
-        [_catalog_value("origin", "irun"), _catalog_value("scene", "basque rock")]
+        [_catalog_value("origin", "irun"), _catalog_value("origin", "vitoria")]
     )
     result = _infer_library_artist(monkeypatch, artist_id, catalog)
     _completed_task(monkeypatch, artist_id, result)
@@ -1593,7 +1574,7 @@ def test_approve_keeps_curated_facets_ticked_and_their_provenance(
             "task_id": "catalog-task",
             "facets": [
                 # Curated values the dialog showed, kept ticked (as manual).
-                {"type": "label", "value": "sst", "confidence": "high"},
+                {"type": "era", "value": "1990s", "confidence": "high"},
                 {
                     "type": "era",
                     "value": "1980s",
@@ -1609,8 +1590,8 @@ def test_approve_keeps_curated_facets_ticked_and_their_provenance(
                     "origin": "catalog",
                 },
                 {
-                    "type": "scene",
-                    "value": "basque rock",
+                    "type": "origin",
+                    "value": "vitoria",
                     "confidence": "high",
                     "origin": "catalog",
                 },
@@ -1622,11 +1603,11 @@ def test_approve_keeps_curated_facets_ticked_and_their_provenance(
     assert response.status_code == 200, response.text
     assert _curated_rows(artist_id) == [
         ("era", "1980s", "medium", "ai_inference", "old-model", "model said"),
-        ("label", "sst", "high", "manual", None, "typed by a curator"),
+        ("era", "1990s", "high", "manual", None, "typed by a curator"),
         ("origin", "irun", "medium", "legacy", None, "from tags"),
         (
-            "scene",
-            "basque-rock",
+            "origin",
+            "vitoria",
             "high",
             "manual",
             None,
@@ -1635,19 +1616,18 @@ def test_approve_keeps_curated_facets_ticked_and_their_provenance(
     ]
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_approve_over_the_cap_with_curated_facets_is_refused(
     pg_db, test_app, monkeypatch
 ):
     artist_id = _catalog_artist("Capped Curated Artist", "capped-curated-artist")
     curated = [
-        ("scene", f"scene-{index}", "high", "manual", None, "") for index in range(10)
+        ("origin", f"city-{index}", "high", "manual", None, "") for index in range(10)
     ]
     _curate_rows(artist_id, curated)
     catalog = FakeCatalog(
         [
             _catalog_value("origin", "irun"),
-            _catalog_value("label", "sst"),
+            _catalog_value("era", "1990s"),
             _catalog_value("era", "1980s"),
         ]
     )
@@ -1655,12 +1635,12 @@ def test_approve_over_the_cap_with_curated_facets_is_refused(
         monkeypatch, artist_id, _infer_library_artist(monkeypatch, artist_id, catalog)
     )
     kept = [
-        {"type": "scene", "value": f"scene {index}", "confidence": "high"}
+        {"type": "origin", "value": f"city {index}", "confidence": "high"}
         for index in range(10)
     ]
     offered = [
         {"type": dimension, "value": value, "confidence": "high", "origin": "catalog"}
-        for dimension, value in (("origin", "irun"), ("label", "sst"), ("era", "1980s"))
+        for dimension, value in (("origin", "irun"), ("era", "1990s"), ("era", "1980s"))
     ]
     url = f"/api/artists/{artist_id}/facets/approve"
 
@@ -1677,13 +1657,12 @@ def test_approve_over_the_cap_with_curated_facets_is_refused(
     assert len(_curated_rows(artist_id)) == 12
 
 
-@pytest.mark.usefixtures("legacy_facet_storage")
 def test_curated_facet_with_a_long_rationale_can_be_kept(pg_db, test_app, monkeypatch):
     """Merged facets join their rationales unclipped; the review offers them
     clipped to what an approval accepts, and the stored one is kept."""
     artist_id = _catalog_artist("Long Rationale Artist", "long-rationale-artist")
     long_rationale = "merged reason " * 30
-    _curate_rows(artist_id, [("scene", "c86", "high", "manual", None, long_rationale)])
+    _curate_rows(artist_id, [("origin", "c86", "high", "manual", None, long_rationale)])
     result = _infer_library_artist(
         monkeypatch, artist_id, FakeCatalog([_catalog_value("origin", "irun")])
     )
@@ -1709,5 +1688,5 @@ def test_curated_facet_with_a_long_rationale_can_be_kept(pg_db, test_app, monkey
 
     assert response.status_code == 200, response.text
     assert _curated_rows(artist_id) == [
-        ("scene", "c86", "high", "manual", None, long_rationale)
+        ("origin", "c86", "high", "manual", None, long_rationale)
     ]

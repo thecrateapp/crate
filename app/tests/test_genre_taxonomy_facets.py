@@ -249,8 +249,8 @@ def test_raw_tag_hybrid_preserves_genre_alias_assignments_and_facets(pg_db):
 
 
 def test_facet_inventory_and_assignment_revisions(pg_db, test_app):
-    from crate.db.repositories.artist_facets import replace_artist_facets
     from crate.db.jobs.genre_taxonomy import assign_genre_alias_value
+    from crate.db.repositories.artist_facets import replace_artist_facets
     from crate.db.repositories.genres_assignments import get_or_create_genre
     from crate.db.repositories.genres_taxonomy_facets import (
         replace_genre_taxonomy_facets,
@@ -264,7 +264,7 @@ def test_facet_inventory_and_assignment_revisions(pg_db, test_app):
     genre = "facet-inventory-genre"
     hybrid = "facet-inventory-hybrid"
     facet_only = "facet-inventory-facet-only"
-    value = {"dimension": "scene", "name": "Facet Inventory Scene"}
+    value = {"dimension": "origin", "name": "Facet Inventory Scene"}
     upsert_genre_taxonomy_node(genre, name="Facet Inventory Genre")
     get_or_create_genre(hybrid)
     get_or_create_genre(facet_only)
@@ -295,13 +295,13 @@ def test_facet_inventory_and_assignment_revisions(pg_db, test_app):
             artist_id,
             [
                 {
-                    "type": "scene",
+                    "type": "origin",
                     "value": value["name"],
                     "confidence": "high",
                     "rationale": "test fixture",
                 },
                 {
-                    "type": "label",
+                    "type": "era",
                     "value": "SST Records",
                     "confidence": "high",
                     "rationale": "test fixture",
@@ -317,7 +317,7 @@ def test_facet_inventory_and_assignment_revisions(pg_db, test_app):
 
     inventory = "/api/genres/taxonomy/facets"
     response = test_app.get(
-        inventory, params={"dimension": "scene", "q": "facet inventory"}
+        inventory, params={"dimension": "origin", "q": "facet inventory"}
     )
     assert response.status_code == 200
     assert response.json()["items"] == [
@@ -331,7 +331,7 @@ def test_facet_inventory_and_assignment_revisions(pg_db, test_app):
         }
     ]
 
-    assignments = f"{inventory}/scene/facet-inventory-scene/sources"
+    assignments = f"{inventory}/origin/facet-inventory-scene/sources"
     assignment_items = test_app.get(assignments).json()["items"]
     artists = {
         item["name"]: item for item in assignment_items if item["kind"] == "artist"

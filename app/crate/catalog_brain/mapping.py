@@ -10,10 +10,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from crate.catalog_brain.client import FacetValue
-from crate.genre_facets import slugify_facet
+from crate.genre_facets import CATALOG_ARTIST_FACET_DIMENSIONS, slugify_facet
 
 # `version` facets describe an edition of a release, not an artist.
-ARTIST_DIMENSIONS = frozenset({"origin", "era", "scene", "label"})
+ARTIST_DIMENSIONS = frozenset(CATALOG_ARTIST_FACET_DIMENSIONS)
 
 
 def artist_facets(values: Sequence[FacetValue]) -> list[dict[str, Any]]:

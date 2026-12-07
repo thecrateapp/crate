@@ -7,7 +7,6 @@ import site of the policy module.
 from __future__ import annotations
 
 import pytest
-
 from crate.catalog_brain import policy as policy_module
 from crate.catalog_brain.policy import (
     DEFAULT_MIN_CONFIDENCE,
@@ -19,7 +18,7 @@ from crate.catalog_brain.policy import (
     load_policy,
     save_policy,
 )
-from crate.genre_facets import ARTIST_FACET_DIMENSIONS
+from crate.genre_facets import CATALOG_ARTIST_FACET_DIMENSIONS
 
 
 @pytest.fixture
@@ -46,9 +45,11 @@ def _policy(
 
 def test_defaults_are_medium_and_auto(settings: dict[str, str]) -> None:
     policy = load_policy()
-    assert DIMENSIONS == ARTIST_FACET_DIMENSIONS
+    assert DIMENSIONS == CATALOG_ARTIST_FACET_DIMENSIONS
     assert set(TRIGGERS) == {"sweep", "refresh", "enrichment"}
-    assert dict(policy.min_confidence) == {d: "medium" for d in ARTIST_FACET_DIMENSIONS}
+    assert dict(policy.min_confidence) == {
+        d: "medium" for d in CATALOG_ARTIST_FACET_DIMENSIONS
+    }
     assert dict(policy.modes) == {
         "sweep": "auto",
         "refresh": "auto",
@@ -58,13 +59,12 @@ def test_defaults_are_medium_and_auto(settings: dict[str, str]) -> None:
 
 
 def test_allowed_expands_levels() -> None:
-    policy = _policy({"origin": "medium", "era": "high", "scene": "low"})
+    policy = _policy({"origin": "medium", "era": "high", "label": "low"})
     levels = allowed(policy)
     assert levels["origin"] == {"high", "medium"}
     assert levels["era"] == {"high"}
-    assert levels["scene"] == {"high", "medium", "low"}
-    assert levels["label"] == {"high", "medium"}
-    assert set(levels) == set(ARTIST_FACET_DIMENSIONS)
+    assert levels["label"] == {"high", "medium", "low"}
+    assert set(levels) == set(CATALOG_ARTIST_FACET_DIMENSIONS)
 
 
 def test_invalid_values_are_rejected(settings: dict[str, str]) -> None:
@@ -99,7 +99,7 @@ def test_round_trip(settings: dict[str, str]) -> None:
         {"origin": "high", "label": "low"}, {"sweep": "review", "enrichment": "review"}
     )
     save_policy(policy)
-    assert len(settings) == 7
+    assert len(settings) == 6
     assert settings["catalog_facets.min_confidence.origin"] == "high"
     assert settings["catalog_facets.mode.sweep"] == "review"
     loaded = load_policy()

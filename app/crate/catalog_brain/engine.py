@@ -47,7 +47,7 @@ MAX_ID_LENGTH = 200
 MAX_NAME_LENGTH = 2000
 BATCH_KINDS: tuple[str, ...] = ("sweep", "refresh", "enrichment")
 # Which values fill the room an artist has left: by dimension, then confidence.
-DIMENSION_PREFERENCE: tuple[str, ...] = ("origin", "scene", "label", "era")
+DIMENSION_PREFERENCE: tuple[str, ...] = ("origin", "label", "era")
 CONFIDENCE_PREFERENCE: tuple[str, ...] = ("high", "medium", "low")
 
 # What a change's `after` carries and what makes a stored row differ.

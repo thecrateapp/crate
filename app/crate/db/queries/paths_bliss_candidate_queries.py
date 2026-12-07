@@ -1,29 +1,29 @@
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
 import random
+from contextlib import contextmanager, nullcontext
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from crate.db.bliss_vectors import to_pgvector_literal
-from crate.genre_facets import ARTIST_FACET_DIMENSIONS
+from crate.db.queries.paths_shared import (
+    _canonical_reference_params,
+    array_distance_sql,
+)
 from crate.db.queries.playable_media_filters import (
     playable_album_clause,
     playable_media_params,
     playable_track_clause,
-)
-from crate.db.queries.paths_shared import (
-    _canonical_reference_params,
-    array_distance_sql,
 )
 from crate.db.queries.smart_mix_transition_edges import (
     transition_edge_join,
     transition_edge_select,
 )
 from crate.db.tx import optional_scope, read_scope
-from crate.track_versions import track_song_identity
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.recommendation_policy import PATH_RECENCY_QUALITY_BAND, fresh_path_candidates
+from crate.track_versions import track_song_identity
 
 
 @contextmanager
@@ -246,10 +246,8 @@ def find_anchor_track_row(
                     JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
                     WHERE facet.dimension = :facet_dimension
                       AND facet.slug = COALESCE((
-                          SELECT canonical.slug
-                          FROM genre_taxonomy_facet_aliases alias
-                          JOIN genre_taxonomy_facet_values canonical
-                            ON canonical.id = alias.facet_id
+                          SELECT alias.slug
+                          FROM artist_facet_aliases alias
                           WHERE alias.dimension = :facet_dimension
                             AND alias.alias_slug = :facet_slug
                           LIMIT 1
@@ -282,11 +280,8 @@ def find_anchor_track_row(
                            SELECT DISTINCT alias.dimension || ':' || alias.alias_slug
                            FROM artist_facet_assignments facet
                            JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
-                           JOIN genre_taxonomy_facet_values canonical
-                             ON canonical.dimension = facet.dimension
-                            AND canonical.slug = facet.slug
-                           JOIN genre_taxonomy_facet_aliases alias
-                             ON alias.facet_id = canonical.id
+                           JOIN artist_facet_aliases alias
+                             ON alias.dimension = facet.dimension AND alias.slug = facet.slug
                            WHERE LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
                        ) AS artist_facet_refs,
                        (t.bliss_embedding <=> CAST(:probe_vector AS vector(20))) AS distance
@@ -331,11 +326,8 @@ def find_anchor_track_row(
                                SELECT DISTINCT alias.dimension || ':' || alias.alias_slug
                                FROM artist_facet_assignments facet
                                JOIN library_artists facet_artist ON facet_artist.id = facet.artist_id
-                               JOIN genre_taxonomy_facet_values canonical
-                                 ON canonical.dimension = facet.dimension
-                                AND canonical.slug = facet.slug
-                               JOIN genre_taxonomy_facet_aliases alias
-                                 ON alias.facet_id = canonical.id
+                               JOIN artist_facet_aliases alias
+                             ON alias.dimension = facet.dimension AND alias.slug = facet.slug
                                WHERE LOWER(facet_artist.name) IN (LOWER(a.artist), LOWER(t.artist))
                            ) AS artist_facet_refs,
                            {fallback_distance} AS distance
@@ -692,6 +684,6 @@ def find_seeded_radio_candidate_rows(
 
 __all__ = [
     "find_anchor_track_row",
-    "find_seeded_radio_candidate_rows",
     "find_candidate_rows",
+    "find_seeded_radio_candidate_rows",
 ]

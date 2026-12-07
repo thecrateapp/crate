@@ -11,9 +11,9 @@ from collections.abc import Mapping
 from typing import NamedTuple
 
 from crate.db.cache_settings import get_setting, set_setting
-from crate.genre_facets import ARTIST_FACET_DIMENSIONS
+from crate.genre_facets import CATALOG_ARTIST_FACET_DIMENSIONS
 
-DIMENSIONS: tuple[str, ...] = ARTIST_FACET_DIMENSIONS
+DIMENSIONS: tuple[str, ...] = CATALOG_ARTIST_FACET_DIMENSIONS
 TRIGGERS: tuple[str, ...] = ("sweep", "refresh", "enrichment")
 # Lowest confidence first.
 CONFIDENCE_ORDER: tuple[str, ...] = ("low", "medium", "high")

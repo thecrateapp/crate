@@ -7,7 +7,11 @@ from sqlalchemy.orm import Session
 
 from crate.db.repositories.catalog_facets import delete_values, reject
 from crate.db.tx import optional_scope
-from crate.genre_facets import ARTIST_FACET_DIMENSIONS, slugify_facet
+from crate.genre_facets import (
+    STORED_ARTIST_FACET_DIMENSIONS,
+    require_stored_facet_dimension,
+    slugify_facet,
+)
 
 _CONFIDENCE = frozenset({"high", "medium", "low"})
 
@@ -38,6 +42,7 @@ def replace_artist_facets(
     seen = set()
     for facet in facets:
         dimension = str(facet.get("type") or "").strip().lower()
+        require_stored_facet_dimension(dimension)
         value = " ".join(str(facet.get("value") or "").lower().split())
         slug = slugify_facet(value)
         confidence = str(facet.get("confidence") or "medium").lower()
@@ -50,7 +55,7 @@ def replace_artist_facets(
         )
         key = (dimension, slug)
         if (
-            dimension not in ARTIST_FACET_DIMENSIONS
+            dimension not in STORED_ARTIST_FACET_DIMENSIONS
             or not value
             or len(value) > 100
             or not slug

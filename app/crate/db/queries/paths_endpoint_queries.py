@@ -142,10 +142,8 @@ def fetch_bliss_vectors_for_endpoint(
                         JOIN library_tracks t ON t.album_id = album.id
                         WHERE f.dimension = :dimension
                           AND f.slug = COALESCE((
-                              SELECT canonical.slug
-                              FROM genre_taxonomy_facet_aliases alias
-                              JOIN genre_taxonomy_facet_values canonical
-                                ON canonical.id = alias.facet_id
+                              SELECT alias.slug
+                              FROM artist_facet_aliases alias
                               WHERE alias.dimension = :dimension
                                 AND alias.alias_slug = :slug
                               LIMIT 1
@@ -263,10 +261,8 @@ def resolve_endpoint_label(endpoint_type: str, value: str, *, session=None) -> s
                     SELECT name FROM artist_facet_assignments
                     WHERE dimension = :dimension
                       AND slug = COALESCE((
-                          SELECT canonical.slug
-                          FROM genre_taxonomy_facet_aliases alias
-                          JOIN genre_taxonomy_facet_values canonical
-                            ON canonical.id = alias.facet_id
+                          SELECT alias.slug
+                          FROM artist_facet_aliases alias
                           WHERE alias.dimension = :dimension
                             AND alias.alias_slug = :slug
                           LIMIT 1

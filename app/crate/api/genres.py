@@ -493,6 +493,8 @@ def merge_facet_values(request: Request, body: GenreFacetMergeRequest):
         )
     except FacetValueMergeConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     if result is None:
         raise HTTPException(status_code=404, detail="Facet value not found")
     # Artist pages and browse surfaces render the merged facet values.

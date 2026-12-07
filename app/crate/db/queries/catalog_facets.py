@@ -157,9 +157,8 @@ def canonical_values(
     def _impl(current: Session) -> dict[tuple[str, str], tuple[str, str]]:
         rows = current.execute(
             text("""
-                SELECT alias.dimension, alias.alias_slug, value.slug, value.name
-                FROM genre_taxonomy_facet_aliases alias
-                JOIN genre_taxonomy_facet_values value ON value.id = alias.facet_id
+                SELECT alias.dimension, alias.alias_slug, alias.slug, alias.name
+                FROM artist_facet_aliases alias
                 WHERE (alias.dimension || ':' || alias.alias_slug) = ANY(:keys)
             """),
             {"keys": [f"{dimension}:{slug}" for dimension, slug in pairs]},

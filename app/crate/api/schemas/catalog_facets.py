@@ -7,8 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from crate.api.schemas.artist_facets import ArtistFacetDimension
-
+CatalogFacetDimension = Literal["era", "origin", "label"]
 CatalogFacetConfidence = Literal["low", "medium", "high"]
 CatalogFacetTrigger = Literal["sweep", "refresh", "enrichment"]
 CatalogFacetPolicyMode = Literal["auto", "review"]
@@ -35,7 +34,7 @@ class CatalogFacetsStatusResponse(BaseModel):
 
 
 class CatalogFacetPolicyResponse(BaseModel):
-    min_confidence: dict[ArtistFacetDimension, CatalogFacetConfidence] = Field(
+    min_confidence: dict[CatalogFacetDimension, CatalogFacetConfidence] = Field(
         description="Per dimension, the lowest confidence shown (active)."
     )
     modes: dict[CatalogFacetTrigger, CatalogFacetPolicyMode] = Field(
@@ -51,7 +50,7 @@ class CatalogFacetPolicyUpdateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    min_confidence: dict[ArtistFacetDimension, CatalogFacetConfidence] | None = None
+    min_confidence: dict[CatalogFacetDimension, CatalogFacetConfidence] | None = None
     modes: dict[CatalogFacetTrigger, CatalogFacetPolicyMode] | None = None
 
 
@@ -115,7 +114,7 @@ class CatalogFacetBatchPage(BaseModel):
 class CatalogFacetChange(BaseModel):
     artist_id: int
     artist_name: str | None = Field(description="Null when the artist was deleted.")
-    dimension: ArtistFacetDimension
+    dimension: CatalogFacetDimension
     slug: str
     action: CatalogFacetChangeAction
     before: dict[str, Any] | None
@@ -180,7 +179,7 @@ class CatalogFacetRejectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     artist_id: int = Field(ge=1)
-    dimension: ArtistFacetDimension
+    dimension: CatalogFacetDimension
     slug: str = Field(min_length=1, max_length=200)
 
 
@@ -193,7 +192,7 @@ class CatalogFacetSuppressionRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    dimension: ArtistFacetDimension
+    dimension: CatalogFacetDimension
     slug: str = Field(min_length=1, max_length=200, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     mode: Literal["hidden", "min_confidence"]
     min_confidence: Literal["medium", "high"] | None = None
@@ -207,7 +206,7 @@ class CatalogFacetSuppressionRequest(BaseModel):
 
 
 class CatalogFacetSuppression(BaseModel):
-    dimension: ArtistFacetDimension
+    dimension: CatalogFacetDimension
     slug: str
     mode: Literal["hidden", "min_confidence"]
     min_confidence: Literal["medium", "high"] | None = None

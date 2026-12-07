@@ -9,27 +9,31 @@ from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from typing import Any
 
-
 GENRE_FACET_DIMENSIONS = frozenset(
     {
         "era",
         "instrumentation",
-        "label",
         "language",
         "mood",
         "origin",
         "rhythm",
-        "scene",
         "sound",
         "vocals",
     }
 )
 
-# Facet dimensions that describe an artist rather than a sound. Ordered by
-# display priority (Home facet mixes sort seeds in this order). Must match the
-# CHECK on ``library_artist_facets.dimension`` and the hybrid filter of the
-# ``artist_facet_assignments`` view.
+STORED_ARTIST_FACET_DIMENSIONS = ("era", "origin")
+ENTITY_FACET_DIMENSIONS = ("scene", "label")
+CATALOG_ARTIST_FACET_DIMENSIONS = (*STORED_ARTIST_FACET_DIMENSIONS, "label")
+
+# Read compatibility and display order. Scenes and labels are served from
+# entities and cannot be written through the artist facet repository.
 ARTIST_FACET_DIMENSIONS: tuple[str, ...] = ("scene", "era", "origin", "label")
+
+
+def require_stored_facet_dimension(dimension: str) -> None:
+    if dimension in ENTITY_FACET_DIMENSIONS:
+        raise ValueError(f"{dimension.capitalize()} writes moved to /api/{dimension}s")
 
 
 def slugify_facet(value: str) -> str:
@@ -47,6 +51,7 @@ def normalize_genre_facets(
     for facet in facets or []:
         dimension = str(facet.get("dimension") or "").strip().lower()
         name = re.sub(r"\s+", " ", str(facet.get("name") or "").strip())
+        require_stored_facet_dimension(dimension)
         if dimension not in GENRE_FACET_DIMENSIONS:
             raise ValueError(f"Unsupported facet dimension: {dimension}")
         slug = slugify_facet(name)
@@ -72,8 +77,12 @@ def genre_facet_revision(facets: Sequence[Mapping[str, Any]]) -> str:
 
 __all__ = [
     "ARTIST_FACET_DIMENSIONS",
+    "CATALOG_ARTIST_FACET_DIMENSIONS",
+    "ENTITY_FACET_DIMENSIONS",
     "GENRE_FACET_DIMENSIONS",
+    "STORED_ARTIST_FACET_DIMENSIONS",
     "genre_facet_revision",
     "normalize_genre_facets",
+    "require_stored_facet_dimension",
     "slugify_facet",
 ]

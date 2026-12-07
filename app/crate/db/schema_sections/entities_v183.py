@@ -388,6 +388,18 @@ def create_entity_assignment_views_v183(cur) -> None:
 
 def _create_facet_read_adapter(cur) -> None:
     cur.execute("""
+        CREATE OR REPLACE VIEW artist_facet_aliases AS
+        SELECT alias.dimension, alias.alias_slug, alias.alias_name, entity.slug, entity.name
+        FROM genre_taxonomy_facet_aliases alias
+        JOIN genre_taxonomy_facet_values entity ON entity.id = alias.facet_id
+        UNION ALL
+        SELECT 'scene', alias.alias_slug, alias.alias_name, entity.slug, entity.name
+        FROM scene_aliases alias JOIN scenes entity ON entity.id = alias.scene_id
+        UNION ALL
+        SELECT 'label', alias.alias_slug, alias.alias_name, entity.slug, entity.name
+        FROM label_aliases alias JOIN labels entity ON entity.id = alias.label_id
+    """)
+    cur.execute("""
         CREATE OR REPLACE VIEW artist_facet_assignments AS
         SELECT artist_id, dimension, slug, name
         FROM library_artist_facets
@@ -426,6 +438,7 @@ def drop_entities_v183_schema(cur) -> None:
     _set_dimension_checks(cur, legacy=True)
     create_artist_facet_assignments_v180_schema(cur)
     for view in (
+        "artist_facet_aliases",
         "artist_label_assignments",
         "artist_scene_assignments",
         "entity_label_mbids",
