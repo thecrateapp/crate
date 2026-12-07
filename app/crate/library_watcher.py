@@ -8,7 +8,13 @@ import logging
 import threading
 from pathlib import Path
 
-from watchdog.events import FileSystemEventHandler
+from watchdog.events import (
+    DirCreatedEvent,
+    DirMovedEvent,
+    FileCreatedEvent,
+    FileMovedEvent,
+    FileSystemEventHandler,
+)
 from watchdog.observers import Observer
 
 from crate.db.cache_store import get_cache
@@ -18,6 +24,10 @@ log = logging.getLogger(__name__)
 # Files that enrichment/analysis writes — ignore changes to these
 IGNORE_PATTERNS = {"artist.jpg", "artist.png", "photo.jpg", "cover.jpg", "folder.jpg"}
 AUDIO_EXTENSIONS = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav"}
+
+# The only events _EventHandler reacts to. Directory events are kept so that
+# watchdog still adds watches for directories created or moved into the tree.
+_WATCHED_EVENTS = [FileCreatedEvent, FileMovedEvent, DirCreatedEvent, DirMovedEvent]
 
 
 class _EventHandler(FileSystemEventHandler):
@@ -49,7 +59,17 @@ class LibraryWatcher:
     def start(self):
         handler = _EventHandler(self._on_change)
         self._observer = Observer()
-        self._observer.schedule(handler, str(self.library_path), recursive=True)
+        # Ask the kernel only for what the handler uses. Watchdog's default mask
+        # includes IN_OPEN and IN_CLOSE_NOWRITE, which every read of a track or
+        # directory emits. After an "Inotify queue overflowed" the reconciliation
+        # walk over the whole library produced enough of them to overflow the
+        # queue again, so the worker's parent process spun at 100 % CPU forever.
+        self._observer.schedule(
+            handler,
+            str(self.library_path),
+            recursive=True,
+            event_filter=_WATCHED_EVENTS,
+        )
         self._observer.daemon = True
         self._observer.start()
         log.info("Library watcher started on %s", self.library_path)
