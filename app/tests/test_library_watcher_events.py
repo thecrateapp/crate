@@ -17,9 +17,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "linux", reason="inotify is Linux-only"
-)
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="inotify is Linux-only")
 
 
 def _start_watcher(tmp_path: Path, monkeypatch):
@@ -32,9 +30,7 @@ def _start_watcher(tmp_path: Path, monkeypatch):
         "on_any_event",
         lambda self, event: seen.append(type(event).__name__),
     )
-    watcher = library_watcher.LibraryWatcher(
-        {"library_path": str(tmp_path)}, sync=None
-    )
+    watcher = library_watcher.LibraryWatcher({"library_path": str(tmp_path)}, sync=None)
     monkeypatch.setattr(
         watcher,
         "_on_change",
