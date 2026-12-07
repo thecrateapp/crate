@@ -39,6 +39,7 @@ def test_application_update_keeps_legacy_monitoring_sentinel(tmp_path, operation
     shell = (
         "log() { :; }\nrecord_agent_deployment() { :; }\n"
         "cmd_verify() { :; }\ncompose_has_service() { return 0; }\n"
+        "refresh_running_brain() { :; }\n"
         "COMPOSE=(docker compose --project-name crate)\n"
         'dc() { "${COMPOSE[@]}" "$@"; }\n'
         + _shell_function(operation)
@@ -472,6 +473,78 @@ def test_deploy_recreates_running_agent_or_operator_on_the_release_image(
         + up[up.index("--no-deps") + 1 :]
         for up in ups
     ] == recreated
+
+
+@pytest.mark.parametrize(
+    ("running", "recreated"),
+    [
+        ("crate-api", []),
+        ("crate-brain", [["crate-brain"]]),
+        (
+            "crate-brain crate-brain-activator",
+            [["crate-brain", "crate-brain-activator"]],
+        ),
+    ],
+)
+def test_deploy_follows_the_pinned_catalog_image_only_where_it_runs(
+    tmp_path: Path, running: str, recreated: list
+) -> None:
+    env, log = _fake_docker(tmp_path)
+    env["FAKE_RUNNING"] = running
+    script = (
+        "COMPOSE=(docker compose -f docker-compose.yaml)\n"
+        + "\n".join(_shell_function(name) for name in ("log", "dc", "refresh_running_brain"))
+        + "\nrefresh_running_brain\n"
+    )
+    subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    ups = [
+        line.split()
+        for line in log.read_text().splitlines()
+        if " up -d --no-build --no-deps " in line
+    ]
+
+    assert [up[up.index("--no-deps") + 1 :] for up in ups] == recreated
+    assert all(up[up.index("--profile") + 1] == "brain" for up in ups)
+
+
+def test_a_failed_catalog_refresh_never_fails_the_deploy(tmp_path: Path) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$*" == *" ps -q --status running "* ]]; then echo id; exit 0; fi\n'
+        "exit 1\n"
+    )
+    docker.chmod(0o755)
+    script = (
+        "COMPOSE=(docker compose -f docker-compose.yaml)\n"
+        + "\n".join(_shell_function(name) for name in ("log", "dc", "refresh_running_brain"))
+        + "\nrefresh_running_brain\n"
+    )
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"},
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_cmd_up_refreshes_the_catalog_before_it_may_return_early() -> None:
+    body = _shell_function("cmd_up")
+
+    assert body.index("refresh_running_brain") < body.index("No application service changed")
 
 
 def _agent_tooling(deploy: str) -> list[str]:

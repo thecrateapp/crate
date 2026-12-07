@@ -967,10 +967,27 @@ cmd_pull() {
   done
 }
 
+# crate-brain is not a release image: compose pins it by digest, so a new pin
+# arrives with the compose file. Follow it only where the services already run;
+# the brain profile is opt-in, and a failure here never fails the deploy.
+refresh_running_brain() {
+  local services=() service
+  for service in crate-brain crate-brain-activator; do
+    if [[ -n "$(dc --profile brain ps -q --status running "$service" 2>/dev/null)" ]]; then
+      services+=("$service")
+    fi
+  done
+  (( ${#services[@]} > 0 )) || return 0
+  log "Recreating the running catalog service on its pinned image: ${services[*]}"
+  dc --profile brain up -d --no-build --no-deps "${services[@]}" \
+    || log "Catalog service recreation failed; the deployed release is unaffected"
+}
+
 cmd_up() {
   local changed_services="$BACKUP_DIR/changed_services"
   local services=()
 
+  refresh_running_brain
   if [[ -f "$changed_services" ]]; then
     mapfile -t services < "$changed_services"
   fi
