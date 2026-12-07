@@ -38,7 +38,7 @@ def _report_access_error(resp: requests.Response) -> None:
     to look like artists without a Last.fm page. Alert at most once per interval
     and error code so a bulk enrichment does not flood logs or Sentry.
     """
-    status = resp.status_code
+    status = getattr(resp, "status_code", None)
     if not isinstance(status, int) or status < 400:
         return
     code: int | None = None

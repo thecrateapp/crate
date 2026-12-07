@@ -478,6 +478,14 @@ class TestLastfmAccessErrors:
 
         mock_capture.assert_not_called()
 
+    def test_response_without_status_code_is_not_an_access_error(self):
+        from crate.lastfm import _report_access_error
+
+        with patch("crate.lastfm.capture_provider_access_error") as mock_capture:
+            _report_access_error(SimpleNamespace(json=lambda: {"error": 33}))
+
+        mock_capture.assert_not_called()
+
     def test_successful_response_does_not_raise_an_access_alert(self):
         ok = self._response(
             200,
