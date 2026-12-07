@@ -141,9 +141,20 @@ export function writeGitHubEnvironment(version, environmentPath) {
   );
 }
 
-export function withTauriVersionOverride(args, version) {
+// `signed` is true when the updater signing key is available. Without a key
+// `tauri build` fails if createUpdaterArtifacts is on, so local builds and
+// pull requests from forks keep building unsigned bundles.
+export function withTauriVersionOverride(
+  args,
+  version,
+  { signed = false } = {},
+) {
   if (args[0] !== "build" && args[0] !== "dev") return args;
-  return [...args, "--config", JSON.stringify({ version })];
+  const config =
+    signed && args[0] === "build"
+      ? { version, bundle: { createUpdaterArtifacts: true } }
+      : { version };
+  return [...args, "--config", JSON.stringify(config)];
 }
 
 export function windowsBuildRequiresMsi(args, platform) {

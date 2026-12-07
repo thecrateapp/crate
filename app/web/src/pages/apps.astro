@@ -1,0 +1,237 @@
+---
+import AppScene from "../components/apps/AppScene.astro";
+import Chapter from "../components/Chapter.astro";
+import ChapterRail from "../components/ChapterRail.astro";
+import ChapterToc from "../components/ChapterToc.astro";
+import PageHeader from "../components/PageHeader.astro";
+import DeviceRow from "../components/viz/DeviceRow.astro";
+import VizSplit from "../components/viz/VizSplit.astro";
+import { apps } from "../content/apps/en";
+import Base from "../layouts/Base.astro";
+import { IOS_SOURCE_PUBLISHED } from "../lib/downloads";
+
+const platforms = apps.platforms.map((platform, index) => ({
+  ...platform,
+  index: index + 1,
+  pending: platform.id === "ios" && !IOS_SOURCE_PUBLISHED,
+}));
+
+const row = platforms.map((platform) => ({
+  ...platform.device,
+  href: `#${platform.id}`,
+}));
+---
+
+<Base title={apps.meta.title} description={apps.meta.description}>
+  <div class="apps">
+    <PageHeader eyebrow={apps.eyebrow} title={apps.title} lede={apps.lede}>
+      <ChapterToc items={platforms} />
+    </PageHeader>
+    <ChapterRail items={platforms} />
+
+    <div class="viz-band">
+      <DeviceRow items={row} label={apps.row.label} title={apps.row.title} text={apps.row.text} aside={apps.row.aside} />
+    </div>
+
+    <div class="server" data-reveal>
+      <p data-enter>
+        {apps.server.text}
+        <a class="u-link" href={apps.server.href}>{apps.server.linkLabel}</a>
+      </p>
+    </div>
+
+    {
+      platforms.map((platform) => (
+        <Chapter index={platform.index} id={platform.id} title={platform.title}>
+          <Fragment slot="lede">
+            <p>{platform.summary}</p>
+          </Fragment>
+
+          <VizSplit side={platform.index % 2 === 1 ? "right" : "left"}>
+            <div class="how" data-reveal>
+              {platform.pending ? (
+                <p class="pending" data-enter>
+                  {apps.pending}
+                </p>
+              ) : (
+                <ul class="downloads" data-enter>
+                  {platform.links.map((link) => (
+                    <li>
+                      <a class="dl" href={link.url}>
+                        <span>{link.label}</span>
+                        <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+                          <path d="M7 1.5v8M3.2 6.2 7 10l3.8-3.8M2 12.5h10" />
+                        </svg>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <ol class="steps">
+                {platform.steps.map((step, index) => (
+                  <li data-enter style={`--d:${160 + index * 90}ms`}>
+                    {step}
+                  </li>
+                ))}
+              </ol>
+              {"note" in platform && platform.note ? (
+                <p class="note" data-enter style={`--d:${160 + platform.steps.length * 90}ms`}>
+                  {platform.note}
+                </p>
+              ) : null}
+            </div>
+            <AppScene slot="visual" id={platform.id as "android" | "ios" | "macos" | "windows" | "linux"} />
+          </VizSplit>
+        </Chapter>
+      ))
+    }
+  </div>
+</Base>
+
+<script>
+  import { mountOnPage } from "../scripts/motion/page";
+  import { initTextMotion } from "../scripts/motion/text-motion";
+  import { initViz } from "../scripts/viz";
+
+  mountOnPage(".apps", () => {
+    const cleanups = [initTextMotion(), initViz()];
+    return () => cleanups.forEach((cleanup) => cleanup());
+  });
+</script>
+
+<style>
+  .apps {
+    padding-bottom: 12vh;
+  }
+
+  .viz-band,
+  .server {
+    position: relative;
+    z-index: 5;
+    max-width: 1320px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 0 clamp(20px, 6vw, 96px);
+  }
+
+  .server {
+    margin-top: -3vh;
+    margin-bottom: 4vh;
+  }
+
+  .server p {
+    margin: 0;
+    color: var(--fg-2);
+  }
+
+  .how {
+    display: grid;
+    gap: 28px;
+    align-content: start;
+  }
+
+  .downloads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .dl {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 44px;
+    padding: 10px 20px 10px 22px;
+    border-radius: 999px;
+    border: 1px solid rgba(103, 232, 249, 0.28);
+    background: rgba(9, 16, 22, 0.72);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    color: var(--fg);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    letter-spacing: 0.08em;
+    text-decoration: none;
+    transition:
+      transform 0.55s var(--spring-snappy),
+      box-shadow 0.3s var(--ease-snap),
+      border-color 0.3s var(--ease-snap),
+      background-color 0.3s var(--ease-snap);
+  }
+
+  .dl svg {
+    fill: none;
+    stroke: var(--cyan-hi);
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .dl:hover {
+    transform: scale(0.975);
+    border-color: rgba(103, 232, 249, 0.55);
+    background: rgba(9, 22, 30, 0.82);
+    box-shadow:
+      inset 0 2px 10px rgba(0, 0, 0, 0.35),
+      0 0 0 6px rgba(6, 182, 212, 0.06);
+  }
+
+  .dl:active {
+    transform: scale(0.95);
+    transition-duration: 0.08s;
+  }
+
+  .dl:focus-visible {
+    outline: 2px solid var(--cyan-hi);
+    outline-offset: 4px;
+  }
+
+  .steps {
+    display: grid;
+    gap: 18px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    color: var(--fg-2);
+    line-height: 1.65;
+  }
+
+  .steps li {
+    position: relative;
+    padding-left: 44px;
+    counter-increment: step;
+  }
+
+  .steps li::before {
+    content: counter(step, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 0.2em;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--cyan-hi);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .note,
+  .pending {
+    margin: 0;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+    font-size: 0.95rem;
+    line-height: 1.65;
+    color: var(--fg-3);
+  }
+
+  .pending {
+    padding: 14px 18px;
+    border: 1px dashed rgba(103, 232, 249, 0.35);
+    border-radius: 12px;
+    color: var(--fg-2);
+  }
+</style>

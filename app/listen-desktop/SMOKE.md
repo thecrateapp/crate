@@ -51,6 +51,10 @@ Expected artifacts:
 - Buffering recovers after a network pause or app background/foreground cycle.
 - System media controls show title, artist, album, progress, and album artwork.
 - System media keys control play/pause, previous, and next.
+- Play events: listen to a track for 10 s, pause, then quit with Cmd+Q (macOS), tray
+  `Quit Crate` or the Dock menu. The app closes within about 2.5 s and the play shows in
+  history after the next launch (or straight away if the request finished before exit).
+- Play events: a second quit request while the first is still flushing exits immediately.
 
 ## Tray And Window Controls
 

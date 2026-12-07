@@ -186,6 +186,40 @@ test("Tauri build and dev commands receive the resolved version", () => {
   assert.deepEqual(withTauriVersionOverride(["info"], "2.7.4"), ["info"]);
 });
 
+test("a signed build also asks for the updater artifacts", () => {
+  assert.deepEqual(
+    withTauriVersionOverride(["build", "--bundles", "app"], "2.7.4", {
+      signed: true,
+    }),
+    [
+      "build",
+      "--bundles",
+      "app",
+      "--config",
+      '{"version":"2.7.4","bundle":{"createUpdaterArtifacts":true}}',
+    ],
+  );
+});
+
+test("an unsigned build never asks for updater artifacts, which would fail without the key", () => {
+  assert.deepEqual(
+    withTauriVersionOverride(["build"], "2.7.4", { signed: false }),
+    ["build", "--config", '{"version":"2.7.4"}'],
+  );
+  assert.deepEqual(withTauriVersionOverride(["build"], "2.7.4"), [
+    "build",
+    "--config",
+    '{"version":"2.7.4"}',
+  ]);
+});
+
+test("dev never builds updater artifacts even when the key is set", () => {
+  assert.deepEqual(
+    withTauriVersionOverride(["dev"], "2.7.4", { signed: true }),
+    ["dev", "--config", '{"version":"2.7.4"}'],
+  );
+});
+
 test("Windows MSI selection works for spaced and inline Tauri flags", () => {
   assert.equal(
     windowsBuildRequiresMsi(

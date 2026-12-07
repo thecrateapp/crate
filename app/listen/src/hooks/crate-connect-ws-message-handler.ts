@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 
+import { getAppVersion, loadAppVersion } from "@/lib/app-version";
 import {
   applyCrateConnectPreference,
   type ConnectMessage,
@@ -65,10 +66,12 @@ export async function handleCrateConnectWsMessage({
 }: CrateConnectWsMessageHandlerOptions): Promise<void> {
   if (message.type === "hello") {
     setServerClockOffsetMs(serverTimeOffsetMs(message));
+    await loadAppVersion();
     sendMessage({
       type: "hello",
       payload: {
         app_platform: getListenAppPlatform(),
+        app_version: getAppVersion() ?? undefined,
         capabilities: getListenDeviceCapabilities(),
         device_id: getListenDeviceId(),
         device_label: getListenDeviceLabel(),

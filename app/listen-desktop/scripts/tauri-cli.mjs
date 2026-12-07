@@ -25,7 +25,9 @@ const version = resolveDesktopVersion({
   localVersion,
   defaultVersion: sources.tauri,
 });
-const args = withTauriVersionOverride(process.argv.slice(2), version.version);
+const args = withTauriVersionOverride(process.argv.slice(2), version.version, {
+  signed: Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY),
+});
 if (windowsBuildRequiresMsi(args, process.platform) && !version.msiCompatible) {
   throw new Error(
     `Windows MSI cannot represent ${version.version} unambiguously; build the NSIS bundle instead`,
