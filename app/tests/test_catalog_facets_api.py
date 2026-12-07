@@ -690,3 +690,79 @@ def test_clearing_a_rejection_validates_the_body(api):
     bad = {"artist_id": 1, "dimension": "genre", "slug": "irun"}
 
     assert api.request("DELETE", f"{BASE}/rejections", json=bad).status_code == 422
+
+
+# --- suppressions --------------------------------------------------------------
+
+
+def test_suppressions_require_library_metadata_write(api):
+    api.caps.discard(METADATA)
+    body = {"dimension": "scene", "slug": "madchester", "mode": "hidden", "reason": "x"}
+
+    assert api.get(f"{BASE}/suppressions").status_code == 403
+    assert api.put(f"{BASE}/suppressions", json=body).status_code == 403
+    assert (
+        api.delete(f"{BASE}/suppressions?dimension=scene&slug=madchester").status_code
+        == 403
+    )
+
+
+def test_put_then_delete_restores_assignments(api, service):
+    first, second = _artist("Suppress One"), _artist("Suppress Two")
+    for artist in (first, second):
+        service.facets[artist["mbid"]] = [
+            _facet("scene", "Madchester"),
+            _facet("origin", "Irun"),
+        ]
+        _sweep(artist, service, mode="auto")
+    assert ("scene", "madchester") in _assigned(first["id"])
+    body = {
+        "dimension": "scene",
+        "slug": "madchester",
+        "mode": "hidden",
+        "reason": "too broad",
+    }
+
+    put = api.put(f"{BASE}/suppressions", json=body)
+
+    assert put.status_code == 200, put.text
+    assert put.json()["turned_inactive"] == 2
+    assert put.json()["turned_active"] == 0
+    for artist in (first, second):
+        assert _assigned(artist["id"]) == {("origin", "irun")}
+    listed = api.get(f"{BASE}/suppressions").json()["items"]
+    assert [(item["dimension"], item["slug"]) for item in listed] == [
+        ("scene", "madchester")
+    ]
+    assert listed[0]["reason"] == "too broad"
+    assert listed[0]["mode"] == "hidden"
+    assert listed[0]["affected_artists"] == 2
+
+    deleted = api.delete(f"{BASE}/suppressions?dimension=scene&slug=madchester")
+
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["turned_active"] == 2
+    for artist in (first, second):
+        assert _assigned(artist["id"]) == {("scene", "madchester"), ("origin", "irun")}
+    assert api.get(f"{BASE}/suppressions").json()["items"] == []
+    again = api.delete(f"{BASE}/suppressions?dimension=scene&slug=madchester")
+    assert again.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"mode": "hidden", "min_confidence": "high"},
+        {"mode": "min_confidence"},
+        {"mode": "min_confidence", "min_confidence": "low"},
+        {"mode": "other"},
+        {"mode": "hidden", "reason": ""},
+        {"mode": "hidden", "slug": "Bad Slug"},
+        {"mode": "hidden", "dimension": "mood"},
+        {"mode": "hidden", "reason": "x" * 501},
+    ],
+)
+def test_invalid_mode_combination_is_422(api, body):
+    valid = {"dimension": "scene", "slug": "madchester", "reason": "why"}
+
+    assert api.put(f"{BASE}/suppressions", json={**valid, **body}).status_code == 422

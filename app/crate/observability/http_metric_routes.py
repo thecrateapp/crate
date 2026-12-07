@@ -95,6 +95,7 @@ HTTP_ROUTES = frozenset(
         "/api/admin/brain/artist-facets/rejections",
         "/api/admin/brain/artist-facets/review",
         "/api/admin/brain/artist-facets/status",
+        "/api/admin/brain/artist-facets/suppressions",
         "/api/admin/brain/artist-facets/sweeps",
         "/api/admin/brain/connection",
         "/api/admin/brain/connection/test",

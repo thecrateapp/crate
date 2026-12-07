@@ -2149,7 +2149,11 @@ def test_openapi_types_catalog_facet_admin_routes(test_app):
             "200",
             "CatalogFacetRejectionClearResponse",
         ),
+        (f"{base}/suppressions", "get"): ("200", "CatalogFacetSuppressionPage"),
+        (f"{base}/suppressions", "put"): ("200", "CatalogFacetSuppressionChange"),
+        (f"{base}/suppressions", "delete"): ("200", "CatalogFacetSuppressionChange"),
     }
+    assert "404" in paths[f"{base}/suppressions"]["delete"]["responses"]
     assert "409" not in paths[f"{base}/batches/{{batch_id}}"]["get"]["responses"]
     assert "409" in paths[f"{base}/batches/{{batch_id}}/apply"]["post"]["responses"]
     for (path, method), (status, model) in expected.items():

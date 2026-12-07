@@ -32,9 +32,13 @@ from crate.api.schemas.catalog_facets import (
     CatalogFacetReviewPage,
     CatalogFacetReviewStatus,
     CatalogFacetsStatusResponse,
+    CatalogFacetSuppressionChange,
+    CatalogFacetSuppressionPage,
+    CatalogFacetSuppressionRequest,
     CatalogFacetSweepRequest,
     CatalogFacetUndoResponse,
 )
+from crate.api.schemas.artist_facets import ArtistFacetDimension
 from crate.api.schemas.common import TaskEnqueueResponse
 from crate.catalog_brain.client import brain_client
 from crate.catalog_brain.policy import Policy, allowed, load_policy, save_policy
@@ -48,6 +52,7 @@ from crate.db.queries.catalog_facets import (
     states,
     status_counts,
 )
+from crate.db.queries.catalog_suppressions import suppressions
 from crate.db.queries.tasks import list_tasks
 from crate.db.repositories.catalog_facets import (
     apply_batch,
@@ -55,6 +60,10 @@ from crate.db.repositories.catalog_facets import (
     record_policy_change,
     reevaluate_active,
     undo_batch,
+)
+from crate.db.repositories.catalog_suppressions import (
+    clear_suppression,
+    set_suppression,
 )
 from crate.db.repositories.tasks import create_task_dedup
 from crate.worker_handlers.catalog_facets import (
@@ -405,6 +414,85 @@ def clear_catalog_facet_rejection(request: Request, body: CatalogFacetRejectionR
     if not clear_rejection(body.artist_id, body.dimension, body.slug):
         raise HTTPException(status_code=404, detail="Rejection not found")
     return {"cleared": True}
+
+
+# --- suppressions ----------------------------------------------------------------
+
+
+def _catalog_version() -> str:
+    return str(get_setting(LAST_VERSION_KEY) or "")
+
+
+def _suppression_change(result: dict) -> dict:
+    return {
+        "batch_id": result["batch_id"],
+        "turned_active": result["turned_active"],
+        "turned_inactive": result["turned_inactive"],
+    }
+
+
+@router.get(
+    "/suppressions",
+    response_model=CatalogFacetSuppressionPage,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="List the catalog values hidden in Crate",
+)
+def list_catalog_facet_suppressions(request: Request):
+    require_permission(request, _METADATA)
+    return {"items": suppressions()}
+
+
+@router.put(
+    "/suppressions",
+    response_model=CatalogFacetSuppressionChange,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Hide a catalog value in Crate, for every artist or below a confidence",
+)
+def put_catalog_facet_suppression(
+    request: Request, body: CatalogFacetSuppressionRequest
+):
+    user = require_permission(request, _METADATA)
+    result = set_suppression(
+        body.dimension,
+        body.slug,
+        mode=body.mode,
+        min_confidence=body.min_confidence,
+        reason=body.reason.strip() or body.reason,
+        actor_id=user.get("id"),
+        active_by_dimension=allowed(load_policy()),
+        catalog_version=_catalog_version(),
+    )
+    if result["turned_active"] or result["turned_inactive"]:
+        _invalidate_artists()
+    return _suppression_change(result)
+
+
+@router.delete(
+    "/suppressions",
+    response_model=CatalogFacetSuppressionChange,
+    responses=merge_responses(
+        AUTH_ERROR_RESPONSES, {404: error_response("No such suppression.")}
+    ),
+    summary="Show a hidden catalog value again (undo a suppression)",
+)
+def delete_catalog_facet_suppression(
+    request: Request,
+    dimension: ArtistFacetDimension,
+    slug: Annotated[str, Query(min_length=1, max_length=200)],
+):
+    user = require_permission(request, _METADATA)
+    result = clear_suppression(
+        dimension,
+        slug,
+        actor_id=user.get("id"),
+        active_by_dimension=allowed(load_policy()),
+        catalog_version=_catalog_version(),
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Suppression not found")
+    if result["turned_active"] or result["turned_inactive"]:
+        _invalidate_artists()
+    return _suppression_change(result)
 
 
 __all__ = ["router"]

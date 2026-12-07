@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from crate.api.schemas.artist_facets import ArtistFacetDimension
 
@@ -188,6 +188,48 @@ class CatalogFacetRejectionClearResponse(BaseModel):
     cleared: bool
 
 
+class CatalogFacetSuppressionRequest(BaseModel):
+    """Hide a catalog value in Crate: for every artist, or below a confidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: ArtistFacetDimension
+    slug: str = Field(min_length=1, max_length=200, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    mode: Literal["hidden", "min_confidence"]
+    min_confidence: Literal["medium", "high"] | None = None
+    reason: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def _mode_matches_minimum(self) -> CatalogFacetSuppressionRequest:
+        if (self.mode == "hidden") != (self.min_confidence is None):
+            raise ValueError("min_confidence goes with the min_confidence mode only")
+        return self
+
+
+class CatalogFacetSuppression(BaseModel):
+    dimension: ArtistFacetDimension
+    slug: str
+    mode: Literal["hidden", "min_confidence"]
+    min_confidence: Literal["medium", "high"] | None = None
+    reason: str
+    created_by: int | None = None
+    created_at: datetime
+    # Artists that carry the value from the catalog, whatever its confidence.
+    affected_artists: int
+
+
+class CatalogFacetSuppressionPage(BaseModel):
+    items: list[CatalogFacetSuppression]
+
+
+class CatalogFacetSuppressionChange(BaseModel):
+    """The policy batch a suppression change recorded, and what it turned."""
+
+    batch_id: int
+    turned_active: int
+    turned_inactive: int
+
+
 __all__ = [
     "CatalogFacetApplyResponse",
     "CatalogFacetBatch",
@@ -206,6 +248,10 @@ __all__ = [
     "CatalogFacetReviewItem",
     "CatalogFacetReviewPage",
     "CatalogFacetReviewStatus",
+    "CatalogFacetSuppression",
+    "CatalogFacetSuppressionChange",
+    "CatalogFacetSuppressionPage",
+    "CatalogFacetSuppressionRequest",
     "CatalogFacetSweepRequest",
     "CatalogFacetTrigger",
     "CatalogFacetsStatusResponse",
