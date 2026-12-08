@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EntityDescriptionEditor } from "./EntityDescriptionEditor";
@@ -80,4 +80,29 @@ it("EntityDescriptionEditor generate fills the draft and saves with the task id"
   await waitFor(() => expect(api).toHaveBeenCalledWith(
     "/api/scenes/canterbury-scene", "PATCH", { description: "Draft from evidence", ai_task_id: "draft-1" },
   ));
+});
+
+it("EntityDescriptionEditor locks the text while a draft is being generated", async () => {
+  vi.mocked(api).mockResolvedValue({ task_id: "draft-2" });
+  pollTask.mockImplementation(() => undefined);
+  render(<EntityDescriptionEditor kind="scene" entity={scene} onSaved={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Generating…" })).toBeDisabled());
+  expect(screen.getByLabelText("Description")).toBeDisabled();
+});
+
+it("EntityList waits for a pause in typing before it searches", () => {
+  vi.useFakeTimers();
+  try {
+    render(<MemoryRouter><EntityList kind="scene" /></MemoryRouter>);
+    const searched = () => useApi.mock.calls.some(([url]) => url?.includes("q=can"));
+    fireEvent.change(screen.getByLabelText("Search scenes"), { target: { value: "can" } });
+    expect(searched()).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(searched()).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -5,6 +5,7 @@ import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { Button } from "@crate/ui/shadcn/button";
 import { Input } from "@crate/ui/shadcn/input";
 import { useApi } from "@/hooks/use-api";
+import { SEARCH_DELAY_MS, useDebouncedValue } from "@/hooks/use-debounced-value";
 import { apiErrorText } from "@/lib/agent-plan-presentation";
 import {
   changeArtistEntity, entityAdminPath, entityListUrl,
@@ -57,7 +58,8 @@ function ArtistEntityPicker({ kind, artistId, assigned, onClose, onChanged }: {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const results = useApi<EntityPage>(entityListUrl(kind, { q: query.trim(), limit: 25 }));
+  const searchTerm = useDebouncedValue(query.trim(), SEARCH_DELAY_MS);
+  const results = useApi<EntityPage>(entityListUrl(kind, { q: searchTerm, limit: 25 }));
 
   async function change(slug: string, method: "PUT" | "DELETE") {
     if (busy) return;

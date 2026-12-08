@@ -9,6 +9,7 @@ import { FilterChipGroup } from "@/components/genres/FilterChipGroup";
 import { GenreRegistryPane } from "@/components/genres/GenreRegistryPane";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
+import { SEARCH_DELAY_MS, useDebouncedValue } from "@/hooks/use-debounced-value";
 import { registryUrls, type RegistryStatus } from "@/lib/catalog-registry";
 import {
   SCENE_KIND_OPTIONS, entityListUrl, entityUrl, queueEntitySweep,
@@ -31,8 +32,9 @@ export function EntityList({ kind }: { kind: EntityKind }) {
   const sceneKind = SCENE_KIND_OPTIONS.find((item) => item.value === params.get("sceneKind"))?.value;
   const registry = useApi<RegistryStatus>(registryUrls.status);
   const showRegistry = registry.data?.configured && params.get("catalog_registry") === "1";
+  const searchTerm = useDebouncedValue(query, SEARCH_DELAY_MS);
   const list = useApi<EntityPage>(showRegistry ? null : entityListUrl(kind, {
-    q: query, kind: sceneKind, offset,
+    q: searchTerm, kind: sceneKind, offset,
   }));
   const total = list.data?.total ?? 0;
 

@@ -8,6 +8,7 @@ import { Button } from "@crate/ui/shadcn/button";
 import { Input } from "@crate/ui/shadcn/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@crate/ui/shadcn/sheet";
 import { useApi } from "@/hooks/use-api";
+import { SEARCH_DELAY_MS, useDebouncedValue } from "@/hooks/use-debounced-value";
 import { artistPagePath } from "@/lib/library-routes";
 import {
   SCENE_KIND_OPTIONS, addAlias, createEntity, deleteEntity, entityAdminPath, entityListUrl,
@@ -52,8 +53,9 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
   const parents = useApi<EntityPage>(
     kind === "scene" && !readOnly ? entityListUrl("scene", { limit: 200 }) : null,
   );
+  const tagTerm = useDebouncedValue(tagSearch, SEARCH_DELAY_MS);
   const tags = useApi<{ items: EntityRef[] }>(entity && !readOnly
-    ? `/api/genres/taxonomy/raw-tags?${new URLSearchParams({ status: "hybrid", q: tagSearch, limit: "50" })}`
+    ? `/api/genres/taxonomy/raw-tags?${new URLSearchParams({ status: "hybrid", q: tagTerm, limit: "50" })}`
     : null);
   const rawTags = entity?.raw_tags ?? [];
   const anchors = entity?.anchors ?? [];

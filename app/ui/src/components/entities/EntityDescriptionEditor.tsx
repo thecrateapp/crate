@@ -54,7 +54,7 @@ export function EntityDescriptionEditor({ kind, entity, onSaved }: {
   return (
     <section className="space-y-3">
       <FormField label="Description" id="entity-description">
-        <Textarea id="entity-description" rows={6} value={description}
+        <Textarea id="entity-description" rows={6} value={description} disabled={busy}
           onChange={(event) => {
             setDescription(event.currentTarget.value);
             setDraftId(undefined);

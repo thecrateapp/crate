@@ -5,6 +5,7 @@ import { FormField } from "@crate/ui/primitives/FormField";
 import { Button } from "@crate/ui/shadcn/button";
 import { Input } from "@crate/ui/shadcn/input";
 import { useApi } from "@/hooks/use-api";
+import { SEARCH_DELAY_MS, useDebouncedValue } from "@/hooks/use-debounced-value";
 import { entityListUrl, mergeEntity, type EntityKind, type EntityPage, type MusicEntity } from "@/lib/entities-api";
 
 export function EntityMergeDialog({ kind, entity, onClose, onMerged }: {
@@ -14,7 +15,8 @@ export function EntityMergeDialog({ kind, entity, onClose, onMerged }: {
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const choices = useApi<EntityPage>(entityListUrl(kind, { q: query, limit: 100 }));
+  const searchTerm = useDebouncedValue(query, SEARCH_DELAY_MS);
+  const choices = useApi<EntityPage>(entityListUrl(kind, { q: searchTerm, limit: 100 }));
   const options = (choices.data?.items ?? []).filter((item) => item.slug !== entity.slug);
   const selected = options.find((item) => item.slug === target);
 
