@@ -223,10 +223,29 @@ def _migrate_tag_links(cur, kind: str) -> None:
     # newly imported alias cannot change another value's migration target.
     cur.execute(f"""
         CREATE TEMP TABLE entity_v183_{kind}_facets ON COMMIT DROP AS
-        SELECT facet.id AS facet_id, facet.slug, entity.id AS entity_id
+        SELECT facet.id AS facet_id, facet.slug, facet.name, entity.id AS entity_id
         FROM genre_taxonomy_facet_values facet
         LEFT JOIN LATERAL ({_entity_match(kind, "facet.slug")}) entity ON TRUE
         WHERE facet.dimension = '{kind}'
+    """)
+    # Values with no entity are deleted below with their aliases and tag
+    # links; record what is lost so the operator can recreate them.
+    cur.execute(f"""
+        INSERT INTO entity_migration_report (kind, detail)
+        SELECT 'unmigrated_taxonomy_value', jsonb_build_object(
+            'dimension', '{kind}', 'slug', mapping.slug, 'name', mapping.name,
+            'alias_count', (
+                SELECT count(*) FROM genre_taxonomy_facet_aliases alias
+                WHERE alias.facet_id = mapping.facet_id
+            ),
+            'tag_count', (
+                SELECT count(*) FROM genre_taxonomy_raw_tag_facets assignment
+                WHERE assignment.facet_id = mapping.facet_id
+            )
+        )
+        FROM entity_v183_{kind}_facets mapping
+        WHERE mapping.entity_id IS NULL
+        ON CONFLICT DO NOTHING
     """)
     cur.execute(f"""
         INSERT INTO {kind}_aliases (alias_slug, alias_name, {kind}_id)

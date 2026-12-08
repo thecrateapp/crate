@@ -401,6 +401,40 @@ def test_hybrid_tag_value_becomes_raw_tag_entity(legacy_entities):
     assert session.execute(text("SELECT count(*) FROM artist_scenes")).scalar_one() == 0
 
 
+def test_taxonomy_only_values_are_reported_before_they_are_dropped(legacy_entities):
+    session, executor = legacy_entities
+    artist = insert_artist(session)
+    tag = _insert_tag(session, artist)
+    scene = insert_scene(session, "seed-scene")
+    session.execute(
+        text("INSERT INTO scene_aliases VALUES ('old-name', 'Old name', :id)"),
+        {"id": scene},
+    )
+    matched = _legacy_taxonomy_value(session, "old-name")
+    orphan = _legacy_taxonomy_value(session, "no-entity")
+    for alias in ("no-entity-a", "no-entity-b"):
+        session.execute(
+            text("""
+                INSERT INTO genre_taxonomy_facet_aliases (dimension, alias_slug, alias_name, facet_id)
+                VALUES ('scene', :alias, :alias, :id)
+            """),
+            {"alias": alias, "id": orphan},
+        )
+    session.execute(
+        text("INSERT INTO genre_taxonomy_raw_tag_facets VALUES (:tag, :facet)"),
+        [{"tag": tag, "facet": matched}, {"tag": tag, "facet": orphan}],
+    )
+    _upgrade(executor)
+    rows = session.execute(
+        text("""
+            SELECT detail->>'dimension', detail->>'slug', detail->>'name',
+                   (detail->>'alias_count')::int, (detail->>'tag_count')::int
+            FROM entity_migration_report WHERE kind = 'unmigrated_taxonomy_value'
+        """)
+    ).all()
+    assert rows == [("scene", "no-entity", "no-entity", 2, 1)]
+
+
 def test_facet_alias_clash_is_reported_not_lost(legacy_entities):
     session, executor = legacy_entities
     artist = insert_artist(session)
