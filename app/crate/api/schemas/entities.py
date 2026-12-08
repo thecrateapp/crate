@@ -105,14 +105,16 @@ class LabelUpdate(_EntityUpdate):
 
 
 class SceneCreate(SceneUpdate):
-    name: str = Field(min_length=1, max_length=200)
-    kind: SceneKind = Field()
+    # `default=...` keeps these required for pydantic and tells Pyright the
+    # override has a default, as the optional base field does.
+    name: str = Field(default=..., min_length=1, max_length=200)
+    kind: SceneKind = Field(default=...)
     slug: str | None = Field(default=None, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     aliases: list[str] = Field(default_factory=list, max_length=100)
 
 
 class LabelCreate(LabelUpdate):
-    name: str = Field(min_length=1, max_length=200)
+    name: str = Field(default=..., min_length=1, max_length=200)
     slug: str | None = Field(default=None, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     aliases: list[str] = Field(default_factory=list, max_length=100)
 
