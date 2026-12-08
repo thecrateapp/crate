@@ -216,3 +216,40 @@ def test_generate_description_is_a_draft_from_the_fake_provider(entity, monkeypa
         "task", {"slug": entity["slug"], "kind": "scene"}, {}
     ) == {"description": "Fixture output", "model": "fixture", "saved": False}
     assert get_entity("scene", entity["slug"])["description"] == ""
+
+
+def test_approval_clears_completed_artist_suggestion(test_app, artist_id, entity):
+    from crate.db.queries.entities import latest_entity_suggestion
+    from crate.db.repositories.tasks import create_task, update_task
+
+    proposal = {
+        "type": "scene",
+        "value": entity["name"],
+        "entity_slug": entity["slug"],
+        "confidence": "high",
+        "origin": "ai",
+    }
+    task_id = create_task(
+        "infer_entity_artist",
+        {"artist_id": artist_id, "trigger": "new_artist"},
+        dedup_key=f"artist-entities:{artist_id}",
+        dispatch=False,
+    )
+    update_task(
+        task_id,
+        status="completed",
+        result={
+            "facets": [proposal],
+            "scenes": [proposal],
+            "labels": [],
+            "model": "fixture",
+            "saved": False,
+        },
+    )
+    assert latest_entity_suggestion(artist_id) == task_id
+    response = test_app.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={"facets": [proposal], "task_id": task_id},
+    )
+    assert response.status_code == 200, response.text
+    assert latest_entity_suggestion(artist_id) is None

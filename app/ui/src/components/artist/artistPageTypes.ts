@@ -1,3 +1,4 @@
+import type { ArtistEntity } from "@/lib/entities-api";
 import type { GenreProfileItem } from "@/components/genres/GenrePill";
 import type { GenreFacetProfileItem } from "@crate/ui/domain/genres/FacetPill";
 
@@ -11,6 +12,9 @@ export interface ArtistData {
   genres?: string[];
   genre_profile?: GenreProfileItem[];
   facet_profile?: GenreFacetProfileItem[];
+  scenes?: ArtistEntity[];
+  labels?: ArtistEntity[];
+  entity_suggestion_task_id?: string | null;
   manual_genres?: string[];
   total_tracks?: number;
   total_size_mb?: number;

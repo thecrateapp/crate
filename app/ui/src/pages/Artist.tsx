@@ -1,5 +1,5 @@
 import { useLibrarySearch } from "@/hooks/use-library-search";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useApi } from "@/hooks/use-api";
 import { useHealthDiagnosis } from "@/hooks/use-health-diagnosis";
@@ -11,6 +11,9 @@ import {
 import { ArtistHeroSection } from "@/components/artist/ArtistHeroSection";
 import { ArtistMetadataEditor } from "@/components/artist/ArtistMetadataEditor";
 import { ArtistBioResearchDialog } from "@/components/artist/ArtistBioResearchDialog";
+import { ArtistEntities } from "@/components/artist/ArtistEntities";
+import { type ArtistFacetDimension } from "@/components/artist/artistFacetReview";
+import type { EntityKind } from "@/lib/entities-api";
 import {
   ArtistFacetInferenceDialog,
   type ArtistFacetApprovalItem,
@@ -40,7 +43,7 @@ import {
 import type { ArtistData, TabKey } from "@/components/artist/artistPageTypes";
 import { api } from "@/lib/api";
 import { apiErrorText } from "@/lib/agent-plan-presentation";
-import { apiErrorStatus, type FacetDimension } from "@/lib/catalog-facets";
+import { apiErrorStatus } from "@/lib/catalog-facets";
 import { createSystemPlaylistFromBlueprint } from "@/lib/system-playlist-blueprints";
 import {
   artistActionApiPath,
@@ -1356,6 +1359,7 @@ function useArtistPageModel() {
   };
 }
 function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
+  const { hasCapability } = useAuth();
   const [facetInferenceLoading, setFacetInferenceLoading] = useState(false);
   const [facetProposal, setFacetProposal] =
     useState<ArtistFacetProposalResult | null>(null);
@@ -1460,6 +1464,7 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     applyBioResearchProposal,
     mergeArtistInto,
   } = model;
+  const pendingSuggestion = data.entity_suggestion_task_id;
   const { diagnose, diagnosing } = useHealthDiagnosis({
     endpoint: artistManagementApiPath(
       { artistId: data.id, artistEntityUid: data.entity_uid },
@@ -1474,7 +1479,7 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
    * with `refine` the AI proposes values for those dimensions, and the
    * refined result (catalog values included) replaces the reviewed one.
    */
-  async function inferArtistFacets(refine?: FacetDimension[]) {
+  async function inferArtistFacets(refine?: ArtistFacetDimension[]) {
     if (facetInferenceLoading) return;
     const previous = { proposal: facetProposal, taskId: facetProposalTaskId };
     setFacetInferenceLoading(true);
@@ -1524,8 +1529,51 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     }
   }
 
-  async function approveArtistFacets(facets: ArtistFacetApprovalItem[]) {
-    if (!facets.length || facetApprovalLoading) return;
+  async function reviewPendingEntities(taskId: string) {
+    if (facetInferenceLoading) return;
+    setFacetProposal(null);
+    setFacetProposalTaskId(null);
+    setFacetApprovalError(null);
+    setFacetInferenceError(null);
+    setFacetWaitingFor("inference");
+    setFacetInferenceLoading(true);
+    setFacetDialogOpen(true);
+    try {
+      const task = await waitForTask(taskId, 180000);
+      if (task.status !== "completed") throw new Error(task.error || "Proposal unavailable");
+      setFacetProposal((task.result ?? {}) as ArtistFacetProposalResult);
+      setFacetProposalTaskId(taskId);
+    } catch (error) {
+      setFacetInferenceError(apiErrorText(error, "Could not load the proposal"));
+    } finally {
+      setFacetInferenceLoading(false);
+    }
+  }
+
+  const reviewProposal = useMemo(() => {
+    if (!facetProposal) return null;
+    const proposal = facetProposal;
+    const assignments = [
+      ...(data.scenes ?? []).map((item) => ({ ...item, type: "scene" as const })),
+      ...(data.labels ?? []).map((item) => ({ ...item, type: "label" as const })),
+    ].filter((item) => item.source !== "tag" && item.source !== "catalog");
+    const curated = [...(proposal.curated ?? [])];
+    for (const item of assignments) {
+      if (curated.some((facet) => facet.type === item.type && facet.slug === item.slug)) continue;
+      const proposed = proposal.facets?.find((facet) => facet.type === item.type && facet.entity_slug === item.slug);
+      curated.push({
+        type: item.type, value: proposed?.value ?? item.name, slug: item.slug,
+        confidence: "high", rationale: "",
+      });
+    }
+    return { ...proposal, curated };
+  }, [data.scenes, data.labels, facetProposal]);
+
+  async function approveArtistFacets(facets: ArtistFacetApprovalItem[], scope?: {
+    entity_dimensions?: EntityKind[];
+    replace_stored_facets?: boolean;
+  }) {
+    if (facetApprovalLoading) return;
     setFacetApprovalLoading(true);
     setFacetApprovalError(null);
     try {
@@ -1539,6 +1587,7 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
       await api(endpoint, "POST", {
         facets,
         task_id: facetProposalTaskId,
+        ...scope,
       });
       await refetch();
       setFacetProposal(null);
@@ -1629,6 +1678,12 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onDelete={() => setShowDeleteConfirm(true)}
         onMerge={() => setShowMergeArtist(true)}
       />
+      <ArtistEntities artistId={data.id} scenes={data.scenes} labels={data.labels}
+        canEdit={canEditMetadata && data.id != null} onChanged={refetch} />
+      {canEditMetadata && pendingSuggestion && (
+        <Button type="button" variant="outline" size="sm" disabled={facetInferenceLoading}
+          onClick={() => void reviewPendingEntities(pendingSuggestion)}>Review entity suggestions</Button>
+      )}
       <ArtistTabsNav tabs={tabs} activeTab={activeTab} onChange={setActiveTab}>
         <ArtistTabContent
           activeTab={activeTab}
@@ -1706,13 +1761,14 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
           }
         }}
         artist={data}
-        proposal={facetProposal}
+        proposal={reviewProposal}
+        canCreateEntities={canEditMetadata && hasCapability("curation.genres.write")}
         waiting={facetInferenceLoading}
         waitingFor={facetWaitingFor}
         error={facetInferenceError}
         approveError={facetApprovalError}
         saving={facetApprovalLoading}
-        onApprove={(facets) => void approveArtistFacets(facets)}
+        onApprove={(facets, scope) => void approveArtistFacets(facets, scope)}
         onRefine={(dimensions) => void inferArtistFacets(dimensions)}
       />
     </div>

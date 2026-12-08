@@ -13,7 +13,6 @@ const FACET_DIMENSION_OPTIONS = [
   "mood",
   "origin",
   "rhythm",
-  "scene",
   "sound",
   "vocals",
 ].map((value) => ({

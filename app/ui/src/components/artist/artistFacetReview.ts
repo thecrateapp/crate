@@ -1,10 +1,25 @@
 import { useState } from "react";
-import { DIMENSION_LABEL } from "@/components/crate-brain/artist-facets/shared";
-import {
-  FACET_DIMENSIONS,
-  type FacetConfidence,
-  type FacetDimension,
-} from "@/lib/catalog-facets";
+import type { FacetConfidence, FacetDimension } from "@/lib/catalog-facets";
+import type { EntityKind } from "@/lib/entities-api";
+
+export type ArtistFacetDimension = FacetDimension | "scene";
+export const ARTIST_FACET_DIMENSIONS = ["origin", "era", "scene", "label"] as const;
+export const EDITABLE_FACET_DIMENSIONS = ["origin", "era"] as const;
+export const DIMENSION_LABEL: Record<ArtistFacetDimension, string> = {
+  origin: "Origin", era: "Era", scene: "Scenes", label: "Labels",
+};
+
+type NewEntityProposal = {
+  name: string;
+  kind?: string | null;
+  place?: string | null;
+  country?: string | null;
+  genre?: string | null;
+  first_year?: number | null;
+  last_year?: number | null;
+  aliases?: string[];
+  evidence: string;
+};
 
 /** An artist holds at most this many approved facets (the API refuses more). */
 export const MAX_ARTIST_FACETS = 12;
@@ -13,7 +28,7 @@ export type ArtistFacetOrigin = "catalog" | "ai" | "manual";
 
 /** One candidate of an inference result, from the catalog or the AI. */
 export interface ArtistFacetProposal {
-  type: FacetDimension;
+  type: ArtistFacetDimension;
   value: string;
   confidence: FacetConfidence;
   rationale: string;
@@ -23,12 +38,13 @@ export interface ArtistFacetProposal {
   sources?: string[];
   /** A catalog value below medium confidence: it does not cover its dimension. */
   low_confidence?: boolean;
-  /** An AI label the catalog does not back. */
   unsupported?: boolean;
+  entity_slug?: string;
+  new_entity?: NewEntityProposal;
 }
 
 export interface ArtistFacetCatalogValue {
-  dimension: FacetDimension;
+  dimension: ArtistFacetDimension;
   slug: string;
   name: string;
   confidence: FacetConfidence;
@@ -43,13 +59,13 @@ export interface ArtistFacetCatalogBlock {
   available: boolean;
   version: string | null;
   values: ArtistFacetCatalogValue[];
-  covered: FacetDimension[];
-  missing: FacetDimension[];
+  covered: ArtistFacetDimension[];
+  missing: ArtistFacetDimension[];
 }
 
 /** A facet the artist already has (`library_artist_facets`). */
 export interface ArtistFacetCuratedValue {
-  type: FacetDimension;
+  type: ArtistFacetDimension;
   value: string;
   slug?: string;
   confidence: FacetConfidence;
@@ -60,6 +76,7 @@ export interface ArtistFacetCuratedValue {
 
 export interface ArtistFacetProposalResult {
   facets?: ArtistFacetProposal[];
+  unsupported?: { type: ArtistFacetDimension; value: string; reason: string }[];
   /**
    * The facets the artist already has. Approval replaces the whole set, so
    * they are listed (on) and kept unless turned off. Missing on results
@@ -71,12 +88,12 @@ export interface ArtistFacetProposalResult {
   model?: string | null;
   catalog?: ArtistFacetCatalogBlock;
   /** The dimensions the AI refined, when this result is a refinement. */
-  refine?: FacetDimension[] | null;
+  refine?: ArtistFacetDimension[] | null;
 }
 
 /** One value of an approval request. */
 export interface ArtistFacetApprovalItem {
-  type: FacetDimension;
+  type: ArtistFacetDimension;
   value: string;
   confidence: FacetConfidence;
   rationale: string;
@@ -85,17 +102,19 @@ export interface ArtistFacetApprovalItem {
    * offered it; the API refuses (422) any other claim.
    */
   origin: ArtistFacetOrigin;
+  entity_slug?: string;
+  new_entity?: NewEntityProposal;
 }
 
 interface ManualFacet {
-  type: FacetDimension;
+  type: ArtistFacetDimension;
   value: string;
 }
 
 /** One value as the review shows it; display only, never sent as is. */
 export interface FacetReviewRow {
   key: string;
-  type: FacetDimension;
+  type: ArtistFacetDimension;
   value: string;
   /** Proposed by the catalog or AI, already on the artist, or typed here. */
   kind: "proposed" | "curated" | "added";
@@ -110,18 +129,19 @@ export interface FacetReviewRow {
    */
   low: boolean;
   unsupported: boolean;
+  reason?: string;
+  newEntity?: NewEntityProposal;
+  blocked?: boolean;
   /** The artist has this value today. */
   onArtist: boolean;
   kept: boolean;
 }
 
 export interface FacetReviewGroup {
-  id: "curated" | FacetDimension;
+  id: "curated" | ArtistFacetDimension;
   title: string;
   rows: FacetReviewRow[];
 }
-
-export { DIMENSION_LABEL };
 
 export function normalizeFacetValue(value: string): string {
   return value.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
@@ -131,7 +151,7 @@ function originOf(facet: ArtistFacetProposal): "catalog" | "ai" {
   return facet.origin === "catalog" ? "catalog" : "ai";
 }
 
-function facetKey(type: FacetDimension, value: string): string {
+function facetKey(type: ArtistFacetDimension, value: string): string {
   return `${type}:${normalizeFacetValue(value)}`;
 }
 
@@ -158,8 +178,9 @@ export function catalogCoverageLine(catalog: ArtistFacetCatalogBlock): string {
  */
 export function useArtistFacetReview(
   proposal: ArtistFacetProposalResult | null,
+  canCreateEntities: boolean,
 ) {
-  const facets = proposal?.facets ?? [];
+  const facets = proposal?.facets?.filter((facet) => !facet.unsupported) ?? [];
   const curated = proposal?.curated ?? [];
   const proposedKeys = new Set(
     facets.map((facet) => facetKey(facet.type, facet.value)),
@@ -206,8 +227,9 @@ export function useArtistFacetReview(
   }
 
   const isKept = (facet: ArtistFacetProposal) =>
-    choices[facetKey(facet.type, facet.value)] ??
-    (isCurated(facet) || !isLowCatalog(facet));
+    (!facet.new_entity || canCreateEntities) &&
+    (choices[facetKey(facet.type, facet.value)] ??
+      (isCurated(facet) || (!facet.new_entity && !isLowCatalog(facet))));
   const isCuratedKept = (facet: ManualFacet) =>
     choices[facetKey(facet.type, facet.value)] ?? true;
 
@@ -226,7 +248,7 @@ export function useArtistFacetReview(
     );
   }
 
-  function addFacet(type: FacetDimension, rawValue: string) {
+  function addFacet(type: ArtistFacetDimension, rawValue: string) {
     const value = normalizeFacetValue(rawValue);
     if (!value) return;
     const key = facetKey(type, value);
@@ -258,6 +280,8 @@ export function useArtistFacetReview(
         confidence: facet.confidence,
         rationale: facet.rationale,
         origin: originOf(facet),
+        ...(facet.entity_slug ? { entity_slug: facet.entity_slug } : {}),
+        ...(facet.new_entity ? { new_entity: facet.new_entity } : {}),
       })),
     ...curatedOnly
       .filter((facet) => isCuratedKept(facet))
@@ -267,6 +291,8 @@ export function useArtistFacetReview(
         confidence: facet.confidence,
         rationale: facet.rationale ?? "",
         origin: "manual" as const,
+        ...(facet.slug && (facet.type === "scene" || facet.type === "label")
+          ? { entity_slug: facet.slug } : {}),
       })),
     ...added.map((facet) => ({
       type: facet.type,
@@ -289,11 +315,23 @@ export function useArtistFacetReview(
       sources: facet.sources ?? [],
       rationale: origin === "ai" && facet.rationale ? facet.rationale : null,
       low: isLowCatalog(facet),
-      unsupported: !!facet.unsupported,
+      unsupported: false,
+      newEntity: facet.new_entity,
+      blocked: Boolean(facet.new_entity && !canCreateEntities),
       onArtist: isCurated(facet),
       kept: isKept(facet),
     };
   });
+  const unsupportedRows: FacetReviewRow[] = [
+    ...(proposal?.unsupported ?? []),
+    ...(proposal?.facets ?? []).filter((facet) => facet.unsupported).map((facet) => ({
+      type: facet.type, value: facet.value, reason: `The catalog does not back this ${facet.type}.`,
+    })),
+  ].map((item, index) => ({
+    ...item, key: `unsupported:${index}:${item.type}:${item.value}`,
+    origin: "ai", kind: "proposed", confidence: null, sources: [], rationale: null,
+    low: false, unsupported: true, onArtist: false, kept: false,
+  }));
   const curatedRows: FacetReviewRow[] = curatedOnly.map((facet) => ({
     key: `curated:${facet.type}:${facet.value}`,
     type: facet.type,
@@ -329,20 +367,34 @@ export function useArtistFacetReview(
       title: "Already on this artist",
       rows: [...proposedRows.filter((row) => row.onArtist), ...curatedRows],
     },
-    ...FACET_DIMENSIONS.map((dimension) => ({
+    ...ARTIST_FACET_DIMENSIONS.map((dimension) => ({
       id: dimension,
       title: DIMENSION_LABEL[dimension],
       rows: [
         ...proposedRows.filter(
           (row) => !row.onArtist && row.type === dimension,
         ),
+        ...unsupportedRows.filter((row) => row.type === dimension),
         ...addedRows.filter((row) => row.type === dimension),
       ],
     })),
   ].filter((group) => group.rows.length > 0);
 
+  const removed = [...proposedRows, ...curatedRows].filter((row) => row.onArtist && !row.kept);
+  const cleared = removed.map((row) => row.type).filter(
+    (type) => !selection.some((item) => item.type === type),
+  );
+  const clearedEntities = [...new Set(cleared.filter(
+    (type): type is EntityKind => type === "scene" || type === "label",
+  ))];
+  const clearsStored = cleared.some((type) => type === "origin" || type === "era") &&
+    !selection.some((item) => item.type === "origin" || item.type === "era");
+
   return {
     groups,
+    canApprove: selection.length > 0 || removed.length > 0,
+    clearedEntities,
+    clearsStored,
     selection,
     overCap: selection.length > MAX_ARTIST_FACETS,
     hasCatalogValues: facets.some((facet) => originOf(facet) === "catalog"),

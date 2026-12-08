@@ -10,7 +10,8 @@ import { useApi } from "@/hooks/use-api";
 import { artistPagePath } from "@/lib/library-routes";
 import {
   SCENE_KIND_OPTIONS, addAlias, createEntity, deleteEntity, entityAdminPath, entityListUrl,
-  removeAlias, saveEntity, setAnchors, type EntityKind, type EntityPage, type MusicEntity, type SceneKind,
+  removeAlias, saveEntity, setAnchors, setRawTagLinks,
+  type EntityKind, type EntityPage, type EntityRef, type MusicEntity, type SceneKind,
 } from "@/lib/entities-api";
 import { EntityDescriptionEditor } from "./EntityDescriptionEditor";
 
@@ -39,6 +40,8 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
   const [reviewed, setReviewed] = useState(entity?.reviewed ?? false);
   const [alias, setAlias] = useState("");
   const [anchor, setAnchor] = useState("");
+  const [tagSearch, setTagSearch] = useState("");
+  const [rawTag, setRawTag] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -48,6 +51,10 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
   const parents = useApi<EntityPage>(
     kind === "scene" && !readOnly ? entityListUrl("scene", { limit: 200 }) : null,
   );
+  const tags = useApi<{ items: EntityRef[] }>(entity && !readOnly
+    ? `/api/genres/taxonomy/raw-tags?${new URLSearchParams({ status: "hybrid", q: tagSearch, limit: "50" })}`
+    : null);
+  const rawTags = entity?.raw_tags ?? [];
   const anchors = entity?.anchors ?? [];
   const parentOptions = (parents.data?.items ?? [])
     .filter((item) => item.slug !== entity?.slug)
@@ -171,6 +178,38 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
                 })}>Add anchor</Button>
               </div>}
             </section>}
+
+            <section className="space-y-3 border-t border-border pt-4">
+              <h3 className="font-display font-semibold">Raw tags</h3>
+              <div className="flex flex-wrap gap-2">
+                {rawTags.map((tag) => (
+                  <InfoBadge key={tag.slug}>
+                    {tag.name}
+                    {!readOnly && <Button type="button" size="sm" variant="ghost" disabled={busy}
+                      aria-label={`Remove raw tag ${tag.name}`} onClick={() => void mutate(async () => {
+                        onSaved(await setRawTagLinks(kind, entity.slug,
+                          rawTags.filter((item) => item.slug !== tag.slug).map((item) => item.slug)));
+                      })}>Remove</Button>}
+                  </InfoBadge>
+                ))}
+              </div>
+              {!readOnly && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+                event.preventDefault();
+                if (rawTag) void mutate(async () => {
+                  onSaved(await setRawTagLinks(kind, entity.slug, [...rawTags.map((item) => item.slug), rawTag]));
+                  setRawTag("");
+                });
+              }}>
+                <FormField label="Find hybrid tags" className="min-w-40 flex-1">
+                  <Input value={tagSearch} maxLength={128}
+                    onChange={(event) => { setRawTag(""); setTagSearch(event.currentTarget.value); }} />
+                </FormField>
+                <AdminSelect ariaLabel="Hybrid raw tag" value={rawTag} placeholder="Choose a tag"
+                  options={(tags.data?.items ?? []).filter((tag) => !rawTags.some((item) => item.slug === tag.slug))
+                    .map((tag) => ({ value: tag.slug, label: tag.name }))} onChange={setRawTag} />
+                <Button type="submit" variant="outline" disabled={!rawTag || busy}>Link tag</Button>
+              </form>}
+            </section>
 
             <section className="border-t border-border pt-4">
               {readOnly ? <p className="whitespace-pre-wrap text-sm">{entity.description || "No description"}</p> :

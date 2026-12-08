@@ -46,6 +46,7 @@ class _EntityOut(EntityRef):
     reviewed: bool
     artist_count: int = 0
     aliases: list[str] = Field(default_factory=list)
+    raw_tags: list[EntityRef] = Field(default_factory=list)
     members: list[EntityMemberOut] = Field(default_factory=list)
 
 
@@ -129,6 +130,11 @@ class AliasRequest(BaseModel):
 class AnchorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label_slugs: list[str] = Field(max_length=100)
+
+
+class RawTagLinksRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    genre_slugs: list[str] = Field(max_length=100)
 
 
 class EntityAssignmentRequest(BaseModel):

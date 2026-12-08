@@ -413,7 +413,7 @@ describe("catalog review", () => {
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "Scene" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Origin" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
       "punk",
@@ -453,14 +453,7 @@ describe("catalog review", () => {
         origin: "ai",
       },
       {
-        type: "label",
-        value: "oihuka",
-        confidence: "medium",
-        rationale: "Released records on Oihuka.",
-        origin: "ai",
-      },
-      {
-        type: "scene",
+        type: "origin",
         value: "punk",
         confidence: "high",
         rationale: "",
@@ -478,7 +471,7 @@ describe("catalog review", () => {
     expect(
       screen.getByRole("switch", { name: "Keep origin irun" }),
     ).toBeChecked();
-    expect(screen.queryByRole("listitem", { name: "scene punk" })).toBeNull();
+    expect(screen.queryByRole("listitem", { name: "origin punk" })).toBeNull();
   });
 
   it("approves the values turned on with their exact origin", async () => {
@@ -520,7 +513,7 @@ describe("catalog review", () => {
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "Scene" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Origin" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
       "Basque Rock",
@@ -534,7 +527,7 @@ describe("catalog review", () => {
     expect(props.onApprove).toHaveBeenCalledWith(
       expect.arrayContaining([
         {
-          type: "scene",
+          type: "origin",
           value: "basque rock",
           confidence: "high",
           rationale: "",
@@ -661,7 +654,7 @@ describe("catalog review", () => {
       screen.getByRole("heading", { level: 3, name: "Already on this artist" }),
     ).toHaveClass("crate-mono-label", "text-accent-action-hi", "uppercase");
     // In the mixed group each row names its dimension the same way.
-    expect(within(row("sst")).getByText("Label")).toHaveClass(
+    expect(within(row("sst")).getByText("Labels")).toHaveClass(
       "crate-mono-label",
       "text-accent-action-hi",
       "uppercase",
@@ -692,6 +685,7 @@ describe("catalog review", () => {
       {
         type: "label",
         value: "sst",
+        entity_slug: "sst",
         confidence: "high",
         rationale: "typed by a curator",
         origin: "manual",
@@ -699,6 +693,7 @@ describe("catalog review", () => {
       {
         type: "scene",
         value: "c86",
+        entity_slug: "c86",
         confidence: "medium",
         rationale: "model said",
         origin: "manual",
@@ -794,13 +789,13 @@ describe("catalog review", () => {
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "Label" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Era" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
-      "SST",
+      "1990s",
     );
     await userEvent.click(screen.getByRole("button", { name: "Add facet" }));
-    expect(screen.getAllByRole("listitem", { name: "label sst" })).toHaveLength(
+    expect(screen.getAllByRole("listitem", { name: "era 1990s" })).toHaveLength(
       1,
     );
     await userEvent.click(
@@ -818,7 +813,7 @@ describe("catalog review", () => {
     const groups = screen
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
-    expect(groups).toEqual(["Origin", "Scene", "Label", "Era", "Add a facet"]);
+    expect(groups).toEqual(["Origin", "Era", "Scenes", "Labels", "Add a facet"]);
     // Section labels are accent MonoLabels, as in the other artist dialogs.
     for (const heading of screen.getAllByRole("heading", { level: 3 }))
       expect(heading).toHaveClass(
@@ -842,7 +837,7 @@ describe("catalog review", () => {
     await userEvent.click(
       screen.getByRole("combobox", { name: "New facet dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "Scene" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Origin" }));
     await userEvent.type(
       screen.getByRole("textbox", { name: "New facet value" }),
       "punk{Enter}",
@@ -850,9 +845,9 @@ describe("catalog review", () => {
     expect(within(row("punk")).getByText("Manual")).toBeVisible();
     expect(screen.getByText("2 of 12 selected")).toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: "Remove scene punk" }),
+      screen.getByRole("button", { name: "Remove origin punk" }),
     );
-    expect(screen.queryByRole("listitem", { name: "scene punk" })).toBeNull();
+    expect(screen.queryByRole("listitem", { name: "origin punk" })).toBeNull();
     // Focus does not fall out of the dialog with the removed row.
     expect(
       screen.getByRole("textbox", { name: "New facet value" }),
@@ -891,4 +886,17 @@ describe("catalog review", () => {
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Approve facets" })).toBeNull();
   });
+});
+
+it("marks new entities and blocks unsupported ones", () => {
+  renderReview({
+    facets: [{ type: "scene", value: "East Bay Punk", confidence: "high", rationale: "",
+      new_entity: { name: "East Bay Punk", kind: "region", place: "East Bay", evidence: "Shows in the East Bay" } }],
+    unsupported: [{ type: "label", value: "Imaginary Records", reason: "Unknown label" }],
+  }, { canCreateEntities: true });
+  expect(screen.getByText("New scene")).toBeVisible();
+  expect(screen.getByText(/East Bay · region|region · East Bay/i)).toBeVisible();
+  expect(screen.getByText("Unknown label")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Keep label Imaginary Records" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Approve facets" })).toBeDisabled();
 });

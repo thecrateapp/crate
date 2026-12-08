@@ -3,6 +3,12 @@ import { api } from "@/lib/api";
 export type EntityKind = "scene" | "label";
 export type SceneKind = "city" | "region" | "national" | "collective" | "translocal";
 export type EntityRef = { slug: string; name: string };
+export type ArtistEntity = EntityRef & {
+  source: string;
+  role?: string | null;
+  kind?: SceneKind;
+  place?: string | null;
+};
 export type EntityMember = {
   artist_id: number;
   name: string;
@@ -31,6 +37,7 @@ export type MusicEntity = EntityRef & {
   reviewed: boolean;
   artist_count: number;
   aliases?: string[];
+  raw_tags?: EntityRef[];
   members?: EntityMember[];
 };
 
@@ -106,4 +113,13 @@ export function saveDescription(kind: EntityKind, slug: string, description: str
 }
 export function queueEntitySweep(limit: number) {
   return api<{ task_id: string }>("/api/scenes/enrichment/sweep", "POST", { limit });
+}
+
+
+export function changeArtistEntity(kind: EntityKind, slug: string, artistId: number, method: "PUT" | "DELETE") {
+  return api(`${entityUrl(kind, slug)}/artists/${artistId}`, method);
+}
+
+export function setRawTagLinks(kind: EntityKind, slug: string, genreSlugs: string[]) {
+  return api<MusicEntity>(`${entityUrl(kind, slug)}/raw-tags`, "PUT", { genre_slugs: genreSlugs });
 }

@@ -87,7 +87,9 @@ def test_search_returns_scenes_and_labels(test_app, scene, monkeypatch, tmp_path
         {"name": "Kent Records", "aliases": ["Canterbury Records"]},
         source="manual",
     )
-    response = test_app.get("/api/search", params={"q": "canterbury", "fields": "entities"})
+    response = test_app.get(
+        "/api/search", params={"q": "canterbury", "fields": "entities"}
+    )
     assert response.status_code == 200, response.text
     assert [row["slug"] for row in response.json()["scenes"]] == ["canterbury-scene"]
     assert [row["slug"] for row in response.json()["labels"]] == ["kent-records"]
@@ -109,3 +111,50 @@ def test_assign_artist_invalidates_artist_scope(test_app, scene, artist, monkeyp
     ) in scopes
     detail = test_app.get("/api/scenes/canterbury-scene").json()
     assert detail["members"][0]["artist_id"] == artist
+
+
+def test_raw_tags_route_links_hybrid_tag_to_scene(test_app, scene, artist):
+    from crate.db.jobs.genre_taxonomy import assign_genre_alias_value
+    from crate.db.repositories.genres_taxonomy_nodes import upsert_genre_taxonomy_node
+    from crate.db.repositories.genres_taxonomy_raw_tags import (
+        update_raw_genre_classification,
+    )
+    from sqlalchemy import text
+
+    with transaction_scope() as session:
+        genre_id = session.execute(
+            text(
+                "INSERT INTO genres (name, slug) VALUES ('Test raw tag', 'test-raw-tag') RETURNING id"
+            )
+        ).scalar_one()
+        artist_name = session.execute(
+            text("SELECT name FROM library_artists WHERE id = :id"), {"id": artist}
+        ).scalar_one()
+        session.execute(
+            text(
+                "INSERT INTO artist_genres (artist_name, genre_id, source) VALUES (:name, :id, 'test')"
+            ),
+            {"name": artist_name, "id": genre_id},
+        )
+    path = "/api/scenes/canterbury-scene"
+    assert (
+        test_app.put(
+            f"{path}/raw-tags", json={"genre_slugs": ["test-raw-tag"]}
+        ).status_code
+        == 422
+    )
+    upsert_genre_taxonomy_node("test-canonical", name="Test canonical")
+    assert assign_genre_alias_value("test-raw-tag", "test-canonical")
+    update_raw_genre_classification(
+        "test-raw-tag", "hybrid", [{"dimension": "origin", "name": "Canterbury"}]
+    )
+    response = test_app.put(f"{path}/raw-tags", json={"genre_slugs": ["test-raw-tag"]})
+    assert response.status_code == 200, response.text
+    assert response.json()["raw_tags"] == [
+        {"slug": "test-raw-tag", "name": "Test raw tag"}
+    ]
+    detail = test_app.get(path).json()
+    assert detail["raw_tags"] == response.json()["raw_tags"]
+    assert detail["members"][0]["source"] == "tag"
+    assert test_app.put(f"{path}/raw-tags", json={"genre_slugs": []}).status_code == 200
+    assert test_app.get(path).json()["members"] == []

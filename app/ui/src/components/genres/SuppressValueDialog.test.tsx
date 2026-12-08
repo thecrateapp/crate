@@ -21,7 +21,7 @@ function renderDialog(
   const onSaved = vi.fn();
   renderWithAdminProviders(
     <SuppressValueDialog
-      dimension="scene"
+      dimension="label"
       slug="madchester"
       name="Madchester"
       affectedArtists={12}
@@ -58,7 +58,7 @@ describe("SuppressValueDialog", () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(suppressMock).toHaveBeenCalledWith({
-      dimension: "scene",
+      dimension: "label",
       slug: "madchester",
       mode: "hidden",
       reason: "Not a real scene",
@@ -114,7 +114,7 @@ describe("SuppressValueDialog", () => {
 
     await waitFor(() => expect(suppressMock).toHaveBeenCalled());
     expect(suppressMock).toHaveBeenCalledWith({
-      dimension: "scene",
+      dimension: "label",
       slug: "madchester",
       mode: "min_confidence",
       min_confidence: "high",
@@ -124,7 +124,7 @@ describe("SuppressValueDialog", () => {
 });
 
 const detail: RegistryEntryDetail = {
-  kind: "scene",
+  kind: "label",
   entry_key: "madchester",
   catalog_version: "2026-12-05",
   state: "published",
@@ -157,24 +157,18 @@ describe("SuppressValueButton", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("offers a demotion for the fixed scenes and a suppression otherwise", () => {
-    const { unmount } = renderWithAdminProviders(
+  it("offers suppression for catalog labels", () => {
+    renderWithAdminProviders(
       <SuppressValueButton detail={detail} onChanged={vi.fn()} />,
     );
-    expect(
-      screen.getByRole("button", { name: "Demote in Crate…" }),
-    ).toBeInTheDocument();
-    unmount();
+    expect(screen.getByRole("button", { name: "Suppress in Crate…" })).toBeVisible();
+  });
 
+  it("keeps the catalog scene view read-only", () => {
     renderWithAdminProviders(
-      <SuppressValueButton
-        detail={{ ...detail, mark: "reviewed" }}
-        onChanged={vi.fn()}
-      />,
+      <SuppressValueButton detail={{ ...detail, kind: "scene" }} onChanged={vi.fn()} />,
     );
-    expect(
-      screen.getByRole("button", { name: "Suppress in Crate…" }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("has nothing to offer for an entry without a slug", () => {

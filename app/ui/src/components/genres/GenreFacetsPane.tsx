@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { AdminSelect } from "@crate/ui/composites/AdminSelect";
 import { FacetPill } from "@crate/ui/domain/genres/FacetPill";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
@@ -9,13 +9,11 @@ import { Button } from "@crate/ui/shadcn/button";
 import { OpsPanel, OpsRefreshNotice } from "@/components/admin/ops-surfaces";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
-import { registryUrls, type RegistryEntryDetail } from "@/lib/catalog-registry";
 import { FacetAssignmentsEditor } from "./FacetAssignmentsEditor";
 import { FacetDuplicateReviewDialog } from "./FacetDuplicateReviewDialog";
 import { FACET_PAGE_SIZE, FacetPageControls } from "./FacetPageControls";
 import { FilterChipGroup } from "./FilterChipGroup";
 import { FacetSourceSections } from "./FacetSourceSections";
-import { SuppressValueButton } from "./SuppressValueButton";
 import { FacetValueList } from "./FacetValueList";
 import {
   FACET_INVENTORY,
@@ -52,11 +50,13 @@ export function GenreFacetsPane({
   const selectedKey = params.get("facet") ?? "";
   const parts = selectedKey.split(":");
   const selection =
-    parts.length === 2 && parts.every((part) => /^[a-z0-9-]+$/.test(part))
+    parts.length === 2 && parts[0] !== "scene" && parts[0] !== "label"
+      && parts.every((part) => /^[a-z0-9-]+$/.test(part))
       ? parts
       : null;
   const filters = new URLSearchParams({
     q: query,
+    include_entities: "false",
     limit: String(FACET_PAGE_SIZE),
     offset: String(offset),
   });
@@ -68,17 +68,8 @@ export function GenreFacetsPane({
       ? `${FACET_INVENTORY}/${selection[0]}/${selection[1]}/sources?limit=${FACET_PAGE_SIZE}&offset=${detailOffset}`
       : null,
   );
-  // Scene and label values the catalog publishes have a tab of their own.
-  const registryKind =
-    selection && (selection[0] === "scene" || selection[0] === "label")
-      ? selection[0]
-      : null;
-  const registryEntry = useApi<RegistryEntryDetail>(
-    registryKind && selection?.[1]
-      ? registryUrls.detail(registryKind, selection[1])
-      : null,
-  );
-  const values = inventory.data?.items ?? [];
+  const dimensions = (inventory.data?.dimensions ?? []).filter((value) => value !== "scene" && value !== "label");
+  const values = (inventory.data?.items ?? []).filter((item) => item.dimension !== "scene" && item.dimension !== "label");
   const sources =
     detail.data?.items.filter((source) =>
       source.facets.some((facet) => facetKey(facet) === selectedKey),
@@ -163,7 +154,7 @@ export function GenreFacetsPane({
               }}
               options={[
                 { value: "all", label: "All dimensions" },
-                ...(inventory.data?.dimensions ?? []).map((value) => ({
+                ...dimensions.map((value) => ({
                   value,
                   label: value.charAt(0).toUpperCase() + value.slice(1),
                 })),
@@ -242,33 +233,9 @@ export function GenreFacetsPane({
               Assignments
             </MonoLabel>
             <div className="flex flex-wrap items-center gap-2">
-              {registryEntry.data &&
-              registryEntry.data.slug === selection?.[1] ? (
-                <SuppressValueButton
-                  detail={registryEntry.data}
-                  onChanged={() => {
-                    registryEntry.refetch();
-                    inventory.refetch();
-                    onInventoryChanged?.();
-                    detail.refetch();
-                  }}
-                />
-              ) : null}
               {selected && <FacetPill item={selected} />}
             </div>
           </div>
-          {registryKind &&
-          selection &&
-          registryEntry.data?.slug === selection[1] ? (
-            <p className="mb-4 mt-0 text-sm">
-              <Link
-                to={`/genres?view=${registryKind}s&${registryKind}=${selection[1]}`}
-                className="text-accent-action-hi underline"
-              >
-                {registryKind === "scene" ? "View in Scenes" : "View in Labels"}
-              </Link>
-            </p>
-          ) : null}
           {!selection ? (
             <p className="m-0 py-5 text-sm text-text-muted">
               Select a facet to see its assignments.
@@ -322,7 +289,7 @@ export function GenreFacetsPane({
         <FacetAssignmentsEditor
           target={editor}
           selected={selected}
-          dimensions={inventory.data.dimensions}
+          dimensions={dimensions}
           onClose={() => setEditor(null)}
           onSaved={afterSave}
         />

@@ -139,6 +139,13 @@ def get_entity(
                 SELECT entity.*, {_alias_names(kind)} AS aliases,
                        (SELECT count(DISTINCT artist_id) FROM artist_{kind}_assignments assignment
                         WHERE assignment.{kind}_id = entity.id) AS artist_count
+                       , ARRAY(
+                           SELECT jsonb_build_object('slug', genre.slug, 'name', genre.name)
+                           FROM genre_raw_tag_entities link
+                           JOIN genres genre ON genre.id = link.genre_id
+                           WHERE link.{kind}_id = entity.id
+                           ORDER BY lower(genre.name), genre.slug
+                       ) AS raw_tags
                        {related}
                 FROM entity
             """),
@@ -261,6 +268,30 @@ def get_artist_entity_facts(artist_id: int, *, session: Session | None = None) -
         return facts
 
 
+def latest_entity_suggestion(
+    artist_id: int, *, session: Session | None = None
+) -> str | None:
+    def _impl(current: Session) -> str | None:
+        return current.execute(
+            text("""
+            SELECT id FROM tasks
+            WHERE type = 'infer_entity_artist' AND dedup_key = :key AND status = 'completed'
+              AND params_json->>'trigger' IN ('new_artist', 'sweep')
+              AND result_json->>'saved' = 'false'
+              AND COALESCE(result_json->>'approved', 'false') = 'false'
+              AND result_json->>'status' IS DISTINCT FROM 'deferred'
+              AND (result_json->'scenes' <> '[]'::jsonb OR result_json->'labels' <> '[]'::jsonb)
+            ORDER BY updated_at DESC, id LIMIT 1
+        """),
+            {"key": f"artist-entities:{artist_id}"},
+        ).scalar_one_or_none()
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
 def search_entities(q: str, *, limit: int = 8, session: Session | None = None) -> dict:
     if not q.strip():
         return {"scenes": [], "labels": []}
@@ -301,6 +332,7 @@ __all__ = [
     "get_artist_entity_facts",
     "get_entity",
     "get_entity_page",
+    "latest_entity_suggestion",
     "list_entities",
     "list_entity_members",
     "search_entities",

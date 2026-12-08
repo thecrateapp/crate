@@ -557,6 +557,54 @@ def set_anchors(
         return _require(current, "scene", scene["slug"])
 
 
+def set_raw_tag_links(
+    kind: EntityKind,
+    slug: str,
+    genre_slugs: Sequence[str],
+    *,
+    session: Session | None = None,
+) -> dict:
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _require(current, kind, slug)
+        slugs = set(genre_slugs)
+        linked_tags = {
+            row.slug: row.id
+            for row in current.execute(
+                text("""
+                SELECT genre.slug, genre.id
+                FROM genres genre
+                JOIN genre_taxonomy_raw_tag_classifications classification
+                  ON classification.genre_id = genre.id
+                WHERE genre.slug = ANY(:slugs) AND classification.classification = 'hybrid'
+                FOR SHARE OF classification
+                """),
+                {"slugs": sorted(slugs)},
+            ).all()
+        }
+        if missing := slugs - linked_tags.keys():
+            raise EntityValidationError(
+                f"Raw tags must be classified as hybrid: {', '.join(sorted(missing))}"
+            )
+        parameters = {"entity": entity["id"], "ids": sorted(linked_tags.values())}
+        current.execute(
+            text(f"""
+            DELETE FROM genre_raw_tag_entities
+            WHERE {kind}_id = :entity AND NOT (genre_id = ANY(:ids))
+            """),
+            parameters,
+        )
+        if linked_tags:
+            current.execute(
+                text(f"""
+                INSERT INTO genre_raw_tag_entities (genre_id, {kind}_id)
+                SELECT unnest(CAST(:ids AS integer[])), :entity ON CONFLICT DO NOTHING
+                """),
+                parameters,
+            )
+        return _require(current, kind, entity["slug"])
+
+
 def get_or_create_label_by_mbid(
     mbid: str, name: str, *, session: Session | None = None
 ) -> dict:
@@ -608,6 +656,7 @@ __all__ = [
     "replace_artist_assignments",
     "set_anchors",
     "set_description",
+    "set_raw_tag_links",
     "unassign_artist",
     "update_entity",
 ]

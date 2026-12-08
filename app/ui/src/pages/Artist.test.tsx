@@ -940,3 +940,87 @@ describe("catalog-first facet review", () => {
     ).toBeVisible();
   });
 });
+
+it("removes a scene through the artist entity picker", async () => {
+  const refetch = vi.fn();
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data: url === "/api/artist-slugs/artist"
+      ? { id: 7, slug: "artist", name: "Artist", albums: [],
+          scenes: [{ slug: "east-bay-punk", name: "East Bay Punk", source: "seed", kind: "region" }] }
+      : null,
+    loading: false, error: null, refetch,
+  }));
+  mockApi.mockResolvedValue({});
+  renderWithAdminProviders(
+    <Routes><Route path="/artists/:artistSlug" element={<Artist />} /></Routes>,
+    { route: "/artists/artist" },
+  );
+  await userEvent.click(await screen.findByRole("button", { name: "Edit scenes" }));
+  await userEvent.click(screen.getByRole("button", { name: "Remove East Bay Punk" }));
+  await waitFor(() => {
+    expect(mockApi).toHaveBeenCalledWith("/api/scenes/east-bay-punk/artists/7", "DELETE");
+    expect(refetch).toHaveBeenCalled();
+  });
+});
+it("sends new_entity when approving a new scene", async () => {
+  const refetch = vi.fn();
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data:
+      url === "/api/artist-slugs/artist"
+        ? {
+            id: 7,
+            entity_uid: "artist-uid",
+            slug: "artist",
+            name: "Artist",
+            albums: [],
+          }
+        : null,
+    loading: false,
+    error: null,
+    refetch,
+  }));
+  const facets = [
+    {
+      type: "scene",
+      value: "east bay punk",
+      new_entity: { name: "East Bay Punk", kind: "region", place: "East Bay", evidence: "Shows in the East Bay" },
+      confidence: "high",
+      rationale: "Closely associated with the East Bay punk scene.",
+    },
+  ];
+  mockApi.mockImplementation(async (url: string) =>
+    url.endsWith("/facets/infer") ? { task_id: "facet-task" } : {},
+  );
+  mockWaitForTask.mockResolvedValue({
+    status: "completed",
+    result: { facets, summary: "", abstained: false, model: "test-model" },
+  } as Awaited<ReturnType<typeof waitForTask>>);
+
+  renderWithAdminProviders(
+    <Routes>
+      <Route path="/artists/:artistSlug" element={<Artist />} />
+    </Routes>,
+    { route: "/artists/artist" },
+  );
+  await waitFor(() => expect(mockHero).toHaveBeenCalled());
+  const { onInferFacets } = mockHero.mock.lastCall![0] as {
+    onInferFacets: () => void;
+  };
+  act(() => onInferFacets());
+
+  const approve = await screen.findByRole("button", { name: "Approve facets" });
+  await userEvent.click(screen.getByRole("switch", { name: "Keep scene east bay punk" }));
+  await userEvent.click(approve);
+
+  await waitFor(() =>
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/artists/by-entity/artist-uid/facets/approve",
+      "POST",
+      {
+        facets: facets.map((facet) => ({ ...facet, origin: "ai" })),
+        task_id: "facet-task",
+      },
+    ),
+  );
+  expect(mockWaitForTask).toHaveBeenCalledWith("facet-task", 180000);
+});

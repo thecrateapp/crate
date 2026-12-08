@@ -28,6 +28,7 @@ from crate.api.schemas.entities import (
     LabelOut,
     LabelUpdate,
     MergeRequest,
+    RawTagLinksRequest,
     SceneCreate,
     SceneKind,
     SceneOut,
@@ -308,6 +309,20 @@ def _router_for(entity_kind: EntityKind) -> APIRouter:
         _write(repository.unassign_artist, entity_kind, artist_id, entity["slug"])
         _invalidate(entity_kind, entity["slug"], artist_id=artist_id)
         return {"ok": True, "slug": entity["slug"]}
+
+    @router.put(
+        "/{slug}/raw-tags",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Replace hybrid raw tag links for a {entity_kind}",
+    )
+    def set_raw_tags(request: Request, slug: str, body: RawTagLinksRequest):
+        require_permission(request, _CURATE)
+        result = _write(
+            repository.set_raw_tag_links, entity_kind, slug, body.genre_slugs
+        )
+        _invalidate(entity_kind, result["slug"])
+        return result
 
     @router.post(
         "/{slug}/aliases",

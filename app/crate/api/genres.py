@@ -388,6 +388,7 @@ def facet_inventory(
     request: Request,
     q: str = Query("", max_length=128),
     dimension: GenreFacetDimension | None = None,
+    include_entities: bool = True,
     provenance: GenreFacetProvenanceFilter | None = None,
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -396,12 +397,17 @@ def facet_inventory(
     rows = list_facet_inventory(
         query=q,
         dimension=dimension,
+        include_entities=include_entities,
         provenance=provenance,
         limit=limit + 1,
         offset=offset,
     )
     return {
-        "dimensions": sorted(GENRE_FACET_DIMENSIONS),
+        "dimensions": sorted(
+            GENRE_FACET_DIMENSIONS
+            if include_entities
+            else GENRE_FACET_DIMENSIONS - {"scene", "label"}
+        ),
         "items": rows[:limit],
         "total_count": int(rows[0]["total_count"]) if rows else 0,
         "next_offset": offset + limit if len(rows) > limit else None,

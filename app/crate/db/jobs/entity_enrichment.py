@@ -55,37 +55,13 @@ def has_new_artist_entity_task(
         return _impl(current)
 
 
-def latest_entity_suggestion(
-    artist_id: int, *, session: Session | None = None
-) -> str | None:
-    def _impl(current: Session) -> str | None:
-        return current.execute(
-            text("""
-            SELECT id FROM tasks
-            WHERE type = 'infer_entity_artist' AND dedup_key = :key AND status = 'completed'
-              AND params_json->>'trigger' IN ('new_artist', 'sweep')
-              AND result_json->>'saved' = 'false'
-              AND COALESCE(result_json->>'approved', 'false') = 'false'
-              AND result_json->>'status' IS DISTINCT FROM 'deferred'
-              AND (result_json->'scenes' <> '[]'::jsonb OR result_json->'labels' <> '[]'::jsonb)
-            ORDER BY updated_at DESC, id LIMIT 1
-        """),
-            {"key": f"artist-entities:{artist_id}"},
-        ).scalar_one_or_none()
-
-    if session is not None:
-        return _impl(session)
-    with read_scope() as current:
-        return _impl(current)
-
-
 def mark_entity_suggestion_approved(
     task_id: str, artist_id: int, *, session: Session | None = None
 ) -> None:
     with optional_scope(session) as current:
         current.execute(
             text("""
-            UPDATE tasks SET result_json = result_json || '{"approved":true}'::jsonb
+            UPDATE tasks SET result_json = result_json || jsonb_build_object('approved', true)
             WHERE id = :id AND type = 'infer_entity_artist' AND status = 'completed'
               AND params_json->>'artist_id' = :artist
         """),
@@ -168,6 +144,5 @@ __all__ = [
     "artist_ids_without_entities",
     "get_entity_description_context",
     "has_new_artist_entity_task",
-    "latest_entity_suggestion",
     "mark_entity_suggestion_approved",
 ]

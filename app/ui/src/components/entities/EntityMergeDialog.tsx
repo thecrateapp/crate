@@ -40,8 +40,7 @@ export function EntityMergeDialog({ kind, entity, onClose, onMerged }: {
         </FormField>
         <FormField label="Merge into" id="merge-entity-target">
           <AdminSelect id="merge-entity-target" placeholder="Choose an entity" value={target} onChange={setTarget}
-            options={[{ value: "", label: "Choose an entity" },
-              ...options.map((item) => ({ value: item.slug, label: item.name }))]} />
+            options={options.map((item) => ({ value: item.slug, label: item.name }))} />
         </FormField>
         {(error || choices.error) && <p role="alert" className="text-sm text-state-danger">{error || "Could not load destinations."}</p>}
       </ModalBody>

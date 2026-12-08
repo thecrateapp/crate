@@ -10,10 +10,10 @@ const { useApiMock } = vi.hoisted(() => ({ useApiMock: vi.fn() }));
 vi.mock("@/hooks/use-api", () => ({ useApi: useApiMock }));
 
 const inventory: InventoryPage = {
-  dimensions: ["era", "scene"],
+  dimensions: ["era", "origin", "scene", "label"],
   items: [
     {
-      dimension: "scene",
+      dimension: "origin",
       slug: "madchester",
       name: "Madchester",
       artist_count: 2,
@@ -36,7 +36,7 @@ const sources: SourcePage = {
       revision: "a".repeat(64),
       facets: [
         {
-          dimension: "scene",
+          dimension: "origin",
           slug: "madchester",
           name: "Madchester",
           provenance: "catalog",
@@ -58,7 +58,7 @@ const sources: SourcePage = {
       revision: "b".repeat(64),
       facets: [
         {
-          dimension: "scene",
+          dimension: "origin",
           slug: "madchester",
           name: "Madchester",
           provenance: "hybrid_mapping",
@@ -119,43 +119,19 @@ describe("GenreFacetsPane", () => {
     });
   });
 
-  it("offers the registry tab when the catalog publishes the selected value", () => {
-    useApiMock.mockImplementation((url: string | null) => ({
-      data: !url
-        ? null
-        : url.includes("/registry/")
-          ? { slug: "madchester" }
-          : url.includes("/sources")
-            ? sources
-            : inventory,
-      loading: false,
-      error: null,
-      refetch: vi.fn(),
-    }));
+  it("excludes scene and label facet filters and inventory", async () => {
     renderWithAdminProviders(<GenreFacetsPane canCurate />, {
       route: "/genres?facet=scene:madchester",
     });
-
-    expect(screen.getAllByRole("link", { name: "View in Scenes" })).toHaveLength(
-      1,
-    );
-    expect(screen.getByRole("link", { name: "View in Scenes" })).toHaveAttribute(
-      "href",
-      "/genres?view=scenes&scene=madchester",
-    );
-  });
-
-  it("does not offer the registry tab for an unpublished value", () => {
-    renderWithAdminProviders(<GenreFacetsPane canCurate />, {
-      route: "/genres?facet=scene:madchester",
-    });
-
+    expect(lastInventoryUrl()).toContain("include_entities=false");
     expect(screen.queryByRole("link", { name: /View in/ })).toBeNull();
+    await userEvent.click(screen.getByRole("combobox", { name: "Filter by dimension" }));
+    expect(screen.queryByRole("option", { name: /scene|label/i })).toBeNull();
   });
 
   it("keeps catalog assignments read-only while hybrid tags stay editable", () => {
     renderWithAdminProviders(<GenreFacetsPane canCurate />, {
-      route: "/genres?facet=scene:madchester",
+      route: "/genres?facet=origin:madchester",
     });
     const artists = screen.getByRole("list", { name: "Artists" });
     expect(within(artists).getByText("Catalog")).toBeVisible();
