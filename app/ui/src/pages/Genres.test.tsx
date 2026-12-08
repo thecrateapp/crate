@@ -1018,3 +1018,16 @@ describe("Genres facets pane", () => {
     );
   });
 });
+
+it("Genres Scenes tab lists entities from the API", () => {
+  useApiMock.mockImplementation((url: string) => ({
+    data: url?.startsWith("/api/scenes?")
+      ? { items: [{ slug: "kent", name: "Kent Session", kind: "collective", reviewed: true, source: "seed", artist_count: 2 }], total: 1 }
+      : null,
+    loading: false,
+    error: null,
+    refetch: vi.fn(),
+  }));
+  renderGenrePage("/genres?view=scenes");
+  expect(screen.getByText("Kent Session")).toBeInTheDocument();
+});

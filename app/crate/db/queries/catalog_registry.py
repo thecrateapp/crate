@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from sqlalchemy import text
 
-from crate.db.queries.genre_facet_inventory import _ARTIST_RAW_TAGS, _SOURCES
+from crate.db.queries.entities import EntityKind, get_entity
 from crate.db.repositories.catalog_registry import LAST_SYNC_KEY
 from crate.db.tx import read_scope
 
@@ -166,7 +166,7 @@ def crate_usage(
 
     - `catalog_active` / `catalog_inactive`: artists with a catalog row, counted
       under the canonical spelling (a merged alias resolves to its value);
-    - `curated`: artists with an approved facet, by provenance;
+    - `curated`: direct entity members, by provenance;
     - `hybrid_tag`: artists reaching the value through a Hybrid Tag.
     """
     if dimension not in {"scene", "label"}:
@@ -185,80 +185,84 @@ def crate_usage(
     }
     if not usage:
         return usage
-    wanted = list(usage)
-    catalog = session.execute(
-        text("""
-            SELECT COALESCE(canonical.slug, catalog.slug) AS slug, catalog.active,
-                   COUNT(DISTINCT catalog.artist_id) AS artists
-            FROM library_artist_catalog_facets catalog
-            LEFT JOIN genre_taxonomy_facet_aliases alias
-              ON alias.dimension = catalog.dimension AND alias.alias_slug = catalog.slug
-            LEFT JOIN genre_taxonomy_facet_values canonical
-              ON canonical.id = alias.facet_id
-            WHERE catalog.dimension = :dimension
-              AND COALESCE(canonical.slug, catalog.slug) = ANY(:slugs)
-            GROUP BY 1, 2
-        """),
-        {"dimension": dimension, "slugs": wanted},
-    ).all()
-    for slug, active, artists in catalog:
-        usage[slug]["catalog_active" if active else "catalog_inactive"] = int(artists)
-    curated = session.execute(
-        text("""
-            SELECT COALESCE(canonical.slug, facet.slug) AS slug, facet.provenance,
-                   COUNT(DISTINCT facet.artist_id) AS artists
-            FROM library_artist_facets facet
-            LEFT JOIN genre_taxonomy_facet_aliases alias
-              ON alias.dimension = facet.dimension AND alias.alias_slug = facet.slug
-            LEFT JOIN genre_taxonomy_facet_values canonical
-              ON canonical.id = alias.facet_id
-            WHERE facet.dimension = :dimension
-              AND COALESCE(canonical.slug, facet.slug) = ANY(:slugs)
-            GROUP BY 1, 2
-        """),
-        {"dimension": dimension, "slugs": wanted},
-    ).all()
-    for slug, provenance, artists in curated:
-        usage[slug]["curated"][provenance] = int(artists)
-    hybrid = session.execute(
+    label_catalog = (
+        """
+        UNION ALL
+        SELECT target.slug,
+               CASE catalog.active WHEN true THEN 'catalog_active' ELSE 'catalog_inactive' END,
+               COUNT(DISTINCT catalog.artist_id)
+        FROM library_artist_catalog_facets catalog
+        LEFT JOIN entity_label_mbids identity
+          ON identity.musicbrainz_mbid = lower(btrim(catalog.label_mbid))
+        LEFT JOIN label_aliases fallback_alias ON fallback_alias.alias_slug = catalog.slug
+        JOIN targets target ON
+            identity.label_id = target.entity_id OR (
+                identity.label_id IS NULL AND (
+                    catalog.slug IN (target.slug, target.canonical_slug)
+                    OR fallback_alias.label_id = target.entity_id
+                )
+            )
+        WHERE catalog.dimension = 'label'
+        GROUP BY 1, 2
+    """
+        if dimension == "label"
+        else ""
+    )
+    rows = session.execute(
         text(f"""
-            WITH artist_raw_tags AS ({_ARTIST_RAW_TAGS}), sources AS ({_SOURCES})
-            SELECT source.facet_slug, COUNT(DISTINCT source.id)
-            FROM sources source
-            WHERE source.kind = 'artist' AND source.dimension = :dimension
-              AND source.provenance = 'hybrid_tag'
-              AND source.facet_slug = ANY(:slugs)
-            GROUP BY source.facet_slug
+            WITH targets AS (
+                SELECT wanted.slug, entity.slug AS canonical_slug, entity.id AS entity_id
+                FROM unnest(CAST(:slugs AS text[])) AS wanted(slug)
+                LEFT JOIN {dimension}_aliases alias ON alias.alias_slug = wanted.slug
+                LEFT JOIN {dimension}s entity
+                  ON entity.slug = wanted.slug OR entity.id = alias.{dimension}_id
+            )
+            SELECT target.slug,
+                   CASE assignment.source WHEN 'ai' THEN 'ai_inference' ELSE assignment.source END,
+                   COUNT(DISTINCT assignment.artist_id)
+            FROM targets target
+            JOIN artist_{dimension}_assignments assignment
+              ON assignment.{dimension}_id = target.entity_id
+            WHERE assignment.source <> 'catalog'
+            GROUP BY 1, 2
+            {label_catalog}
         """),
-        {"dimension": dimension, "slugs": wanted},
-    ).all()
-    for slug, artists in hybrid:
-        usage[slug]["hybrid_tag"] = int(artists)
+        {"slugs": list(usage)},
+    )
+    for slug, source, artists in rows:
+        if source in ("catalog_active", "catalog_inactive"):
+            usage[slug][source] = int(artists)
+        elif source == "tag":
+            usage[slug]["hybrid_tag"] = int(artists)
+        else:
+            usage[slug]["curated"][source] = int(artists)
+
     return usage
 
 
 def hybrid_tags_for(
-    dimension: str, slug: str, *, limit: int = 20, session=None
+    dimension: EntityKind, slug: str, *, limit: int = 20, session=None
 ) -> list[dict]:
-    """The raw tags classified `hybrid` that carry this facet value, so the UI
-    can link to their rows in Tags."""
+    """The hybrid raw tags linked to the local entity."""
     if session is None:
         with read_scope() as current:
             return hybrid_tags_for(dimension, slug, limit=limit, session=current)
+    entity = get_entity(dimension, slug, session=session)
+    if entity is None:
+        return []
     rows = session.execute(
-        text("""
-            SELECT DISTINCT raw.slug, raw.name
-            FROM genre_taxonomy_raw_tag_classifications classification
-            JOIN genres raw ON raw.id = classification.genre_id
-            JOIN genre_taxonomy_raw_tag_facets assignment
-              ON assignment.genre_id = raw.id
-            JOIN genre_taxonomy_facet_values facet ON facet.id = assignment.facet_id
+        text(f"""
+            SELECT raw.slug, raw.name
+            FROM genre_raw_tag_entities link
+            JOIN genres raw ON raw.id = link.genre_id
+            JOIN genre_taxonomy_raw_tag_classifications classification
+              ON classification.genre_id = raw.id
             WHERE classification.classification = 'hybrid'
-              AND facet.dimension = :dimension AND facet.slug = :slug
+              AND link.{dimension}_id = :id
             ORDER BY raw.slug
             LIMIT :limit
         """),
-        {"dimension": dimension, "slug": slug, "limit": limit},
+        {"id": entity["id"], "limit": limit},
     ).mappings()
     return [dict(row) for row in rows]
 

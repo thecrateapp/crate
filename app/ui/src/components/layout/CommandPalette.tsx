@@ -9,6 +9,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@crate/ui/shadcn/dialog";
+import { entityAdminPath, type EntityRef } from "@/lib/entities-api";
 import { api } from "@/lib/api";
 import { albumPagePath, artistPagePath } from "@/lib/library-routes";
 import { useAuth } from "@/contexts/AuthContext";
@@ -16,6 +17,8 @@ import { useTaskCatalog } from "@/lib/task-catalog";
 import { toast } from "sonner";
 
 interface SearchResults {
+  scenes?: EntityRef[];
+  labels?: EntityRef[];
   artists: { id?: number; entity_uid?: string; slug?: string; name: string }[];
   albums: {
     id?: number;
@@ -94,7 +97,7 @@ export function CommandPalette() {
     const timer = setTimeout(async () => {
       try {
         const data = await api<SearchResults>(
-          `/api/search?q=${encodeURIComponent(query)}`,
+          `/api/search?q=${encodeURIComponent(query)}&fields=entities`,
         );
         setSearchResults(data);
       } catch {
@@ -416,6 +419,21 @@ export function CommandPalette() {
                 ))}
               </Command.Group>
             )}
+
+            {(["scene", "label"] as const).map((kind) => {
+              const results = kind === "scene" ? searchResults?.scenes : searchResults?.labels;
+              if (!results?.length || !hasAnyCapability(["library.view"])) return null;
+              return (
+                <Command.Group key={kind} heading={kind === "scene" ? "Scenes" : "Labels"} className={groupClassName}>
+                  {results.slice(0, 5).map((item) => (
+                    <Command.Item key={item.slug} value={`${kind} ${item.name}`}
+                      className={itemClassName} onSelect={() => go(entityAdminPath(kind, item.slug))}>
+                      {item.name}
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              );
+            })}
 
             {searchResults?.artists && searchResults.artists.length > 0 && (
               <Command.Group heading="Artists" className={groupClassName}>

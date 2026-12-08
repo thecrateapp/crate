@@ -371,6 +371,8 @@ _AUTH_REQUIRED_PREFIXES = frozenset(
         "/api/browse",
         "/api/artists",
         "/api/albums",
+        "/api/labels",
+        "/api/scenes",
         "/api/search",
         "/api/favorites",
         "/api/track",

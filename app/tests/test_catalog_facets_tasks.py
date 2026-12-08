@@ -13,12 +13,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
-
 from crate.catalog_brain.client import BrainClient
 from crate.db.tx import transaction_scope
 from crate.worker_handlers import RUN_AGAIN_AFTER_KEY
 from crate.worker_handlers import catalog_facets as tasks
+from sqlalchemy import text
+
 from tests.conftest import PG_AVAILABLE
 
 pg_only = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
@@ -321,7 +321,7 @@ def test_catalog_configured_is_false_for_a_url_the_client_refuses(
 @pg_only
 def test_apply_sync_advances_last_version(pg_db, service: FakeService) -> None:
     artists = _artists(2)
-    service.facets = {artists[0]["mbid"]: [_facet("scene", "C86")]}
+    service.facets = {artists[0]["mbid"]: [_facet("label", "SST")]}
 
     result = tasks._handle_sync_catalog_artist_facets("task-1", {"mode": "apply"}, {})
 
@@ -329,7 +329,7 @@ def test_apply_sync_advances_last_version(pg_db, service: FakeService) -> None:
     assert result["mode"] == "auto"
     assert result["sweep"]["processed"] == 2
     assert sorted(_asked(service)) == sorted(a["mbid"] for a in artists)
-    assert _rows(artists[0]["id"]) == [("scene", "c86")]
+    assert _rows(artists[0]["id"]) == [("label", "sst")]
     assert [b["kind"] for b in _batches()] == ["sweep"]
     assert _last_version() == VERSION
     # The sweep's per-artist error count must not read as a failed task.
@@ -341,7 +341,7 @@ def test_preview_sync_does_not_advance_last_version(
     pg_db, service: FakeService
 ) -> None:
     artist = _artists(1)[0]
-    service.facets = {artist["mbid"]: [_facet("scene", "C86")]}
+    service.facets = {artist["mbid"]: [_facet("label", "SST")]}
 
     result = tasks._handle_sync_catalog_artist_facets("task-1", {"mode": "preview"}, {})
 
@@ -476,7 +476,7 @@ def test_older_catalog_preview_does_not_supersede_the_newer_one(
     newer = tasks._handle_refresh_catalog_facets("task-1", {}, {})
     assert newer["advanced_version"] == "2026-12-05-2"
     service.version = "2026-12-04"
-    service.facets = {artist["mbid"]: [_facet("scene", "C86")]}
+    service.facets = {artist["mbid"]: [_facet("label", "SST")]}
 
     older = tasks._handle_refresh_catalog_facets("task-2", {}, {})
 
@@ -878,6 +878,7 @@ def test_enrichment_pipeline_runs_the_catalog_step_after_artist_enrichment(
         "_process_new_content_organize_folders",
         "_process_new_content_enrich_artist",
         "_process_new_content_catalog_facets",
+        "_process_new_content_entities",
         "_process_new_content_album_mbids",
         "_process_new_content_bandcamp_urls",
         "_process_new_content_lyrics",
@@ -902,4 +903,7 @@ def test_enrichment_pipeline_runs_the_catalog_step_after_artist_enrichment(
 
     assert order.index("_process_new_content_catalog_facets") == (
         order.index("_process_new_content_enrich_artist") + 1
+    )
+    assert order.index("_process_new_content_entities") == (
+        order.index("_process_new_content_catalog_facets") + 1
     )

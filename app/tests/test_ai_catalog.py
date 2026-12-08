@@ -36,6 +36,8 @@ IDS = {
     "ops.error.triage",
     "ops.error.investigate",
     "smart_mix.transition.refine",
+    "scenes.description.generate",
+    "labels.description.generate",
 }
 
 

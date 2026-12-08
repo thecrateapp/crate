@@ -16,7 +16,6 @@ import { timeAgo } from "@/lib/utils";
 
 export const DIMENSION_LABEL: Record<FacetDimension, string> = {
   origin: "Origin",
-  scene: "Scene",
   label: "Label",
   era: "Era",
 };

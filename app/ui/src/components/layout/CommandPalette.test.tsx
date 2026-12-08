@@ -799,3 +799,18 @@ it("offers Agents without Agent approvals to connection managers only", async ()
   expect(await screen.findByText("Agents")).toBeInTheDocument();
   expect(screen.queryByText("Agent approvals")).not.toBeInTheDocument();
 });
+
+it("CommandPalette lists scene and label results", async () => {
+  mockAuth(["library.view"]);
+  vi.mocked(api).mockImplementation(async (url) =>
+    url.startsWith("/api/search")
+      ? { artists: [], albums: [], scenes: [{ slug: "kent", name: "Kent Scene" }], labels: [{ slug: "kent-records", name: "Kent Records" }] }
+      : { actions: [], categories: {}, types: [] },
+  );
+  render(<MemoryRouter><CommandPalette /></MemoryRouter>);
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "kent" } });
+  expect(await screen.findByText("Kent Scene")).toBeInTheDocument();
+  expect(screen.getByText("Kent Records")).toBeInTheDocument();
+  expect(api).toHaveBeenCalledWith("/api/search?q=kent&fields=entities");
+});

@@ -33,6 +33,7 @@ from crate.db.queries.catalog_registry import (
     hybrid_tags_for,
     last_sync,
 )
+from crate.db.queries.entities import EntityKind, get_entity
 from crate.db.queries.tasks import list_tasks
 from crate.db.repositories.tasks import create_task_dedup
 from crate.task_dedup_keys import CATALOG_REGISTRY_SYNC_DEDUP_KEY
@@ -150,7 +151,7 @@ def _page(
     return {"items": items, "total": page["total"], "catalog_version": version}
 
 
-def _detail(kind: str, entry_key: str) -> dict:
+def _detail(kind: EntityKind, entry_key: str) -> dict:
     version = current_version()
     found = (
         entry(kind, entry_key, catalog_version=version)
@@ -160,11 +161,14 @@ def _detail(kind: str, entry_key: str) -> dict:
     if found is None:
         raise HTTPException(status_code=404, detail="Entry not found")
     slug = found["slug"]
+    local = get_entity(kind, slug) if slug else None
     return {
         **found,
         "crate_usage": crate_usage(kind, [slug])[slug] if slug else None,
         "hybrid_tags": hybrid_tags_for(kind, slug) if slug else [],
-        "facets_href": f"/genres?view=facets&facet={kind}:{slug}" if slug else None,
+        "facets_href": f"/genres?view={kind}s&{kind}={local['slug']}"
+        if local
+        else None,
     }
 
 

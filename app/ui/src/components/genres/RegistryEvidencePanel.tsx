@@ -194,7 +194,7 @@ export function RegistryEvidencePanel({
               to={detail.facets_href}
               className="text-accent-action-hi underline"
             >
-              Open in Facets
+              {detail.kind === "scene" ? "Open scene" : "Open label"}
             </Link>
           ) : null}
           {detail.hybrid_tags

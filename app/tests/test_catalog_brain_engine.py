@@ -110,6 +110,7 @@ def test_new_values_are_added() -> None:
         _result(
             _fv("origin", "Irun"),
             _fv("scene", "C86", "medium", ("mb",)),
+            _fv("era", "1980s", "medium", ("mb",)),
             _fv("label", "Elefant", role="original", label_mbid="label-1"),
             # Edition facets are not artist facets.
             FacetValue("version", "remaster", "Remaster", "high", (), None, None),
@@ -117,9 +118,9 @@ def test_new_values_are_added() -> None:
     )
 
     assert _keys(changes) == [
+        ("add", "era", "1980s"),
         ("add", "label", "elefant"),
         ("add", "origin", "irun"),
-        ("add", "scene", "c86"),
     ]
     by_slug = {change["slug"]: change for change in changes}
     assert by_slug["irun"] == {
@@ -138,31 +139,31 @@ def test_new_values_are_added() -> None:
     }
     assert by_slug["elefant"]["after"]["role"] == "original"
     assert by_slug["elefant"]["after"]["label_mbid"] == "label-1"
-    assert by_slug["c86"]["after"]["sources"] == ["mb"]
+    assert by_slug["1980s"]["after"]["sources"] == ["mb"]
 
 
 def test_unchanged_value_plans_nothing_and_changed_value_is_an_update() -> None:
-    current = [_row("origin", "irun"), _row("scene", "c86", "medium")]
+    current = [_row("origin", "irun"), _row("era", "1980s", "medium")]
 
     assert (
-        _plan(_result(_fv("origin", "Irun"), _fv("scene", "C86", "medium")), current)
+        _plan(_result(_fv("origin", "Irun"), _fv("era", "1980s", "medium")), current)
         == []
     )
 
     changes = _plan(
-        _result(_fv("origin", "Irun", "low"), _fv("scene", "C86", "medium", ("mb",))),
+        _result(_fv("origin", "Irun", "low"), _fv("era", "1980s", "medium", ("mb",))),
         current,
     )
 
-    assert _keys(changes) == [("update", "origin", "irun"), ("update", "scene", "c86")]
-    irun = changes[0]
+    assert _keys(changes) == [("update", "era", "1980s"), ("update", "origin", "irun")]
+    irun = changes[1]
     assert irun["after"]["confidence"] == "low"
     # `before` is the stored row, so an undo can put it back.
     assert irun["before"]["confidence"] == "high"
     assert irun["before"]["active"] is True
     assert irun["before"]["batch_id"] == 3
     assert irun["before"]["catalog_version"] == "2026-11-01"
-    assert changes[1]["after"]["sources"] == ["mb"]
+    assert changes[0]["after"]["sources"] == ["mb"]
 
 
 def test_same_slug_twice_is_planned_once_with_the_best_confidence() -> None:
@@ -193,22 +194,22 @@ def test_curated_value_is_not_added_or_removed() -> None:
 
 
 def test_rejected_value_is_never_added() -> None:
-    rejected = {("scene", "c86")}
+    rejected = {("era", "1980s")}
 
     changes = _plan(
-        _result(_fv("origin", "Irun"), _fv("scene", "C86")), rejected=rejected
+        _result(_fv("origin", "Irun"), _fv("era", "1980s")), rejected=rejected
     )
 
     assert _keys(changes) == [("add", "origin", "irun")]
     changes = _plan(
-        _result(_fv("scene", "C86")), [_row("scene", "c86")], rejected=rejected
+        _result(_fv("era", "1980s")), [_row("era", "1980s")], rejected=rejected
     )
-    assert _keys(changes) == [("remove", "scene", "c86")]
+    assert _keys(changes) == [("remove", "era", "1980s")]
 
 
 def test_value_no_longer_given_is_removed_only_if_catalog_origin() -> None:
     stored = _row("origin", "bilbao")
-    curated = {("scene", "c86")}
+    curated = {("era", "1980s")}
 
     changes = _plan(_result(_fv("origin", "Irun")), [stored], curated=curated)
 
@@ -266,12 +267,12 @@ def test_cap_of_12_keeps_preferred_dimensions() -> None:
             for decade in (1960, 1970, 1980, 1990, 2000)
         ),
         *(_fv("origin", f"Origin{i}", "medium") for i in range(4)),
-        *(_fv("scene", f"Scene{i}", "low") for i in range(3)),
+        *(_fv("label", f"Label{i}", "low") for i in range(3)),
         _fv("label", "Elefant", "high"),
     ]
     current = [_row("era", "2000s")]
     # Two curated values leave room for ten catalog values.
-    curated = {("origin", "irun"), ("scene", "twee")}
+    curated = {("origin", "irun"), ("era", "1920s")}
 
     changes = _plan(_result(*values), current, curated=curated, room=10)
 
@@ -279,11 +280,11 @@ def test_cap_of_12_keeps_preferred_dimensions() -> None:
     assert {slug for dim, slug in adds if dim == "origin"} == {
         f"origin{i}" for i in range(4)
     }
-    assert {slug for dim, slug in adds if dim == "scene"} == {
-        f"scene{i}" for i in range(3)
+    assert {slug for dim, slug in adds if dim == "label" and slug != "elefant"} == {
+        f"label{i}" for i in range(3)
     }
     assert ("label", "elefant") in adds
-    # Origin, scene and label come first; era gets what is left, by name.
+    # Origin and label come first; era gets what is left, by name.
     assert {slug for dim, slug in adds if dim == "era"} == {"1960s", "1970s"}
     assert len(adds) == 10
     assert ("remove", "era", "2000s") in _keys(changes)
@@ -546,13 +547,13 @@ def test_error_in_one_block_leaves_applied_values_and_marks_pending(pg_db) -> No
         FakeCatalog(
             {
                 first["mbid"]: [_facet("origin", "Irun")],
-                last["mbid"]: [_facet("scene", "C86")],
+                last["mbid"]: [_facet("era", "1980s")],
             }
         ).client(),
         kind="sweep",
         mode="auto",
     )
-    assert _rows(last["id"]) == [("scene", "c86", "high", True)]
+    assert _rows(last["id"]) == [("era", "1980s", "high", True)]
 
     # The new catalog drops both values, but the second block fails.
     catalog = FakeCatalog({}, version="2026-12-20", fail_status={1: 503})
@@ -564,7 +565,7 @@ def test_error_in_one_block_leaves_applied_values_and_marks_pending(pg_db) -> No
     assert summary["changes"] == {"add": 0, "update": 0, "remove": 1}
     assert _rows(first["id"]) == []
     # Nothing is taken away from the artists the catalog could not answer for.
-    assert _rows(last["id"]) == [("scene", "c86", "high", True)]
+    assert _rows(last["id"]) == [("era", "1980s", "high", True)]
     assert _state(last["id"]) == {
         "status": "pending",
         "name_match": None,
@@ -626,7 +627,7 @@ def test_rows_survive_a_mismatch_or_not_found_answer(pg_db, answer: str) -> None
 
     # The catalog now gives other values, but under another name or none at all.
     catalog = FakeCatalog(
-        {artist["mbid"]: [_facet("scene", "C86")]},
+        {artist["mbid"]: [_facet("era", "1980s")]},
         version="2026-12-20",
         names={artist["mbid"]: "Somebody Else"} if answer == "mismatch" else None,
         not_found=[artist["mbid"]] if answer == "not_found" else (),
@@ -664,7 +665,7 @@ def test_answer_without_facet_data_is_an_error_and_removes_nothing(
 
     # A catalog published without its facet tables for one of them.
     catalog = FakeCatalog(
-        {with_data["mbid"]: [_facet("origin", "Irun"), _facet("scene", "C86")]},
+        {with_data["mbid"]: [_facet("origin", "Irun"), _facet("era", "1980s")]},
         version="2026-12-20",
         no_facet_data=[without_data["mbid"]],
     )
@@ -792,12 +793,12 @@ def test_auto_mode_batch_is_undoable(pg_db) -> None:
     from crate.db.repositories.catalog_facets import undo_batch
 
     artist = _artists(1)[0]
-    _curate(artist["id"], "scene", "c86")
+    _curate(artist["id"], "era", "1980s")
     catalog = FakeCatalog(
         {
             artist["mbid"]: [
                 _facet("origin", "Irun"),
-                _facet("scene", "C86"),
+                _facet("era", "1980s"),
                 _facet("era", "1990s", "low"),
                 _facet("label", "Elefant", role="original", label_mbid="label-1"),
             ]
@@ -807,7 +808,7 @@ def test_auto_mode_batch_is_undoable(pg_db) -> None:
     summary = run_sweep([artist], catalog.client(), kind="sweep", mode="auto")
 
     assert summary["changes"] == {"add": 3, "update": 0, "remove": 0}
-    # The curated scene is not duplicated; the low era is kept but hidden.
+    # The curated era is not duplicated; the low era is kept but hidden.
     assert _rows(artist["id"]) == [
         ("era", "1990s", "low", False),
         ("label", "elefant", "high", True),
@@ -917,13 +918,13 @@ def test_newer_preview_supersedes_only_the_artists_it_covered(pg_db) -> None:
     newer = run_sweep(
         [covered, no_change],
         FakeCatalog(
-            {covered["mbid"]: [_facet("scene", "C86")]}, version="2026-12-20"
+            {covered["mbid"]: [_facet("era", "1980s")]}, version="2026-12-20"
         ).client(),
         kind="refresh",
         mode="review",
     )
 
-    assert _previewed_changes(newer["batch_id"]) == [(covered["id"], "scene", "c86")]
+    assert _previewed_changes(newer["batch_id"]) == [(covered["id"], "era", "1980s")]
     assert batch(old["batch_id"])["status"] == "previewed"
     assert _previewed_changes(old["batch_id"]) == [(left_out["id"], "origin", "irun")]
 
@@ -971,13 +972,13 @@ def test_auto_sweep_supersedes_previewed_changes_of_the_same_artists(pg_db) -> N
 
     applied = run_sweep(
         [artist],
-        FakeCatalog({artist["mbid"]: [_facet("scene", "C86")]}).client(),
+        FakeCatalog({artist["mbid"]: [_facet("era", "1980s")]}).client(),
         kind="enrichment",
         mode="auto",
     )
 
     assert batch(applied["batch_id"])["status"] == "applied"
-    assert _rows(artist["id"]) == [("scene", "c86", "high", True)]
+    assert _rows(artist["id"]) == [("era", "1980s", "high", True)]
     assert batch(old["batch_id"])["status"] == "previewed"
     assert _previewed_changes(old["batch_id"]) == [(other["id"], "origin", "irun")]
 
@@ -994,7 +995,7 @@ def test_supersession_leaves_applied_undone_and_policy_batches_alone(pg_db) -> N
     )
     undone = run_sweep(
         [artist],
-        FakeCatalog({artist["mbid"]: [_facet("scene", "C86")]}).client(),
+        FakeCatalog({artist["mbid"]: [_facet("era", "1980s")]}).client(),
         kind="sweep",
         mode="auto",
     )

@@ -11,7 +11,6 @@ from crate.db.repositories.playlists_rule_engine_genre import (
     build_genre_relevance_expression,
 )
 
-
 _FACET_POSITIVE_OPS = frozenset({"eq", "in", "contains"})
 _FACET_NEGATIVE_OPS = frozenset({"neq", "not_contains"})
 _FACET_CONTAINS_OPS = frozenset({"contains", "not_contains"})
@@ -52,11 +51,9 @@ def _facet_condition(
             OR facet.name {match}
             OR EXISTS (
                 SELECT 1
-                FROM genre_taxonomy_facet_aliases alias
-                JOIN genre_taxonomy_facet_values canonical
-                  ON canonical.id = alias.facet_id
+                FROM artist_facet_aliases alias
                 WHERE alias.dimension = facet.dimension
-                  AND canonical.slug = facet.slug
+                  AND alias.slug = facet.slug
                   AND (alias.alias_slug {match} OR alias.alias_name {match})
             )
         )""")

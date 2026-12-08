@@ -3,9 +3,6 @@
 from importlib import import_module
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
-
 from crate.ai.actions import ACTIONS
 from crate.db.schema_bootstrap import create_schema
 from crate.db.schema_sections.ai_action_artist_facets_v174 import V174_NEW_ACTIONS
@@ -17,7 +14,11 @@ from crate.db.schema_sections.ai_action_smart_mix_refine_v151 import (
     create_ai_action_smart_mix_refine_v151_schema,
     drop_ai_action_smart_mix_refine_v151_schema,
 )
+from crate.db.schema_sections.entities_v183 import V183_NEW_ACTIONS
 from crate.db.tx import transaction_scope
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
 from tests.test_agent_access_migration import RecordingExecutor, SessionExecutor
 from tests.test_ai_action_migration import (
     TABLES,
@@ -59,7 +60,9 @@ def test_migration_and_bootstrap_use_the_same_schema(monkeypatch):
     assert len(added) == len(TABLES)
     # Revision 151 admits every action that existed then; later revisions
     # (174 adds artist facet inference) widen the CHECKs themselves.
-    actions_at_151 = [a for a in ACTIONS if a not in V174_NEW_ACTIONS]
+    actions_at_151 = [
+        a for a in ACTIONS if a not in (*V174_NEW_ACTIONS, *V183_NEW_ACTIONS)
+    ]
     for statement in added:
         for action_id in actions_at_151:
             assert f"'{action_id}'" in statement

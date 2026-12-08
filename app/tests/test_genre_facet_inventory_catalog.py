@@ -8,7 +8,7 @@ from tests.conftest import PG_AVAILABLE
 pytestmark = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
 
 CATALOG_VERSION = "2026-12-05"
-SCENE = {"dimension": "scene", "slug": "catinv-scene", "name": "Catinv Scene"}
+ERA = {"dimension": "era", "slug": "catinv-era", "name": "Catinv Era"}
 
 
 def _artist(session, name: str, slug: str) -> int:
@@ -50,7 +50,7 @@ def _catalog_facet(
 
 
 def _hybrid_tag_artist(token: str) -> int:
-    """An artist whose raw tag is a hybrid tag carrying the shared scene value."""
+    """An artist whose raw tag is a hybrid tag carrying the shared era value."""
     from crate.db.jobs.genre_taxonomy import assign_genre_alias_value
     from crate.db.repositories.genres_assignments import get_or_create_genre
     from crate.db.repositories.genres_taxonomy_nodes import upsert_genre_taxonomy_node
@@ -77,7 +77,7 @@ def _hybrid_tag_artist(token: str) -> int:
             {"name": "Catinv Hybrid Artist", "genre_id": raw_id},
         )
     update_raw_genre_classification(
-        hybrid, "hybrid", [{"dimension": "scene", "name": SCENE["name"]}]
+        hybrid, "hybrid", [{"dimension": "era", "name": ERA["name"]}]
     )
     return artist_id
 
@@ -106,9 +106,9 @@ def test_active_catalog_rows_join_the_inventory_once_per_artist(pg_db, test_app)
             session, "Catinv Inactive Artist", "catinv-inactive-artist"
         )
         # The same artist gets the value from both its hybrid tag and the catalog.
-        _catalog_facet(session, hybrid_artist, **SCENE)
-        _catalog_facet(session, catalog_artist, **SCENE, confidence="medium")
-        _catalog_facet(session, inactive_artist, **SCENE, active=False)
+        _catalog_facet(session, hybrid_artist, **ERA)
+        _catalog_facet(session, catalog_artist, **ERA, confidence="medium")
+        _catalog_facet(session, inactive_artist, **ERA, active=False)
         # A value that only an inactive catalog row carries is not a facet.
         _catalog_facet(
             session,
@@ -120,12 +120,10 @@ def test_active_catalog_rows_join_the_inventory_once_per_artist(pg_db, test_app)
         )
 
     assert _inventory() == [
-        {**SCENE, "artist_count": 2, "hybrid_count": 1, "aliases": []}
+        {**ERA, "artist_count": 2, "hybrid_count": 1, "aliases": []}
     ]
 
-    response = test_app.get(
-        f"/api/genres/taxonomy/facets/scene/{SCENE['slug']}/sources"
-    )
+    response = test_app.get(f"/api/genres/taxonomy/facets/era/{ERA['slug']}/sources")
     assert response.status_code == 200
     artists = {
         item["artist_id"]: item
@@ -159,7 +157,7 @@ def test_inventory_filters_values_by_provenance(pg_db, test_app):
             [
                 {
                     "type": "era",
-                    "value": "Catinv Era",
+                    "value": "Catinv Curated Era",
                     "confidence": "high",
                     "rationale": "test fixture",
                 }
@@ -169,8 +167,8 @@ def test_inventory_filters_values_by_provenance(pg_db, test_app):
         catalog_artist = _artist(
             session, "Catinv Catalog Artist", "catinv-catalog-artist"
         )
-        _catalog_facet(session, hybrid_artist, **SCENE)
-        _catalog_facet(session, catalog_artist, **SCENE)
+        _catalog_facet(session, hybrid_artist, **ERA)
+        _catalog_facet(session, catalog_artist, **ERA)
         _catalog_facet(
             session,
             catalog_artist,
@@ -186,25 +184,27 @@ def test_inventory_filters_values_by_provenance(pg_db, test_app):
         ]
 
     assert keys(_inventory()) == [
-        ("era", "catinv-era", 1, 0),
+        ("era", "catinv-curated-era", 1, 0),
+        ("era", "catinv-era", 2, 1),
         ("origin", "catinv-origin", 1, 0),
-        ("scene", "catinv-scene", 2, 1),
     ]
     assert keys(_inventory(provenance=None)) == keys(_inventory())
-    assert keys(_inventory(provenance="curated")) == [("era", "catinv-era", 1, 0)]
+    assert keys(_inventory(provenance="curated")) == [
+        ("era", "catinv-curated-era", 1, 0)
+    ]
     # Counts follow the filter: only the hybrid-tag artist and the hybrid mapping.
-    assert keys(_inventory(provenance="hybrid")) == [("scene", "catinv-scene", 1, 1)]
+    assert keys(_inventory(provenance="hybrid")) == [("era", "catinv-era", 1, 1)]
     assert keys(_inventory(provenance="catalog")) == [
+        ("era", "catinv-era", 2, 0),
         ("origin", "catinv-origin", 1, 0),
-        ("scene", "catinv-scene", 2, 0),
     ]
 
     inventory = "/api/genres/taxonomy/facets"
     response = test_app.get(inventory, params={"q": "catinv", "provenance": "catalog"})
     assert response.status_code == 200
     assert [item["slug"] for item in response.json()["items"]] == [
+        "catinv-era",
         "catinv-origin",
-        "catinv-scene",
     ]
     assert response.json()["total_count"] == 2
     assert len(test_app.get(inventory, params={"q": "catinv"}).json()["items"]) == 3
@@ -254,9 +254,9 @@ def test_empty_or_inactive_catalog_leaves_the_inventory_unchanged(pg_db):
 
     hybrid_artist = _hybrid_tag_artist("c")
     before = _inventory()
-    assert before == [{**SCENE, "artist_count": 1, "hybrid_count": 1, "aliases": []}]
+    assert before == [{**ERA, "artist_count": 1, "hybrid_count": 1, "aliases": []}]
     with transaction_scope() as session:
-        _catalog_facet(session, hybrid_artist, **SCENE, active=False)
+        _catalog_facet(session, hybrid_artist, **ERA, active=False)
     assert _inventory() == before
     assert _inventory(provenance="catalog") == []
 
@@ -273,8 +273,8 @@ def test_duplicate_suggestions_skip_values_only_the_catalog_carries(pg_db, test_
             curated_artist,
             [
                 {
-                    "type": "label",
-                    "value": "Catinvlabel Records",
+                    "type": "origin",
+                    "value": "Catinv Place",
                     "confidence": "high",
                     "rationale": "test fixture",
                 }
@@ -289,17 +289,17 @@ def test_duplicate_suggestions_skip_values_only_the_catalog_carries(pg_db, test_
         _catalog_facet(
             session,
             catalog_artist,
-            dimension="label",
-            slug="catinvlabel",
-            name="Catinvlabel",
+            dimension="origin",
+            slug="catinv",
+            name="Catinv",
         )
 
     assert {row["slug"] for row in _inventory()} == {
-        "catinvlabel",
-        "catinvlabel-records",
+        "catinv",
+        "catinv-place",
     }
     response = test_app.get(
-        "/api/genres/taxonomy/facet-duplicates", params={"dimension": "label"}
+        "/api/genres/taxonomy/facet-duplicates", params={"dimension": "origin"}
     )
     assert response.status_code == 200
     slugs = {
@@ -307,4 +307,4 @@ def test_duplicate_suggestions_skip_values_only_the_catalog_carries(pg_db, test_
         for pair in response.json()["items"]
         for slug in (pair["left"]["slug"], pair["right"]["slug"])
     }
-    assert "catinvlabel" not in slugs
+    assert "catinv" not in slugs

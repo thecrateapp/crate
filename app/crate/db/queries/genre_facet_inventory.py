@@ -95,6 +95,7 @@ def list_facet_inventory(
     offset: int,
     provenance: str | None = None,
     include_catalog: bool = True,
+    include_entities: bool = True,
     session=None,
 ) -> list[dict]:
     """List facet values with distinct artist and hybrid-tag counts.
@@ -114,6 +115,7 @@ def list_facet_inventory(
                 offset=offset,
                 provenance=provenance,
                 include_catalog=include_catalog,
+                include_entities=include_entities,
                 session=current,
             )
 
@@ -144,6 +146,7 @@ def list_facet_inventory(
                   AND (CAST(:provenance AS text) IS NULL
                        OR {_PROVENANCE_GROUP} = :provenance)
                   AND (:include_catalog OR source.provenance <> 'catalog')
+                  AND (:include_entities OR source.dimension NOT IN ('scene', 'label'))
                   AND (strpos(lower(source.facet_name), :query) > 0
                        OR strpos(source.dimension || ':' || source.facet_slug, :query) > 0
                        OR EXISTS (
@@ -165,6 +168,7 @@ def list_facet_inventory(
                 "dimension": dimension,
                 "provenance": provenance,
                 "include_catalog": include_catalog,
+                "include_entities": include_entities,
                 "limit": limit,
                 "offset": offset,
             },

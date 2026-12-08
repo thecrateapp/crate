@@ -15,10 +15,12 @@ import { Input } from "@crate/ui/shadcn/input";
 import { AdminSelect } from "@/components/ui/AdminSelect";
 import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
 import { useActionLLMStatus } from "@/hooks/use-llm";
-import { FACET_DIMENSIONS, type FacetDimension } from "@/lib/catalog-facets";
+import type { EntityKind } from "@/lib/entities-api";
 import { ArtistFacetReviewList } from "./ArtistFacetReviewList";
 import {
   DIMENSION_LABEL,
+  EDITABLE_FACET_DIMENSIONS,
+  type ArtistFacetDimension,
   MAX_ARTIST_FACETS,
   catalogCoverageLine,
   normalizeFacetValue,
@@ -39,7 +41,7 @@ export {
   type ArtistFacetProposalResult,
 } from "./artistFacetReview";
 
-const DIMENSION_OPTIONS = FACET_DIMENSIONS.map((dimension) => ({
+const DIMENSION_OPTIONS = EDITABLE_FACET_DIMENSIONS.map((dimension) => ({
   value: dimension,
   label: DIMENSION_LABEL[dimension],
 }));
@@ -54,13 +56,13 @@ function AddFacetForm({
   valueInput,
 }: {
   disabled: boolean;
-  onAdd: (type: FacetDimension, value: string) => void;
+  onAdd: (type: ArtistFacetDimension, value: string) => void;
   valueInput: RefObject<HTMLInputElement | null>;
 }) {
   const headingId = useId();
   const [dimension, setDimension] = useState("");
   const [value, setValue] = useState("");
-  const type = FACET_DIMENSIONS.find((item) => item === dimension);
+  const type = EDITABLE_FACET_DIMENSIONS.find((item) => item === dimension);
   const ready = !!type && !!normalizeFacetValue(value);
   return (
     <section aria-labelledby={headingId} className="space-y-2">
@@ -136,6 +138,7 @@ export function ArtistFacetInferenceDialog({
   saving,
   onApprove,
   onRefine,
+  canCreateEntities = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -150,12 +153,16 @@ export function ArtistFacetInferenceDialog({
   /** The approval failed; shown above the reviewed values. */
   approveError?: string | null;
   saving: boolean;
-  onApprove: (facets: ArtistFacetApprovalItem[]) => void;
+  canCreateEntities?: boolean;
+  onApprove: (facets: ArtistFacetApprovalItem[], scope?: {
+    entity_dimensions?: EntityKind[];
+    replace_stored_facets?: boolean;
+  }) => void;
   /** Ask the AI for the given dimensions. Never called without a click. */
-  onRefine?: (dimensions: FacetDimension[]) => void;
+  onRefine?: (dimensions: ArtistFacetDimension[]) => void;
 }) {
   const model = useActionLLMStatus("artists.facets.infer");
-  const review = useArtistFacetReview(proposal);
+  const review = useArtistFacetReview(proposal, canCreateEntities);
   const valueInput = useRef<HTMLInputElement>(null);
   const catalog = proposal?.catalog;
   const reviewing = !waiting && !error && proposal !== null;
@@ -281,8 +288,19 @@ export function ArtistFacetInferenceDialog({
           </Button>
           {reviewing ? (
             <Button
-              onClick={() => onApprove(selection)}
-              disabled={saving || overCap || selection.length === 0}
+              onClick={() => {
+                if (review.clearedEntities.length || review.clearsStored) {
+                  onApprove(selection, {
+                    ...(review.clearedEntities.length ? { entity_dimensions: review.clearedEntities } : {}),
+                    replace_stored_facets: review.clearsStored || selection.some(
+                      (item) => item.type === "origin" || item.type === "era",
+                    ),
+                  });
+                } else {
+                  onApprove(selection);
+                }
+              }}
+              disabled={saving || overCap || !review.canApprove}
             >
               {saving ? (
                 <Loader2

@@ -382,6 +382,8 @@ def apply_batch(
     ``DROPPED_SAMPLE`` with their reason (``dropped``). Returns the summary, which is also saved on the batch; ``summary`` adds
     caller keys to it (a policy batch has no changes to count).
     """
+    from crate.db.repositories.entities import get_or_create_label_by_mbid
+
     with optional_scope(session) as current:
         batch = (
             current.execute(
@@ -470,6 +472,13 @@ def apply_batch(
                 deletes.append(key)
                 continue
             after = change["after"] or {}
+            mbid = (
+                (after.get("label_mbid") or "").strip()
+                if change["dimension"] == "label"
+                else ""
+            )
+            if mbid:
+                get_or_create_label_by_mbid(mbid, after["name"], session=current)
             confidence = after.get("confidence")
             active = _is_active(
                 change["dimension"],
@@ -487,7 +496,7 @@ def apply_batch(
                     "confidence": confidence,
                     "sources": json.dumps(after.get("sources") or []),
                     "role": after.get("role"),
-                    "label_mbid": after.get("label_mbid"),
+                    "label_mbid": mbid.lower() or None,
                     "active": active,
                     "catalog_version": after.get("catalog_version")
                     or batch["catalog_version"],

@@ -3,9 +3,9 @@
 from uuid import uuid4
 
 import pytest
+from crate.db.tx import transaction_scope
 from sqlalchemy import text
 
-from crate.db.tx import transaction_scope
 from tests.conftest import PG_AVAILABLE
 
 pg_only = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
@@ -206,7 +206,7 @@ def test_merge_moves_catalog_rows_state_and_rejections_to_the_target(pg_db):
 
     # Target: its own catalog rows, a curated value, a rejection and a state.
     _catalog(target, "origin", "irun", "high", batch_id=target_batch)
-    _catalog(target, "scene", "c86", "medium", batch_id=target_batch)
+    _catalog(target, "label", "c86", "medium", batch_id=target_batch)
     _catalog(target, "origin", "olympia", "high", batch_id=target_batch)
     _curated(target, "era", "1990s")
     _rejection(target, "label", "sub-pop")
@@ -214,14 +214,14 @@ def test_merge_moves_catalog_rows_state_and_rejections_to_the_target(pg_db):
 
     # Source: one row per merge case.
     _catalog(source, "origin", "irun", "medium", batch_id=source_batch)  # conflict
-    _catalog(source, "scene", "madchester", "low", active=False, batch_id=source_batch)
+    _catalog(source, "label", "madchester", "low", active=False, batch_id=source_batch)
     _catalog(source, "label", "k-records", "high", batch_id=source_batch)
     # Curated on the target, then rejected by the target.
     _catalog(source, "era", "1990s", "high", batch_id=source_batch)
     _catalog(source, "label", "sub-pop", "high", batch_id=source_batch)
     _curated(source, "origin", "olympia")  # becomes curated on target
-    _rejection(source, "scene", "grunge")
-    _rejection(source, "scene", "c86")  # a person rejected what the target holds
+    _rejection(source, "label", "grunge")
+    _rejection(source, "label", "c86")  # a person rejected what the target holds
     _rejection(source, "label", "sub-pop")  # conflict
     _state(source, "mismatch")
 
@@ -235,7 +235,7 @@ def test_merge_moves_catalog_rows_state_and_rejections_to_the_target(pg_db):
             "batch_id": target_batch,
         },
         # Moved rows keep their confidence, activity and owning batch.
-        ("scene", "madchester"): {
+        ("label", "madchester"): {
             "confidence": "low",
             "active": False,
             "batch_id": source_batch,
@@ -254,8 +254,8 @@ def test_merge_moves_catalog_rows_state_and_rejections_to_the_target(pg_db):
     }
     assert _keys("library_artist_catalog_rejections", target) == {
         ("label", "sub-pop"),
-        ("scene", "grunge"),
-        ("scene", "c86"),
+        ("label", "grunge"),
+        ("label", "c86"),
     }
     # The target keeps its own state.
     assert _state_of(target) == "found"
@@ -268,13 +268,13 @@ def test_deleting_source_artist_does_not_leave_orphans(pg_db):
     shared_batch, source_batch = _batch(), _batch()
 
     _catalog(source, "origin", "irun", batch_id=shared_batch)
-    _catalog(source, "scene", "c86", batch_id=source_batch)
+    _catalog(source, "label", "c86", batch_id=source_batch)
     _rejection(source, "label", "sub-pop")
     _state(source, "found")
     # One sweep planned the same value for both artists, and one only for the source.
     _change(shared_batch, source, "origin", "irun", "source")
     _change(shared_batch, target, "origin", "irun", "target")
-    _change(source_batch, source, "scene", "c86", "source")
+    _change(source_batch, source, "label", "c86", "source")
 
     _merge("Orphan Source", "Orphan Target")
 
@@ -294,9 +294,9 @@ def test_deleting_source_artist_does_not_leave_orphans(pg_db):
             assert left == 0, table
 
     # Everything followed the artist: the target had no state of its own.
-    assert set(_catalog_rows(target)) == {("origin", "irun"), ("scene", "c86")}
+    assert set(_catalog_rows(target)) == {("origin", "irun"), ("label", "c86")}
     assert _keys("library_artist_catalog_rejections", target) == {("label", "sub-pop")}
     assert _state_of(target) == "found"
     # The colliding change keeps the target's own; the other moves.
     assert _changes(shared_batch) == {(target, "origin", "irun"): "target"}
-    assert _changes(source_batch) == {(target, "scene", "c86"): "source"}
+    assert _changes(source_batch) == {(target, "label", "c86"): "source"}

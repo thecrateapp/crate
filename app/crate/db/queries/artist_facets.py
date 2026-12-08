@@ -61,10 +61,8 @@ def get_artists_for_facet(
                 JOIN library_artists a ON a.id = f.artist_id
                 WHERE f.dimension = :dimension
                   AND f.slug = COALESCE((
-                      SELECT canonical.slug
-                      FROM genre_taxonomy_facet_aliases alias
-                      JOIN genre_taxonomy_facet_values canonical
-                        ON canonical.id = alias.facet_id
+                      SELECT alias.slug
+                      FROM artist_facet_aliases alias
                       WHERE alias.dimension = :dimension
                         AND alias.alias_slug = :slug
                       LIMIT 1
@@ -89,10 +87,8 @@ def resolve_artist_facet_slug(
     def _impl(current) -> str:
         value = current.execute(
             text("""
-                SELECT canonical.slug
-                FROM genre_taxonomy_facet_aliases alias
-                JOIN genre_taxonomy_facet_values canonical
-                  ON canonical.id = alias.facet_id
+                SELECT alias.slug
+                FROM artist_facet_aliases alias
                 WHERE alias.dimension = :dimension AND alias.alias_slug = :slug
                 LIMIT 1
             """),

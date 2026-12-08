@@ -52,6 +52,16 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
         "Artist Hero Candidate Analysis", "artwork"
     ),
     "infer_artist_facets": TaskTypeInfo("Artist Facet Proposal", "analysis"),
+    "generate_entity_description": TaskTypeInfo(
+        "Scene or Label Description Draft", "enrichment"
+    ),
+    "infer_entity_artist": TaskTypeInfo(
+        "Artist Scene and Label Proposal", "enrichment"
+    ),
+    "sweep_entity_artists": TaskTypeInfo(
+        "Artist Entity Enrichment Sweep", "enrichment"
+    ),
+    "import_entity_seed": TaskTypeInfo("Scene and Label Vocabulary Import", "library"),
     "generate_playlist_description": TaskTypeInfo(
         "Playlist Description Draft", "playlists"
     ),

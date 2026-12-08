@@ -97,6 +97,10 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     # artwork.hero.analyze call (≤ 90s).
     "analyze_artist_hero_candidate": TaskPoolConfig("ai", 0, 180, 0),
     # Manually requested artist facet proposal, independent of enrichment.
+    "generate_entity_description": TaskPoolConfig("ai", 0, 180, 0),
+    "infer_entity_artist": TaskPoolConfig("ai_bulk", 2, 180, 0),
+    "sweep_entity_artists": TaskPoolConfig("default", 1, 180, 0),
+    "import_entity_seed": TaskPoolConfig("default", 1, 300, 0),
     "infer_artist_facets": TaskPoolConfig("ai", 0, 180, 0),
     # Error inbox: one ops.error.triage call (≤ 90s) plus the 30s call margin; queued
     # by the sync or a backlog.

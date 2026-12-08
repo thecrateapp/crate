@@ -10,10 +10,9 @@ export const CATALOG_FACETS_API = "/api/admin/brain/artist-facets";
 export const CATALOG_FACETS_CAPABILITY = "library.metadata.write";
 export const CATALOG_FACETS_POLICY_CAPABILITY = "settings.manage";
 
-export type FacetDimension = "origin" | "scene" | "label" | "era";
+export type FacetDimension = "origin" | "label" | "era";
 export const FACET_DIMENSIONS: readonly FacetDimension[] = [
   "origin",
-  "scene",
   "label",
   "era",
 ];

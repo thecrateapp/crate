@@ -43,6 +43,8 @@ function rowNotes(row: FacetReviewRow): RowNote[] {
       text: "Will be rejected: the catalog will not offer it again.",
       tone: "warning",
     });
+  if (row.blocked)
+    notes.push({ text: "Creating this entity requires permission to manage scenes and labels.", tone: "warning" });
   if (notes.length) return notes;
   if (row.low && !row.onArtist)
     return [
@@ -56,7 +58,7 @@ function rowNotes(row: FacetReviewRow): RowNote[] {
   if (row.unsupported)
     return [
       {
-        text: `The catalog does not back this ${row.type}.`,
+        text: row.reason ?? "Unsupported proposal.",
         tone: "warning",
       },
     ];
@@ -108,6 +110,7 @@ function FacetRow({
           {row.low ? (
             <InfoBadge tone="warning">Low confidence</InfoBadge>
           ) : null}
+          {row.newEntity && <InfoBadge>{row.type === "scene" ? "New scene" : "New label"}</InfoBadge>}
           {row.unsupported ? (
             <InfoBadge tone="warning">Unsupported</InfoBadge>
           ) : null}
@@ -117,6 +120,21 @@ function FacetRow({
             </span>
           ) : null}
         </div>
+        {row.newEntity && (
+          <dl className="space-y-0.5 text-xs text-text-muted">
+            <div className="flex flex-wrap gap-1">
+              <dt className="sr-only">Attributes</dt>
+              <dd>{[
+                row.newEntity.kind, row.newEntity.place, row.newEntity.country, row.newEntity.genre,
+                [row.newEntity.first_year, row.newEntity.last_year].filter(Boolean).join("–"),
+              ].filter(Boolean).join(" · ")}</dd>
+            </div>
+            {Boolean(row.newEntity.aliases?.length) && <div>
+              <dt className="inline font-medium">Aliases </dt><dd className="inline">{row.newEntity.aliases?.join(", ")}</dd>
+            </div>}
+            {row.newEntity.evidence && <div><dt className="sr-only">Evidence</dt><dd>{row.newEntity.evidence}</dd></div>}
+          </dl>
+        )}
         {row.rationale ? (
           <p className="m-0 text-xs text-text-muted">
             {row.rationale}
@@ -157,7 +175,7 @@ function FacetRow({
             aria-label={`Keep ${row.type} ${row.value}`}
             aria-describedby={notes.length ? noteId : undefined}
             checked={row.kept}
-            disabled={disabled}
+            disabled={disabled || row.unsupported || row.blocked}
             onCheckedChange={(checked) => onKeep(row, checked)}
           />
         </div>

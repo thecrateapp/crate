@@ -565,11 +565,10 @@ def test_mapping_lowercases_and_slugifies() -> None:
     }
     assert [(item["dimension"], item["name"], item["slug"]) for item in mapped] == [
         ("origin", "soñua", "sonua"),
-        ("scene", "madchester", "madchester"),
         ("era", "1990s", "1990s"),
         ("label", "matador records", "matador-records"),
     ]
-    label = mapped[3]
+    label = mapped[2]
     assert label["role"] == "original"
     assert label["label_mbid"] == MBID_A
     assert "role" not in mapped[0]

@@ -67,8 +67,17 @@ INSERT_VALUE = (
 )
 
 
+@pytest.fixture
+def schema_182(pg_db):
+    from crate.db.schema_sections.entities_v183 import drop_entities_v183_schema
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        drop_entities_v183_schema(SessionExecutor(session))
+
+
 @pg_only
-def test_label_dimension_accepted_after_182(pg_db):
+def test_label_dimension_accepted_after_182(schema_182):
     from crate.db.tx import transaction_scope
 
     with transaction_scope() as session:
@@ -91,7 +100,7 @@ def test_label_dimension_accepted_after_182(pg_db):
 
 
 @pg_only
-def test_downgrade_restores_v136_check(pg_db):
+def test_downgrade_restores_v136_check(schema_182):
     from crate.db.schema_sections.catalog_suppressions_v182 import (
         create_catalog_suppressions_v182_schema,
         drop_catalog_suppressions_v182_schema,
@@ -124,7 +133,7 @@ def test_downgrade_restores_v136_check(pg_db):
 
 
 @pg_only
-def test_suppression_checks(pg_db):
+def test_suppression_checks(schema_182):
     from crate.db.tx import transaction_scope
 
     insert = (

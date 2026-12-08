@@ -13,6 +13,7 @@ from crate.api._deps import (
 from crate.audio import get_audio_files, read_tags
 from crate.db.repositories.library import get_library_album
 from crate.db.repositories.library_stats_reads import has_library_catalog_data
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.genre_taxonomy import slugify_genre
 
 import re as _re
@@ -193,9 +194,19 @@ def build_genre_facet_profile(
                 (dimension, facet_slug),
                 {"dimension": dimension, "slug": facet_slug, "name": name},
             )
+    # Display priority, not alphabet: the hero shows only the first few facets,
+    # and an approved scene used to sort last of all and fall off the end.
+    priority = {
+        dimension: position
+        for position, dimension in enumerate(ARTIST_FACET_DIMENSIONS)
+    }
     return sorted(
         facets.values(),
-        key=lambda item: (item["dimension"], item["name"].casefold()),
+        key=lambda item: (
+            priority.get(item["dimension"], len(priority)),
+            item["dimension"],
+            item["name"].casefold(),
+        ),
     )
 
 

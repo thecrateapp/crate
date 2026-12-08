@@ -23,7 +23,7 @@ vi.mock("@/lib/catalog-facets", async (importOriginal) => ({
 
 const items: CatalogFacetSuppression[] = [
   {
-    dimension: "scene",
+    dimension: "origin",
     slug: "madchester",
     mode: "hidden",
     min_confidence: null,
@@ -102,7 +102,7 @@ describe("CatalogSuppressionsPanel", () => {
       }),
     );
     await waitFor(() =>
-      expect(clearMock).toHaveBeenCalledWith("scene", "madchester"),
+      expect(clearMock).toHaveBeenCalledWith("origin", "madchester"),
     );
     await waitFor(() => expect(refetchMock).toHaveBeenCalled());
   });

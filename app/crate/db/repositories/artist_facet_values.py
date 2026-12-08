@@ -10,7 +10,7 @@ from crate.db.repositories.catalog_facets import (
     recompute_value_active,
 )
 from crate.db.tx import optional_scope
-from crate.genre_facets import GENRE_FACET_DIMENSIONS
+from crate.genre_facets import GENRE_FACET_DIMENSIONS, require_stored_facet_dimension
 
 _DIMENSIONS = GENRE_FACET_DIMENSIONS
 
@@ -198,6 +198,7 @@ def merge_artist_facet_values(
     active_by_dimension: Mapping[str, set[str]] | None = None,
 ) -> dict | None:
     dimension = str(dimension or "").strip().lower()
+    require_stored_facet_dimension(dimension)
     source_slug = str(source_slug or "").strip().lower()
     target_slug = str(target_slug or "").strip().lower()
     if dimension not in _DIMENSIONS or not source_slug or not target_slug:

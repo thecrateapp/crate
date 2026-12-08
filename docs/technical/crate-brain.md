@@ -5,7 +5,7 @@ section: operations
 audience: [operator, developer]
 status: canonical
 order: 123
-verified: 2026-12-07
+verified: 2026-12-08
 sources:
   [
     docker-compose.yaml,
@@ -104,8 +104,10 @@ could prune its files.
   pending and how many failed, read from the table Crate keeps. A catalog older than 45
   days is marked as a warning. "Open Crate Brain" goes to the admin page.
 - **Grafana:** the dashboard **Crate application · Crate Brain** (see below).
-- **Admin, Crate Brain:** the connection and the artist facets, with their suppressions.
-  Managing featured labels and scenes from Crate is not built yet.
+- **Admin → Crate Brain** manages the connection, catalog facets and suppressions
+  for era, origin and labels. Crate manages scene membership in the local library.
+  Use **Genres → Scenes** and **Genres → Labels** to edit those entities. See
+  [Scenes and labels](scenes-and-labels.md).
 
 ## Metrics
 
@@ -181,5 +183,4 @@ Not done, and not part of this page's guarantees:
   hand, in a reviewed commit (the contract test checks the form of the reference). A
   deploy recreates the catalog services only where they already run. Adding the image to
   the release manifest is not done.
-- **Managing featured labels and scenes from Crate.**
 - **The metrics contract copy** is checked by hand, not against the service.

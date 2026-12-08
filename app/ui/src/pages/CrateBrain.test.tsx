@@ -49,7 +49,7 @@ const brainStatus: BrainStatus = {
       key: "artist_facets",
       label: "Artist facets",
       state: "active",
-      detail: "Origin, scene, label and era of library artists.",
+      detail: "Origin, label and era of library artists.",
     },
     {
       key: "albums",
@@ -101,7 +101,7 @@ const status = {
   last_refresh: "2026-12-06T03:00:00Z",
   counts: {
     origin: { high: 120, medium: 30, low: 4 },
-    scene: { medium: 12 },
+    label: { medium: 12 },
   },
   pending: 2,
   mismatches: 3,
@@ -112,7 +112,6 @@ const status = {
 const policy = {
   min_confidence: {
     origin: "medium",
-    scene: "medium",
     label: "medium",
     era: "medium",
   },
@@ -138,7 +137,7 @@ function batch(overrides: Partial<CatalogFacetBatch>): CatalogFacetBatch {
 const previewed = batch({
   id: 7,
   counts: {
-    scene: { add: 3, update: 1 },
+    label: { add: 3, update: 1 },
     era: { remove: 2 },
   },
 });
@@ -162,7 +161,7 @@ const policyBatch = batch({
 const change: CatalogFacetChange = {
   artist_id: 11,
   artist_name: "Negu Gorriak",
-  dimension: "scene",
+  dimension: "label",
   slug: "basque-rock",
   action: "add",
   before: null,
@@ -257,7 +256,7 @@ beforeEach(() => {
     }),
     [`PUT ${API}/policy`]: () => ({
       ...policy,
-      min_confidence: { ...policy.min_confidence, scene: "high" },
+      min_confidence: { ...policy.min_confidence, label: "high" },
       change: { batch_id: 10, turned_active: 0, turned_inactive: 12 },
     }),
     [`DELETE ${API}/rejections`]: () => ({ cleared: true }),
@@ -694,7 +693,7 @@ describe("CrateBrain artist facets", () => {
     const counts = within(detail).getByRole("table", {
       name: "Changes by dimension",
     });
-    const scene = within(counts).getByRole("row", { name: /scene/ });
+    const scene = within(counts).getByRole("row", { name: /label/ });
     expect(
       within(scene)
         .getAllByRole("cell")
@@ -714,7 +713,7 @@ describe("CrateBrain artist facets", () => {
       within(added)
         .getAllByRole("cell")
         .map((cell) => cell.textContent),
-    ).toEqual(["Negu Gorriak", "Scene", "basque rock", "add"]);
+    ).toEqual(["Negu Gorriak", "Label", "basque rock", "add"]);
     expect(
       within(detail).queryByRole("button", { name: "Undo batch 7" }),
     ).toBeNull();
@@ -900,18 +899,25 @@ describe("CrateBrain artist facets", () => {
     );
   });
 
+  it("no longer lists scene in the policy panel", async () => {
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Policy" });
+    expect(await within(panel).findByRole("combobox", { name: "Minimum confidence for label" })).toBeVisible();
+    expect(within(panel).queryByRole("combobox", { name: "Minimum confidence for scene" })).toBeNull();
+  });
+
   it("saves one policy change as a partial update", async () => {
     renderPage();
     const panel = await screen.findByRole("region", { name: "Policy" });
     await userEvent.click(
       await within(panel).findByRole("combobox", {
-        name: "Minimum confidence for scene",
+        name: "Minimum confidence for label",
       }),
     );
     await userEvent.click(await screen.findByRole("option", { name: "high" }));
     await waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith(`${API}/policy`, "PUT", {
-        min_confidence: { scene: "high" },
+        min_confidence: { label: "high" },
       }),
     );
     expect(toast.success).toHaveBeenCalledWith(
@@ -941,7 +947,7 @@ describe("CrateBrain artist facets", () => {
     await userEvent.click(
       within(panel).getByRole("combobox", { name: "Dimension" }),
     );
-    await userEvent.click(await screen.findByRole("option", { name: "scene" }));
+    await userEvent.click(await screen.findByRole("option", { name: "label" }));
     await userEvent.type(
       within(panel).getByRole("textbox", { name: "Slug" }),
       "basque-rock",
@@ -952,12 +958,12 @@ describe("CrateBrain artist facets", () => {
     await waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith(`${API}/rejections`, "DELETE", {
         artist_id: 11,
-        dimension: "scene",
+        dimension: "label",
         slug: "basque-rock",
       }),
     );
     expect(toast.success).toHaveBeenCalledWith(
-      "Rejection undone: the catalog may offer scene basque-rock again",
+      "Rejection undone: the catalog may offer label basque-rock again",
     );
   });
 });

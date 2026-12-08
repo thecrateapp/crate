@@ -47,6 +47,7 @@ export function FacetPillRow({
   className?: string;
 }) {
   if (!items.length) return null;
+  const hidden = items.length - max;
   return (
     <div
       className={cn(
@@ -58,6 +59,15 @@ export function FacetPillRow({
       {items.slice(0, max).map((item) => (
         <FacetPill key={`${item.dimension}:${item.slug}`} item={item} />
       ))}
+      {hidden > 0 ? (
+        <span
+          data-slot="facet-pill-overflow"
+          className="inline-flex min-h-8 items-center rounded-full border border-dashed border-border-quiet px-3 py-1 font-mono text-filter-chip font-normal tracking-chip"
+        >
+          +{hidden}
+          <span className="sr-only"> more facets</span>
+        </span>
+      ) : null}
     </div>
   );
 }

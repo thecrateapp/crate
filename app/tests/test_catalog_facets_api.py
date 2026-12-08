@@ -13,10 +13,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
-
 from crate.catalog_brain.client import BrainClient
 from crate.db.tx import read_scope, transaction_scope
+from sqlalchemy import text
+
 from tests.conftest import PG_AVAILABLE
 
 pytestmark = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
@@ -178,7 +178,7 @@ def test_status_reports_counts_states_and_last_refresh(api, service):
     artist = _artist()
     service.facets[artist["mbid"]] = [
         _facet("origin", "Irun"),
-        _facet("scene", "C86", "low"),
+        _facet("label", "C86", "low"),
     ]
     _sweep(artist, service, mode="auto")
     other = _artist("Catalog Api Other")
@@ -190,7 +190,7 @@ def test_status_reports_counts_states_and_last_refresh(api, service):
 
     assert body["last_refresh"] is not None
     # Inactive (low) rows are counted too.
-    assert body["counts"] == {"origin": {"high": 1}, "scene": {"low": 1}}
+    assert body["counts"] == {"origin": {"high": 1}, "label": {"low": 1}}
     assert body["mismatches"] == 1
     assert body["pending"] == 0
     assert body["not_found"] == 0
@@ -258,7 +258,6 @@ def test_policy_reads_the_stored_policy(api):
 
     assert body == {
         "min_confidence": {
-            "scene": "medium",
             "era": "medium",
             "origin": "medium",
             "label": "medium",
@@ -271,20 +270,20 @@ def test_policy_change_reevaluates_active(api, service):
     artist = _artist()
     service.facets[artist["mbid"]] = [
         _facet("origin", "Irun", "high"),
-        _facet("scene", "C86", "medium"),
+        _facet("label", "C86", "medium"),
         _facet("era", "1990s", "low"),
     ]
     _sweep(artist, service, mode="auto")
-    assert _assigned(artist["id"]) == {("origin", "irun"), ("scene", "c86")}
+    assert _assigned(artist["id"]) == {("origin", "irun"), ("label", "c86")}
 
     response = api.put(
         f"{BASE}/policy",
-        json={"min_confidence": {"scene": "high", "era": "low"}},
+        json={"min_confidence": {"label": "high", "era": "low"}},
     )
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["min_confidence"]["scene"] == "high"
+    assert body["min_confidence"]["label"] == "high"
     assert body["min_confidence"]["era"] == "low"
     assert body["min_confidence"]["origin"] == "medium"
     assert body["modes"]["sweep"] == "auto"
@@ -299,14 +298,14 @@ def test_policy_change_reevaluates_active(api, service):
     assert newest["summary"]["turned_inactive"] == 1
 
     # The same values again: nothing changed, no batch.
-    again = api.put(f"{BASE}/policy", json={"min_confidence": {"scene": "high"}})
+    again = api.put(f"{BASE}/policy", json={"min_confidence": {"label": "high"}})
     assert again.json()["change"] is None
     assert api.get(f"{BASE}/batches").json()["items"][0]["id"] == change["batch_id"]
 
     # Only a mode: a policy batch too, with nothing turned.
     modes = api.put(f"{BASE}/policy", json={"modes": {"refresh": "review"}})
     assert modes.json()["modes"]["refresh"] == "review"
-    assert modes.json()["min_confidence"]["scene"] == "high"
+    assert modes.json()["min_confidence"]["label"] == "high"
     mode_change = modes.json()["change"]
     assert mode_change["turned_active"] == mode_change["turned_inactive"] == 0
     newest = api.get(f"{BASE}/batches").json()["items"][0]
@@ -330,7 +329,7 @@ def test_retrying_a_failed_policy_change_repairs_the_rows(api, service, monkeypa
     from crate.api import catalog_facets as module
 
     artist = _artist()
-    service.facets[artist["mbid"]] = [_facet("scene", "C86", "medium")]
+    service.facets[artist["mbid"]] = [_facet("label", "C86", "medium")]
     _sweep(artist, service, mode="auto")
     real = module.record_policy_change
     calls = {"n": 0}
@@ -342,7 +341,7 @@ def test_retrying_a_failed_policy_change_repairs_the_rows(api, service, monkeypa
         return real(*args, **kwargs)
 
     monkeypatch.setattr(module, "record_policy_change", fails_once)
-    body = {"min_confidence": {"scene": "high"}}
+    body = {"min_confidence": {"label": "high"}}
 
     with pytest.raises(RuntimeError):
         api.put(f"{BASE}/policy", json=body)
@@ -363,9 +362,9 @@ def test_a_failed_undo_rolls_back_and_can_be_retried(api, service, monkeypatch):
     from crate.db.repositories import catalog_facets as repo
 
     artist = _artist()
-    service.facets[artist["mbid"]] = [_facet("scene", "C86", "medium")]
+    service.facets[artist["mbid"]] = [_facet("label", "C86", "medium")]
     _sweep(artist, service, mode="auto")
-    set_setting("catalog_facets.min_confidence.scene", "high")
+    set_setting("catalog_facets.min_confidence.label", "high")
     service.facets[artist["mbid"]] = [_facet("origin", "Irun")]
     second = _sweep(artist, service, mode="auto")["batch_id"]
     real = repo.reevaluate_active
@@ -395,7 +394,7 @@ def test_a_failed_undo_rolls_back_and_can_be_retried(api, service, monkeypatch):
     "body",
     [
         {"catalog_brain_url": "http://elsewhere.test"},
-        {"min_confidence": {"scene": "very-high"}},
+        {"min_confidence": {"label": "very-high"}},
         {"min_confidence": {"genre": "high"}},
         {"modes": {"sweep": "sometimes"}},
         {"modes": {"nightly": "auto"}},
@@ -455,7 +454,7 @@ def test_preview_does_not_change_assignments_and_apply_does(api, service):
     artist = _artist("Preview Artist")
     service.facets[artist["mbid"]] = [
         _facet("origin", "Irun"),
-        _facet("scene", "C86", "medium"),
+        _facet("label", "C86", "medium"),
     ]
     summary = _sweep(artist, service, mode="review")
     batch_id = summary["batch_id"]
@@ -465,7 +464,7 @@ def test_preview_does_not_change_assignments_and_apply_does(api, service):
     assert detail.status_code == 200, detail.text
     body = detail.json()
     assert body["batch"]["status"] == "previewed"
-    assert body["batch"]["counts"] == {"origin": {"add": 1}, "scene": {"add": 1}}
+    assert body["batch"]["counts"] == {"origin": {"add": 1}, "label": {"add": 1}}
     assert body["changes"]["has_more"] is True
     change = body["changes"]["items"][0]
     assert change["artist_name"] == "Preview Artist"
@@ -482,9 +481,9 @@ def test_preview_does_not_change_assignments_and_apply_does(api, service):
     assert applied.json()["total"] == 2
     assert applied.json()["by_dimension"] == {
         "origin": {"add": 1},
-        "scene": {"add": 1},
+        "label": {"add": 1},
     }
-    assert _assigned(artist["id"]) == {("origin", "irun"), ("scene", "c86")}
+    assert _assigned(artist["id"]) == {("origin", "irun"), ("label", "c86")}
     assert api.post(f"{BASE}/batches/{batch_id}/apply").status_code == 409
 
 
@@ -513,11 +512,11 @@ def test_undo_batch_restores_assignments(api, service):
     from crate.db.cache_settings import set_setting
 
     artist = _artist()
-    service.facets[artist["mbid"]] = [_facet("scene", "C86", "medium")]
+    service.facets[artist["mbid"]] = [_facet("label", "C86", "medium")]
     first = _sweep(artist, service, mode="auto")
-    assert _assigned(artist["id"]) == {("scene", "c86")}
+    assert _assigned(artist["id"]) == {("label", "c86")}
     # The policy changes behind the stored rows' back (no reevaluation)...
-    set_setting("catalog_facets.min_confidence.scene", "high")
+    set_setting("catalog_facets.min_confidence.label", "high")
     service.facets[artist["mbid"]] = [_facet("origin", "Irun")]
     second = _sweep(artist, service, mode="auto")
     assert _assigned(artist["id"]) == {("origin", "irun")}
@@ -533,17 +532,17 @@ def test_undo_batch_restores_assignments(api, service):
     assert _assigned(artist["id"]) == set()
     assert api.post(f"{BASE}/batches/{second['batch_id']}/undo").status_code == 409
 
-    set_setting("catalog_facets.min_confidence.scene", "medium")
+    set_setting("catalog_facets.min_confidence.label", "medium")
     assert api.post(f"{BASE}/batches/{first['batch_id']}/undo").status_code == 200
     assert _assigned(artist["id"]) == set()
 
 
 def test_policy_batches_cannot_be_applied_or_undone(api, service):
     artist = _artist()
-    service.facets[artist["mbid"]] = [_facet("scene", "C86", "medium")]
+    service.facets[artist["mbid"]] = [_facet("label", "C86", "medium")]
     _sweep(artist, service, mode="auto")
     change = api.put(
-        f"{BASE}/policy", json={"min_confidence": {"scene": "high"}}
+        f"{BASE}/policy", json={"min_confidence": {"label": "high"}}
     ).json()["change"]
 
     assert api.post(f"{BASE}/batches/{change['batch_id']}/undo").status_code == 409
@@ -562,7 +561,7 @@ def test_older_preview_cannot_be_applied_after_a_newer_one(api, service):
     older = run_sweep(
         [covered, left_out], service.client(), kind="sweep", mode="review"
     )
-    service.facets[covered["mbid"]] = [_facet("scene", "C86")]
+    service.facets[covered["mbid"]] = [_facet("label", "C86")]
     newer = _sweep(covered, service)
 
     # The older batch keeps only the artist the newer one did not cover.
@@ -583,7 +582,7 @@ def test_older_preview_cannot_be_applied_after_a_newer_one(api, service):
     assert response.status_code == 409
     assert _assigned(covered["id"]) == set()
     assert api.post(f"{BASE}/batches/{again['batch_id']}/apply").status_code == 200
-    assert _assigned(covered["id"]) == {("scene", "c86")}
+    assert _assigned(covered["id"]) == {("label", "c86")}
 
 
 @pytest.mark.parametrize(
@@ -697,12 +696,12 @@ def test_clearing_a_rejection_validates_the_body(api):
 
 def test_suppressions_require_library_metadata_write(api):
     api.caps.discard(METADATA)
-    body = {"dimension": "scene", "slug": "madchester", "mode": "hidden", "reason": "x"}
+    body = {"dimension": "label", "slug": "madchester", "mode": "hidden", "reason": "x"}
 
     assert api.get(f"{BASE}/suppressions").status_code == 403
     assert api.put(f"{BASE}/suppressions", json=body).status_code == 403
     assert (
-        api.delete(f"{BASE}/suppressions?dimension=scene&slug=madchester").status_code
+        api.delete(f"{BASE}/suppressions?dimension=label&slug=madchester").status_code
         == 403
     )
 
@@ -711,13 +710,13 @@ def test_put_then_delete_restores_assignments(api, service):
     first, second = _artist("Suppress One"), _artist("Suppress Two")
     for artist in (first, second):
         service.facets[artist["mbid"]] = [
-            _facet("scene", "Madchester"),
+            _facet("label", "Madchester"),
             _facet("origin", "Irun"),
         ]
         _sweep(artist, service, mode="auto")
-    assert ("scene", "madchester") in _assigned(first["id"])
+    assert ("label", "madchester") in _assigned(first["id"])
     body = {
-        "dimension": "scene",
+        "dimension": "label",
         "slug": "madchester",
         "mode": "hidden",
         "reason": "too broad",
@@ -732,20 +731,20 @@ def test_put_then_delete_restores_assignments(api, service):
         assert _assigned(artist["id"]) == {("origin", "irun")}
     listed = api.get(f"{BASE}/suppressions").json()["items"]
     assert [(item["dimension"], item["slug"]) for item in listed] == [
-        ("scene", "madchester")
+        ("label", "madchester")
     ]
     assert listed[0]["reason"] == "too broad"
     assert listed[0]["mode"] == "hidden"
     assert listed[0]["affected_artists"] == 2
 
-    deleted = api.delete(f"{BASE}/suppressions?dimension=scene&slug=madchester")
+    deleted = api.delete(f"{BASE}/suppressions?dimension=label&slug=madchester")
 
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["turned_active"] == 2
     for artist in (first, second):
-        assert _assigned(artist["id"]) == {("scene", "madchester"), ("origin", "irun")}
+        assert _assigned(artist["id"]) == {("label", "madchester"), ("origin", "irun")}
     assert api.get(f"{BASE}/suppressions").json()["items"] == []
-    again = api.delete(f"{BASE}/suppressions?dimension=scene&slug=madchester")
+    again = api.delete(f"{BASE}/suppressions?dimension=label&slug=madchester")
     assert again.status_code == 404
 
 
@@ -763,6 +762,6 @@ def test_put_then_delete_restores_assignments(api, service):
     ],
 )
 def test_invalid_mode_combination_is_422(api, body):
-    valid = {"dimension": "scene", "slug": "madchester", "reason": "why"}
+    valid = {"dimension": "label", "slug": "madchester", "reason": "why"}
 
     assert api.put(f"{BASE}/suppressions", json={**valid, **body}).status_code == 422

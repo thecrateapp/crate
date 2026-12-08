@@ -165,7 +165,7 @@ def test_merge_moves_source_node_facets_to_the_target(pg_db, test_app):
     upsert_genre_taxonomy_node("facet-merge-target", name="Facet Merge Target")
     shared = {"dimension": "era", "name": "1980s"}
     replace_genre_taxonomy_facets(
-        "facet-merge-source", [shared, {"dimension": "scene", "name": "East Bay"}]
+        "facet-merge-source", [shared, {"dimension": "origin", "name": "East Bay"}]
     )
     replace_genre_taxonomy_facets(
         "facet-merge-target", [shared, {"dimension": "mood", "name": "Urgent"}]
@@ -194,5 +194,5 @@ def test_merge_moves_source_node_facets_to_the_target(pg_db, test_app):
     assert [tuple(row) for row in facets] == [
         ("era", "1980s"),
         ("mood", "urgent"),
-        ("scene", "east-bay"),
+        ("origin", "east-bay"),
     ]

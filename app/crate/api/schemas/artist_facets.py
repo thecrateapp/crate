@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from crate.entities import NewEntityProposal
+
 # Mirrors crate.genre_facets.ARTIST_FACET_DIMENSIONS (a test keeps them equal).
 ArtistFacetDimension = Literal["scene", "era", "origin", "label"]
 ArtistFacetOrigin = Literal["catalog", "ai", "manual"]
@@ -16,15 +18,17 @@ class ArtistFacetInferRequest(BaseModel):
         max_length=4,
         description=(
             "Dimensions to refine with AI. Without it the catalog is asked first "
-            "and, when it answers, its values are the proposal and no AI is "
-            "called. With it the AI proposes values for these dimensions only, "
-            "starting from the catalog's values."
+            "and the model reviews entity membership against the vocabulary. "
+            "When specified, the model considers only the requested dimensions "
+            "that the catalog cannot supply directly."
         ),
     )
 
 
 class ArtistFacetApproval(BaseModel):
     type: ArtistFacetDimension
+    entity_slug: str | None = Field(default=None, max_length=200)
+    new_entity: NewEntityProposal | None = None
     value: str = Field(min_length=1, max_length=100)
     confidence: Literal["high", "medium", "low"]
     rationale: str = Field(default="", max_length=240)
@@ -52,6 +56,15 @@ class ArtistFacetApprovalRequest(BaseModel):
             "rationale, provenance), whatever its `origin` here."
         ),
     )
+    entity_dimensions: list[Literal["scene", "label"]] | None = Field(
+        default=None,
+        max_length=2,
+        description="Entity membership sets to replace, including any explicitly cleared sets.",
+    )
+    replace_stored_facets: bool | None = Field(
+        default=None,
+        description="Whether this approval replaces the stored eras and origins.",
+    )
     task_id: str | None = Field(
         default=None,
         max_length=64,
@@ -78,4 +91,5 @@ __all__ = [
     "ArtistFacetDimension",
     "ArtistFacetInferRequest",
     "ArtistFacetOrigin",
+    "NewEntityProposal",
 ]

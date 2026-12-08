@@ -10,9 +10,9 @@ from functools import partial
 from uuid import uuid4
 
 import pytest
+from crate.db.tx import read_scope, transaction_scope
 from sqlalchemy import text
 
-from crate.db.tx import read_scope, transaction_scope
 from tests.conftest import PG_AVAILABLE
 
 pytestmark = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
@@ -189,35 +189,39 @@ def test_list_filters_by_state_and_query(api):
 
 
 def test_detail_includes_crate_usage_and_hybrid_tags(api):
+    from crate.db.repositories.entities import (
+        assign_artist,
+        create_entity,
+        set_raw_tag_links,
+    )
+
     from tests.test_artist_facets import _insert_artist, _seed_hybrid_tag
 
     token = uuid4().hex[:6]
     scene_name = f"Reg Scene {token}"
-    slug = scene_name.lower().replace(" ", "-")
+    scene = create_entity(
+        "scene", {"name": scene_name, "kind": "collective"}, source="seed"
+    )
+    slug = scene["slug"]
     tag = f"reg-tag-{token}"
-    genre_id = _seed_hybrid_tag(tag, [{"dimension": "scene", "name": scene_name}])
+    genre_id = _seed_hybrid_tag(tag, [{"dimension": "origin", "name": "Manchester"}])
+    set_raw_tag_links("scene", slug, [tag])
     with transaction_scope() as session:
         artist_id = _insert_artist(session, f"Reg Artist {token}", f"reg-{token}")
         session.execute(
             text("INSERT INTO artist_genres (artist_name, genre_id) VALUES (:n, :g)"),
             {"n": f"Reg Artist {token}", "g": genre_id},
         )
-        session.execute(
-            text(
-                "INSERT INTO library_artist_catalog_facets (artist_id, dimension, "
-                "slug, name, confidence, sources, active, catalog_version) VALUES "
-                "(:a, 'scene', :s, :s, 'high', '[]'::jsonb, true, :v)"
-            ),
-            {"a": artist_id, "s": slug, "v": VERSION},
-        )
+        assign_artist("scene", artist_id, slug, source="manual", session=session)
     _seed(_entry("scene", slug, name=scene_name))
 
     body = api.get(f"{BASE}/scenes/{slug}").json()
 
-    assert body["crate_usage"]["catalog_active"] == 1
+    assert body["crate_usage"]["catalog_active"] == 0
+    assert body["crate_usage"]["curated"] == {"manual": 1}
     assert body["crate_usage"]["hybrid_tag"] == 1
     assert [item["slug"] for item in body["hybrid_tags"]] == [tag]
-    assert body["facets_href"] == f"/genres?view=facets&facet=scene:{slug}"
+    assert body["facets_href"] == f"/genres?view=scenes&scene={slug}"
     assert body["evidence"] == {"artists": 3, "top_artists": []}
 
 

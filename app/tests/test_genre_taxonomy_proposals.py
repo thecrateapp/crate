@@ -429,7 +429,6 @@ def test_mark_as_facet_uses_compact_classification(
         assert "eq_gains" not in schema.model_fields
         facets = [
             {"dimension": "sound", "name": "Hardcore / Punk"},
-            {"dimension": "scene", "name": "Hardcore"},
         ]
         if has_era:
             facets.append({"dimension": "era", "name": "1980s"})

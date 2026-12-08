@@ -351,12 +351,9 @@ def _curated(artist: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dict:
     """Propose facets for one artist; nothing is saved until a curator approves.
 
-    The catalog is asked first. When it answers and no `refine` dimensions were
-    asked for, its values are the proposal and the model is not called (nor the
-    AI action resumed). With `refine`, the model is asked for those dimensions
-    only, with the catalog's values as data. Without a catalog answer the model
-    is asked as before, narrowed to `refine` when given. `curated` lists the
-    facets the artist already has, so the review can show and keep them.
+    The catalog supplies its available facts. Entity membership is assessed
+    against the vocabulary, and a stored-facet-only request skips the model
+    when the catalog covers every requested dimension.
     """
     del config
     from crate.ai.consumers import resume_action
@@ -369,6 +366,7 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
     from crate.db.queries.browse_artist_genres import (
         get_artist_canonical_genres_by_name,
     )
+    from crate.db.queries.entities import get_artist_entity_facts, vocabulary
 
     try:
         refine = _refine_dimensions(params.get("refine"))
@@ -408,7 +406,12 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
     catalog = _catalog_answer(artist) or no_catalog()
     from_catalog = catalog_candidates(catalog)
     curated = _curated(artist)
-    if catalog["available"] and refine is None:
+    if (
+        catalog["available"]
+        and refine
+        and set(refine) <= {"era", "origin"}
+        and set(refine) <= set(catalog["covered"])
+    ):
         return {
             "artist_name": name,
             "facets": from_catalog,
@@ -417,7 +420,10 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
             "model": None,
             "catalog": catalog,
             "curated": curated,
-            "refine": None,
+            "refine": refine,
+            "scenes": [],
+            "labels": [item for item in from_catalog if item["type"] == "label"],
+            "unsupported": [],
             "saved": False,
         }
     try:
@@ -449,21 +455,33 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
         genres = [
             str(value) for value in genres if isinstance(value, (str, int, float))
         ]
+        artist_id = artist.get("id")
+        entity_facts = (
+            get_artist_entity_facts(artist_id) if isinstance(artist_id, int) else {}
+        )
+        dimensions = refine or (["scene", "label"] if catalog["available"] else None)
         proposal = infer_artist_facets(
             artist=dict(artist),
             genres=[str(value) for value in genres],
             tags=[str(value) for value in tags if isinstance(value, (str, int, float))],
             ai_call=ai_call,
-            dimensions=refine,
+            dimensions=dimensions,
             catalog_values=catalog["values"] if catalog["available"] else None,
+            vocabulary=vocabulary(),
+            artist_entities=entity_facts,
         )
     except AIConfigurationError as error:
         return _failed(error)
+    accepted = from_catalog + ai_candidates(
+        proposal.get("facets") or [], catalog=catalog
+    )
     return {
         "artist_name": name,
         **proposal,
-        "facets": from_catalog
-        + ai_candidates(proposal.get("facets") or [], catalog=catalog),
+        "facets": accepted,
+        "scenes": [item for item in accepted if item["type"] == "scene"],
+        "labels": [item for item in accepted if item["type"] == "label"],
+        "artist_entities": entity_facts,
         "catalog": catalog,
         "curated": curated,
         "refine": refine,
