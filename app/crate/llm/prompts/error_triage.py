@@ -210,7 +210,7 @@ def bind_response_model(
             Field(default=None, description=duplicate_field.description),
         ),
         suspected_frames=(
-            list[frame_index],
+            cast(Any, list)[frame_index],
             Field(
                 default_factory=list,
                 max_length=min(MAX_SUSPECTED_FRAMES, frame_count),
