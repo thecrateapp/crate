@@ -11,9 +11,9 @@ import {
 import { ArtistHeroSection } from "@/components/artist/ArtistHeroSection";
 import { ArtistMetadataEditor } from "@/components/artist/ArtistMetadataEditor";
 import { ArtistBioResearchDialog } from "@/components/artist/ArtistBioResearchDialog";
-import { ArtistEntities } from "@/components/artist/ArtistEntities";
+import { ArtistEntityPicker } from "@/components/artist/ArtistEntityPicker";
 import { type ArtistFacetDimension } from "@/components/artist/artistFacetReview";
-import type { EntityKind } from "@/lib/entities-api";
+import { entityAdminPath, type EntityKind } from "@/lib/entities-api";
 import {
   ArtistFacetInferenceDialog,
   type ArtistFacetApprovalItem,
@@ -1465,6 +1465,21 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     mergeArtistInto,
   } = model;
   const pendingSuggestion = data.entity_suggestion_task_id;
+  const [editingEntities, setEditingEntities] = useState<EntityKind>();
+  // Scenes and labels lead the facet row: they are few and curated, so they stay
+  // visible while the long tail of facets folds behind the "+N" marker.
+  const heroFacets = useMemo(
+    () => [
+      ...(data.scenes ?? []).map((item) => ({
+        dimension: "scene", slug: item.slug, name: item.name, href: entityAdminPath("scene", item.slug),
+      })),
+      ...(data.labels ?? []).map((item) => ({
+        dimension: "label", slug: item.slug, name: item.name, href: entityAdminPath("label", item.slug),
+      })),
+      ...(data.facet_profile ?? []),
+    ],
+    [data.scenes, data.labels, data.facet_profile],
+  );
   const { diagnose, diagnosing } = useHealthDiagnosis({
     endpoint: artistManagementApiPath(
       { artistId: data.id, artistEntityUid: data.entity_uid },
@@ -1625,7 +1640,7 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         upcomingShow={upcomingShows[0]}
         popularityScore={popularityScore}
         genreProfile={data.genre_profile}
-        facetProfile={data.facet_profile}
+        facetProfile={heroFacets}
         tags={allTags}
         enriching={enriching}
         isAdmin={isAdmin}
@@ -1667,6 +1682,11 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onDiagnose={() => void diagnose()}
         diagnosing={diagnosing}
         onEditMetadata={() => setShowMetadataEditor(true)}
+        onEditScenes={data.id != null ? () => setEditingEntities("scene") : undefined}
+        onEditLabels={data.id != null ? () => setEditingEntities("label") : undefined}
+        onReviewEntities={
+          pendingSuggestion ? () => void reviewPendingEntities(pendingSuggestion) : undefined
+        }
         onInferFacets={() => void inferArtistFacets()}
         inferringFacets={facetInferenceLoading}
         metadataAction={metadataAction}
@@ -1678,11 +1698,10 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onDelete={() => setShowDeleteConfirm(true)}
         onMerge={() => setShowMergeArtist(true)}
       />
-      <ArtistEntities artistId={data.id} scenes={data.scenes} labels={data.labels}
-        canEdit={canEditMetadata && data.id != null} onChanged={refetch} />
-      {canEditMetadata && pendingSuggestion && (
-        <Button type="button" variant="outline" size="sm" disabled={facetInferenceLoading}
-          onClick={() => void reviewPendingEntities(pendingSuggestion)}>Review entity suggestions</Button>
+      {canEditMetadata && editingEntities && data.id != null && (
+        <ArtistEntityPicker kind={editingEntities} artistId={data.id}
+          assigned={(editingEntities === "scene" ? data.scenes : data.labels) ?? []}
+          onChanged={refetch} onClose={() => setEditingEntities(undefined)} />
       )}
       <ArtistTabsNav tabs={tabs} activeTab={activeTab} onChange={setActiveTab}>
         <ArtistTabContent

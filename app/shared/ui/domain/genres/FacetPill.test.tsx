@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { FacetPill, FacetPillRow } from "./FacetPill";
@@ -72,6 +73,59 @@ describe("FacetPill", () => {
     );
     expect(overflow).toHaveTextContent("+2");
     expect(overflow).toHaveTextContent("more facets");
+  });
+
+  const crowded = [
+    { dimension: "scene", slug: "madchester", name: "madchester" },
+    { dimension: "label", slug: "factory", name: "Factory" },
+    { dimension: "origin", slug: "uk", name: "UK" },
+    { dimension: "era", slug: "1990s", name: "1990s" },
+  ];
+
+  it("expands the hidden facets when the overflow marker is pressed", () => {
+    const { container } = render(<FacetPillRow max={2} items={crowded} />);
+    const toggle = screen.getByRole("button", { name: /\+2 more facets/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(container.querySelectorAll('[data-slot="facet-pill"]')).toHaveLength(
+      4,
+    );
+    expect(screen.getByRole("button", { name: /show fewer facets/i })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("folds the facets back when the expanded row is collapsed", () => {
+    const { container } = render(<FacetPillRow max={2} items={crowded} />);
+    fireEvent.click(screen.getByRole("button", { name: /\+2 more facets/ }));
+    fireEvent.click(screen.getByRole("button", { name: /show fewer facets/i }));
+    expect(container.querySelectorAll('[data-slot="facet-pill"]')).toHaveLength(
+      2,
+    );
+    expect(screen.getByRole("button", { name: /\+2 more facets/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("links a pill that carries an href and leaves the others plain", () => {
+    render(
+      <MemoryRouter>
+        <FacetPillRow
+          max={6}
+          items={[
+            { dimension: "scene", slug: "madchester", name: "madchester", href: "/scenes/madchester" },
+            { dimension: "origin", slug: "uk", name: "UK" },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: /scene:\s?madchester/ })).toHaveAttribute(
+      "href",
+      "/scenes/madchester",
+    );
+    expect(screen.queryByRole("link", { name: /origin/ })).toBeNull();
   });
 
   it("shows no overflow marker when every facet fits", () => {
