@@ -184,6 +184,7 @@ def create_entity(
         saved = _require(current, kind, entity["slug"])
         for alias in entity["aliases"]:
             _add_alias(current, kind, saved, alias)
+        _save_description_attrs(current, kind, entity["slug"], attrs)
         return _require(current, kind, entity["slug"])
 
 
@@ -244,7 +245,17 @@ def update_entity(
             _write_error(error)
         for alias in entity["aliases"]:
             _add_alias(current, kind, entity, alias)
+        _save_description_attrs(current, kind, before["slug"], attrs)
         return _require(current, kind, before["slug"])
+
+
+def _save_description_attrs(
+    session: Session, kind: EntityKind, slug: str, attrs: Mapping[str, Any]
+) -> None:
+    if attrs.get("description") is not None:
+        set_description(
+            kind, slug, attrs["description"], source="manual", session=session
+        )
 
 
 def delete_entity(

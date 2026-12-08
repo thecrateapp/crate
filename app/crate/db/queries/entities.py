@@ -199,6 +199,23 @@ def list_entity_members(
     return [dict(row) for row in rows]
 
 
+def get_entity_page(
+    kind: EntityKind,
+    slug: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    session: Session | None = None,
+) -> dict | None:
+    with _read(session) as current:
+        entity = get_entity(kind, slug, session=current)
+        if entity is not None:
+            entity["members"] = list_entity_members(
+                kind, entity["slug"], limit=limit, offset=offset, session=current
+            )
+        return entity
+
+
 def get_artist_entities(artist_id: int, *, session: Session | None = None) -> dict:
     result = {}
     with _read(session) as current:
@@ -265,6 +282,7 @@ __all__ = [
     "EntityKind",
     "get_artist_entities",
     "get_entity",
+    "get_entity_page",
     "list_entities",
     "list_entity_members",
     "search_entities",

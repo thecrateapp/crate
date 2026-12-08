@@ -71,7 +71,11 @@ def _upsert_entities(
     for kind, entries in (("scene", seed.scenes), ("label", seed.labels)):
         for slug, row in entries.items():
             existing = get_entity(kind, slug, session=current)
-            attributes = {key: value for key, value in row.items() if key != "broader"}
+            attributes = {
+                key: value
+                for key, value in row.items()
+                if key not in {"broader", "description"}
+            }
             attributes["reviewed"] = True
             if genre := row.get("genre_slug"):
                 attributes["genre_slug"] = genres[genre]

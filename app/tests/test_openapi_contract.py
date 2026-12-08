@@ -2163,3 +2163,29 @@ def test_openapi_types_catalog_facet_admin_routes(test_app):
         assert operation["responses"][status]["content"]["application/json"]["schema"][
             "$ref"
         ].endswith(f"/{model}")
+
+
+def test_openapi_exposes_authenticated_scene_and_label_entities(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    for kind, schema in (("scenes", "SceneOut"), ("labels", "LabelOut")):
+        base = f"/api/{kind}"
+        operations = {
+            "": ("get", "post"),
+            "/{slug}": ("get", "patch", "delete"),
+            "/{slug}/aliases": ("post",),
+            "/{slug}/aliases/{alias_slug}": ("delete",),
+            "/{slug}/merge": ("post",),
+            "/{slug}/artists": ("get",),
+            "/{slug}/artists/{artist_id}": ("put", "delete"),
+        }
+        if kind == "scenes":
+            operations["/{slug}/anchors"] = ("put",)
+        for path, methods in operations.items():
+            for method in methods:
+                operation = paths[base + path][method]
+                assert operation["tags"] == ["genres"]
+                assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+        detail = paths[f"{base}/{{slug}}"]["get"]
+        assert detail["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{schema}")

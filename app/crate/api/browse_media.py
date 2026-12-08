@@ -253,7 +253,13 @@ def api_search(
     scope = scope if scope in ("local", "auto", "federated") else "local"
     if scope == "local":
         results = search_local_library(q_stripped, capped_limit)
-        return _without_server_paths(results) if is_access_token else results
+        if is_access_token:
+            return _without_server_paths(results)
+        if fields == "entities":
+            from crate.db.queries.entities import search_entities
+
+            return {**results, **search_entities(q_stripped, limit=min(capped_limit, 8))}
+        return results
 
     use_global_catalog = scope == "auto"
     global_catalog_revision = ""
