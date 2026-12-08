@@ -167,9 +167,16 @@ def get_artist_genre_page_data(
 ) -> dict:
     """Read the artist page's genres, genre profile and facets in one scope."""
     from crate.db.queries.artist_facets import get_artist_facets
+    from crate.db.queries.entities import get_artist_entities
 
     with read_scope() as session:
+        entities = (
+            get_artist_entities(artist_id, session=session)
+            if isinstance(artist_id, int)
+            else {"scenes": [], "labels": []}
+        )
         return {
+            **entities,
             "top_genres": _artist_top_genres(session, artist_name),
             "genre_rows": _artist_genre_profile(session, artist_name, profile_limit),
             "facets": (
@@ -237,9 +244,9 @@ def get_all_artist_genre_map_for_shows() -> dict[str, list[str]]:
 __all__ = [
     "get_all_artist_genre_map",
     "get_all_artist_genre_map_for_shows",
+    "get_artist_canonical_genres_by_name",
     "get_artist_genre_page_data",
     "get_artist_genre_profile",
-    "get_artist_canonical_genres_by_name",
     "get_artist_genres_by_name",
     "get_artist_list_genres",
     "get_artist_list_genres_map",

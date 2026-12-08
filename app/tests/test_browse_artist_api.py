@@ -1005,3 +1005,42 @@ def test_artist_detail_keeps_hybrid_facets_independent_of_genre_pill_limit(
         assert "80s Hardcore" in detail["genres"]
     if tags_json:
         assert detail["tags_json"] == ["80s Hardcore"]
+
+
+@pytest.fixture
+def artist_detail_with_entities(pg_db, monkeypatch):
+    from crate.api import browse_artist
+    from crate.db.repositories.artist_facets import replace_artist_facets
+    from crate.db.repositories.entities import assign_artist, create_entity
+    from crate.db.tx import transaction_scope
+
+    from tests.test_entities_migration import insert_artist
+
+    with transaction_scope() as session:
+        artist = insert_artist(session, "example-artist")
+    create_entity(
+        "scene", {"name": "Canterbury Scene", "kind": "collective"}, source="seed"
+    )
+    create_entity("label", {"name": "Fixture Records"}, source="seed")
+    assign_artist("scene", artist, "canterbury-scene", source="manual")
+    assign_artist("label", artist, "fixture-records", source="seed", role="original")
+    replace_artist_facets(artist, [{"type": "era", "value": "1990s"}])
+
+    monkeypatch.setattr(browse_artist, "_require_auth", lambda _: {"id": 1})
+    monkeypatch.setattr(browse_artist, "has_library_data", lambda: True)
+    monkeypatch.setattr(browse_artist, "get_genre_catalog", dict)
+    return browse_artist.api_artist(SimpleNamespace(), "example-artist")
+
+
+def test_artist_page_lists_scene_and_label_entities(artist_detail_with_entities):
+    detail = artist_detail_with_entities
+    assert [row["slug"] for row in detail["scenes"]] == ["canterbury-scene"]
+    assert [(row["slug"], row["role"]) for row in detail["labels"]] == [
+        ("fixture-records", "original")
+    ]
+
+
+def test_hero_facet_profile_still_lists_scene_first(artist_detail_with_entities):
+    facets = artist_detail_with_entities["facet_profile"]
+    assert [row["dimension"] for row in facets] == ["scene", "era", "label"]
+    assert facets[0]["slug"] == artist_detail_with_entities["scenes"][0]["slug"]

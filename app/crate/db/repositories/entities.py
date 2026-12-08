@@ -478,8 +478,15 @@ def replace_artist_assignments(
         _lock(current)
         _require_artist(current, artist_id)
         resolved = [(_require(current, kind, item["slug"]), item) for item in items]
+        existing = set(
+            current.execute(
+                text(f"SELECT {kind}_id FROM artist_{kind}s WHERE artist_id = :artist"),
+                {"artist": artist_id},
+            ).scalars()
+        )
         for entity, item in resolved:
-            _assign(current, kind, artist_id, entity, item)
+            if entity["id"] not in existing:
+                _assign(current, kind, artist_id, entity, item)
         current.execute(
             text(f"""
             DELETE FROM artist_{kind}s WHERE artist_id = :artist AND NOT ({kind}_id = ANY(:ids))

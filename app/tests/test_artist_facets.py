@@ -1690,3 +1690,173 @@ def test_curated_facet_with_a_long_rationale_can_be_kept(pg_db, test_app, monkey
     assert _curated_rows(artist_id) == [
         ("origin", "c86", "high", "manual", None, long_rationale)
     ]
+
+
+def _approve_entity_request(client, artist_id, *facets):
+    return client.post(
+        f"/api/artists/{artist_id}/facets/approve",
+        json={"facets": list(facets)},
+    )
+
+
+def test_approve_writes_scene_membership_and_keeps_stored_facets(pg_db, test_app):
+    from crate.db.queries.entities import get_artist_entities
+    from crate.db.repositories.entities import create_entity
+    from crate.db.tx import read_scope
+
+    artist = _catalog_artist("Approval Artist", "approval-artist")
+    _approve(artist, [{"type": "era", "value": "1990s"}])
+    create_entity(
+        "scene", {"name": "Canterbury Scene", "kind": "collective"}, source="seed"
+    )
+    response = _approve_entity_request(
+        test_app,
+        artist,
+        {
+            "type": "scene",
+            "value": "Canterbury Scene",
+            "entity_slug": "canterbury-scene",
+            "confidence": "high",
+        },
+    )
+    assert response.status_code == 200, response.text
+    with read_scope() as session:
+        assert _facet_rows(session, artist) == [("era", "1990s", "manual", None)]
+    assert [row["slug"] for row in get_artist_entities(artist)["scenes"]] == [
+        "canterbury-scene"
+    ]
+
+
+def test_approve_cap_counts_entities_and_facets(pg_db, test_app):
+    from crate.db.queries.entities import get_artist_entities
+    from crate.db.repositories.entities import create_entity
+
+    artist = _catalog_artist("Approval Cap", "approval-cap")
+    _approve(artist, [{"type": "origin", "value": f"City {n}"} for n in range(12)])
+    create_entity(
+        "scene", {"name": "Canterbury Scene", "kind": "collective"}, source="seed"
+    )
+    response = _approve_entity_request(
+        test_app,
+        artist,
+        {"type": "scene", "value": "Canterbury Scene", "confidence": "high"},
+    )
+    assert response.status_code == 422
+    assert "12" in response.json()["detail"]
+    assert get_artist_entities(artist)["scenes"] == []
+
+
+def test_approve_new_entity_needs_curation_capability(pg_db, test_app, monkeypatch):
+    from crate.db.queries.entities import get_entity
+
+    async def resolve(_middleware, _request):
+        return {"id": 1, "role": "editor"}
+
+    monkeypatch.setattr("crate.api.auth.AuthMiddleware.resolve_user", resolve)
+    artist = _catalog_artist("No Curation", "no-curation")
+    response = _approve_entity_request(
+        test_app,
+        artist,
+        {
+            "type": "scene",
+            "value": "Invented",
+            "confidence": "high",
+            "new_entity": {
+                "name": "Invented",
+                "kind": "collective",
+                "evidence": "fixture",
+            },
+        },
+    )
+    assert response.status_code == 403
+    assert get_entity("scene", "invented") is None
+
+
+def test_approve_resolves_alias_value(pg_db, test_app):
+    from crate.db.queries.entities import get_artist_entities
+    from crate.db.repositories.entities import create_entity
+
+    artist = _catalog_artist("Alias Approval", "alias-approval")
+    create_entity(
+        "scene",
+        {
+            "name": "Canterbury Scene",
+            "kind": "collective",
+            "aliases": ["Canterbury Sound"],
+        },
+        source="seed",
+    )
+    response = _approve_entity_request(
+        test_app,
+        artist,
+        {"type": "scene", "value": "Canterbury Sound", "confidence": "high"},
+    )
+    assert response.status_code == 200, response.text
+    assert [row["slug"] for row in get_artist_entities(artist)["scenes"]] == [
+        "canterbury-scene"
+    ]
+
+
+def test_approve_unknown_scene_value_422(pg_db, test_app):
+    artist = _catalog_artist("Unknown Scene", "unknown-scene")
+    response = _approve_entity_request(
+        test_app,
+        artist,
+        {"type": "scene", "value": "Unknown Scene", "confidence": "high"},
+    )
+    assert response.status_code == 422
+    assert "Unknown scene" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_approve_new_entity_matches_reviewed_task(
+    pg_db, test_app, monkeypatch, changed
+):
+    from crate.db.queries.entities import get_artist_entities, get_entity
+
+    artist = _catalog_artist("Review Artist", "review-artist")
+    draft = {
+        "name": "Reviewed Scene",
+        "kind": "collective",
+        "evidence": "Known fixture",
+    }
+    _completed_task(
+        monkeypatch,
+        artist,
+        {
+            "model": "fixture",
+            "facets": [
+                {
+                    "type": "scene",
+                    "value": draft["name"],
+                    "new_entity": draft,
+                    "origin": "ai",
+                }
+            ],
+        },
+    )
+    submitted = {**draft, "evidence": "Changed evidence"} if changed else draft
+    response = test_app.post(
+        f"/api/artists/{artist}/facets/approve",
+        json={
+            "task_id": "catalog-task",
+            "facets": [
+                {
+                    "type": "scene",
+                    "value": draft["name"],
+                    "confidence": "high",
+                    "new_entity": submitted,
+                }
+            ],
+        },
+    )
+    if changed:
+        assert response.status_code == 422
+        assert get_entity("scene", "reviewed-scene") is None
+        return
+    assert response.status_code == 200, response.text
+    scene = get_entity("scene", "reviewed-scene")
+    assert (scene["source"], scene["reviewed"]) == ("ai", False)
+    assert [
+        (row["source"], row["model"]) for row in get_artist_entities(artist)["scenes"]
+    ] == [("ai", "fixture")]

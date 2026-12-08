@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from crate.db.repositories.catalog_facets import delete_values, reject
 from crate.db.tx import optional_scope
 from crate.genre_facets import (
+    ENTITY_FACET_DIMENSIONS,
     STORED_ARTIST_FACET_DIMENSIONS,
     require_stored_facet_dimension,
     slugify_facet,
@@ -148,25 +149,137 @@ def approve_reviewed_artist_facets(
     facets: list[dict],
     *,
     rejected: Sequence[tuple[str, str]] = (),
+    entity_dimensions: Sequence[str] = (),
+    replace_stored_facets: bool | None = None,
     session: Session | None = None,
 ) -> list[dict]:
-    """Save a reviewed facet set in one transaction.
+    """Save the reviewed values together, preserving membership sets outside the review."""
+    from crate.db.queries.entities import get_entity
+    from crate.db.repositories.entities import (
+        EntityNotFoundError,
+        _lock,
+        create_entity,
+        replace_artist_assignments,
+    )
 
-    Replaces the artist's approved facets (`replace_artist_facets`), remembers
-    the catalog values the curator removed (`rejected`, as `(dimension, slug)`)
-    so later sweeps and reviews leave them out, and deletes the artist's catalog
-    rows for every value now approved, so the facet view never shows a value
-    twice. Nothing is written when any step fails.
-    """
+    groups: dict[str, dict[str, dict]] = {
+        dimension: {} for dimension in entity_dimensions
+    }
+    stored = [
+        facet for facet in facets if facet["type"] in STORED_ARTIST_FACET_DIMENSIONS
+    ]
+    replace_stored = (
+        bool(stored or not facets)
+        if replace_stored_facets is None
+        else replace_stored_facets
+    )
+    if stored and not replace_stored:
+        raise ValueError(
+            "Approval contains stored facets outside its replacement scope"
+        )
+    entity_facets = [
+        facet for facet in facets if facet["type"] in ENTITY_FACET_DIMENSIONS
+    ]
+    if len(stored) + len(entity_facets) != len(facets):
+        raise ValueError("Invalid artist facet dimension")
+
     with optional_scope(session) as current:
-        saved = replace_artist_facets(artist_id, facets, session=current)
-        reject(artist_id, rejected, session=current)
+        _lock(current)
+        found = current.execute(
+            text("SELECT id FROM library_artists WHERE id = :id FOR UPDATE"),
+            {"id": artist_id},
+        ).scalar_one_or_none()
+        if found is None:
+            raise ValueError("Artist does not exist")
+        catalog_keys = []
+        approved_entities = []
+        for facet in entity_facets:
+            kind = facet["type"]
+            value = facet["value"]
+            draft = facet.get("new_entity")
+            if draft:
+                entity = create_entity(
+                    kind, {**draft, "reviewed": False}, source="ai", session=current
+                )
+            else:
+                ref = facet.get("entity_slug") or value
+                entity = get_entity(kind, ref, session=current)
+                if entity is None:
+                    raise EntityNotFoundError(f"Unknown {kind}: {ref}")
+            slug = entity["slug"]
+            source = (
+                "ai" if draft or facet.get("provenance") == "ai_inference" else "manual"
+            )
+            assignments = groups.setdefault(kind, {})
+            if slug not in assignments:
+                assignments[slug] = {
+                    "slug": slug,
+                    "source": source,
+                    "model": facet.get("provenance_model") if source == "ai" else None,
+                    "evidence": (draft or {}).get("evidence")
+                    or facet.get("rationale", ""),
+                }
+                approved_entities.append(
+                    {
+                        "dimension": kind,
+                        "slug": slug,
+                        "name": entity["name"],
+                        "confidence": facet["confidence"],
+                        "rationale": facet.get("rationale", ""),
+                    }
+                )
+            if kind == "label":
+                catalog_keys.extend((("label", slug), ("label", slugify_facet(value))))
+
+        counts = (
+            current.execute(
+                text("""
+            SELECT
+                (SELECT count(*) FROM library_artist_facets WHERE artist_id = :id) AS stored,
+                (SELECT count(*) FROM artist_scenes WHERE artist_id = :id) AS scene,
+                (SELECT count(*) FROM artist_labels WHERE artist_id = :id) AS label
+        """),
+                {"id": artist_id},
+            )
+            .mappings()
+            .one()
+        )
+        stored_count = (
+            len({(f["type"], slugify_facet(f["value"])) for f in stored})
+            if replace_stored
+            else counts["stored"]
+        )
+        total = stored_count + sum(
+            len(groups[kind]) if kind in groups else counts[kind]
+            for kind in ENTITY_FACET_DIMENSIONS
+        )
+        if total > MAX_ARTIST_FACETS:
+            raise ValueError(f"Approve at most {MAX_ARTIST_FACETS} artist facets")
+        saved = (
+            replace_artist_facets(artist_id, stored, session=current)
+            if replace_stored
+            else []
+        )
+        for kind, assignments in groups.items():
+            replace_artist_assignments(
+                kind, artist_id, list(assignments.values()), session=current
+            )
+        reject(
+            artist_id, [key for key in rejected if key[0] != "scene"], session=current
+        )
         delete_values(
             artist_id,
-            [(facet["dimension"], facet["slug"]) for facet in saved],
+            list(
+                dict.fromkeys(
+                    [
+                        *((facet["dimension"], facet["slug"]) for facet in saved),
+                        *catalog_keys,
+                    ]
+                )
+            ),
             session=current,
         )
-    return saved
+    return saved + approved_entities
 
 
 __all__ = [

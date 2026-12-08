@@ -321,7 +321,7 @@ def _build_artist_page_payload(
 ) -> dict | JSONResponse:
     show_location = resolve_show_location(request, user_id)
     cache_key = (
-        f"listen:artist_page:v8:{user_id}:{artist_id}:"
+        f"listen:artist_page:v9:{user_id}:{artist_id}:"
         f"{top_tracks_count}:{shows_limit}:{stats_window}:{stats_limit}:"
         f"{json.dumps(show_location, sort_keys=True)}"
     )
@@ -2493,6 +2493,8 @@ def api_artist(request: Request, name: str):
         "genres": top_genres,
         "genre_profile": genre_profile,
         "facet_profile": facet_profile,
+        "scenes": genre_data.get("scenes", []),
+        "labels": genre_data.get("labels", []),
         "manual_genres": manual_genres,
         "issue_count": get_open_issue_counts_for_artists([artist.get("id")]).get(
             artist.get("id"), 0

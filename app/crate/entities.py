@@ -6,6 +6,8 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from crate.genre_facets import slugify_facet
 
 SCENE_KINDS = ("city", "region", "national", "collective", "translocal")
@@ -20,6 +22,21 @@ class EntityValidationError(ValueError):
     def __init__(self, *problems: str) -> None:
         self.problems = problems
         super().__init__("\n".join(problems))
+
+
+class NewEntityProposal(BaseModel):
+    """Structured draft reviewed before it can create an entity."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    kind: str | None = None
+    place: str | None = None
+    country: str | None = None
+    genre: str | None = None
+    first_year: int | None = None
+    last_year: int | None = None
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+    evidence: str = Field(min_length=1, max_length=2000)
 
 
 def slugify_entity(name: str) -> str:
@@ -121,6 +138,7 @@ __all__ = [
     "SCENE_KINDS",
     "SLUG_PATTERN",
     "EntityValidationError",
+    "NewEntityProposal",
     "find_alias_conflicts",
     "slugify_entity",
     "validate_label",
