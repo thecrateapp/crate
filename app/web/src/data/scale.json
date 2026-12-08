@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 10326,
-  "vitest": 8018,
-  "goTests": 449,
+  "pytest": 10483,
+  "vitest": 8033,
+  "goTests": 453,
   "rustTests": 465,
-  "taskTypes": 179,
-  "migrations": 182,
+  "taskTypes": 183,
+  "migrations": 183,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
@@ -16,6 +16,7 @@
       "propose_genre_taxonomy_node",
       "refine_music_path",
       "analyze_artist_hero_candidate",
+      "generate_entity_description",
       "infer_artist_facets",
       "triage_error_issue",
       "investigate_error_issue",
@@ -25,11 +26,14 @@
       "draft_i18n_translation"
     ],
     "ai_bulk": [
+      "infer_entity_artist",
       "evaluate_error_triage",
       "infer_genre_taxonomy",
       "rebuild_genre_taxonomy_proposals"
     ],
     "default": [
+      "sweep_entity_artists",
+      "import_entity_seed",
       "tidal_download",
       "soulseek_download",
       "delete_artist",
