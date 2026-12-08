@@ -31,7 +31,7 @@ import { GridSkeleton } from "@/components/ui/grid-skeleton";
 import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { GenreTaxonomyExplorer } from "@/components/genres/GenreTaxonomyExplorer";
 import { GenreFacetsPane } from "@/components/genres/GenreFacetsPane";
-import { GenreRegistryPane } from "@/components/genres/GenreRegistryPane";
+import { EntityList } from "@/components/entities/EntityList";
 import { GenreTaxonomyGrid } from "@/components/genres/GenreTaxonomyGrid";
 import { GenreTagsPane } from "@/components/genres/GenreTagsPane";
 import { RawTagFacetDialog } from "@/components/genres/RawTagFacetDialog";
@@ -1041,10 +1041,10 @@ function GenreList() {
           />
         </TabsContent>
         <TabsContent value="scenes">
-          <GenreRegistryPane kind="scene" />
+          <EntityList kind="scene" />
         </TabsContent>
         <TabsContent value="labels">
-          <GenreRegistryPane kind="label" />
+          <EntityList kind="label" />
         </TabsContent>
       </Tabs>
 
