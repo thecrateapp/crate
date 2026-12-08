@@ -1388,6 +1388,10 @@ const approvedLibraryControls = new Map<string, number>([
     "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistHeroSection:ArtistHeroSection",
     1,
   ],
+  [
+    "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistEntities:ArtistEntities",
+    1,
+  ],
   ["app/ui/src/pages/Artist.tsx:@crate/ui/primitives/ErrorState:ErrorState", 4],
 ]);
 // Diego's 1W steering explicitly retains UX glyphs. Each concrete site remains bounded.

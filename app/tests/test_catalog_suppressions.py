@@ -42,7 +42,7 @@ def _suppress(slug="madchester", *, mode="hidden", min_confidence=None, **extra)
     from crate.db.repositories import catalog_suppressions as repo
 
     return repo.set_suppression(
-        extra.pop("dimension", "scene"),
+        extra.pop("dimension", "origin"),
         slug,
         mode=mode,
         min_confidence=min_confidence,
@@ -56,9 +56,9 @@ def _suppress(slug="madchester", *, mode="hidden", min_confidence=None, **extra)
 @pg_only
 def test_hidden_suppression_deactivates_all_rows_of_the_value(pg_db):
     first, second, other = _artist("Sup A"), _artist("Sup B"), _artist("Sup C")
-    _seed_rows(first, [("scene", "madchester", "high"), ("scene", "c86", "high")])
-    _seed_rows(second, [("scene", "madchester", "medium")])
-    _seed_rows(other, [("scene", "c86", "high")])
+    _seed_rows(first, [("origin", "madchester", "high"), ("origin", "c86", "high")])
+    _seed_rows(second, [("origin", "madchester", "medium")])
+    _seed_rows(other, [("origin", "c86", "high")])
 
     result = _suppress()
 
@@ -67,15 +67,15 @@ def test_hidden_suppression_deactivates_all_rows_of_the_value(pg_db):
     assert _flags(first) == {"madchester": False, "c86": True}
     assert _flags(second) == {"madchester": False}
     assert _flags(other) == {"c86": True}
-    assert ("scene", "madchester") not in _assigned(first)
-    assert ("scene", "c86") in _assigned(first)
+    assert ("origin", "madchester") not in _assigned(first)
+    assert ("origin", "c86") in _assigned(first)
 
 
 @pg_only
 def test_min_confidence_suppression_keeps_higher_rows(pg_db):
     high, medium = _artist("Sup High"), _artist("Sup Medium")
-    _seed_rows(high, [("scene", "madchester", "high")])
-    _seed_rows(medium, [("scene", "madchester", "medium")])
+    _seed_rows(high, [("origin", "madchester", "high")])
+    _seed_rows(medium, [("origin", "madchester", "medium")])
 
     _suppress(mode="min_confidence", min_confidence="high")
 
@@ -92,7 +92,7 @@ def test_sweep_after_suppression_keeps_value_inactive(pg_db):
     artist = engine_artist(f"Sup Sweep {uuid4().hex[:6]}", f"mbid-{uuid4().hex[:12]}")
     _suppress()
     catalog = FakeCatalog(
-        {artist["mbid"]: [_facet("scene", "Madchester"), _facet("origin", "Irun")]}
+        {artist["mbid"]: [_facet("origin", "Madchester"), _facet("origin", "Irun")]}
     )
 
     run_sweep([artist], catalog.client(), kind="sweep", mode="auto")
@@ -107,9 +107,9 @@ def test_policy_change_does_not_reactivate_suppressed(pg_db):
     from crate.db.repositories import catalog_facets as repo
 
     artist_id = _artist("Sup Policy")
-    _seed_rows(artist_id, [("scene", "madchester", "high"), ("scene", "c86", "low")])
+    _seed_rows(artist_id, [("origin", "madchester", "high"), ("origin", "c86", "low")])
     _suppress()
-    looser = {**ACTIVE, "scene": {"high", "medium", "low"}}
+    looser = {**ACTIVE, "origin": {"high", "medium", "low"}}
 
     result = repo.record_policy_change(looser, catalog_version=VERSION)
 
@@ -125,7 +125,7 @@ def test_undo_of_older_batch_does_not_reactivate_suppressed(pg_db):
     from crate.db.repositories import catalog_facets as repo
 
     artist_id = _artist("Sup Undo")
-    _seed_rows(artist_id, [("scene", "madchester", "high")])
+    _seed_rows(artist_id, [("origin", "madchester", "high")])
     before = catalog_rows([artist_id])[artist_id][0]
     assert before["active"] is True
     update = repo.create_batch("refresh", "auto", "2026-12-20")
@@ -134,7 +134,7 @@ def test_undo_of_older_batch_does_not_reactivate_suppressed(pg_db):
         [
             _change(
                 artist_id,
-                "scene",
+                "origin",
                 "madchester",
                 "update",
                 before=before,
@@ -160,9 +160,9 @@ def test_clearing_suppression_restores_previous_active_flags_exactly(pg_db):
     from crate.db.repositories import catalog_suppressions as repo
 
     artists = [_artist(f"Sup Clear {index}") for index in range(3)]
-    _seed_rows(artists[0], [("scene", "madchester", "high")])
-    _seed_rows(artists[1], [("scene", "madchester", "medium")])
-    _seed_rows(artists[2], [("scene", "madchester", "low")])  # inactive by policy
+    _seed_rows(artists[0], [("origin", "madchester", "high")])
+    _seed_rows(artists[1], [("origin", "madchester", "medium")])
+    _seed_rows(artists[2], [("origin", "madchester", "low")])  # inactive by policy
     before = [_flags(artist) for artist in artists]
     assert before == [
         {"madchester": True},
@@ -174,7 +174,7 @@ def test_clearing_suppression_restores_previous_active_flags_exactly(pg_db):
     assert [_flags(artist) for artist in artists] == [{"madchester": False}] * 3
 
     cleared = repo.clear_suppression(
-        "scene",
+        "origin",
         "madchester",
         actor_id=None,
         active_by_dimension=ACTIVE,
@@ -186,7 +186,7 @@ def test_clearing_suppression_restores_previous_active_flags_exactly(pg_db):
     assert [_flags(artist) for artist in artists] == before
     assert (
         repo.clear_suppression(
-            "scene",
+            "origin",
             "madchester",
             actor_id=None,
             active_by_dimension=ACTIVE,
@@ -200,13 +200,13 @@ def test_clearing_suppression_restores_previous_active_flags_exactly(pg_db):
 def test_manual_and_hybrid_tag_values_untouched(pg_db):
     token = uuid4().hex[:8]
     manual, hybrid = _artist(f"Sup Manual {token}"), _artist(f"Sup Hybrid {token}")
-    _seed_rows(manual, [("scene", "madchester", "high")])
+    _seed_rows(manual, [("origin", "madchester", "high")])
     with transaction_scope() as session:
         session.execute(
             text(
                 "INSERT INTO library_artist_facets "
                 "(artist_id, dimension, slug, name, confidence, provenance) "
-                "VALUES (:id, 'scene', 'madchester', 'Madchester', 'high', 'manual')"
+                "VALUES (:id, 'origin', 'madchester', 'Madchester', 'high', 'manual')"
             ),
             {"id": manual},
         )
@@ -234,7 +234,7 @@ def test_manual_and_hybrid_tag_values_untouched(pg_db):
         facet_id = session.execute(
             text(
                 "INSERT INTO genre_taxonomy_facet_values (dimension, slug, name) "
-                "VALUES ('scene', 'madchester', 'Madchester') "
+                "VALUES ('origin', 'madchester', 'Madchester') "
                 "ON CONFLICT (dimension, slug) DO UPDATE SET name = EXCLUDED.name "
                 "RETURNING id"
             )
@@ -246,13 +246,13 @@ def test_manual_and_hybrid_tag_values_untouched(pg_db):
             ),
             {"genre_id": genre_id, "facet_id": facet_id},
         )
-    assert ("scene", "madchester") in _assigned(hybrid)
+    assert ("origin", "madchester") in _assigned(hybrid)
 
     _suppress()
 
     assert _flags(manual) == {"madchester": False}  # the catalog row is hidden...
-    assert ("scene", "madchester") in _assigned(manual)  # ...the manual one stays
-    assert ("scene", "madchester") in _assigned(hybrid)  # ...and so does the tag's
+    assert ("origin", "madchester") in _assigned(manual)  # ...the manual one stays
+    assert ("origin", "madchester") in _assigned(hybrid)  # ...and so does the tag's
 
 
 @pg_only
@@ -266,20 +266,20 @@ def test_suppression_change_records_policy_batch_with_before_and_after(pg_db):
     from crate.db.repositories import catalog_suppressions as repo
 
     artist_id = _artist("Sup Batch")
-    _seed_rows(artist_id, [("scene", "madchester", "high")])
+    _seed_rows(artist_id, [("origin", "madchester", "high")])
 
     hidden = _suppress(reason="too broad")
     stored = batch(hidden["batch_id"])
     assert stored["kind"] == "policy"
     assert stored["status"] == "applied"
     assert stored["summary"]["suppression"] == {
-        "dimension": "scene",
+        "dimension": "origin",
         "slug": "madchester",
         "before": None,
         "after": {"mode": "hidden", "min_confidence": None},
     }
     assert stored["summary"]["turned_inactive"] == 1
-    assert suppression_for("scene", "madchester")["reason"] == "too broad"
+    assert suppression_for("origin", "madchester")["reason"] == "too broad"
     assert [item["slug"] for item in suppressions()] == ["madchester"]
     assert suppressions()[0]["affected_artists"] == 1
 
@@ -289,7 +289,7 @@ def test_suppression_change_records_policy_batch_with_before_and_after(pg_db):
     assert summary["after"] == {"mode": "min_confidence", "min_confidence": "high"}
 
     cleared = repo.clear_suppression(
-        "scene",
+        "origin",
         "madchester",
         actor_id=None,
         active_by_dimension=ACTIVE,
@@ -297,8 +297,8 @@ def test_suppression_change_records_policy_batch_with_before_and_after(pg_db):
     )
     assert cleared is not None
     assert batch(cleared["batch_id"])["summary"]["suppression"]["after"] is None
-    assert suppression_for("scene", "madchester") is None
-    history = suppression_history("scene", "madchester")
+    assert suppression_for("origin", "madchester") is None
+    history = suppression_history("origin", "madchester")
     assert [item["id"] for item in history] == [
         cleared["batch_id"],
         changed["batch_id"],

@@ -258,7 +258,10 @@ def api_search(
         if fields == "entities":
             from crate.db.queries.entities import search_entities
 
-            return {**results, **search_entities(q_stripped, limit=min(capped_limit, 8))}
+            return {
+                **results,
+                **search_entities(q_stripped, limit=min(capped_limit, 8)),
+            }
         return results
 
     use_global_catalog = scope == "auto"

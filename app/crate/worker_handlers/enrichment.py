@@ -1607,9 +1607,15 @@ def _process_new_content_entities(result: dict, artist_name: str) -> None:
 
     try:
         artist = get_library_artist(artist_name)
-        step = process_new_artist_entities(artist["id"]) if artist and artist.get("id") else "no_artist"
+        step = (
+            process_new_artist_entities(artist["id"])
+            if artist and artist.get("id")
+            else "no_artist"
+        )
     except Exception:
-        log.warning("Failed to queue entity inference for %s", artist_name, exc_info=True)
+        log.warning(
+            "Failed to queue entity inference for %s", artist_name, exc_info=True
+        )
         step = "failed"
     result["steps"]["entities"] = step
 

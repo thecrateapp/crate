@@ -226,9 +226,10 @@ class _ReviewedProposal(NamedTuple):
     catalog_version: str | None
     catalog_low: set[tuple[str, str]]
     entity_candidates: dict[tuple[str, str], dict]
+    catalog_labels: dict[tuple[str, str], dict]
 
 
-_NO_PROPOSAL = _ReviewedProposal(set(), None, set(), None, set(), {})
+_NO_PROPOSAL = _ReviewedProposal(set(), None, set(), None, set(), {}, {})
 
 
 def _reviewed_inference(
@@ -282,12 +283,15 @@ def _reviewed_inference(
     version = catalog_block.get("version")
     catalog: set[tuple[str, str]] = set()
     low: set[tuple[str, str]] = set()
+    catalog_labels = {}
     if catalog_block.get("available") is True and isinstance(version, str) and version:
         for item in catalog_block.get("values") or []:
             if not isinstance(item, dict):
                 continue
             key = _facet_key(item.get("dimension"), item.get("name"))
             catalog.add(key)
+            if key[0] == "label" and item.get("label_mbid"):
+                catalog_labels[key] = item
             if item.get("low_confidence") is True:
                 low.add(key)
     return _ReviewedProposal(
@@ -297,6 +301,7 @@ def _reviewed_inference(
         version if catalog else None,
         low,
         entity_candidates,
+        catalog_labels,
     )
 
 
@@ -349,6 +354,11 @@ def _approve_artist_facets(
                 provenance_model=None,
                 rationale=f"catalog:{proposal.catalog_version}",
             )
+            if label := proposal.catalog_labels.get(key):
+                facet.update(
+                    catalog_label_mbid=label["label_mbid"],
+                    catalog_label_role=label.get("role"),
+                )
         elif key in proposal.ai:
             if item.origin == "catalog":
                 raise HTTPException(

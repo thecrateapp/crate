@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { AdminSelect } from "@crate/ui/composites/AdminSelect";
+import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { Button } from "@crate/ui/shadcn/button";
@@ -104,7 +105,7 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
           </SheetDescription>
         </SheetHeader>
         <div className="space-y-6 px-4 pb-6">
-          {error && <p role="alert" className="text-sm text-state-danger">{error}</p>}
+          {error && <p role="alert" className="text-sm text-state-warning-text">{error}</p>}
           <form onSubmit={submit} className="space-y-4">
             <fieldset disabled={readOnly || busy} className="space-y-4">
               <FormField label="Name" required><Input value={name} onChange={(e) => setName(e.currentTarget.value)} required /></FormField>
@@ -228,15 +229,19 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
 
             {!readOnly && <div className="flex flex-wrap gap-2 border-t border-border pt-4">
               <Button type="button" variant="outline" disabled={busy} onClick={onMerge}>Merge…</Button>
-              {confirmDelete ? <>
-                <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(async () => {
-                  await deleteEntity(kind, entity.slug);
-                  onDeleted?.();
-                })}>Confirm delete</Button>
-                <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)}>Cancel</Button>
-              </> : <Button type="button" variant="outline" disabled={busy || entity.artist_count > 0}
-                onClick={() => setConfirmDelete(true)}>Delete</Button>}
+              <Button type="button" variant="outline" disabled={busy || entity.artist_count > 0}
+                onClick={() => setConfirmDelete(true)}>Delete</Button>
             </div>}
+            {entity && !readOnly && <ConfirmDialog
+              open={confirmDelete} onOpenChange={setConfirmDelete} tone="danger"
+              title={`Delete ${entity.name}?`} description="This removes the entity and its aliases."
+              confirmLabel="Delete" onConfirm={async () => {
+                await deleteEntity(kind, entity.slug);
+                onDeleted?.();
+              }} onError={(failure) => {
+                setError(failure instanceof Error ? failure.message : "Could not delete the entity.");
+              }}
+            />}
           </>}
         </div>
       </SheetContent>

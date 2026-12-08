@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import cast
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from crate.db.init_db import _MIGRATION_LOCK_ID
-from crate.db.queries.entities import get_entity
+from crate.db.queries.entities import EntityKind, get_entity
 from crate.db.repositories.entities import (
     _lock,
     assign_artist,
@@ -68,7 +69,8 @@ def _prepare_entities(current: Session) -> None:
 def _upsert_entities(
     current: Session, seed: EntitySeed, genres: dict[str, str]
 ) -> None:
-    for kind, entries in (("scene", seed.scenes), ("label", seed.labels)):
+    for entity_kind, entries in (("scene", seed.scenes), ("label", seed.labels)):
+        kind = cast(EntityKind, entity_kind)
         for slug, row in entries.items():
             existing = get_entity(kind, slug, session=current)
             attributes = {

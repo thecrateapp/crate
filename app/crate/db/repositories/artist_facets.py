@@ -5,10 +5,12 @@ from collections.abc import Sequence
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from crate.db.queries.entities import EntityKind
 from crate.db.repositories.catalog_facets import delete_values, reject
 from crate.db.tx import optional_scope
 from crate.genre_facets import (
     ENTITY_FACET_DIMENSIONS,
+    MAX_ARTIST_FACETS,
     STORED_ARTIST_FACET_DIMENSIONS,
     require_stored_facet_dimension,
     slugify_facet,
@@ -18,7 +20,6 @@ _CONFIDENCE = frozenset({"high", "medium", "low"})
 
 
 _PROVENANCE = frozenset({"manual", "ai_inference", "legacy"})
-MAX_ARTIST_FACETS = 12
 
 
 def replace_artist_facets(
@@ -149,7 +150,7 @@ def approve_reviewed_artist_facets(
     facets: list[dict],
     *,
     rejected: Sequence[tuple[str, str]] = (),
-    entity_dimensions: Sequence[str] = (),
+    entity_dimensions: Sequence[EntityKind] = (),
     replace_stored_facets: bool | None = None,
     reviewed_task_id: str | None = None,
     session: Session | None = None,
@@ -161,17 +162,18 @@ def approve_reviewed_artist_facets(
         EntityNotFoundError,
         _lock,
         create_entity,
+        get_or_create_label_by_mbid,
         replace_artist_assignments,
     )
 
-    groups: dict[str, dict[str, dict]] = {
+    groups: dict[EntityKind, dict[str, dict]] = {
         dimension: {} for dimension in entity_dimensions
     }
     stored = [
         facet for facet in facets if facet["type"] in STORED_ARTIST_FACET_DIMENSIONS
     ]
     replace_stored = (
-        bool(stored or not facets)
+        bool(stored or (not facets and not entity_dimensions))
         if replace_stored_facets is None
         else replace_stored_facets
     )
@@ -203,6 +205,14 @@ def approve_reviewed_artist_facets(
                 entity = create_entity(
                     kind, {**draft, "reviewed": False}, source="ai", session=current
                 )
+            elif mbid := facet.get("catalog_label_mbid"):
+                entity = get_or_create_label_by_mbid(mbid, value, session=current)
+                if ref := facet.get("entity_slug"):
+                    selected = get_entity("label", ref, session=current)
+                    if selected is None or selected["id"] != entity["id"]:
+                        raise ValueError(
+                            "Label must match the reviewed MusicBrainz identity"
+                        )
             else:
                 ref = facet.get("entity_slug") or value
                 entity = get_entity(kind, ref, session=current)
@@ -218,6 +228,7 @@ def approve_reviewed_artist_facets(
                     "slug": slug,
                     "source": source,
                     "model": facet.get("provenance_model") if source == "ai" else None,
+                    "role": facet.get("catalog_label_role"),
                     "evidence": (draft or {}).get("evidence")
                     or facet.get("rationale", ""),
                 }
@@ -231,7 +242,20 @@ def approve_reviewed_artist_facets(
                     }
                 )
             if kind == "label":
-                catalog_keys.extend((("label", slug), ("label", slugify_facet(value))))
+                if mbid := facet.get("catalog_label_mbid"):
+                    keys = current.execute(
+                        text("""
+                        SELECT slug FROM library_artist_catalog_facets
+                        WHERE artist_id = :artist AND dimension = 'label'
+                          AND lower(btrim(label_mbid)) = :mbid
+                        """),
+                        {"artist": artist_id, "mbid": mbid.strip().lower()},
+                    ).scalars()
+                    catalog_keys.extend(("label", key) for key in keys)
+                else:
+                    catalog_keys.extend(
+                        (("label", slug), ("label", slugify_facet(value)))
+                    )
 
         counts = (
             current.execute(

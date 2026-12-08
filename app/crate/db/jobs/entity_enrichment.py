@@ -8,7 +8,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from crate.db.queries.entities import EntityKind, get_entity, get_entity_page
-from crate.db.repositories.entities import _lock, assign_artist
+from crate.db.repositories.entities import (
+    EntityAssignmentLimitError,
+    _lock,
+    assign_artist,
+)
 from crate.db.tx import optional_scope, read_scope
 
 
@@ -19,10 +23,18 @@ def artist_ids_without_entities(
         return list(
             current.execute(
                 text("""
+            WITH review_history AS (
+                SELECT dedup_key, max(created_at) AS last_review
+                FROM tasks
+                WHERE type = 'infer_entity_artist' AND dedup_key IS NOT NULL
+                GROUP BY dedup_key
+            )
             SELECT artist.id FROM library_artists artist
+            LEFT JOIN review_history
+              ON review_history.dedup_key = 'artist-entities:' || artist.id
             WHERE NOT EXISTS (SELECT 1 FROM artist_scene_assignments WHERE artist_id = artist.id)
               AND NOT EXISTS (SELECT 1 FROM artist_label_assignments WHERE artist_id = artist.id)
-            ORDER BY artist.id LIMIT :limit
+            ORDER BY review_history.last_review NULLS FIRST, artist.id LIMIT :limit
         """),
                 {"limit": limit},
             ).scalars()
@@ -98,15 +110,18 @@ def apply_vocabulary_matches(
             entity = get_entity(kind, slug, session=current)
             if entity is None:
                 continue
-            assign_artist(
-                kind,
-                artist_id,
-                entity["slug"],
-                source="ai",
-                model=model,
-                evidence=candidate.get("rationale", ""),
-                session=current,
-            )
+            try:
+                assign_artist(
+                    kind,
+                    artist_id,
+                    entity["slug"],
+                    source="ai",
+                    model=model,
+                    evidence=candidate.get("rationale", ""),
+                    session=current,
+                )
+            except EntityAssignmentLimitError:
+                continue
             applied += 1
         return applied
 

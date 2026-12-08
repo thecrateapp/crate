@@ -42,7 +42,7 @@ export function EntityMergeDialog({ kind, entity, onClose, onMerged }: {
           <AdminSelect id="merge-entity-target" placeholder="Choose an entity" value={target} onChange={setTarget}
             options={options.map((item) => ({ value: item.slug, label: item.name }))} />
         </FormField>
-        {(error || choices.error) && <p role="alert" className="text-sm text-state-danger">{error || "Could not load destinations."}</p>}
+        {(error || choices.error) && <p role="alert" className="text-sm text-state-warning-text">{error || "Could not load destinations."}</p>}
       </ModalBody>
       <ModalFooter>
         <Button variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>

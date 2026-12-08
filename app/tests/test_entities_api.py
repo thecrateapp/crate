@@ -158,3 +158,19 @@ def test_raw_tags_route_links_hybrid_tag_to_scene(test_app, scene, artist):
     assert detail["members"][0]["source"] == "tag"
     assert test_app.put(f"{path}/raw-tags", json={"genre_slugs": []}).status_code == 200
     assert test_app.get(path).json()["members"] == []
+
+
+def test_assignment_rejects_thirteenth_reviewed_value(test_app, scene, artist):
+    from crate.db.repositories.artist_facets import replace_artist_facets
+
+    replace_artist_facets(
+        artist,
+        [
+            {"type": "origin", "value": f"Place {i}", "confidence": "high"}
+            for i in range(12)
+        ],
+    )
+    response = test_app.put(f"/api/scenes/{scene['slug']}/artists/{artist}")
+
+    assert response.status_code == 422, response.text
+    assert test_app.get(f"/api/scenes/{scene['slug']}").json()["members"] == []

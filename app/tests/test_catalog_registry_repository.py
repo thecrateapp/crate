@@ -165,44 +165,41 @@ def _artist(session, name: str) -> int:
     ).scalar_one()
 
 
-def _catalog_row(session, artist_id, slug, *, active=True, dimension="scene"):
+def _catalog_row(session, artist_id, slug, *, active=True, mbid=None):
     session.execute(
-        text(
-            "INSERT INTO library_artist_catalog_facets (artist_id, dimension, slug, "
-            "name, confidence, sources, active, catalog_version) VALUES "
-            "(:a, :d, :s, :s, 'high', '[]'::jsonb, :active, 'v1')"
-        ),
-        {"a": artist_id, "d": dimension, "s": slug, "active": active},
+        text("""
+            INSERT INTO library_artist_catalog_facets
+                (artist_id, dimension, slug, name, confidence, sources, active,
+                 catalog_version, label_mbid)
+            VALUES (:a, 'label', :s, :s, 'high', '[]'::jsonb, :active, 'v1', :mbid)
+        """),
+        {"a": artist_id, "s": slug, "active": active, "mbid": mbid},
     )
 
 
 @pg_only
 def test_crate_usage_counts_each_path_separately():
     from crate.db.queries.catalog_registry import crate_usage
+    from crate.db.repositories.entities import assign_artist, create_entity
 
     token = uuid4().hex[:6]
     slug = f"usage-{token}"
+    mbid = str(uuid4())
+    create_entity("label", {"name": slug, "musicbrainz_mbid": mbid}, source="seed")
     with transaction_scope() as session:
         active_artist = _artist(session, f"Usage Active {token}")
         inactive_artist = _artist(session, f"Usage Inactive {token}")
         manual_artist = _artist(session, f"Usage Manual {token}")
         ai_artist = _artist(session, f"Usage Ai {token}")
-        _catalog_row(session, active_artist, slug)
-        _catalog_row(session, inactive_artist, slug, active=False)
+        _catalog_row(session, active_artist, slug, mbid=mbid)
+        _catalog_row(session, inactive_artist, slug, active=False, mbid=mbid)
         for artist_id, provenance in (
             (manual_artist, "manual"),
-            (ai_artist, "ai_inference"),
+            (ai_artist, "ai"),
         ):
-            session.execute(
-                text(
-                    "INSERT INTO library_artist_facets (artist_id, dimension, slug, "
-                    "name, confidence, provenance) VALUES (:a, 'scene', :s, :s, "
-                    "'high', :p)"
-                ),
-                {"a": artist_id, "s": slug, "p": provenance},
-            )
+            assign_artist("label", artist_id, slug, source=provenance, session=session)
 
-    usage = crate_usage("scene", [slug, "missing-slug"])
+    usage = crate_usage("label", [slug, "missing-slug"])
 
     assert usage[slug]["catalog_active"] == 1
     assert usage[slug]["catalog_inactive"] == 1
@@ -219,44 +216,40 @@ def test_crate_usage_counts_each_path_separately():
 @pg_only
 def test_usage_counts_catalog_rows_under_their_canonical_alias():
     from crate.db.queries.catalog_registry import crate_usage
+    from crate.db.repositories.entities import create_entity
 
     token = uuid4().hex[:6]
     canonical, alias = f"canon-{token}", f"alias-{token}"
+    mbid = str(uuid4())
+    create_entity(
+        "label",
+        {"name": canonical, "aliases": [alias], "musicbrainz_mbid": mbid},
+        source="seed",
+    )
     with transaction_scope() as session:
-        facet_id = session.execute(
-            text(
-                "INSERT INTO genre_taxonomy_facet_values (dimension, slug, name) "
-                "VALUES ('scene', :s, :s) RETURNING id"
-            ),
-            {"s": canonical},
-        ).scalar_one()
-        session.execute(
-            text(
-                "INSERT INTO genre_taxonomy_facet_aliases "
-                "(dimension, alias_slug, alias_name, facet_id) "
-                "VALUES ('scene', :a, :a, :f)"
-            ),
-            {"a": alias, "f": facet_id},
-        )
         artist_id = _artist(session, f"Alias Usage {token}")
-        _catalog_row(session, artist_id, alias)
+        _catalog_row(session, artist_id, f"catalog-spelling-{token}", mbid=mbid)
 
-    usage = crate_usage("scene", [canonical])
-
-    assert usage[canonical]["catalog_active"] == 1
+    assert crate_usage("label", [canonical, alias])[canonical]["catalog_active"] == 1
+    assert crate_usage("label", [canonical, alias])[alias]["catalog_active"] == 1
 
 
 @pg_only
 def test_hybrid_tag_usage_and_tag_links():
     from crate.db.queries.catalog_registry import crate_usage, hybrid_tags_for
+    from crate.db.repositories.entities import create_entity, set_raw_tag_links
 
     from tests.test_artist_facets import _insert_artist, _seed_hybrid_tag
 
     token = uuid4().hex[:6]
     tag = f"hyb-tag-{token}"
     scene_name = f"Hyb Scene {token}"
-    genre_id = _seed_hybrid_tag(tag, [{"dimension": "scene", "name": scene_name}])
-    slug = scene_name.lower().replace(" ", "-")
+    genre_id = _seed_hybrid_tag(tag, [{"dimension": "origin", "name": "Manchester"}])
+    scene = create_entity(
+        "scene", {"name": scene_name, "kind": "collective"}, source="seed"
+    )
+    slug = scene["slug"]
+    set_raw_tag_links("scene", slug, [tag])
     with transaction_scope() as session:
         _insert_artist(session, f"Hyb Artist {token}", f"hyb-artist-{token}")
         session.execute(

@@ -253,3 +253,43 @@ def test_approval_clears_completed_artist_suggestion(test_app, artist_id, entity
     )
     assert response.status_code == 200, response.text
     assert latest_entity_suggestion(artist_id) is None
+
+
+def test_auto_enrichment_respects_combined_artist_cap(artist_id, entity):
+    from crate.db.jobs.entity_enrichment import apply_vocabulary_matches
+    from crate.db.repositories.artist_facets import replace_artist_facets
+
+    replace_artist_facets(
+        artist_id,
+        [
+            {"type": "origin", "value": f"Place {i}", "confidence": "high"}
+            for i in range(12)
+        ],
+    )
+    count = apply_vocabulary_matches(
+        artist_id,
+        [{"type": "scene", "entity_slug": entity["slug"], "origin": "ai"}],
+        model="fixture",
+    )
+    assert count == 0
+
+
+def test_sweep_prioritizes_artists_without_previous_review(artist_id, entity):
+    from crate.db.jobs.entity_enrichment import artist_ids_without_entities
+    from crate.db.repositories.tasks import create_task, update_task
+
+    with transaction_scope() as session:
+        next_id = insert_artist(session, "next-to-review")
+    task_id = create_task(
+        "infer_entity_artist",
+        {"artist_id": artist_id, "trigger": "sweep"},
+        dedup_key=f"artist-entities:{artist_id}",
+        dispatch=False,
+    )
+    update_task(
+        task_id,
+        status="completed",
+        result={"scenes": [{"entity_slug": entity["slug"]}], "saved": False},
+    )
+
+    assert artist_ids_without_entities(limit=1) == [next_id]

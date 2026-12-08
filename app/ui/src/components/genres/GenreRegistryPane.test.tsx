@@ -82,7 +82,7 @@ const labelDetail: RegistryEntryDetail = {
     },
   }),
   hybrid_tags: [{ slug: "factory-sound", name: "factory sound" }],
-  facets_href: "/genres?view=facets&facet=label:factory",
+  facets_href: "/genres?view=labels&label=factory",
 };
 
 const scenePage: RegistryEntryPage = {
@@ -231,12 +231,12 @@ describe("GenreRegistryPane", () => {
     expect(screen.queryByText(/0 albums/)).toBeNull();
   });
 
-  it("facets link points to label:<slug>", () => {
+  it("entity link opens the local label", () => {
     renderPane("label", "/genres?view=labels&label=factory");
 
-    expect(screen.getByRole("link", { name: "Open in Facets" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open label" })).toHaveAttribute(
       "href",
-      "/genres?view=facets&facet=label:factory",
+      "/genres?view=labels&label=factory",
     );
     expect(
       screen.getByRole("link", { name: "Hybrid tag: factory sound" }),

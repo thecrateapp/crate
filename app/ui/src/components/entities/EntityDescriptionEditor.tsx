@@ -61,7 +61,7 @@ export function EntityDescriptionEditor({ kind, entity, onSaved }: {
           }} />
       </FormField>
       {draftId && <p className="text-sm text-text-secondary">AI draft · review before saving</p>}
-      {error && <p role="alert" className="text-sm text-state-danger">{error}</p>}
+      {error && <p role="alert" className="text-sm text-state-warning-text">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" disabled={busy || saving} onClick={() => void generate()}>
           {busy ? "Generating…" : "Generate"}

@@ -197,7 +197,8 @@ def build_genre_facet_profile(
     # Display priority, not alphabet: the hero shows only the first few facets,
     # and an approved scene used to sort last of all and fall off the end.
     priority = {
-        dimension: position for position, dimension in enumerate(ARTIST_FACET_DIMENSIONS)
+        dimension: position
+        for position, dimension in enumerate(ARTIST_FACET_DIMENSIONS)
     }
     return sorted(
         facets.values(),

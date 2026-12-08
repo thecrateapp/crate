@@ -106,7 +106,7 @@ class LabelUpdate(_EntityUpdate):
 
 class SceneCreate(SceneUpdate):
     name: str = Field(min_length=1, max_length=200)
-    kind: SceneKind
+    kind: SceneKind = Field()
     slug: str | None = Field(default=None, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
     aliases: list[str] = Field(default_factory=list, max_length=100)
 

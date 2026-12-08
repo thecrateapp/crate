@@ -89,7 +89,7 @@ function ArtistEntityPicker({ kind, artistId, assigned, onClose, onChanged }: {
         </ul>}
         <Input aria-label={`Search ${kind}s`} placeholder={`Search ${kind}s`} value={query}
           onChange={(event) => setQuery(event.currentTarget.value)} />
-        {(error || results.error) && <p role="alert" className="text-sm text-state-danger">{error || results.error}</p>}
+        {(error || results.error) && <p role="alert" className="text-sm text-state-warning-text">{error || results.error}</p>}
         <ul aria-label={`Available ${kind}s`} className="space-y-2">
           {results.data?.items.filter((item) => !assigned.some((entity) => entity.slug === item.slug)).map((item) => (
             <li key={item.slug} className="flex items-center justify-between gap-2">

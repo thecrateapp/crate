@@ -167,3 +167,12 @@ def test_can_preseed_revision_182_without_changing_legacy_view(pg_db, tmp_path):
             ("scene", "emo-revival", "Emo Revival")
         ]
         assert get_entity("scene", "emo-revival", session=session)["source"] == "seed"
+
+
+def test_import_shipped_vocabulary_twice_keeps_aliases(pg_db):
+    first = import_seed(DEFAULT_VOCABULARY_DIR)
+    assert import_seed(DEFAULT_VOCABULARY_DIR) == first
+    with transaction_scope() as session:
+        assert (
+            session.execute(text("SELECT count(*) FROM scene_aliases")).scalar_one() > 0
+        )

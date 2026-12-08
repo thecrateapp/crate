@@ -5,7 +5,7 @@ section: architecture
 audience: [developer]
 status: canonical
 order: 90
-verified: 2026-07-21
+verified: 2026-12-08
 sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain]
 ---
 
@@ -62,8 +62,9 @@ missing.
 
 ### Catalog facets (crate-brain)
 
-An optional music catalog service (crate-brain) answers the origin, era,
-scene and label of an artist by MBID. Its values live in
+An optional music catalog service (crate-brain) answers the origin, era and
+label of an artist by MBID. Labels resolve to local entities by MusicBrainz
+MBID. Crate manages scenes locally. See [Scenes and labels](scenes-and-labels.md). Its values live in
 `library_artist_catalog_facets`, apart from the facets a person approved, and
 are written in batches that can be previewed and undone from Admin. Lookups
 run in background tasks; the admin Crate Brain page only makes one short
@@ -99,46 +100,19 @@ batches, review, rejections and policy described here. The API follows the
 same split: `/api/admin/brain/status` and `/api/admin/brain/connection` for
 the integration, `/api/admin/brain/artist-facets/...` for the facets.
 
-Genres → **Scenes** and **Labels** (`/genres?view=scenes`, `?view=labels`,
-`library.view`) show what the catalog publishes about featured scenes and
-labels, read from a mirror in Postgres, never from the catalog itself. The
-background task `sync_catalog_registry` (queue `maintenance`, one at a time,
-deduplicated by `catalog-registry:sync`) fills `catalog_registry_entries` for
-the catalog's version, keeps the two newest versions and records its outcome
-in the `catalog_registry.last_sync` setting: `ok`, `unconfigured`,
-`unsupported` (a catalog older than the featured labels), `error` or
-`cancelled`. A failed or unsupported sync keeps the last good version on
-screen and says so. The task also runs after each `refresh_catalog_facets`
-that sees a new catalog version, and "Sync now" queues it (it needs
-`curation.genres.write`; with no catalog configured it answers 409). Each
-entry keeps the catalog's evidence (albums by role, relations by confidence,
-top artists, years) and a mark: scenes are `reviewed`, `draft`, `fixed`,
-`fixed_unreviewed` or `tag_only`; every entry is `published` or a
-`candidate`. The relation accuracy shown (194 of 199
-correct) was judged by a model against MusicBrainz and Discogs, not by a
-person. The routes, all under `/api/admin/brain/registry`: `GET /status`,
-`POST /sync`, `GET /labels`, `GET /labels/{entry_key}`, `GET /scenes` and
-`GET /scenes/{entry_key}`; the lists take `q`, `state`, `mark`, `limit` (at
-most 200) and `offset`. A request never calls the catalog.
+Genres → **Scenes** and **Labels** manage entities in the local library. A
+configured catalog registry also provides a **Catalog registry** sub-view
+from its PostgreSQL mirror. The background task `sync_catalog_registry`
+refreshes the mirror after a catalog version change. It keeps two versions
+and records its outcome in `catalog_registry.last_sync`. The registry
+routes live under `/api/admin/brain/registry`.
 
-A catalog value Crate should not show can be suppressed
-(`library.metadata.write`): from the entry's "Suppress in Crate…" button (a
-fixed or tag-only scene offers "Demote in Crate…" instead), or the Facets pane,
-and listed and undone in Crate Brain → Artist facets → Suppressions. Two modes:
-`hidden` (for every artist) and `min_confidence` (`medium` or `high`). A
-suppression needs a reason and is kept in `catalog_facet_suppressions` with its
-author and date. Whether a catalog row is `active` is a pure function of the
-policy, the suppressions and the row's confidence, so setting or clearing one
-recomputes only that value's rows and records a `policy` batch with the
-before and after; undoing a suppression clears it (the batch itself cannot be
-undone). Values added by hand and Hybrid Tags are never touched: a Hybrid Tag
-that gives the same value keeps it, and the dialog says so. The catalog's
-alias spellings are written under their canonical value, and a facet merge
-carries the catalog rows, rejections and suppression to the target
-(`registry_warning` in the merge response when the value is a registry entry).
-`label` is a canonical facet dimension. Routes under
-`/api/admin/brain/artist-facets/suppressions`: `GET`, `PUT` (`{dimension, slug,
-mode, min_confidence?, reason}`) and `DELETE ?dimension=&slug=`.
+Crate Brain → Artist facets → Suppressions manages catalog values.
+Catalog label entries also offer a suppression shortcut. Suppressions require
+`library.metadata.write` and a reason. `hidden` hides the catalog value for
+every artist. `min_confidence` accepts `medium` or `high`. Changing a
+suppression recomputes the affected catalog records and records a policy batch.
+Manual memberships and hybrid tag links keep their own sources.
 
 The environment wins over the settings. With `CRATE_BRAIN_URL` empty, an
 admin with `settings.manage` can save the URL (`catalog_brain_url`) and the
@@ -169,12 +143,11 @@ bearer token to the URL saved on the page, as with the other integrations an
 admin configures. Whoever can save that URL can therefore direct the token;
 that is the reason it needs `settings.manage`.
 
-"Infer facets" on an artist page shows the catalog's (or the model's)
-proposal next to the facets the artist already has, ticked. Approving saves the
-ticked set: an existing facet left ticked keeps how it was approved
-(confidence, rationale, provenance), one unticked is removed. A catalog value
-of medium or high confidence left out is rejected for good; a low one left out
-just stays an inactive catalog value.
+`Infer facets` on an artist page shows proposals next to existing values.
+Approval preserves the provenance of the existing values you keep and updates
+the entity memberships and stored facets in the review. An omitted medium or
+high-confidence catalog value is recorded as rejected. An omitted
+low-confidence catalog value stays in the catalog under the current policy.
 
 A sweep's plan for an artist replaces what older previewed batches planned
 for it: those changes leave the older previews (applied, undone and policy

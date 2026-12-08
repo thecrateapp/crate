@@ -515,3 +515,54 @@ def test_no_seed_database_creates_stubs_only(legacy_entities):
     assert (
         session.execute(text("SELECT dimension FROM library_artist_facets")).all() == []
     )
+
+
+def test_catalog_mbid_is_canonicalized_before_migration_grouping(legacy_entities):
+    session, executor = legacy_entities
+    mbid = "52482ccf-775e-4454-b110-a064d945aa90"
+    first = insert_artist(session)
+    second = insert_artist(session, "second")
+    _catalog_insert(session, first, "label", mbid=mbid)
+    _catalog_insert(session, second, "label", mbid=f"  {mbid.upper()}  ")
+    _upgrade(executor)
+
+    assert session.execute(
+        text("SELECT musicbrainz_mbid FROM labels")
+    ).scalars().all() == [mbid]
+    assert _assignment_rows(session, first) == _assignment_rows(session, second)
+
+
+def test_losing_approved_scene_evidence_is_reported(legacy_entities):
+    session, executor = legacy_entities
+    artist = insert_artist(session)
+    scene = insert_scene(session, "canonical-scene")
+    session.execute(
+        text("""
+            INSERT INTO scene_aliases (alias_slug, alias_name, scene_id)
+            VALUES ('older-scene', 'Older Scene', :scene)
+        """),
+        {"scene": scene},
+    )
+    _insert_facet(session, artist, "scene", "canonical-scene")
+    _insert_facet(session, artist, "scene", "older-scene")
+    session.execute(
+        text("""
+            UPDATE library_artist_facets SET rationale = 'Historical source note'
+            WHERE artist_id = :artist AND slug = 'older-scene'
+        """),
+        {"artist": artist},
+    )
+    _upgrade(executor)
+
+    assert _assignment_rows(session, artist) == [
+        ("scene", "canonical-scene", "canonical-scene"),
+    ]
+    assert (
+        session.execute(
+            text("""
+        SELECT detail->>'rationale' FROM entity_migration_report
+        WHERE kind = 'assignment_collision' AND detail->>'slug' = 'older-scene'
+    """)
+        ).scalar_one()
+        == "Historical source note"
+    )

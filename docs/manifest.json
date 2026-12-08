@@ -72,6 +72,15 @@
     "order": 90
   },
   {
+    "sourcePath": "docs/technical/scenes-and-labels.md",
+    "route": "/architecture/scenes-and-labels",
+    "section": "architecture",
+    "title": "Scenes and labels",
+    "summary": "Local scene and label entities, seed import, artist membership and enrichment.",
+    "keywords": ["scenes", "labels", "enrichment", "seed"],
+    "order": 91
+  },
+  {
     "sourcePath": "docs/technical/06-audio-analysis-similarity-and-discovery.md",
     "route": "/architecture/audio-analysis-and-discovery",
     "section": "architecture",

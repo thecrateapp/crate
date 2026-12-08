@@ -183,17 +183,26 @@ def _migrate_approved_facets(cur, kind: str) -> None:
     """)
     cur.execute(f"""
         WITH approved AS (
-            SELECT DISTINCT ON (facet.artist_id, entity.id)
-                   facet.artist_id, entity.id, facet.rationale, facet.updated_at
+            SELECT facet.*, entity.id AS entity_id, entity.slug AS entity_slug,
+                   row_number() OVER (
+                       PARTITION BY facet.artist_id, entity.id
+                       ORDER BY (facet.slug = entity.slug) DESC, facet.updated_at DESC, facet.slug
+                   ) AS rank
             FROM library_artist_facets facet
             JOIN LATERAL ({_entity_match(kind, "facet.slug")}) entity ON TRUE
             WHERE facet.dimension = '{kind}'
-            ORDER BY facet.artist_id, entity.id,
-                     (facet.slug = entity.slug) DESC, facet.updated_at DESC, facet.slug
+        ), inserted AS (
+            INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, evidence, created_at)
+            SELECT artist_id, entity_id, 'manual', rationale, updated_at
+            FROM approved WHERE rank = 1
+            ON CONFLICT DO NOTHING
         )
-        INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, evidence, created_at)
-        SELECT artist_id, id, 'manual', rationale, updated_at
-        FROM approved
+        INSERT INTO entity_migration_report (kind, detail)
+        SELECT 'assignment_collision', jsonb_build_object(
+            'dimension', '{kind}', 'artist_id', artist_id, 'slug', slug, 'name', name,
+            'entity_slug', entity_slug, 'rationale', rationale
+        )
+        FROM approved WHERE rank > 1
         ON CONFLICT DO NOTHING
     """)
     cur.execute(f"""
@@ -256,10 +265,13 @@ def _migrate_tag_links(cur, kind: str) -> None:
 def _migrate_catalog_label_entities(cur) -> None:
     cur.execute("""
         CREATE TEMP TABLE entity_v183_catalog_labels ON COMMIT DROP AS
-        SELECT DISTINCT ON (label_mbid) label_mbid, slug, name
-        FROM library_artist_catalog_facets
-        WHERE dimension = 'label' AND NULLIF(btrim(label_mbid), '') IS NOT NULL
-        ORDER BY label_mbid, active DESC, slug, artist_id
+        SELECT DISTINCT ON (canonical_mbid) canonical_mbid AS label_mbid, slug, name
+        FROM (
+            SELECT lower(btrim(label_mbid)) AS canonical_mbid, slug, name, active, artist_id
+            FROM library_artist_catalog_facets WHERE dimension = 'label'
+        ) catalog
+        WHERE canonical_mbid <> ''
+        ORDER BY canonical_mbid, active DESC, slug, artist_id
     """)
     cur.execute(f"""
         WITH matches AS (
@@ -370,7 +382,7 @@ def create_entity_assignment_views_v183(cur) -> None:
             UNION ALL
             SELECT catalog.artist_id, entity.label_id, 'catalog', NULL::text, ''::text, catalog.role
             FROM library_artist_catalog_facets catalog
-            JOIN entity_label_mbids entity ON entity.musicbrainz_mbid = catalog.label_mbid
+            JOIN entity_label_mbids entity ON entity.musicbrainz_mbid = lower(btrim(catalog.label_mbid))
             WHERE catalog.dimension = 'label' AND catalog.active
         """
             if kind == "label"
@@ -418,7 +430,7 @@ def _create_facet_read_adapter(cur) -> None:
         WHERE catalog.active AND (
             catalog.dimension IN ('era','origin')
             OR (catalog.dimension = 'label' AND NOT EXISTS (
-                SELECT 1 FROM entity_label_mbids WHERE musicbrainz_mbid = catalog.label_mbid
+                SELECT 1 FROM entity_label_mbids WHERE musicbrainz_mbid = lower(btrim(catalog.label_mbid))
             ))
         )
         UNION

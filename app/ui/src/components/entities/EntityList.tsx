@@ -1,18 +1,18 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { AdminSelect } from "@crate/ui/composites/AdminSelect";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { Button } from "@crate/ui/shadcn/button";
 import { Input } from "@crate/ui/shadcn/input";
 import { toast } from "sonner";
 import { OpsPanel } from "@/components/admin/ops-surfaces";
+import { FilterChipGroup } from "@/components/genres/FilterChipGroup";
 import { GenreRegistryPane } from "@/components/genres/GenreRegistryPane";
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
 import { registryUrls, type RegistryStatus } from "@/lib/catalog-registry";
 import {
   SCENE_KIND_OPTIONS, entityListUrl, entityUrl, queueEntitySweep,
-  type EntityKind, type EntityPage, type MusicEntity, type SceneKind,
+  type EntityKind, type EntityPage, type MusicEntity,
 } from "@/lib/entities-api";
 import { EntityEditDrawer } from "./EntityEditDrawer";
 import { EntityMergeDialog } from "./EntityMergeDialog";
@@ -77,8 +77,9 @@ export function EntityList({ kind }: { kind: EntityKind }) {
         {!showRegistry && <>
           <Input className="max-w-72" aria-label={`Search ${kind}s`} placeholder={`Search ${kind}s`}
             value={query} onChange={(event) => { setOffset(0); setQuery(event.currentTarget.value); }} />
-          {kind === "scene" && <AdminSelect ariaLabel="Scene kind" placeholder="All kinds" value={sceneKind ?? ""}
-            options={SCENE_KIND_OPTIONS} onChange={(value) => { setOffset(0); setParam("sceneKind", value as SceneKind); }} />}
+          {kind === "scene" && <FilterChipGroup label="Scene kind" value={sceneKind ?? ""}
+            options={[{ value: "", label: "All kinds" }, ...SCENE_KIND_OPTIONS]}
+            onChange={(value) => { setOffset(0); setParam("sceneKind", value); }} />}
           {canEdit && <Button onClick={() => { setParam(kind, ""); setCreating(true); }}>{`New ${kind}`}</Button>}
           {kind === "scene" && canSweep && <Button variant="outline" disabled={sweeping} onClick={() => void sweep()}>
             {sweeping ? "Queuing…" : "Run artist enrichment"}
@@ -87,7 +88,7 @@ export function EntityList({ kind }: { kind: EntityKind }) {
       </div>
       {showRegistry ? <GenreRegistryPane kind={kind} /> : <>
         {list.loading && <p role="status" className="py-4 text-sm text-text-secondary">Loading…</p>}
-        {list.error && <p role="alert" className="py-4 text-sm text-state-danger">{list.error}</p>}
+        {list.error && <p role="alert" className="py-4 text-sm text-state-warning-text">{list.error}</p>}
         {!list.loading && !list.error && !list.data?.items.length && <p className="py-4 text-sm text-text-secondary">{`No ${kind}s found.`}</p>}
         <ul className="divide-y divide-border-quiet">
           {list.data?.items.map((item) => <li key={item.slug}>
@@ -132,7 +133,7 @@ function EntityDetail({ kind, slug, readOnly, onClose, onChange, onDeleted }: {
   }
 
   if (!entity) {
-    if (error) return <p role="alert" className="text-state-danger">{error}</p>;
+    if (error) return <p role="alert" className="text-state-warning-text">{error}</p>;
     return loading ? <p role="status" className="text-sm text-text-secondary">Loading entity…</p> : null;
   }
 

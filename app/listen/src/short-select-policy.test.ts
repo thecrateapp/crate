@@ -74,6 +74,16 @@ const DYNAMIC_SELECTS: Record<string, string> = {
     "Smart rule Field is a static catalogue of more than seven fields; it spreads the shared ARTIST_FACET_RULE_FIELDS module, which this scanner cannot resolve across files.",
   "app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:rule.field":
     "Smart rule Field is a static catalogue of more than seven fields; it spreads the shared ARTIST_FACET_RULE_FIELDS module, which this scanner cannot resolve across files.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:sceneKind":
+    "Scene kind is a required form field with five typed SCENE_KIND_OPTIONS validated by the API.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:anchor":
+    "Anchor labels come from the entity API.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:broader":
+    "Parent scenes come from the entity API.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:rawTag":
+    "Hybrid raw tags come from the tag search API.",
+  "app/ui/src/components/entities/EntityMergeDialog.tsx:AdminSelect:target":
+    "Merge destinations come from the entity search API.",
   "app/ui/src/components/genres/FacetAssignmentsEditor.tsx:AdminSelect:dimension":
     "Facet dimensions are the server-defined list returned by the facet inventory API (GENRE_FACET_DIMENSIONS); categorical form field.",
   'app/ui/src/components/genres/FacetAssignmentsEditor.tsx:AdminSelect:picked ? sourceKey(picked) : ""':
@@ -110,6 +120,7 @@ type FormSelect = { choices: number; sites: number; reason: string };
 // Diego's1AQ amendment: categorical form fields use Select, while existing filter chips stay.
 // Exact cardinality and site count prevent blanket exemptions or accidental extra controls.
 const FORM_SELECTS: Record<string, FormSelect> = {
+
   "app/listen/src/components/crates/CrateForm.tsx:Select:values.visibility": {
     choices: 2,
     sites: 1,

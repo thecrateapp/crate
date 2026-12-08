@@ -1888,3 +1888,83 @@ def test_approve_new_entity_matches_reviewed_task(
     assert [
         (row["source"], row["model"]) for row in get_artist_entities(artist)["scenes"]
     ] == [("ai", "fixture")]
+
+
+def test_explicit_scene_clear_preserves_stored_facets(test_app, pg_db):
+    from crate.db.queries.artist_facets import get_curated_artist_facets
+    from crate.db.queries.entities import get_artist_entities
+    from crate.db.repositories.entities import assign_artist, create_entity
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        artist = _insert_artist(session, "Scoped approval", "scoped-approval")
+    _approve(artist, [{"type": "origin", "value": "London"}])
+    scene = create_entity(
+        "scene",
+        {"name": "Scoped scene", "kind": "city", "place": "London"},
+        source="manual",
+    )
+    assign_artist("scene", artist, scene["slug"], source="manual")
+
+    response = test_app.post(
+        f"/api/artists/{artist}/facets/approve",
+        json={"facets": [], "entity_dimensions": ["scene"]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert get_artist_entities(artist)["scenes"] == []
+    assert [row["slug"] for row in get_curated_artist_facets(artist)] == ["london"]
+
+
+@pytest.mark.parametrize("submitted_slug", [None, "homonymous-records"])
+def test_reviewed_catalog_label_approval_uses_mbid(
+    test_app, pg_db, monkeypatch, submitted_slug
+):
+    from crate.db.queries.entities import get_artist_entities
+    from crate.db.repositories.entities import get_or_create_label_by_mbid
+    from crate.db.tx import transaction_scope
+
+    name = "Homonymous Records"
+    first_mbid = "0927bb95-3a4b-4821-a345-ffad85f69ef6"
+    reviewed_mbid = "d8356640-5aaa-4fa9-9d62-c6bc25640aa0"
+    get_or_create_label_by_mbid(first_mbid, name)
+    reviewed = get_or_create_label_by_mbid(reviewed_mbid, name)
+    with transaction_scope() as session:
+        artist = _insert_artist(session, "Label review", "label-review")
+
+    _completed_task(
+        monkeypatch,
+        artist,
+        {
+            "catalog": {
+                "available": True,
+                "version": "fixture",
+                "values": [
+                    {
+                        "dimension": "label",
+                        "name": name,
+                        "slug": "homonymous-records",
+                        "confidence": "high",
+                        "label_mbid": reviewed_mbid,
+                        "role": "original",
+                    }
+                ],
+            },
+            "facets": [],
+        },
+    )
+    item = {"type": "label", "value": name, "confidence": "high", "origin": "catalog"}
+    if submitted_slug:
+        item["entity_slug"] = submitted_slug
+    response = test_app.post(
+        f"/api/artists/{artist}/facets/approve",
+        json={"facets": [item], "task_id": "catalog-task"},
+    )
+    if submitted_slug:
+        assert response.status_code == 422, response.text
+        assert get_artist_entities(artist)["labels"] == []
+    else:
+        assert response.status_code == 200, response.text
+        assert [row["slug"] for row in get_artist_entities(artist)["labels"]] == [
+            reviewed["slug"]
+        ]

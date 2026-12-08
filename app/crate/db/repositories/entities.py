@@ -21,6 +21,7 @@ from crate.entities import (
     validate_label,
     validate_scene,
 )
+from crate.genre_facets import MAX_ARTIST_FACETS
 
 _FIELDS = {
     "scene": (
@@ -48,6 +49,10 @@ class EntityInUseError(EntityConflictError):
 
 class EntityNotFoundError(LookupError):
     """An entity or artist does not exist."""
+
+
+class EntityAssignmentLimitError(EntityValidationError):
+    """The artist has no room for an additional direct membership."""
 
 
 def _lock(session: Session) -> None:
@@ -244,7 +249,7 @@ def update_entity(
         except IntegrityError as error:
             _write_error(error)
         for alias in entity["aliases"]:
-            _add_alias(current, kind, entity, alias)
+            _add_alias(current, kind, before, alias)
         _save_description_attrs(current, kind, before["slug"], attrs)
         return _require(current, kind, before["slug"])
 
@@ -433,6 +438,27 @@ def _require_artist(session: Session, artist_id: int) -> None:
         raise EntityNotFoundError(f"Unknown artist: {artist_id}")
 
 
+def _check_assignment_capacity(
+    session: Session, kind: EntityKind, artist_id: int, entity_id: int
+) -> None:
+    has_capacity = session.execute(
+        text(f"""
+        SELECT EXISTS (
+            SELECT 1 FROM artist_{kind}s WHERE artist_id = :artist AND {kind}_id = :entity
+        ) OR (
+            (SELECT count(*) FROM library_artist_facets WHERE artist_id = :artist)
+            + (SELECT count(*) FROM artist_scenes WHERE artist_id = :artist)
+            + (SELECT count(*) FROM artist_labels WHERE artist_id = :artist)
+        ) < :cap
+        """),
+        {"artist": artist_id, "entity": entity_id, "cap": MAX_ARTIST_FACETS},
+    ).scalar_one()
+    if not has_capacity:
+        raise EntityAssignmentLimitError(
+            f"Assign at most {MAX_ARTIST_FACETS} artist facets"
+        )
+
+
 def assign_artist(
     kind: EntityKind,
     artist_id: int,
@@ -448,6 +474,8 @@ def assign_artist(
         _lock(current)
         _require_artist(current, artist_id)
         entity = _require(current, kind, slug)
+        if source != "seed":
+            _check_assignment_capacity(current, kind, artist_id, entity["id"])
         _assign(
             current,
             kind,
@@ -643,6 +671,7 @@ def get_or_create_label_by_mbid(
 
 
 __all__ = [
+    "EntityAssignmentLimitError",
     "EntityConflictError",
     "EntityInUseError",
     "EntityNotFoundError",
