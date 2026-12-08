@@ -7,6 +7,7 @@ from typing import Annotated, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from crate.ai.contracts import AIConfigurationError
 from crate.api import cache_events
 from crate.api.openapi_responses import (
     AUTH_ERROR_RESPONSES,
@@ -14,6 +15,7 @@ from crate.api.openapi_responses import (
     merge_responses,
 )
 from crate.api.permissions import require_permission
+from crate.api.schemas.common import TaskEnqueueResponse
 from crate.api.schemas.entities import (
     AliasRequest,
     AnchorRequest,
@@ -21,6 +23,7 @@ from crate.api.schemas.entities import (
     EntityListOut,
     EntityMemberListOut,
     EntityMutationOut,
+    EntitySweepRequest,
     LabelCreate,
     LabelOut,
     LabelUpdate,
@@ -38,6 +41,8 @@ from crate.db.queries.entities import (
 )
 from crate.db.repositories import entities as repository
 from crate.entities import EntityValidationError
+from crate.llm.prompts.entity_description import ENTITY_DESCRIPTION_ACTIONS
+from crate.worker_handlers.entities import ARTIST_ACTION
 
 _RESPONSES = merge_responses(
     AUTH_ERROR_RESPONSES,
@@ -88,10 +93,21 @@ def _invalidate(kind: EntityKind, *slugs: str, artist_id: int | None = None) -> 
     cache_events.wait_for_cache_invalidation()
 
 
-def _attributes(body: SceneCreate | SceneUpdate | LabelCreate | LabelUpdate) -> dict:
+def _attributes(
+    body: SceneCreate | SceneUpdate | LabelCreate | LabelUpdate,
+    *,
+    entity_kind: EntityKind | None = None,
+    entity: dict | None = None,
+) -> dict:
     attrs = body.model_dump(exclude_unset=True)
-    if attrs.pop("ai_task_id", None):
-        raise HTTPException(422, "A description task cannot be linked yet")
+    if task_id := attrs.pop("ai_task_id", None):
+        if entity is None:
+            raise HTTPException(422, "A description draft requires an existing entity")
+        attrs.update(
+            _description_metadata(
+                task_id, entity_kind, entity, attrs.get("description")
+            )
+        )
     if any(
         field in attrs and attrs[field] is None
         for field in ("name", "kind", "reviewed")
@@ -100,9 +116,99 @@ def _attributes(body: SceneCreate | SceneUpdate | LabelCreate | LabelUpdate) -> 
     return attrs
 
 
+def _description_metadata(
+    task_id: str, kind: EntityKind | None, entity: dict, description: str | None
+) -> dict:
+    from crate.db.queries.tasks import get_task
+
+    task = get_task(task_id) or {}
+    params = task.get("params") or {}
+    result = task.get("result") or {}
+    if (
+        task.get("type") != "generate_entity_description"
+        or task.get("status") != "completed"
+        or params.get("kind") != kind
+        or params.get("slug") != entity["slug"]
+        or (
+            params.get("entity_uid")
+            and params["entity_uid"] != str(entity["entity_uid"])
+        )
+        or not description
+        or result.get("description") != description
+        or not result.get("model")
+    ):
+        raise HTTPException(
+            422, "Description must match a completed draft for this entity"
+        )
+    return {"description_source": "ai", "description_model": result["model"]}
+
+
+def _queue_enrichment(
+    task_type: str, action: str, actor: dict, params: dict, dedup_key: str
+) -> dict:
+    from crate.ai.consumers import accept_action
+    from crate.db.repositories.tasks import (
+        create_task_dedup,
+        find_active_task_by_type_params,
+    )
+
+    try:
+        acceptance = accept_action(action)
+    except AIConfigurationError as error:
+        raise HTTPException(
+            422, detail={"code": error.code, "message": error.message}
+        ) from error
+    payload = {**params, "actor_user_id": actor.get("id"), "ai_acceptance": acceptance}
+    task_id = create_task_dedup(task_type, payload, dedup_key=dedup_key)
+    if task_id is None:
+        task_id = find_active_task_by_type_params(task_type, dedup_key=dedup_key)
+    if task_id is None:
+        raise HTTPException(409, "Entity enrichment is already running")
+    return {"task_id": task_id}
+
+
 def _router_for(entity_kind: EntityKind) -> APIRouter:
     router = APIRouter(prefix=f"/api/{entity_kind}s", tags=["genres"])
     output = SceneOut if entity_kind == "scene" else LabelOut
+
+    if entity_kind == "scene":
+
+        @router.post(
+            "/enrichment/sweep",
+            response_model=TaskEnqueueResponse,
+            responses=_RESPONSES,
+            summary="Queue an artist entity enrichment sweep",
+        )
+        def sweep(request: Request, body: EntitySweepRequest):
+            actor = require_permission(request, _ASSIGN)
+            return _queue_enrichment(
+                "sweep_entity_artists",
+                ARTIST_ACTION,
+                actor,
+                {"limit": body.limit},
+                "artist-entities-sweep",
+            )
+
+    @router.post(
+        "/{slug}/description/generate",
+        response_model=TaskEnqueueResponse,
+        responses=_RESPONSES,
+        summary=f"Queue a draft {entity_kind} description",
+    )
+    def generate_description(request: Request, slug: str):
+        actor = require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug)
+        return _queue_enrichment(
+            "generate_entity_description",
+            ENTITY_DESCRIPTION_ACTIONS[entity_kind],
+            actor,
+            {
+                "kind": entity_kind,
+                "slug": entity["slug"],
+                "entity_uid": str(entity["entity_uid"]),
+            },
+            f"entity-description:{entity_kind}:{entity['entity_uid']}",
+        )
 
     @router.get(
         "",
@@ -270,7 +376,13 @@ def _router_for(entity_kind: EntityKind) -> APIRouter:
 
     def update(request: Request, slug: str, body: SceneUpdate | LabelUpdate):
         require_permission(request, _CURATE)
-        result = _write(repository.update_entity, entity_kind, slug, _attributes(body))
+        entity = _entity_or_404(entity_kind, slug) if body.ai_task_id else None
+        result = _write(
+            repository.update_entity,
+            entity_kind,
+            slug,
+            _attributes(body, entity_kind=entity_kind, entity=entity),
+        )
         _invalidate(entity_kind, result["slug"])
         return result
 

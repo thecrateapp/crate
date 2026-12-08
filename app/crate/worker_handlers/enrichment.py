@@ -1602,6 +1602,18 @@ def _process_new_content_catalog_facets(
         result["steps"]["catalog_facets"] = step
 
 
+def _process_new_content_entities(result: dict, artist_name: str) -> None:
+    from crate.worker_handlers.entities import process_new_artist_entities
+
+    try:
+        artist = get_library_artist(artist_name)
+        step = process_new_artist_entities(artist["id"]) if artist and artist.get("id") else "no_artist"
+    except Exception:
+        log.warning("Failed to queue entity inference for %s", artist_name, exc_info=True)
+        step = "failed"
+    result["steps"]["entities"] = step
+
+
 def _process_new_content_update_artist_hash(artist_dir: Path, artist_name: str) -> None:
     if not artist_dir.is_dir():
         return
@@ -1695,6 +1707,8 @@ def _process_new_content_inner(
         task_id, result, artist_name, config, p, force=bool(force)
     )
     _process_new_content_catalog_facets(task_id, result, artist_name)
+    if not artist_row or params.get("new_artist") is True:
+        _process_new_content_entities(result, artist_name)
     albums = _process_new_content_album_genres(
         task_id, result, artist_name, album_folder, p
     )

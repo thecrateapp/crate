@@ -254,7 +254,12 @@ def _save_description_attrs(
 ) -> None:
     if attrs.get("description") is not None:
         set_description(
-            kind, slug, attrs["description"], source="manual", session=session
+            kind,
+            slug,
+            attrs["description"],
+            source=attrs.get("description_source", "manual"),
+            model=attrs.get("description_model"),
+            session=session,
         )
 
 

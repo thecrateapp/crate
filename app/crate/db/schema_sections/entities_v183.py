@@ -1,7 +1,14 @@
 """Scene and label entities and their memberships (183)."""
 
+from crate.db.schema_sections.ai_action_artist_facets_v174 import V174_ACTIONS_SQL
+from crate.db.schema_sections.ai_action_error_inbox_v145 import _action_checks
 from crate.db.schema_sections.artist_facet_assignments_v180 import (
     create_artist_facet_assignments_v180_schema,
+)
+
+V183_NEW_ACTIONS = ("scenes.description.generate", "labels.description.generate")
+V183_ACTIONS_SQL = V174_ACTIONS_SQL + "".join(
+    f",'{action}'" for action in V183_NEW_ACTIONS
 )
 
 _CATALOG_TABLES = (
@@ -21,6 +28,7 @@ def create_entities_v183_schema(cur) -> None:
     create_entity_assignment_views_v183(cur)
     _create_facet_read_adapter(cur)
     _set_dimension_checks(cur, legacy=False)
+    _action_checks(cur, V183_ACTIONS_SQL, keep_history=False)
 
 
 def create_entity_tables_v183(cur) -> None:
@@ -435,6 +443,11 @@ def _create_facet_read_adapter(cur) -> None:
 
 
 def drop_entities_v183_schema(cur) -> None:
+    cur.execute("""
+        DELETE FROM ai_action_bindings
+        WHERE action_id IN ('scenes.description.generate', 'labels.description.generate')
+    """)
+    _action_checks(cur, V174_ACTIONS_SQL, keep_history=True)
     _set_dimension_checks(cur, legacy=True)
     create_artist_facet_assignments_v180_schema(cur)
     for view in (

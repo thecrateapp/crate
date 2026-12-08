@@ -1,6 +1,6 @@
 """The fourteen registered operations, independent of provider and persistence."""
 
-from crate.ai.contracts import AIAction, AIConfigurationError, ActionMaxima
+from crate.ai.contracts import ActionMaxima, AIAction, AIConfigurationError
 
 
 def _action(
@@ -101,6 +101,28 @@ ACTIONS: dict[str, AIAction] = {
             90,
             4096,
             "Propose reviewable scene, era, origin and iconic label facets for an artist.",
+        ),
+        _action(
+            "scenes.description.generate",
+            "Generate scene description",
+            "editorial",
+            "text",
+            "curation.genres.write",
+            "/genres",
+            60,
+            4096,
+            "Draft a description from the scene's attributes, anchor labels and members.",
+        ),
+        _action(
+            "labels.description.generate",
+            "Generate label description",
+            "editorial",
+            "text",
+            "curation.genres.write",
+            "/genres",
+            60,
+            4096,
+            "Draft a description from the label's attributes and members.",
         ),
         _action(
             "genres.description.generate",

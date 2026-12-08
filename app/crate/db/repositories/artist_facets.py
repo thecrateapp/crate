@@ -151,9 +151,11 @@ def approve_reviewed_artist_facets(
     rejected: Sequence[tuple[str, str]] = (),
     entity_dimensions: Sequence[str] = (),
     replace_stored_facets: bool | None = None,
+    reviewed_task_id: str | None = None,
     session: Session | None = None,
 ) -> list[dict]:
     """Save the reviewed values together, preserving membership sets outside the review."""
+    from crate.db.jobs.entity_enrichment import mark_entity_suggestion_approved
     from crate.db.queries.entities import get_entity
     from crate.db.repositories.entities import (
         EntityNotFoundError,
@@ -279,6 +281,10 @@ def approve_reviewed_artist_facets(
             ),
             session=current,
         )
+        if reviewed_task_id:
+            mark_entity_suggestion_approved(
+                reviewed_task_id, artist_id, session=current
+            )
     return saved + approved_entities
 
 

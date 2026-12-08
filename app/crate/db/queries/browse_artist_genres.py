@@ -166,6 +166,7 @@ def get_artist_genre_page_data(
     artist_name: str, artist_id: int | None, *, profile_limit: int = 100
 ) -> dict:
     """Read the artist page's genres, genre profile and facets in one scope."""
+    from crate.db.jobs.entity_enrichment import latest_entity_suggestion
     from crate.db.queries.artist_facets import get_artist_facets
     from crate.db.queries.entities import get_artist_entities
 
@@ -177,6 +178,11 @@ def get_artist_genre_page_data(
         )
         return {
             **entities,
+            "entity_suggestion_task_id": (
+                latest_entity_suggestion(artist_id, session=session)
+                if isinstance(artist_id, int)
+                else None
+            ),
             "top_genres": _artist_top_genres(session, artist_name),
             "genre_rows": _artist_genre_profile(session, artist_name, profile_limit),
             "facets": (

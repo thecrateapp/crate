@@ -171,6 +171,7 @@ class ArtistDetailResponse(IdentityFieldsMixin):
     genre_profile: list[GenreProfileResponse] = Field(default_factory=list)
     facet_profile: list[GenreFacetProfileResponse] = Field(default_factory=list)
     scenes: list[ArtistSceneResponse] = Field(default_factory=list)
+    entity_suggestion_task_id: str | None = None
     labels: list[ArtistLabelResponse] = Field(default_factory=list)
     manual_genres: list[str] = Field(default_factory=list)
     issue_count: int

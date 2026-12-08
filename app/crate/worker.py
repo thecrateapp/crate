@@ -853,6 +853,11 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("analyze_playlist_stems",),
     ),
     (
+        "crate.worker_handlers.entities",
+        "ENTITY_TASK_HANDLERS",
+        ("generate_entity_description", "infer_entity_artist", "sweep_entity_artists", "import_entity_seed"),
+    ),
+    (
         "crate.worker_handlers.ai_proposals",
         "AI_PROPOSAL_TASK_HANDLERS",
         (

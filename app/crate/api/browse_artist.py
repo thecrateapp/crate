@@ -2494,6 +2494,7 @@ def api_artist(request: Request, name: str):
         "genre_profile": genre_profile,
         "facet_profile": facet_profile,
         "scenes": genre_data.get("scenes", []),
+        "entity_suggestion_task_id": genre_data.get("entity_suggestion_task_id"),
         "labels": genre_data.get("labels", []),
         "manual_genres": manual_genres,
         "issue_count": get_open_issue_counts_for_artists([artist.get("id")]).get(

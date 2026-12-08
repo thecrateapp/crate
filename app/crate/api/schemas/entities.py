@@ -137,6 +137,11 @@ class EntityAssignmentRequest(BaseModel):
     evidence: str = Field(default="", max_length=2000)
 
 
+class EntitySweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(default=50, ge=1, le=200)
+
+
 class EntityMutationOut(BaseModel):
     ok: bool
     slug: str

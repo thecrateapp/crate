@@ -253,7 +253,7 @@ def _reviewed_inference(
     )
     if (
         not task
-        or task.get("type") != "infer_artist_facets"
+        or task.get("type") not in ("infer_artist_facets", "infer_entity_artist")
         or task.get("status") != "completed"
         or not belongs_to_artist
     ):
@@ -380,6 +380,7 @@ def _approve_artist_facets(
             rejected=sorted(rejected),
             entity_dimensions=body.entity_dimensions or (),
             replace_stored_facets=body.replace_stored_facets,
+            reviewed_task_id=body.task_id,
         )
     except EntityConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
