@@ -18,9 +18,9 @@ class ArtistFacetInferRequest(BaseModel):
         max_length=4,
         description=(
             "Dimensions to refine with AI. Without it the catalog is asked first "
-            "and, when it answers, its values are the proposal and no AI is "
-            "called. With it the AI proposes values for these dimensions only, "
-            "starting from the catalog's values."
+            "and the model reviews entity membership against the vocabulary. "
+            "When specified, the model considers only the requested dimensions "
+            "that the catalog cannot supply directly."
         ),
     )
 

@@ -244,6 +244,23 @@ def get_artist_entities(artist_id: int, *, session: Session | None = None) -> di
     return result
 
 
+def get_artist_entity_facts(artist_id: int, *, session: Session | None = None) -> dict:
+    with _read(session) as current:
+        facts = get_artist_entities(artist_id, session=current)
+        rows = current.execute(
+            text("""
+            SELECT album.name, album.year
+            FROM library_albums album JOIN library_artists artist ON artist.name = album.artist
+            WHERE artist.id = :id
+            ORDER BY album.popularity DESC NULLS LAST, album.year DESC NULLS LAST, album.id
+            LIMIT 12
+        """),
+            {"id": artist_id},
+        ).mappings()
+        facts["albums"] = [dict(row) for row in rows]
+        return facts
+
+
 def search_entities(q: str, *, limit: int = 8, session: Session | None = None) -> dict:
     if not q.strip():
         return {"scenes": [], "labels": []}
@@ -281,6 +298,7 @@ def vocabulary(*, session: Session | None = None) -> dict:
 __all__ = [
     "EntityKind",
     "get_artist_entities",
+    "get_artist_entity_facts",
     "get_entity",
     "get_entity_page",
     "list_entities",

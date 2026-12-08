@@ -718,12 +718,35 @@ class FakeModel:
         return proposal
 
 
+FAKE_VOCABULARY = {
+    "scenes": [
+        {"slug": slug, "name": name, "aliases": []}
+        for slug, name in (
+            ("east-bay", "East Bay"),
+            ("basque-rock", "Basque Rock"),
+            ("basque-radical-rock", "Basque Radical Rock"),
+        )
+    ],
+    "labels": [
+        {"slug": slug, "name": slug, "aliases": []}
+        for slug in ("sst", "oihuka", "dischord")
+    ],
+}
+
+
 def _ai_facet(facet_type, value, confidence="high") -> dict:
+    from crate.genre_facets import slugify_facet
+
     return {
         "type": facet_type,
         "value": value,
         "confidence": confidence,
         "rationale": "model rationale",
+        **(
+            {"entity_slug": slugify_facet(value)}
+            if facet_type in ("scene", "label")
+            else {}
+        ),
     }
 
 
@@ -752,6 +775,11 @@ def _infer(
     """Run the infer task for one library artist with the catalog and model faked."""
     from crate.worker_handlers import ai_proposals
 
+    monkeypatch.setattr("crate.db.queries.entities.vocabulary", lambda: FAKE_VOCABULARY)
+    monkeypatch.setattr(
+        "crate.db.queries.entities.get_artist_entity_facts",
+        lambda *_a, **_kw: {"scenes": [], "labels": [], "albums": []},
+    )
     artist = artist or {"id": 7, "name": "Fixture Artist", "mbid": CATALOG_MBID}
     monkeypatch.setattr(ai_proposals, "get_library_artist_by_id", lambda _id: artist)
     monkeypatch.setattr(
@@ -887,7 +915,7 @@ def test_artist_without_mbid_behaves_as_before(monkeypatch):
     assert result["catalog"]["available"] is False
 
 
-def test_with_catalog_returns_values_and_does_not_call_llm(monkeypatch):
+def test_with_catalog_returns_values_and_reviews_entity_membership(monkeypatch):
     catalog = FakeCatalog(
         [
             _catalog_value("origin", "Irun"),
@@ -896,7 +924,10 @@ def test_with_catalog_returns_values_and_does_not_call_llm(monkeypatch):
         ]
     )
 
-    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
+    model = FakeModel()
+    result = _infer(monkeypatch, catalog=catalog, model=model)
+
+    assert "scene, label" in model.prompts[0]
 
     assert catalog.requests == [
         {"items": [{"id": CATALOG_MBID, "name": "Fixture Artist"}]}
@@ -947,7 +978,7 @@ def test_with_catalog_returns_values_and_does_not_call_llm(monkeypatch):
             "low_confidence": False,
         },
     ]
-    assert result["model"] is None
+    assert result["model"] == "fixture-model"
     assert result["abstained"] is False
     assert result["saved"] is False
     assert result["refine"] is None
@@ -962,7 +993,7 @@ def test_covered_and_missing_dimensions(monkeypatch):
         ]
     )
 
-    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
+    result = _infer(monkeypatch, catalog=catalog, model=FakeModel())
 
     assert result["catalog"]["covered"] == ["origin"]
     # No label value at all is not a gap: an artist may have no label.
@@ -977,7 +1008,7 @@ def test_low_value_is_marked_and_does_not_cover(monkeypatch):
         ]
     )
 
-    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
+    result = _infer(monkeypatch, catalog=catalog, model=FakeModel())
 
     assert [
         (value["dimension"], value["low_confidence"])
@@ -990,9 +1021,7 @@ def test_low_value_is_marked_and_does_not_cover(monkeypatch):
 
 
 def test_found_artist_without_values_is_an_available_catalog(monkeypatch):
-    result = _infer(
-        monkeypatch, catalog=FakeCatalog([]), model=_no_model(), resume=False
-    )
+    result = _infer(monkeypatch, catalog=FakeCatalog([]), model=FakeModel())
 
     assert result["catalog"]["available"] is True
     assert result["facets"] == []
@@ -1010,8 +1039,7 @@ def test_previously_rejected_value_is_not_offered(monkeypatch):
     result = _infer(
         monkeypatch,
         catalog=catalog,
-        model=_no_model(),
-        resume=False,
+        model=FakeModel(),
         rejected={("scene", "basque-rock")},
     )
 
@@ -1072,16 +1100,14 @@ def test_refine_calls_llm_only_for_requested_dimensions_with_catalog_values_as_d
 
 def test_unsupported_label_is_flagged(monkeypatch):
     catalog = FakeCatalog([_catalog_value("label", "sst", "medium")])
-    model = FakeModel([_ai_facet("label", "SST"), _ai_facet("label", "dischord")])
+    model = FakeModel([_ai_facet("label", "SST"), _ai_facet("label", "unknown label")])
 
     result = _infer(monkeypatch, catalog=catalog, model=model, refine=["label"])
 
-    assert [
-        (f["value"], f["origin"], f.get("unsupported")) for f in result["facets"]
-    ] == [
-        ("sst", "catalog", None),
-        ("dischord", "ai", True),
+    assert [(facet["value"], facet["origin"]) for facet in result["facets"]] == [
+        ("sst", "catalog"),
     ]
+    assert [flag["value"] for flag in result["unsupported"]] == ["unknown label"]
 
 
 def test_refine_without_catalog_narrows_the_llm_call(monkeypatch):
@@ -1198,6 +1224,7 @@ def _infer_library_artist(monkeypatch, artist_id: int, catalog, **kwargs) -> dic
     """Run the infer task against the stored artist; only the services are faked."""
     from crate.worker_handlers import ai_proposals
 
+    monkeypatch.setattr("crate.db.queries.entities.vocabulary", lambda: FAKE_VOCABULARY)
     monkeypatch.setattr(ai_proposals, "brain_client", catalog.client)
     monkeypatch.setattr(
         "crate.ai.consumers.resume_action", lambda *_a, **_k: {"accepted": True}
@@ -1206,7 +1233,7 @@ def _infer_library_artist(monkeypatch, artist_id: int, catalog, **kwargs) -> dic
         "crate.db.queries.browse_artist_genres.get_artist_canonical_genres_by_name",
         lambda *_a, **_k: [],
     )
-    monkeypatch.setattr("crate.llm.ask_structured", kwargs.pop("model", _no_model()))
+    monkeypatch.setattr("crate.llm.ask_structured", kwargs.pop("model", FakeModel()))
     params = {"artist_id": artist_id, "ai_acceptance": {"action_id": "x"}, **kwargs}
     return ai_proposals._handle_infer_artist_facets("infer-task", params, {})
 
@@ -1324,7 +1351,7 @@ def test_approved_catalog_values_become_manual_and_replace_catalog_rows(
         monkeypatch,
         artist_id,
         catalog,
-        refine=["origin"],
+        refine=["origin", "scene"],
         model=FakeModel([_ai_facet("origin", "vitoria")]),
     )
     _completed_task(monkeypatch, artist_id, result)
@@ -1526,6 +1553,7 @@ def test_infer_result_lists_the_curated_facets(pg_db, monkeypatch):
 def test_infer_result_of_an_artist_snapshot_has_no_curated_facets(monkeypatch):
     from crate.worker_handlers import ai_proposals
 
+    monkeypatch.setattr("crate.db.queries.entities.vocabulary", lambda: FAKE_VOCABULARY)
     monkeypatch.setattr(
         ai_proposals,
         "get_curated_artist_facets",
