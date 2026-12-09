@@ -955,12 +955,39 @@ it("removes a scene through the artist entity picker", async () => {
     <Routes><Route path="/artists/:artistSlug" element={<Artist />} /></Routes>,
     { route: "/artists/artist" },
   );
-  await userEvent.click(await screen.findByRole("button", { name: "Edit scenes" }));
-  await userEvent.click(screen.getByRole("button", { name: "Remove East Bay Punk" }));
+  await waitFor(() => expect(mockHero).toHaveBeenCalled());
+  const { onEditScenes } = mockHero.mock.lastCall![0] as { onEditScenes: () => void };
+  act(() => onEditScenes());
+  await userEvent.click(await screen.findByRole("button", { name: "Remove East Bay Punk" }));
   await waitFor(() => {
     expect(mockApi).toHaveBeenCalledWith("/api/scenes/east-bay-punk/artists/7", "DELETE");
     expect(refetch).toHaveBeenCalled();
   });
+});
+it("leads the hero facet row with the artist's scenes and labels, each linking to its page", async () => {
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data: url === "/api/artist-slugs/artist"
+      ? { id: 7, slug: "artist", name: "Artist", albums: [],
+          scenes: [{ slug: "east-bay-punk", name: "East Bay Punk", source: "seed", kind: "region" }],
+          labels: [{ slug: "epitaph", name: "Epitaph", source: "seed" }],
+          facet_profile: [{ dimension: "origin", slug: "us", name: "US" }] }
+      : null,
+    loading: false, error: null, refetch: vi.fn(),
+  }));
+  renderWithAdminProviders(
+    <Routes><Route path="/artists/:artistSlug" element={<Artist />} /></Routes>,
+    { route: "/artists/artist" },
+  );
+  await waitFor(() => expect(mockHero).toHaveBeenCalled());
+  const { facetProfile } = mockHero.mock.lastCall![0] as {
+    facetProfile: { dimension: string; slug: string; href?: string }[];
+  };
+  expect(facetProfile.map((item) => `${item.dimension}:${item.slug}`)).toEqual([
+    "scene:east-bay-punk", "label:epitaph", "origin:us",
+  ]);
+  expect(facetProfile[0]?.href).toBe("/genres?view=scenes&scene=east-bay-punk");
+  expect(facetProfile[1]?.href).toBe("/genres?view=labels&label=epitaph");
+  expect(facetProfile[2]?.href).toBeUndefined();
 });
 it("sends new_entity when approving a new scene", async () => {
   const refetch = vi.fn();

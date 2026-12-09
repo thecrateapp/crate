@@ -28,7 +28,7 @@ Supply the directory that holds the membership CSVs if you want to import those 
 
 ## Manage entities and memberships
 
-Use **Genres → Scenes** or **Genres → Labels** to edit attributes, aliases, descriptions, anchors and hybrid raw tag links. A merge moves memberships and references to its destination and preserves the source slug as an alias. Deleting an entity requires it to have no members. On an artist page use **Edit scenes** or **Edit labels** to change direct membership. The hero keeps its existing scene and label chips.
+Use **Genres → Scenes** or **Genres → Labels** to edit attributes, aliases, descriptions, anchors and hybrid raw tag links. A merge moves memberships and references to its destination and preserves the source slug as an alias. Deleting an entity requires it to have no members. On an artist page use the **Edit scenes** and **Edit labels** icon actions in the header to change direct membership. The artist's scenes and labels lead its facet pills (`scene | …`, `label | …`) and each links to its entity page; when the row is longer than six pills, the dashed `+N` pill expands the rest.
 
 `GET /api/scenes` and `GET /api/labels` accept `q` for name and alias search. Entity detail routes return metadata, related entities and paginated members with top albums. The admin command palette requests `GET /api/search?fields=entities`. Viewing requires `library.view`. Entity management requires `curation.genres.write` and changing direct artist membership requires `library.metadata.write`.
 

@@ -254,9 +254,9 @@
       ],
       "knownIssues": [],
       "fingerprints": {
-        "app/shared/ui/domain/genres/FacetPill.tsx": "d5e25968eb501b3f9eb1c27dc868105026aba5d1a0a2f1538cc93fdbfeb8b0dd",
+        "app/shared/ui/domain/genres/FacetPill.tsx": "db5d0e52094ddc90b0a6ae29b68112224272abf11a941a130cadf493990c8b7e",
         "tools/crate-ui-showcase/stories/FacetPill.stories.tsx": "7baa98428323b3b7c7461c2c1a213dbdbab126bb05b3c1bc239e1d01177917bc",
-        "tools/crate-ui-showcase/docs/FacetPill.mdx": "6ffd5a61e940ba73ddc906f252df0151eee7417aa9c0b08e269ff8ea3e10eab3"
+        "tools/crate-ui-showcase/docs/FacetPill.mdx": "32f3db9233397163f85b63d76223bbc1bbe56a6014cb80d1c488cfcf8bb162c2"
       },
       "category": "Data Display"
     },

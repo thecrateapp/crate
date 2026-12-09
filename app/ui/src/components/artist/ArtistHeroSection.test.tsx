@@ -53,6 +53,9 @@ function props() {
     onEnrich: vi.fn(),
     onAnalyze: vi.fn(),
     onEditMetadata: vi.fn(),
+    onEditScenes: vi.fn(),
+    onEditLabels: vi.fn(),
+    onReviewEntities: vi.fn(),
     onCreateCorePlaylist: vi.fn(),
     onSyncLyrics: vi.fn(),
     onWritePortableMetadata: vi.fn(),
@@ -83,6 +86,9 @@ describe("ArtistHeroSection", () => {
       ["Enrich", model.onEnrich],
       ["Analyze", model.onAnalyze],
       ["Edit", model.onEditMetadata],
+      ["Edit scenes", model.onEditScenes],
+      ["Edit labels", model.onEditLabels],
+      ["Review entity suggestions", model.onReviewEntities],
       ["Core Tracks", model.onCreateCorePlaylist],
       ["Lyrics", model.onSyncLyrics],
       ["Metadata", model.onWritePortableMetadata],
@@ -130,6 +136,9 @@ describe("ArtistHeroSection", () => {
     expect(
       screen.queryByRole("button", { name: "Delete" }),
     ).not.toBeInTheDocument();
+    for (const name of ["Edit scenes", "Edit labels", "Review entity suggestions"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
     expect(
       screen.queryByRole("button", { name: "Edit photo" }),
     ).not.toBeInTheDocument();
