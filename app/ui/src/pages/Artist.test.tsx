@@ -989,6 +989,37 @@ it("leads the hero facet row with the artist's scenes and labels, each linking t
   expect(facetProfile[1]?.href).toBe("/genres?view=labels&label=epitaph");
   expect(facetProfile[2]?.href).toBeUndefined();
 });
+it("shows each scene and label once when facet_profile already carries them", async () => {
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data: url === "/api/artist-slugs/artist"
+      ? { id: 7, slug: "artist", name: "Artist", albums: [],
+          scenes: [{ slug: "east-bay-punk", name: "east bay punk", source: "seed", kind: "region" }],
+          labels: [
+            { slug: "epitaph", name: "epitaph", source: "seed" },
+            { slug: "lookout-records", name: "lookout! records", source: "seed" },
+          ],
+          facet_profile: [
+            { dimension: "scene", slug: "east-bay-punk", name: "east bay punk" },
+            { dimension: "label", slug: "epitaph", name: "Epitaph" },
+            { dimension: "label", slug: "lookout-records", name: "Lookout! Records" },
+            { dimension: "origin", slug: "us", name: "US" },
+          ] }
+      : null,
+    loading: false, error: null, refetch: vi.fn(),
+  }));
+  renderWithAdminProviders(
+    <Routes><Route path="/artists/:artistSlug" element={<Artist />} /></Routes>,
+    { route: "/artists/artist" },
+  );
+  await waitFor(() => expect(mockHero).toHaveBeenCalled());
+  const { facetProfile } = mockHero.mock.lastCall![0] as {
+    facetProfile: { dimension: string; slug: string; href?: string }[];
+  };
+  expect(facetProfile.map((item) => `${item.dimension}:${item.slug}`)).toEqual([
+    "scene:east-bay-punk", "label:epitaph", "label:lookout-records", "origin:us",
+  ]);
+  expect(facetProfile.slice(0, 3).every((item) => item.href)).toBe(true);
+});
 it("sends new_entity when approving a new scene", async () => {
   const refetch = vi.fn();
   mockUseApi.mockImplementation((url: string | null) => ({

@@ -1468,18 +1468,23 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
   const [editingEntities, setEditingEntities] = useState<EntityKind>();
   // Scenes and labels lead the facet row: they are few and curated, so they stay
   // visible while the long tail of facets folds behind the "+N" marker.
-  const heroFacets = useMemo(
-    () => [
+  // The backend facet_profile already carries approved scenes and labels, so the
+  // linked entries replace them rather than sitting beside them.
+  const heroFacets = useMemo(() => {
+    const entities = [
       ...(data.scenes ?? []).map((item) => ({
         dimension: "scene", slug: item.slug, name: item.name, href: entityAdminPath("scene", item.slug),
       })),
       ...(data.labels ?? []).map((item) => ({
         dimension: "label", slug: item.slug, name: item.name, href: entityAdminPath("label", item.slug),
       })),
-      ...(data.facet_profile ?? []),
-    ],
-    [data.scenes, data.labels, data.facet_profile],
-  );
+    ];
+    const linked = new Set(entities.map((item) => `${item.dimension}:${item.slug}`));
+    return [
+      ...entities,
+      ...(data.facet_profile ?? []).filter((item) => !linked.has(`${item.dimension}:${item.slug}`)),
+    ];
+  }, [data.scenes, data.labels, data.facet_profile]);
   const { diagnose, diagnosing } = useHealthDiagnosis({
     endpoint: artistManagementApiPath(
       { artistId: data.id, artistEntityUid: data.entity_uid },
