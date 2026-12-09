@@ -895,7 +895,7 @@ services:
   crate-brain:
     logging: *default-logging
     profiles: [brain]
-    image: ${CRATE_BRAIN_IMAGE:-ghcr.io/thecrateapp/crate-brain:38d700aaec848b4ff445ecef30f60761dd5cb4f7@sha256:d80baa8fac0d369fe26d717ebfe3a0be6bc380bde3a239a0483d91d73d43b4fe}
+    image: ${CRATE_BRAIN_IMAGE:-ghcr.io/thecrateapp/crate-brain:108fe1903f9b88e03fdb53d6d80ea07a5daeb41c@sha256:67ed3f97eecca5c43a311cb959b8e1505de4bd4999cae3576f7ee3a49500bea5}
     container_name: crate-brain
     restart: unless-stopped
     user: ${PUID:-1000}:${PGID:-1000}
@@ -930,7 +930,7 @@ services:
   crate-brain-activator:
     logging: *default-logging
     profiles: [brain]
-    image: ${CRATE_BRAIN_IMAGE:-ghcr.io/thecrateapp/crate-brain:38d700aaec848b4ff445ecef30f60761dd5cb4f7@sha256:d80baa8fac0d369fe26d717ebfe3a0be6bc380bde3a239a0483d91d73d43b4fe}
+    image: ${CRATE_BRAIN_IMAGE:-ghcr.io/thecrateapp/crate-brain:108fe1903f9b88e03fdb53d6d80ea07a5daeb41c@sha256:67ed3f97eecca5c43a311cb959b8e1505de4bd4999cae3576f7ee3a49500bea5}
     container_name: crate-brain-activator
     restart: unless-stopped
     # The account that receives the files: only their owner may adjust and move them.
