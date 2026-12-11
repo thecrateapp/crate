@@ -31,12 +31,12 @@ FEDERATION_CATALOG_INTEGRITY_STATEMENTS = (
 )
 
 
-def create_federation_catalog_integrity_v176_schema(cur) -> None:
+def create_federation_catalog_integrity_v187_schema(cur) -> None:
     for statement in FEDERATION_CATALOG_INTEGRITY_STATEMENTS:
         cur.execute(statement)
 
 
-def drop_federation_catalog_integrity_v176_schema(cur) -> None:
+def drop_federation_catalog_integrity_v187_schema(cur) -> None:
     cur.execute("DROP TABLE IF EXISTS federation_catalog_digest_sets")
     cur.execute(
         "ALTER TABLE federation_catalog_cursors DROP COLUMN IF EXISTS integrity_next_at"
@@ -48,6 +48,6 @@ def drop_federation_catalog_integrity_v176_schema(cur) -> None:
 
 __all__ = [
     "FEDERATION_CATALOG_INTEGRITY_STATEMENTS",
-    "create_federation_catalog_integrity_v176_schema",
-    "drop_federation_catalog_integrity_v176_schema",
+    "create_federation_catalog_integrity_v187_schema",
+    "drop_federation_catalog_integrity_v187_schema",
 ]

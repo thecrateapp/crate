@@ -1,4 +1,4 @@
-"""FED4: migration 174 adds and backfills per-peer metadata leases."""
+"""FED4: migration 185 adds and backfills per-peer metadata leases."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from crate.db.schema_sections.federation_catalog_leases_v174 import (
-    create_federation_catalog_leases_v174_schema,
-    drop_federation_catalog_leases_v174_schema,
+from crate.db.schema_sections.federation_catalog_leases_v185 import (
+    create_federation_catalog_leases_v185_schema,
+    drop_federation_catalog_leases_v185_schema,
 )
 from crate.federation.leases import (
     LEASE_RENEW_REMAINING,
@@ -22,7 +22,7 @@ from crate.federation.leases import (
 )
 from tests.test_agent_access_migration import RecordingExecutor, SessionExecutor
 
-MIGRATION = "crate.db.migrations.versions.174_federation_catalog_leases"
+MIGRATION = "crate.db.migrations.versions.185_federation_catalog_leases"
 
 
 def test_migration_uses_the_immutable_schema_section(monkeypatch):
@@ -30,9 +30,9 @@ def test_migration_uses_the_immutable_schema_section(monkeypatch):
     migrated, section = RecordingExecutor(), RecordingExecutor()
     monkeypatch.setattr(migration, "op", migrated)
     migration.upgrade()
-    create_federation_catalog_leases_v174_schema(section)
+    create_federation_catalog_leases_v185_schema(section)
 
-    assert migration.revision == "174" and migration.down_revision == "173"
+    assert migration.revision == "185" and migration.down_revision == "184"
     assert migrated.statements == section.statements
     assert any(
         "ADD COLUMN IF NOT EXISTS lease_expires_at" in s for s in migrated.statements
@@ -44,7 +44,7 @@ def test_migration_uses_the_immutable_schema_section(monkeypatch):
     downgrade, expected = RecordingExecutor(), RecordingExecutor()
     monkeypatch.setattr(migration, "op", downgrade)
     migration.downgrade()
-    drop_federation_catalog_leases_v174_schema(expected)
+    drop_federation_catalog_leases_v185_schema(expected)
     assert downgrade.statements == expected.statements
     assert "lease_expires_at" in downgrade.statements[0]
     assert "lease_revoked_at" in downgrade.statements[0]
@@ -64,7 +64,7 @@ def test_migration_backfills_leases_for_synced_peers(pg_db):
     with transaction_scope() as session:
         approve_federation_node(session, synced)
         approve_federation_node(session, unsynced)
-        drop_federation_catalog_leases_v174_schema(SessionExecutor(session))
+        drop_federation_catalog_leases_v185_schema(SessionExecutor(session))
         assert session.execute(text(executor_columns)).all() == []
         session.execute(
             text(
@@ -80,8 +80,8 @@ def test_migration_backfills_leases_for_synced_peers(pg_db):
             ),
             {"n": unsynced},
         )
-        create_federation_catalog_leases_v174_schema(SessionExecutor(session))
-        create_federation_catalog_leases_v174_schema(SessionExecutor(session))
+        create_federation_catalog_leases_v185_schema(SessionExecutor(session))
+        create_federation_catalog_leases_v185_schema(SessionExecutor(session))
         rows = {
             str(r["node_uid"]): r
             for r in session.execute(
