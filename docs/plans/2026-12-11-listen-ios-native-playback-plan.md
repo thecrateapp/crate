@@ -149,11 +149,13 @@ máquinas de estado que reutiliza el motor.
 
 ### Tarea 0.5: eventos retenidos
 
-- `retainUntilConsumed` solo para eventos de estado idempotentes (`sessionChanged`, estado de la
-  sesión de medios). Los comandos (`control`, `audio-interruption-resume`) y los `playbackState`
-  frecuentes de Cast no se retienen.
-- **Tests:** XCTest sobre la función que decide la retención por evento. Vitest: un `control`
-  emitido sin listener no llega al registrarse después.
+- Capacitor guarda los eventos retenidos en una lista sin límite y los reproduce todos. Solo se
+  retiene `sessionChanged` de Cast (poco frecuente y necesario al engancharse a una sesión ya
+  iniciada). No se retienen los comandos (`control`), `playbackState`, `protocolMessage` ni
+  `routeChanged`, que JS lee al suscribirse con `getCurrentRoute()`. La política vive en
+  `PluginEventRetention` y ambos plugins emiten a través de ella.
+- **Tests:** XCTest de la política y de que un `control` emitido sin listener no llega a uno que se
+  registra después (el fallo previo de la tarea 0.4 lo reproducía).
 
 ### Tarea 0.6: carátula offline
 

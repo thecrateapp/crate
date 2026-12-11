@@ -88,6 +88,18 @@ final class CrateMediaSessionPluginTests: XCTestCase {
         XCTAssertNotNil(route.payload?["route"])
     }
 
+    func testACommandEmittedWithoutAListenerIsNotReplayedLater() {
+        _ = invokeFromBackground("update", options: ["isPlaying": true])
+        postInterruption(.began)
+        drainMain()
+
+        let control = listen("control")
+        control.expectation.isInverted = true
+        wait(for: [control.expectation], timeout: 0.5)
+
+        XCTAssertNil(control.payload, "a stale command was replayed to a new listener")
+    }
+
     // MARK: - Helpers
 
     private final class Listener {

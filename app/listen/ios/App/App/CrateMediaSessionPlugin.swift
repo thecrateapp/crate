@@ -296,17 +296,13 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         if let source {
             payload["source"] = source
         }
-        notifyListeners("control", data: payload, retainUntilConsumed: true)
+        emit("control", payload)
     }
 
     @objc private func handleRouteChanged() {
         performOnMain {
             self.dismissRoutePickerOverlay()
-            self.notifyListeners(
-                "routeChanged",
-                data: ["route": self.currentRoutePayload()],
-                retainUntilConsumed: true
-            )
+            self.emit("routeChanged", ["route": self.currentRoutePayload()])
         }
     }
 

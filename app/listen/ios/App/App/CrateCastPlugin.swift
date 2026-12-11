@@ -575,7 +575,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
             if index >= 0 { payload["currentIndex"] = index }
             payload["volume"] = max(0, min(1, status.volume))
         }
-        notifyListeners("playbackState", data: payload, retainUntilConsumed: true)
+        emit("playbackState", payload)
     }
 }
 
@@ -584,20 +584,20 @@ extension CrateCastPlugin: GCKSessionManagerListener {
         loadPendingMedia(session)
         let castSession = session as? GCKCastSession
         bindSession(castSession)
-        notifyListeners("sessionChanged", data: sessionPayload(castSession), retainUntilConsumed: true)
+        emit("sessionChanged", sessionPayload(castSession))
     }
 
     func sessionManager(_ sessionManager: GCKSessionManager, didResume session: GCKSession) {
         loadPendingMedia(session)
         let castSession = session as? GCKCastSession
         bindSession(castSession)
-        notifyListeners("sessionChanged", data: sessionPayload(castSession), retainUntilConsumed: true)
+        emit("sessionChanged", sessionPayload(castSession))
     }
 
     func sessionManager(_ sessionManager: GCKSessionManager, didEnd session: GCKSession, withError error: Error?) {
         resolvePending(false, "Cast session ended before playback started.")
         unbindSession()
-        notifyListeners("sessionChanged", data: ["active": false], retainUntilConsumed: true)
+        emit("sessionChanged", ["active": false])
     }
 
     func sessionManager(_ sessionManager: GCKSessionManager, didFailToStart session: GCKSession, withError error: Error) {
@@ -626,7 +626,7 @@ extension CrateCastPlugin: GCKRequestDelegate {
         operation.call.resolve(payload)
         if operation.activatesSession {
             bindSession(session)
-            notifyListeners("sessionChanged", data: sessionPayload(session), retainUntilConsumed: true)
+            emit("sessionChanged", sessionPayload(session))
             publishPlaybackState()
         }
     }
@@ -662,10 +662,6 @@ extension CrateCastPlugin: GCKRemoteMediaClientListener {
 
 extension CrateCastPlugin: GCKGenericChannelDelegate {
     func cast(_ channel: GCKGenericChannel, didReceiveTextMessage message: String, withNamespace protocolNamespace: String) {
-        notifyListeners(
-            "protocolMessage",
-            data: ["namespace": protocolNamespace, "message": message],
-            retainUntilConsumed: true
-        )
+        emit("protocolMessage", ["namespace": protocolNamespace, "message": message])
     }
 }
