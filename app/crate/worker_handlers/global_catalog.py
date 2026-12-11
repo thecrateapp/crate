@@ -75,17 +75,20 @@ def _hidden_peers_now() -> frozenset[str] | None:
         return None
 
 
-def _announce_newly_hidden_peers(before: frozenset[str] | None) -> None:
-    """Announce a lease-invalid peer that this batch gave its first live source.
+def _announce_hidden_peer_changes(before: frozenset[str] | None) -> None:
+    """Announce a batch that changed the hidden set (FED4b).
 
-    Such a peer was left out of the hidden set (it had nothing to hide), so
-    every process's memo and the cached browse responses must learn that it is
-    hidden now, as on a lease transition (FED4b). Never fails the batch.
+    A lease-invalid peer joins the set with its first live source and leaves
+    it with its last. A join must hide its content at once. A leave that
+    empties the set switches listings back to their unfiltered SQL, which
+    also lists entities without any live source. Either way every process's
+    memo and the cached browse responses must follow, as on a lease
+    transition. Never fails the batch.
     """
     if before is None:
         return
     after = _hidden_peers_now()
-    if after is None or not (after - before):
+    if after is None or after == before:
         return
     clear_hidden_peer_cache()
     try:
@@ -93,7 +96,7 @@ def _announce_newly_hidden_peers(before: frozenset[str] | None) -> None:
 
         broadcast_invalidation("global_catalog")
     except Exception as exc:
-        log.warning("Unable to broadcast newly hidden peers (%s)", type(exc).__name__)
+        log.warning("Unable to broadcast a hidden-peer change (%s)", type(exc).__name__)
 
 
 def _handle_reconcile_incremental(task_id: str, params: dict, config: dict) -> dict:
@@ -109,7 +112,7 @@ def _handle_reconcile_incremental(task_id: str, params: dict, config: dict) -> d
     emit_progress(task_id, progress, force=True)
     hidden_before = _hidden_peers_now()
     result = reconcile_dirty_catalog_sources(limit=batch_size)
-    _announce_newly_hidden_peers(hidden_before)
+    _announce_hidden_peer_changes(hidden_before)
     progress.done += result["completed"]
     progress.errors += result["failed"]
     progress.total = progress.done + result["remaining"]
@@ -204,7 +207,7 @@ def _handle_reconcile_full(task_id: str, params: dict, config: dict) -> dict:
                 cursor=cursor if isinstance(cursor, dict) else None,
                 recompute_matches=True,
             )
-            _announce_newly_hidden_peers(hidden_before)
+            _announce_hidden_peer_changes(hidden_before)
             record_global_catalog_reconciliation_batch(run_id, batch)
             return _continue_full_reconciliation(
                 task_id,
@@ -249,7 +252,7 @@ def _handle_reconcile_full(task_id: str, params: dict, config: dict) -> dict:
                 batch_size=batch_size,
                 cursor=cursor if isinstance(cursor, dict) else None,
             )
-            _announce_newly_hidden_peers(hidden_before)
+            _announce_hidden_peer_changes(hidden_before)
             return _continue_full_reconciliation(
                 task_id,
                 params,

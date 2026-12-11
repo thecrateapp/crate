@@ -28,15 +28,23 @@ def _backlog_batch(limit):
         (frozenset(), frozenset({"p"}), True),
         (frozenset({"q"}), frozenset({"q", "p"}), True),
         (frozenset({"p"}), frozenset({"p"}), False),
-        (frozenset({"p"}), frozenset(), False),
+        (frozenset({"p"}), frozenset(), True),
+        (frozenset({"p", "q"}), frozenset({"q"}), True),
     ],
-    ids=["first-live-source", "second-peer", "unchanged", "last-source-gone"],
+    ids=[
+        "first-live-source",
+        "second-peer",
+        "unchanged",
+        "last-source-gone",
+        "one-of-two-gone",
+    ],
 )
-def test_incremental_batch_announces_a_peer_it_newly_hides(
+def test_incremental_batch_announces_a_hidden_set_change(
     monkeypatch, before, after, announced
 ):
-    """A lease-invalid peer whose first live source lands in a batch is hidden
-    from then on: every process must drop its memo and cached listings."""
+    """A batch that gives a lease-invalid peer its first live source, or takes
+    its last, changes what listings filter: every process must drop its memo
+    and cached listings."""
     from crate.worker_handlers import global_catalog
 
     reads = iter([before, after])

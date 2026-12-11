@@ -69,7 +69,8 @@ def hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
 
     Memoised for ``HIDDEN_PEERS_TTL_S``. Peers without a cursor row are never
     hidden. Lease transitions clear the memo; so does a reconcile batch that
-    gives a lease-invalid peer its first live source (worker_handlers).
+    gives a lease-invalid peer its first live source or takes its last
+    (worker_handlers.global_catalog).
     """
     global _cache
     cached = _cache
