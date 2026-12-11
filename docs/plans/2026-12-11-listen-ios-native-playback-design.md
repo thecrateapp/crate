@@ -14,18 +14,18 @@ tests).
 
 Consecuencias verificadas en el código:
 
-| Capacidad                               | Android                                                                     | iOS hoy                                                                                      |
-| --------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Motor                                   | `CrateNativePlaybackService`, dos decks Media3                              | `GaplessWebEngine` (`src/lib/playback-engine-factory.ts:9`)                                  |
-| Smart Mix (planes, beatmatch, bass)     | `NativeMixController`, `NativeMixAudioProcessor`, `PcmBusMixer`             | No existe                                                                                    |
-| Crossfade                               | Nativo                                                                      | Forzado a 0 en móvil (`src/contexts/player-smart-transition.ts:62-67`)                       |
-| EQ                                      | 10 bandas nativas                                                           | Desactivado: sin WebAudio en móvil (`src/lib/player-playback-prefs.ts:142-147`)              |
-| Cola y continuación en segundo plano    | `NativeQueueState`, `NativeContinuationClient`                              | Solo JS; depende de que WebKit no suspenda el proceso web                                    |
-| Play reporting                          | `NativePlayReporter`, `NativePlayOutbox`, `NativeDurableEventLog`           | Tracker JS y cola en `localStorage`; sin reporte con Cast                                    |
-| Reanudar tras matar la app              | `PlaybackCheckpointStore`                                                   | No                                                                                           |
-| Caché de streams                        | `NativeStreamCache` (1 GiB)                                                 | No                                                                                           |
-| Coche y voz                             | Android Auto, `VoiceSearchResolver`                                         | No                                                                                           |
-| Descargas offline                       | Robustas                                                                    | `Filesystem.downloadFile` en primer plano (`src/lib/offline-native-assets.ts:452`)           |
+| Capacidad                            | Android                                                           | iOS hoy                                                                            |
+| ------------------------------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Motor                                | `CrateNativePlaybackService`, dos decks Media3                    | `GaplessWebEngine` (`src/lib/playback-engine-factory.ts:9`)                        |
+| Smart Mix (planes, beatmatch, bass)  | `NativeMixController`, `NativeMixAudioProcessor`, `PcmBusMixer`   | No existe                                                                          |
+| Crossfade                            | Nativo                                                            | Forzado a 0 en móvil (`src/contexts/player-smart-transition.ts:62-67`)             |
+| EQ                                   | 10 bandas nativas                                                 | Desactivado: sin WebAudio en móvil (`src/lib/player-playback-prefs.ts:142-147`)    |
+| Cola y continuación en segundo plano | `NativeQueueState`, `NativeContinuationClient`                    | Solo JS; depende de que WebKit no suspenda el proceso web                          |
+| Play reporting                       | `NativePlayReporter`, `NativePlayOutbox`, `NativeDurableEventLog` | Tracker JS y cola en `localStorage`; sin reporte con Cast                          |
+| Reanudar tras matar la app           | `PlaybackCheckpointStore`                                         | No                                                                                 |
+| Caché de streams                     | `NativeStreamCache` (1 GiB)                                       | No                                                                                 |
+| Coche y voz                          | Android Auto, `VoiceSearchResolver`                               | No                                                                                 |
+| Descargas offline                    | Robustas                                                          | `Filesystem.downloadFile` en primer plano (`src/lib/offline-native-assets.ts:452`) |
 
 Smart Mix no está detrás de un flag: el runtime de mezcla, la preferencia de crossfade, el
 crossfade efectivo, la petición de planes y la continuación solo aceptan `android-native`, y el
@@ -69,16 +69,16 @@ tipados, igual que Java.
 Smart Mix exige dos fuentes simultáneas, envolvente de ganancia por muestra, tempo sin cambiar el
 tono, arranque alineado a fase, filtro de graves por deck y EQ global. Hay dos caminos reales:
 
-| Criterio                         | A. Dos `AVPlayer` + `MTAudioProcessingTap` (recomendado)                                                         | B. `AVAudioEngine` con dos `AVAudioPlayerNode` y decodificación propia                         |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Streaming HTTP, buffering, FLAC  | Lo resuelve AVFoundation                                                                                          | Hay que escribir descarga progresiva y decodificación (`AudioFileStream`/`AVAudioConverter`)   |
-| Autorización y caché             | `AVAssetResourceLoaderDelegate` con esquema propio: añade la cabecera y escribe en la caché de disco              | Integrado en el descargador propio                                                             |
-| Envolvente, bass handoff         | Tap por deck: ganancia y biquad sobre el PCM antes de la salida                                                   | Nodos de mezcla y `AVAudioUnitEQ` por deck                                                     |
-| Tempo con tono estable           | `rate` con `audioTimePitchAlgorithm = .timeDomain`                                                                | `AVAudioUnitTimePitch`                                                                         |
-| Arranque alineado a fase         | `setRate(_:time:atHostTime:)` con `automaticallyWaitsToMinimizeStalling = false`                                  | `play(at: AVAudioTime)` con precisión de muestra                                               |
-| EQ global                        | Tap en cada deck con el mismo estado de EQ                                                                        | Un `AVAudioUnitEQ` en el bus                                                                   |
-| Segundo plano y sistema          | Camino estándar de Apple para música                                                                              | Funciona, pero interrupciones y reconfiguración del engine son manuales                        |
-| Coste                            | Medio                                                                                                             | Alto (equivale a reescribir lo que ExoPlayer da en Android)                                    |
+| Criterio                        | A. Dos `AVPlayer` + `MTAudioProcessingTap` (recomendado)                                             | B. `AVAudioEngine` con dos `AVAudioPlayerNode` y decodificación propia                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Streaming HTTP, buffering, FLAC | Lo resuelve AVFoundation                                                                             | Hay que escribir descarga progresiva y decodificación (`AudioFileStream`/`AVAudioConverter`) |
+| Autorización y caché            | `AVAssetResourceLoaderDelegate` con esquema propio: añade la cabecera y escribe en la caché de disco | Integrado en el descargador propio                                                           |
+| Envolvente, bass handoff        | Tap por deck: ganancia y biquad sobre el PCM antes de la salida                                      | Nodos de mezcla y `AVAudioUnitEQ` por deck                                                   |
+| Tempo con tono estable          | `rate` con `audioTimePitchAlgorithm = .timeDomain`                                                   | `AVAudioUnitTimePitch`                                                                       |
+| Arranque alineado a fase        | `setRate(_:time:atHostTime:)` con `automaticallyWaitsToMinimizeStalling = false`                     | `play(at: AVAudioTime)` con precisión de muestra                                             |
+| EQ global                       | Tap en cada deck con el mismo estado de EQ                                                           | Un `AVAudioUnitEQ` en el bus                                                                 |
+| Segundo plano y sistema         | Camino estándar de Apple para música                                                                 | Funciona, pero interrupciones y reconfiguración del engine son manuales                      |
+| Coste                           | Medio                                                                                                | Alto (equivale a reescribir lo que ExoPlayer da en Android)                                  |
 
 **Decisión:** A, con un spike de medición como puerta (fase 1). Si el spike no cumple los umbrales,
 se pasa a B sin cambiar el contrato, porque `NativeDeck` (§4) aísla la implementación.
@@ -223,16 +223,16 @@ Vitest de Listen en verde y sin cambios funcionales en Android.
 
 El plan de implementación detallará tareas, tests y evidencias. Orden y puertas:
 
-| Fase | Alcance                                                                                                     | Puerta de salida                                                                          |
-| ---- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 0    | Arreglos del Swift actual y target XCTest real (§8.1)                                                       | XCTest en simulador verde en CI; Cast, interrupciones y auriculares quedan pendientes de dispositivo |
-| 1    | Spike del deck (§3)                                                                                         | Umbrales de simulador medidos y registrados; decisión A o B confirmada por Diego          |
-| 2    | Generalizar el gating JS y `getCapabilities` en Android (§6) y capacidades en servidor (§7)                 | Vitest, JUnit y pytest verdes; Android sin cambios funcionales en dispositivo Android     |
-| 3    | Motor básico: cola, gapless, segundo plano, Now Playing, comandos remotos, interrupciones, checkpoint       | Un álbum completo con pantalla apagada sin huecos; reanudación tras kill                  |
-| 4    | Play reporting nativo con outbox y eventos durables; continuación nativa; **corte** (§8.3)                  | Radio de 2 h con pantalla apagada sin parar ni perder escuchas; motor web retirado de iOS |
-| 5    | Crossfade adaptativo con planes y EQ; caché de streams                                                      | Planes aceptados y ejecutados; EQ sin clics; caché respeta 401/403                        |
-| 6    | Beatmatch y bass handoff, detrás de `ios_beatmatch_enabled`                                                 | Error de fase dentro del umbral en la batería de transiciones de referencia               |
-| 7    | Descargas offline con `URLSession` en segundo plano                                                         | Descarga de un álbum con la app suspendida                                                |
+| Fase | Alcance                                                                                               | Puerta de salida                                                                                     |
+| ---- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 0    | Arreglos del Swift actual y target XCTest real (§8.1)                                                 | XCTest en simulador verde en CI; Cast, interrupciones y auriculares quedan pendientes de dispositivo |
+| 1    | Spike del deck (§3)                                                                                   | Umbrales de simulador medidos y registrados; decisión A o B confirmada por Diego                     |
+| 2    | Generalizar el gating JS y `getCapabilities` en Android (§6) y capacidades en servidor (§7)           | Vitest, JUnit y pytest verdes; Android sin cambios funcionales en dispositivo Android                |
+| 3    | Motor básico: cola, gapless, segundo plano, Now Playing, comandos remotos, interrupciones, checkpoint | Un álbum completo con pantalla apagada sin huecos; reanudación tras kill                             |
+| 4    | Play reporting nativo con outbox y eventos durables; continuación nativa; **corte** (§8.3)            | Radio de 2 h con pantalla apagada sin parar ni perder escuchas; motor web retirado de iOS            |
+| 5    | Crossfade adaptativo con planes y EQ; caché de streams                                                | Planes aceptados y ejecutados; EQ sin clics; caché respeta 401/403                                   |
+| 6    | Beatmatch y bass handoff, detrás de `ios_beatmatch_enabled`                                           | Error de fase dentro del umbral en la batería de transiciones de referencia                          |
+| 7    | Descargas offline con `URLSession` en segundo plano                                                   | Descarga de un álbum con la app suspendida                                                           |
 
 CarPlay, Siri/App Intents, Live Activities y play reporting con Cast quedan fuera y se diseñan
 después de la fase 4.
@@ -342,14 +342,14 @@ editor; con la firma gratuita de AltStore Classic no está disponible. Por eso q
 
 ## 10. Riesgos
 
-| Riesgo                                                                   | Mitigación                                                                                          |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| Los taps no ofrecen la precisión o la estabilidad necesarias             | Spike con umbrales (fase 1); `NativeDeck` permite cambiar a AVAudioEngine sin tocar el contrato     |
-| La política de `delivery` sirve formatos que AVPlayer no reproduce       | Comprobar en el spike los formatos reales; el servidor ya transcodifica por perfil                  |
-| Divergencia del contrato entre Android e iOS                             | Fixtures compartidos validados en Vitest, JUnit y XCTest                                            |
-| Regresión en Android al generalizar el gating                            | Fase 2 separada, sin cambio funcional y con prueba en dispositivo                                   |
-| Google Cast solo por CocoaPods                                           | Fuera de alcance; comprobar el estado de CocoaPods trunk y la disponibilidad del SDK por SPM aparte |
-| Pruebas de audio en CI imposibles                                        | Lógica pura en XCTest; la parte de audio se valida en dispositivo con grabación de salida (`TEST_GAP:` en el código) |
+| Riesgo                                                             | Mitigación                                                                                                           |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Los taps no ofrecen la precisión o la estabilidad necesarias       | Spike con umbrales (fase 1); `NativeDeck` permite cambiar a AVAudioEngine sin tocar el contrato                      |
+| La política de `delivery` sirve formatos que AVPlayer no reproduce | Comprobar en el spike los formatos reales; el servidor ya transcodifica por perfil                                   |
+| Divergencia del contrato entre Android e iOS                       | Fixtures compartidos validados en Vitest, JUnit y XCTest                                                             |
+| Regresión en Android al generalizar el gating                      | Fase 2 separada, sin cambio funcional y con prueba en dispositivo                                                    |
+| Google Cast solo por CocoaPods                                     | Fuera de alcance; comprobar el estado de CocoaPods trunk y la disponibilidad del SDK por SPM aparte                  |
+| Pruebas de audio en CI imposibles                                  | Lógica pura en XCTest; la parte de audio se valida en dispositivo con grabación de salida (`TEST_GAP:` en el código) |
 
 ## 11. Preguntas abiertas
 

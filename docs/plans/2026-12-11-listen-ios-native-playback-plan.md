@@ -23,7 +23,7 @@ capacidades.
   developer.apple.com. Simuladores:
   - `Crate iPhone 13 iOS 18.2` — referencia de todas las puertas.
   - `Crate iPhone 13 iOS 27.2` — comprobación con el SDK actual.
-  Destino local: `-destination 'platform=iOS Simulator,name=Crate iPhone 13 iOS 18.2'`.
+    Destino local: `-destination 'platform=iOS Simulator,name=Crate iPhone 13 iOS 18.2'`.
 - **CI:** `macos-15` usa otra versión de Xcode. La tarea 0.1 fija el Xcode y el destino de CI y
   registra la diferencia con el entorno local.
 - El motor nativo **sustituye al web en iOS** al cerrar la fase 4 (tarea 4.3), sin fallback ni
@@ -62,19 +62,19 @@ capacidades.
 Se rellena durante el plan. Cada fila tiene un procedimiento ejecutable en un iPhone 13 con iOS 18
 y un resultado vacío hasta que se ejecute.
 
-| ID   | Fase | Comprobación                                                                                         | Procedimiento                                                                        | Resultado |
-| ---- | ---- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------- |
-| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                         | Chromecast en la misma red; checklist de `ios-release-and-cast.md`                    |           |
-| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada | Llamada entrante y Siri con música sonando                                             |           |
-| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                               | EarPods y auriculares Bluetooth                                                      |           |
-| D-04 | 3    | Desconectar auriculares pausa                                                                        | Quitar auriculares con música sonando                                                |           |
-| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ                                             | Instruments (Time Profiler) durante la batería de transiciones del spike             |           |
-| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono                          |           |
-| D-07 | 3    | AirPlay                                                                                              | Enviar a un receptor AirPlay y volver                                                |           |
-| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                     | Radio de artista; comparar escuchas en el servidor con las pistas sonadas            |           |
-| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                 | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                                   |           |
-| D-10 | 6    | Beatmatch audible y estable                                                                          | Batería de transiciones de referencia con beatmatch                                  |           |
-| D-11 | 7    | Descarga de un álbum con la app suspendida                                                           | Iniciar descarga y bloquear el teléfono 10 min                                       |           |
+| ID   | Fase | Comprobación                                                                                             | Procedimiento                                                             | Resultado |
+| ---- | ---- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------- |
+| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                            | Chromecast en la misma red; checklist de `ios-release-and-cast.md`        |           |
+| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada | Llamada entrante y Siri con música sonando                                |           |
+| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                   | EarPods y auriculares Bluetooth                                           |           |
+| D-04 | 3    | Desconectar auriculares pausa                                                                            | Quitar auriculares con música sonando                                     |           |
+| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ                                                 | Instruments (Time Profiler) durante la batería de transiciones del spike  |           |
+| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                    | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono              |           |
+| D-07 | 3    | AirPlay                                                                                                  | Enviar a un receptor AirPlay y volver                                     |           |
+| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                         | Radio de artista; comparar escuchas en el servidor con las pistas sonadas |           |
+| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                     | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                        |           |
+| D-10 | 6    | Beatmatch audible y estable                                                                              | Batería de transiciones de referencia con beatmatch                       |           |
+| D-11 | 7    | Descarga de un álbum con la app suspendida                                                               | Iniciar descarga y bloquear el teléfono 10 min                            |           |
 
 ---
 
