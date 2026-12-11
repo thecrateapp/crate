@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 10483,
-  "vitest": 8033,
-  "goTests": 453,
+  "pytest": 10826,
+  "vitest": 8052,
+  "goTests": 459,
   "rustTests": 465,
-  "taskTypes": 183,
-  "migrations": 183,
+  "taskTypes": 185,
+  "migrations": 187,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
@@ -117,6 +117,8 @@
       "federation_health_poll",
       "federation_directory_refresh",
       "federation_build_catalog_summaries",
+      "federation_build_catalog_snapshots",
+      "federation_build_catalog_digests",
       "federation_fetch_peer_summaries",
       "global_catalog_reconcile_incremental",
       "global_catalog_reconcile_full",

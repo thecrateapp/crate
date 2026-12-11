@@ -228,8 +228,12 @@ def test_perf_opensubsonic_search_stays_within_query_budget(pg_db):
     reconcile_local_catalog()
 
     from crate.db import engine as db_engine
+    from crate.db.queries.federation_visibility import hidden_peer_uids
     from crate.db.queries.subsonic_global import search_global_catalog
 
+    # FED4b: the hidden-peer set is memoised per process (5 s), not read per
+    # request; warm it so the budget counts the search plan alone.
+    hidden_peer_uids()
     sa_engine = db_engine.get_engine()
     counts = []
 

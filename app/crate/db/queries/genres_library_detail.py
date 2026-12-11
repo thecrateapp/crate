@@ -2,6 +2,12 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from crate.db.queries.federation_visibility import (
+    entity_visibility_sql,
+    hidden_peer_uids,
+    hidden_source_skip_sql,
+    visibility_params,
+)
 from crate.db.queries.genres_shared import (
     get_genre_summary_by_slug,
     get_taxonomy_node_stats,
@@ -384,10 +390,11 @@ def _remote_global_genre_name_for_slug(session, slug: str) -> str | None:
     if not target:
         return None
 
+    hidden = hidden_peer_uids(session=session)
     rows = (
         session.execute(
             text(
-                """
+                f"""
                 SELECT DISTINCT LOWER(TRIM(genre.value)) AS genre_name
                 FROM global_catalog_sources src
                 CROSS JOIN LATERAL jsonb_array_elements_text(
@@ -400,10 +407,12 @@ def _remote_global_genre_name_for_slug(session, slug: str) -> str | None:
                 WHERE src.entity_type IN ('artist', 'album')
                   AND src.source_deleted_at IS NULL
                   AND NOT src.source_stale
+                  {hidden_source_skip_sql(source_alias="src", hidden=hidden)}
                   AND TRIM(genre.value) != ''
                 ORDER BY genre_name ASC
                 """
-            )
+            ),
+            visibility_params(hidden),
         )
         .mappings()
         .all()
@@ -437,9 +446,22 @@ def _augment_global_genre_entities(session, genre: dict) -> None:
     genre_name = str(genre.get("name") or "").strip()
     if not genre_name:
         return
+    # FED4b: a genre tag counts only from a visible source, and the counts
+    # drop hidden-only albums and tracks, as the global genre listings do.
+    hidden = hidden_peer_uids(session=session)
+    source_skip = hidden_source_skip_sql(source_alias="src", hidden=hidden)
+    album_track_count = "COALESCE(a.track_count, 0)"
+    if hidden:
+        hidden_only = (
+            "SELECT COUNT(*) FROM global_catalog_tracks hidden_track "
+            "WHERE hidden_track.global_album_uid = a.global_album_uid "
+            f"AND NOT {entity_visibility_sql('hidden_track', 'track', hidden)}"
+        )
+        album_track_count = f"GREATEST({album_track_count} - ({hidden_only}), 0)"
     params = {
         "genre_name": genre_name.casefold(),
         "limit": 48,
+        **visibility_params(hidden),
     }
     existing_artist_keys = {
         str(artist.get("artist_name") or "").strip().casefold()
@@ -449,7 +471,7 @@ def _augment_global_genre_entities(session, genre: dict) -> None:
         dict(row)
         for row in session.execute(
             text(
-                """
+                f"""
                 SELECT DISTINCT ON (a.global_artist_uid)
                     a.canonical_name AS artist_name,
                     a.local_artist_id AS artist_id,
@@ -471,17 +493,20 @@ def _augment_global_genre_entities(session, genre: dict) -> None:
                  AND src.global_entity_uid = a.global_artist_uid
                 LEFT JOIN library_artists la ON la.id = a.local_artist_id
                 LEFT JOIN (
-                    SELECT global_artist_uid, COUNT(*) AS album_count
-                    FROM global_catalog_albums
-                    GROUP BY global_artist_uid
+                    SELECT counted_album.global_artist_uid, COUNT(*) AS album_count
+                    FROM global_catalog_albums counted_album
+                    WHERE {entity_visibility_sql("counted_album", "album", hidden)}
+                    GROUP BY counted_album.global_artist_uid
                 ) album_counts ON album_counts.global_artist_uid = a.global_artist_uid
                 LEFT JOIN (
-                    SELECT global_artist_uid, COUNT(*) AS track_count
-                    FROM global_catalog_tracks
-                    GROUP BY global_artist_uid
+                    SELECT counted_track.global_artist_uid, COUNT(*) AS track_count
+                    FROM global_catalog_tracks counted_track
+                    WHERE {entity_visibility_sql("counted_track", "track", hidden)}
+                    GROUP BY counted_track.global_artist_uid
                 ) track_counts ON track_counts.global_artist_uid = a.global_artist_uid
                 WHERE src.source_deleted_at IS NULL
                   AND NOT src.source_stale
+                  {source_skip}
                   AND NOT a.has_local
                   AND EXISTS (
                     SELECT 1
@@ -519,7 +544,7 @@ def _augment_global_genre_entities(session, genre: dict) -> None:
         dict(row)
         for row in session.execute(
             text(
-                """
+                f"""
                 SELECT DISTINCT ON (a.global_album_uid)
                     a.local_album_id AS album_id,
                     a.global_album_uid::text AS global_album_uid,
@@ -532,7 +557,7 @@ def _augment_global_genre_entities(session, genre: dict) -> None:
                     lar.slug AS artist_slug,
                     a.canonical_name AS name,
                     a.year,
-                    COALESCE(a.track_count, 0) AS track_count,
+                    {album_track_count} AS track_count,
                     a.has_cover,
                     CASE WHEN a.has_cover THEN
                         '/api/catalog/albums/' || a.global_album_uid::text || '/cover'
@@ -551,6 +576,7 @@ def _augment_global_genre_entities(session, genre: dict) -> None:
                 LEFT JOIN library_artists lar ON lar.id = art.local_artist_id
                 WHERE src.source_deleted_at IS NULL
                   AND NOT src.source_stale
+                  {source_skip}
                   AND NOT a.has_local
                   AND EXISTS (
                     SELECT 1

@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import text
 
 from crate.db.tx import read_scope
+from crate.federation.leases import lease_valid_sql
 from crate.federation.global_matching import (
     album_match_key,
     artist_match_key,
@@ -48,11 +49,25 @@ def iter_remote_sources(
     entity_type: str | None = None,
     after_id: int = 0,
 ) -> Iterator[dict[str, Any]]:
+    """Yield the live federated rows that feed global-catalogue upserts.
+
+    Lease-filtered (FED-D7): rows of a peer whose lease is revoked or expired
+    are skipped, as are those of disabled, unapproved and on_demand peers. So
+    a row missing here is not a row deleted at the owner: never use its
+    absence to decide tombstones; look the row up with
+    ``get_remote_source(..., honour_lease=False)`` instead.
+    """
     conditions = [
         "item.id > :after_id",
         "item.deleted_at IS NULL",
         "peer.trust_state = 'approved'",
         "peer.disabled_at IS NULL",
+        # FED-D8: an on_demand peer is never refreshed, so its frozen rows
+        # leave the canonical projection; they stay in the source index.
+        "peer.policy_json->>'replication' IS DISTINCT FROM 'on_demand'",
+        # FED-D7: a revoked or expired lease hides the rows, never deletes them.
+        # No cursor row (live-only peer) reads as valid.
+        lease_valid_sql("lease"),
     ]
     params: dict[str, Any] = {"after_id": max(0, int(after_id))}
     if node_uid:
@@ -94,6 +109,7 @@ def iter_remote_sources(
             item.indexed_at
         FROM federation_catalog_items item
         JOIN federation_nodes peer ON peer.node_uid = item.node_uid
+        LEFT JOIN federation_catalog_cursors lease ON lease.node_uid = item.node_uid
         {where}
         ORDER BY item.id
         """,
@@ -109,8 +125,14 @@ def get_remote_source(
     node_uid: str,
     entity_type: str,
     remote_entity_uid: str,
+    *,
+    honour_lease: bool = True,
 ) -> dict[str, Any] | None:
-    """Load one federated catalog source without scanning every peer row."""
+    """Load one federated catalog source without scanning every peer row.
+
+    ``honour_lease=False`` is for the reconcile worker: a lease hides a source
+    from readers but must never make reconciliation tombstone it (FED-D7).
+    """
     with read_scope() as session:
         row = (
             session.execute(
@@ -145,13 +167,18 @@ def get_remote_source(
                         item.indexed_at
                     FROM federation_catalog_items item
                     JOIN federation_nodes peer ON peer.node_uid = item.node_uid
+                    LEFT JOIN federation_catalog_cursors lease
+                        ON lease.node_uid = item.node_uid
                     WHERE item.node_uid = CAST(:node_uid AS uuid)
                       AND item.entity_type = :entity_type
                       AND item.remote_entity_uid = :remote_entity_uid
                       AND item.deleted_at IS NULL
                       AND peer.trust_state = 'approved'
                       AND peer.disabled_at IS NULL
-                    """
+                      AND peer.policy_json->>'replication'
+                          IS DISTINCT FROM 'on_demand'
+                      AND """
+                    + (lease_valid_sql("lease") if honour_lease else "TRUE")
                 ),
                 {
                     "node_uid": node_uid,

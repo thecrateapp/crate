@@ -5,7 +5,7 @@ section: federation
 audience: [operator]
 status: canonical
 order: 240
-verified: 2026-11-10
+verified: 2026-11-29
 sources:
   [app/crate/api/admin_federation.py, app/crate/federation/health.py, Makefile]
 ---
@@ -49,12 +49,16 @@ existing state.
 
 ## Diagnose by capability
 
-| Symptom                      | Evidence                                                                         | Safe recovery                                                                    |
-| ---------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Pending/denied pairing       | descriptor identity, version/capabilities, approval and URL-policy result        | reject unexpected offers; correct configuration; create a new controlled pairing |
-| Catalog stale/expired cursor | checkpoint, page digest, peer health, serving mode, projector state              | reset only that source checkpoint and perform documented reconciliation          |
-| Relay error                  | opaque ticket state, grant revision, Range request, owner denial, readplane logs | contain peer/grant first; do not expose a peer URL to a client                   |
-| Import stuck                 | worker task, reservation/lease, manifest digest, staging cleanup                 | reconcile expired lease; resume only the unchanged request                       |
+| Symptom                      | Evidence                                                                                                                                                                                                          | Safe recovery                                                                                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pending/denied pairing       | descriptor identity, version/capabilities, approval and URL-policy result                                                                                                                                         | reject unexpected offers; correct configuration; create a new controlled pairing                                                                                         |
+| Catalog stale/expired cursor | checkpoint, page digest, peer health, serving mode, projector state                                                                                                                                               | reset only that source checkpoint and perform documented reconciliation                                                                                                  |
+| Relay error                  | opaque ticket state, grant revision, Range request, owner denial, readplane logs                                                                                                                                  | contain peer/grant first; do not expose a peer URL to a client                                                                                                           |
+| Snapshot bootstrap stuck     | `federation_snapshot_imports` status and `next_block`, `snapshot_pending` polling (falls back to the manifest after 300 s per peer or the run's shared 300 s budget), the build task's `failed` scopes, 410 codes | resume (same generation restarts at `next_block`); `force_manifest` skips the snapshot; `PATCH /api/admin/federation/nodes/{uid}/replication` sets `full` or `on_demand` |
+| Import stuck                 | worker task, reservation/lease, manifest digest, staging cleanup                                                                                                                                                  | reconcile expired lease; resume only the unchanged request                                                                                                               |
+
+See [Federation snapshot bootstrap](federation-snapshot-bootstrap.md) for the
+snapshot fallbacks, the replication opt-in and the 410 recovery rules.
 
 ## Pairing transport and permission failures
 
@@ -118,6 +122,38 @@ and failures serve the last complete global catalog.
    against its isolated `crate_test` database.
 4. Repair the bounded source failure and queue one supported reconciliation;
    do not truncate catalog or user-library tables as an incident shortcut.
+
+## Catalog integrity check (FED7)
+
+Each receiver stores its last integrity check in
+`federation_catalog_cursors.integrity_json` and the next due time in
+`integrity_next_at`. Read both for one peer:
+
+```sql
+SELECT integrity_json->>'status' AS status, integrity_json, integrity_next_at
+FROM federation_catalog_cursors WHERE node_uid = '<peer uid>';
+```
+
+The same summary (`status`, `mismatched`, `repaired`) is in the sync result under
+`integrity`. The check runs only after a delta sync that has caught up.
+
+| `status`             | What it means                                                                                                                                                                                                                                                   | What to do                                                                                                                                                                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `completed`          | In sync, or the differing buckets were repaired (`repaired`, `upserted`, `tombstoned`).                                                                                                                                                                         | Nothing. A non-empty `unrepaired` list names buckets that could not be fetched; if it persists across days, queue a `federation_sync_catalog` with `force_full`.                                                                                              |
+| `unsupported`        | The owner runs an older release or does not grant `catalog.sync` for integrity.                                                                                                                                                                                 | Nothing; it is checked again in 24 h. It never revokes the lease.                                                                                                                                                                                             |
+| `full_repair_queued` | More than 256 buckets differed with the replica's cursor at the set's watermark, or a third over-cap `pending` in a row on a fresh set (`escalated: true`, P8). One `force_full` sync was queued.                                                               | Watch that sync finish. The next check is 24 h after this one; the bootstrap does not reset `integrity_next_at`.                                                                                                                                              |
+| `pending`            | No fresh owner digest set yet, the check was stopped, or more than 256 buckets differed while waiting is safer than a bootstrap: `ahead_of_digest_set` (the replica is past the set's watermark) or `owner_outbox_pending` (the owner's change publisher lags). | Nothing; it retries in 10 minutes against a fresher set. `overcap_pending` counts the over-cap waits on different sets; the third escalates to `full_repair_queued` (P8), so a persistent count means a possibly broken replica or a stalled owner publisher. |
+| `behind`             | The replica has not yet applied the changes the owner's set already includes.                                                                                                                                                                                   | Nothing; deltas are catching up. Repeated `behind` means the delta sync is lagging, so diagnose that first.                                                                                                                                                   |
+| `scope_changed`      | The owner's sharing scope changed while the check ran.                                                                                                                                                                                                          | Nothing; it retries in 10 minutes against the new scope.                                                                                                                                                                                                      |
+| `stale`              | Deltas applied while a repair was in flight, or a manifest or snapshot session was mid-bootstrap, so the repair was refused.                                                                                                                                    | Nothing; it retries in 10 minutes and deltas correct the rows meanwhile.                                                                                                                                                                                      |
+| `failed`             | Network error, malformed answer (`invalid_prefix_lens` when the owner's prefix lengths are outside 1..4) or another error; `error` holds only the exception class, HTTP status or that code.                                                                    | It retries in 1 h. If it persists, check the owner's reachability and the `catalog.sync` grant, then the worker log line `Catalog integrity check of peer ... failed`.                                                                                        |
+
+A `full_repair_queued` or `failed` status never changes the catalog sync's own
+status. To force a check now, set `integrity_next_at` to a past time for the peer;
+the next caught-up delta sync runs it. `NULL` means never checked: that peer is
+due only inside its daily first-check window, which opens at an offset hashed from
+its node uid and this node's uid, so the first check after an upgrade can wait up
+to a day (P11).
 
 ## Playback preparation incident
 

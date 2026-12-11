@@ -61,6 +61,7 @@ def _events(query, summaries, local=EMPTY, peers=PEERS, stale=frozenset()):
             cache=MemoryFanoutCache(),
             stale_node_uids=lambda uids: {u for u in uids if u in stale},
             summaries=summaries,
+            replica_ready=lambda _uids: set(),
         ):
             out.append((name, payload))
         return out
@@ -293,6 +294,7 @@ def _events_with_counts(query, summaries, local, counts):
             stale_node_uids=lambda uids: set(),
             summaries=summaries,
             local_album_counts=counts,
+            replica_ready=lambda _uids: set(),
         ):
             out.append((name, payload))
         return out

@@ -143,6 +143,16 @@ def fence_catalog_sync_write(
     return dict(row)
 
 
+def looks_like_opaque_cursor(value: object) -> bool:
+    """Whether a stored ``cursor`` is an opaque delta cursor.
+
+    A manifest or snapshot session stores a JSON object (a partial
+    checkpoint) instead; such a cursor means the session is mid-bootstrap.
+    """
+    cursor = str(value or "")
+    return len(cursor) >= 40 and not cursor.startswith("{")
+
+
 def checkpoint_moves_forward(
     locked_cursor: dict[str, Any], sync_session_uid: str | None, next_page: int
 ) -> bool:
@@ -172,4 +182,5 @@ __all__ = [
     "checkpoint_moves_forward",
     "declare_catalog_maintenance_write",
     "fence_catalog_sync_write",
+    "looks_like_opaque_cursor",
 ]

@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from crate.db.repositories import federation as repo
+from crate.db.repositories.federation_catalog_fence import (
+    looks_like_opaque_cursor as _looks_like_opaque_cursor,
+)
 from crate.task_progress import TaskProgress, emit_progress
 from crate.worker_handlers import TaskHandler, is_cancelled
 
@@ -26,6 +29,212 @@ log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from crate.federation.client import SignedFederationClient
+
+
+def _now() -> datetime:
+    """The clock lease renewals read; tests replace it to move time."""
+    return datetime.now(UTC)
+
+
+def _announce_catalog_access(
+    node_uid: str, *, restored: bool, http_status: int | None = None
+) -> None:
+    """Leave a trace of a lease transition (F9): one audit row and one event.
+
+    The audit row carries the node uid and, for a revocation, the HTTP
+    status; never a response body. ``global_catalog.source.changed`` lets the
+    projector refresh the ops and global-catalogue surfaces, as peer-health
+    transitions do. Neither may fail the sync: the lease write is committed.
+    """
+    from crate.db.queries.federation_visibility import clear_hidden_peer_cache
+    from crate.db.repositories.global_content_cache import invalidate_source_cache
+    from crate.federation.events import emit_global_catalog_source_changed
+
+    # FED4b: this process memoises the hidden-peer set; a revoked peer's
+    # cached content facets must not outlive the revocation.
+    try:
+        clear_hidden_peer_cache()
+    except Exception as exc:
+        log.warning(
+            "Unable to clear the hidden-peer cache for %s (%s)",
+            node_uid,
+            type(exc).__name__,
+        )
+    if not restored:
+        try:
+            invalidate_source_cache(node_uid)
+        except Exception as exc:
+            log.warning(
+                "Unable to purge the content cache of %s (%s)",
+                node_uid,
+                type(exc).__name__,
+            )
+    metadata: dict = {"node_uid": node_uid}
+    if http_status is not None:
+        metadata["http_status"] = int(http_status)
+    try:
+        repo.record_audit_event(
+            event_type=(
+                "peer.catalog_access_restored"
+                if restored
+                else "peer.catalog_access_revoked"
+            ),
+            status="restored" if restored else "revoked",
+            node_uid=node_uid,
+            metadata=metadata,
+        )
+    except Exception:
+        log.warning("Unable to audit a catalog lease transition", exc_info=True)
+    try:
+        emit_global_catalog_source_changed(
+            node_uid=node_uid,
+            reason="lease_restored" if restored else "lease_revoked",
+        )
+    except Exception:
+        log.debug("Unable to emit a catalog lease transition", exc_info=True)
+    _broadcast_catalog_visibility_change()
+
+
+def _broadcast_catalog_visibility_change() -> None:
+    """Drop cached browse responses that list remote entities (FED4b, G2).
+
+    The ``global_catalog`` scope clears the browse-filter, mood and Explore
+    caches in every process and marks home snapshots stale; the genre snapshot
+    is refreshed by the projector from the lease event. Never fails the sync.
+    """
+    from crate.api.cache_events import broadcast_invalidation
+
+    try:
+        broadcast_invalidation("global_catalog")
+    except Exception as exc:
+        log.warning(
+            "Unable to broadcast a catalog visibility change (%s)",
+            type(exc).__name__,
+        )
+
+
+def _announce_expired_leases() -> list[str]:
+    """Announce each lease that merely expired, once per crossing (FED4b).
+
+    An owner that went quiet never answers 401/403, so nothing else would tell
+    the projector its replica is now hidden. The claim marks and returns the
+    new crossings in one statement; each gets a ``lease_expired`` event, a
+    content-cache purge and an audit row, and this process forgets its
+    hidden-peer memo.
+    """
+    from crate.db.queries.federation_visibility import clear_hidden_peer_cache
+    from crate.db.repositories.federation_catalog import (
+        claim_expired_lease_announcements,
+        release_lease_expiry_announcement,
+    )
+    from crate.db.repositories.global_content_cache import invalidate_source_cache
+    from crate.federation.events import emit_global_catalog_source_changed
+
+    claimed = claim_expired_lease_announcements()
+    if not claimed:
+        return []
+    for node_uid, expires_at in claimed:
+        try:
+            emit_global_catalog_source_changed(
+                node_uid=node_uid, reason="lease_expired"
+            )
+        except Exception as exc:
+            log.warning(
+                "Unable to announce the lease expiry of %s (%s); retrying next run",
+                node_uid,
+                type(exc).__name__,
+            )
+            try:
+                release_lease_expiry_announcement(node_uid, expires_at)
+            except Exception as release_exc:
+                log.warning(
+                    "Unable to release the lease expiry marker of %s (%s)",
+                    node_uid,
+                    type(release_exc).__name__,
+                )
+            continue
+        try:
+            invalidate_source_cache(node_uid)
+        except Exception as exc:
+            log.warning(
+                "Unable to purge the content cache of %s (%s)",
+                node_uid,
+                type(exc).__name__,
+            )
+        try:
+            repo.record_audit_event(
+                event_type="peer.catalog_access_expired",
+                status="expired",
+                node_uid=node_uid,
+                metadata={"node_uid": node_uid},
+            )
+        except Exception as exc:
+            log.warning(
+                "Unable to audit the lease expiry of %s (%s)",
+                node_uid,
+                type(exc).__name__,
+            )
+        log.info("Peer %s metadata lease expired; its replica is hidden", node_uid)
+    try:
+        clear_hidden_peer_cache()
+    except Exception as exc:
+        log.warning("Unable to clear the hidden-peer cache (%s)", type(exc).__name__)
+    _broadcast_catalog_visibility_change()
+    return [node_uid for node_uid, _ in claimed]
+
+
+def _renew_catalog_lease(node_uid: str, sync_generation: int) -> None:
+    """Renew the peer's metadata lease after a successful exchange (FED-D7).
+
+    Fenced by this run's generation; it writes only when the lease is
+    missing, past half-life or revoked, so a no-change poll adds no write.
+    A renewal that makes a hidden peer visible again (it cleared a
+    revocation or replaced an expired lease) is audited and announced.
+    """
+    from crate.db.repositories.federation_catalog import renew_catalog_lease
+
+    renewed = renew_catalog_lease(node_uid, sync_generation=sync_generation, now=_now())
+    if renewed == "restored":
+        log.info("Peer %s granted catalog access again", node_uid)
+        _announce_catalog_access(node_uid, restored=True)
+
+
+def _revoke_catalog_access(
+    node_uid: str, *, sync_generation: int, http_status: int
+) -> dict:
+    """The owner answered 401 or 403: hide its replica, keep every row.
+
+    The rows stay as they are; the next successful exchange renews the lease
+    and they show again without a bootstrap. Every refusal backs off the next
+    scheduled poll (bounded, 1 h at most) without counting as a failure: no
+    ``last_error``, no failure count, no failure event (F8). A new revocation
+    also drops the peer's cached search answers, is audited and announced
+    (F9) and logs once. The response body is never kept or logged.
+    """
+    from crate.db.repositories.federation_catalog import revoke_catalog_lease
+    from crate.federation.search_fanout import forget_peer_search_cache
+
+    if revoke_catalog_lease(node_uid, sync_generation=sync_generation):
+        forget_peer_search_cache(node_uid)
+        _announce_catalog_access(node_uid, restored=False, http_status=http_status)
+        log.warning(
+            "Peer %s refused catalog access (HTTP %s); its replica is hidden "
+            "until it grants access again",
+            node_uid,
+            http_status,
+        )
+    return {"status": "revoked", "http_status": http_status, "synced": 0}
+
+
+def _sweep_expired_leases() -> None:
+    """Announce new lease expiries; never fails the sync run."""
+    try:
+        _announce_expired_leases()
+    except Exception as exc:
+        log.warning(
+            "Unable to announce expired catalog leases (%s)",
+            type(exc).__name__,
+        )
 
 
 def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
@@ -37,30 +246,52 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         progress.item = f"{peer_label}: {synced}"
         emit_progress(task_id, progress)
 
+    def should_stop() -> bool:
+        return is_cancelled(task_id)
+
     if not node_uid:
+        from crate.federation.replication import peer_replication_mode
+        from crate.federation.snapshot_import import pending_run_deadline
+
+        # FED-D8: on_demand peers keep no replica, so they are not synced.
         peers = [
             peer
             for peer in repo.list_peers(trust_state="approved")
-            if peer.get("node_uid") and not peer.get("disabled_at")
+            if peer.get("node_uid")
+            and not peer.get("disabled_at")
+            and peer_replication_mode(peer) == "full"
         ]
         progress.total = len(peers)
         emit_progress(task_id, progress, force=True)
         results: list[dict] = []
         total_synced = 0
-        for peer in peers:
-            peer_uid = str(peer["node_uid"])
-            peer_label = str(peer.get("display_name") or peer_uid)
-            progress.item = peer_label
-            emit_progress(task_id, progress, force=True)
-            result = _sync_single_peer_catalog(
-                peer_uid,
-                params,
-                on_page=lambda synced, label=peer_label: on_page(label, synced),
-            )
-            results.append({"node_uid": peer_uid, **result})
-            total_synced += int(result.get("synced") or 0)
-            progress.done += 1
-            emit_progress(task_id, progress, force=True)
+        # R15: one pending-snapshot wait budget for the whole run, shared by
+        # every peer, so pending owners cannot hold the queue per peer.
+        pending_deadline = pending_run_deadline()
+        # Announce expiries before the loop too: a long import or a pending
+        # wait must not delay hiding a quiet owner's replica. The claim makes
+        # the closing sweep free when nothing new crossed meanwhile.
+        _sweep_expired_leases()
+        try:
+            for peer in peers:
+                peer_uid = str(peer["node_uid"])
+                peer_label = str(peer.get("display_name") or peer_uid)
+                progress.item = peer_label
+                emit_progress(task_id, progress, force=True)
+                result = _sync_single_peer_catalog(
+                    peer_uid,
+                    params,
+                    on_page=lambda synced, label=peer_label: on_page(label, synced),
+                    should_stop=should_stop,
+                    pending_deadline=pending_deadline,
+                )
+                results.append({"node_uid": peer_uid, **result})
+                total_synced += int(result.get("synced") or 0)
+                progress.done += 1
+                emit_progress(task_id, progress, force=True)
+        finally:
+            # Again at the end, even if a peer sync raised or ran long.
+            _sweep_expired_leases()
         return {"peers": len(results), "synced": total_synced, "results": results}
 
     progress.total = 1
@@ -70,6 +301,7 @@ def _handle_catalog_sync(task_id: str, params: dict, config: dict) -> dict:
         str(node_uid),
         params,
         on_page=lambda synced: on_page(str(node_uid), synced),
+        should_stop=should_stop,
     )
     progress.done = 1
     emit_progress(task_id, progress, force=True)
@@ -101,11 +333,6 @@ def _manifest_page_items(items: object) -> list[dict]:
                     page_items.append({"entity_type": entity_type, **item})
         return page_items
     return []
-
-
-def _looks_like_opaque_cursor(value: object) -> bool:
-    cursor = str(value or "")
-    return len(cursor) >= 40 and not cursor.startswith("{")
 
 
 def _refresh_summary_if_announced(
@@ -141,12 +368,14 @@ def _sync_peer_catalog_delta(
         apply_federation_delta_page,
     )
     from crate.federation.client import federated_get
+    from crate.federation.leases import REVOKING_STATUSES, CatalogAccessRevoked
 
     current = cursor
     total_applied = 0
     pages = 0
     previous_sequence = None
     summary_descriptor = None
+    caught_up = False
     while max_pages is None or pages < max(1, max_pages):
         path = (
             "/api/federation/v1/catalog/delta"
@@ -165,6 +394,8 @@ def _sync_peer_catalog_delta(
                 "synced": total_applied,
                 "pages": pages,
             }
+        if response.status_code in REVOKING_STATUSES:
+            raise CatalogAccessRevoked(response.status_code)
         response.raise_for_status()
         data = response.json()
         descriptor = data.get("summary")
@@ -193,6 +424,7 @@ def _sync_peer_catalog_delta(
         current = next_cursor
         previous_sequence = scanned_sequence
         if not data.get("has_more"):
+            caught_up = True
             break
     _refresh_summary_if_announced(peer, local_node, summary_descriptor)
     return {
@@ -201,6 +433,191 @@ def _sync_peer_catalog_delta(
         "synced": total_applied,
         "pages": pages,
         "cursor": current,
+        # False when ``max_pages`` stopped the run on a page with more to come.
+        "caught_up": caught_up,
+    }
+
+
+def _integrity_due(
+    stored_cursor: dict,
+    node_uid: str,
+    *,
+    local_uid: str = "",
+    now: datetime | None = None,
+) -> bool:
+    """Whether the FED7 integrity check of ``node_uid`` is due.
+
+    A peer never checked (``integrity_next_at`` NULL) is due only inside its
+    daily first-check window (Ruling P11), so the receivers of an upgrade do
+    not all check at once.
+    """
+    from crate.federation.integrity import first_check_due
+
+    current = now or datetime.now(UTC)
+    due = stored_cursor.get("integrity_next_at")
+    if isinstance(due, str):
+        try:
+            due = datetime.fromisoformat(due)
+        except ValueError:
+            due = None
+    if due is None:
+        return first_check_due(str(node_uid), current, salt=str(local_uid or ""))
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=UTC)
+    return due <= current
+
+
+def _run_integrity_after_delta(
+    node_uid: str,
+    *,
+    peer: dict,
+    local_node: dict,
+    sync_generation: int,
+    should_stop: Callable[[], bool],
+) -> dict:
+    """Run the FED7 integrity check; never lets it change the sync's status.
+
+    ``CatalogSyncFenced`` propagates. Any other error is logged, recorded as
+    ``failed`` (retried in an hour) and swallowed.
+    """
+    from crate.db.repositories.federation_integrity import record_integrity_result
+    from crate.federation import integrity_check
+    from crate.federation.catalog import CatalogSyncFenced
+    from crate.federation.integrity import INTEGRITY_RETRY_FAILED
+
+    try:
+        outcome = integrity_check.run_integrity_check(
+            peer=peer,
+            local_node=local_node,
+            sync_generation=sync_generation,
+            should_stop=should_stop,
+        )
+    except CatalogSyncFenced:
+        raise
+    except Exception as exc:
+        log.warning("Peer catalog integrity check failed", exc_info=True)
+        now = datetime.now(UTC)
+        outcome = {
+            "status": "failed",
+            "error": type(exc).__name__,
+            "mismatched": 0,
+            "repaired": 0,
+            "checked_at": now.isoformat(),
+        }
+        try:
+            record_integrity_result(
+                node_uid,
+                result=outcome,
+                next_at=now + INTEGRITY_RETRY_FAILED,
+                sync_generation=sync_generation,
+            )
+        except CatalogSyncFenced:
+            raise
+        except Exception:
+            log.warning("Unable to record the integrity failure", exc_info=True)
+    return {
+        "status": outcome.get("status"),
+        "mismatched": int(outcome.get("mismatched") or 0),
+        "repaired": int(outcome.get("repaired") or 0),
+    }
+
+
+def _bootstrap_from_snapshot(
+    node_uid: str,
+    *,
+    peer: dict,
+    local_node: dict,
+    page_size: int,
+    sync_generation: int,
+    should_stop: Callable[[], bool],
+    on_page: Callable[[int], None] | None,
+    record_failure: Callable[[str], None],
+    force_full: bool = False,
+    pending_deadline: float | None = None,
+) -> dict | None:
+    """Bootstrap from the owner's snapshot, then catch up with deltas.
+
+    Returns ``None`` when the manifest bootstrap must run instead: the owner
+    offers no usable snapshot, it is still pending after the poll window or
+    the run's pending budget, or the catch-up after a publish answered 410
+    (the snapshot is older than the owner's change retention).
+    """
+    from crate.federation import snapshot_import
+    from crate.federation.catalog import CatalogSyncFenced
+    from crate.federation.events import emit_catalog_sync_completed
+    from crate.federation.leases import CatalogAccessRevoked
+
+    try:
+        outcome = snapshot_import.run_snapshot_bootstrap(
+            peer,
+            local_node,
+            sync_generation=sync_generation,
+            should_stop=should_stop,
+            on_progress=on_page,
+            force_full=force_full,
+            pending_deadline=pending_deadline,
+        )
+    except (CatalogSyncFenced, CatalogAccessRevoked):
+        raise
+    except Exception as exc:
+        log.warning("Peer catalog snapshot bootstrap failed", exc_info=True)
+        error = str(exc)[:200]
+        record_failure(error)
+        return {"status": "failed", "error": error, "synced": 0, "phase": "snapshot"}
+    status = outcome.get("status")
+    if status == "unsupported":
+        return None
+    if status == "stopped":
+        return {"status": "stopped", "phase": "snapshot", "synced": 0}
+    if status != "published":
+        error = str(outcome.get("error") or "snapshot bootstrap failed")[:200]
+        record_failure(error)
+        return {"status": "failed", "error": error, "synced": 0, "phase": "snapshot"}
+
+    # The publish was an authorised exchange: the replica's lease starts (or
+    # is renewed) now, whatever the catch-up below answers.
+    _renew_catalog_lease(node_uid, sync_generation)
+    items = int(outcome.get("items") or 0)
+    try:
+        catch_up = _sync_peer_catalog_delta(
+            peer=peer,
+            local_node=local_node,
+            cursor=str(outcome["delta_cursor"]),
+            page_size=page_size,
+            sync_generation=sync_generation,
+        )
+    except (CatalogSyncFenced, CatalogAccessRevoked):
+        raise
+    except Exception as exc:
+        log.warning("Peer catalog delta catch-up failed", exc_info=True)
+        error = str(exc)[:200]
+        record_failure(error)
+        return {
+            "status": "failed",
+            "error": error,
+            "synced": items,
+            "phase": "catch_up_deltas",
+        }
+    if catch_up.get("status") == "full_sync_required":
+        # The owner pruned changes past the snapshot's watermark: run the
+        # manifest bootstrap once, in this run, never another snapshot.
+        log.warning(
+            "Peer %s snapshot is older than its change retention; using the "
+            "manifest bootstrap",
+            node_uid,
+        )
+        return None
+    generation_uid = str(outcome.get("generation_uid") or "")
+    emit_catalog_sync_completed(node_uid, items, generation_uid)
+    return {
+        "status": "completed",
+        "mode": "snapshot",
+        "synced": items,
+        "generation_uid": generation_uid,
+        "watermark": int(outcome.get("watermark") or 0),
+        "tombstoned": int(outcome.get("tombstoned") or 0),
+        "delta_synced": int(catch_up.get("synced") or 0),
+        "cursor": str(catch_up.get("cursor") or ""),
     }
 
 
@@ -209,16 +626,22 @@ def _sync_single_peer_catalog(
     params: dict,
     *,
     on_page: Callable[[int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    pending_deadline: float | None = None,
 ) -> dict:
     from crate.federation.catalog import (
         CatalogSyncFenced,
         begin_catalog_sync_session,
         get_cursor,
     )
+    from crate.federation.leases import CatalogAccessRevoked
+    from crate.federation.replication import peer_replication_mode
 
     peer = repo.get_peer(node_uid)
     if not peer:
         return {"error": "peer not found"}
+    if peer_replication_mode(peer) != "full":
+        return {"status": "skipped", "reason": "on_demand", "synced": 0}
 
     local_node = repo.get_local_node()
     if not local_node:
@@ -254,16 +677,26 @@ def _sync_single_peer_catalog(
     except CatalogSyncFenced as exc:
         return {"status": "skipped", "reason": str(exc), "synced": 0}
     try:
-        return _sync_peer_catalog_session(
-            node_uid,
-            params,
-            peer=peer,
-            local_node=local_node,
-            stored_cursor=stored_cursor,
-            page_size=page_size,
-            sync_generation=sync_generation,
-            on_page=on_page,
-        )
+        try:
+            return _sync_peer_catalog_session(
+                node_uid,
+                params,
+                peer=peer,
+                local_node=local_node,
+                stored_cursor=stored_cursor,
+                page_size=page_size,
+                sync_generation=sync_generation,
+                on_page=on_page,
+                should_stop=should_stop or (lambda: False),
+                pending_deadline=pending_deadline,
+            )
+        except CatalogAccessRevoked as exc:
+            # FED-D7: a 401/403 from delta, manifest or a snapshot 401.
+            return _revoke_catalog_access(
+                node_uid,
+                sync_generation=sync_generation,
+                http_status=exc.http_status,
+            )
     except CatalogSyncFenced as exc:
         log.warning("Peer catalog sync stopped: %s", exc)
         return {
@@ -284,6 +717,8 @@ def _sync_peer_catalog_session(
     page_size: int,
     sync_generation: int,
     on_page: Callable[[int], None] | None,
+    should_stop: Callable[[], bool] = lambda: False,
+    pending_deadline: float | None = None,
 ) -> dict:
     from crate.db.repositories.federation_manifest_import import (
         apply_federation_manifest_page,
@@ -300,6 +735,7 @@ def _sync_peer_catalog_session(
         emit_catalog_sync_completed,
         emit_catalog_sync_failed,
     )
+    from crate.federation.leases import REVOKING_STATUSES, CatalogAccessRevoked
 
     def record_failure(error: str) -> None:
         # A superseded run records nothing: its failure must not put the
@@ -343,19 +779,58 @@ def _sync_peer_catalog_session(
                     else None
                 ),
             )
-        except CatalogSyncFenced:
+        except (CatalogSyncFenced, CatalogAccessRevoked):
             raise
         except Exception as exc:
             log.warning("Peer catalog delta sync failed", exc_info=True)
             record_failure(str(exc))
             return {"status": "failed", "error": str(exc)[:200], "synced": 0}
         if delta_result.get("status") != "full_sync_required":
+            # One renewal per successful run, not per page.
+            _renew_catalog_lease(node_uid, sync_generation)
+            # SAFETY: the integrity repair re-stamps rows with its own
+            # sync-session uid, so it must never run in the middle of a
+            # manifest or snapshot session (a later
+            # ``tombstone_catalog_items_missing_from_session`` could then
+            # tombstone live rows). This caught-up delta branch is the only
+            # call site: bootstraps and partial checkpoints never reach it.
+            if delta_result.get("caught_up") and _integrity_due(
+                stored_cursor,
+                node_uid,
+                local_uid=str(local_node.get("node_uid") or ""),
+            ):
+                delta_result["integrity"] = _run_integrity_after_delta(
+                    node_uid,
+                    peer=peer,
+                    local_node=local_node,
+                    sync_generation=sync_generation,
+                    should_stop=should_stop,
+                )
             emit_catalog_sync_completed(
                 node_uid,
                 int(delta_result.get("synced") or 0),
                 str(delta_result.get("cursor") or ""),
             )
             return delta_result
+
+    # Every bootstrap (no delta cursor, force_full, or an expired delta
+    # cursor) tries the owner's snapshot first; ``unsupported`` falls through
+    # to the manifest bootstrap below, unchanged.
+    if "start_page" not in params and not params.get("force_manifest"):
+        snapshot_result = _bootstrap_from_snapshot(
+            node_uid,
+            peer=peer,
+            local_node=local_node,
+            page_size=page_size,
+            sync_generation=sync_generation,
+            should_stop=should_stop,
+            on_page=on_page,
+            record_failure=record_failure,
+            force_full=bool(params.get("force_full")),
+            pending_deadline=pending_deadline,
+        )
+        if snapshot_result is not None:
+            return snapshot_result
 
     sync_session_uid = str(uuid.uuid4())
     next_cursor = ""
@@ -412,8 +887,12 @@ def _sync_peer_catalog_session(
                 sync_session_uid = str(uuid.uuid4())
                 restarted_after_revision_change = True
                 continue
+            if getattr(resp, "status_code", 200) in REVOKING_STATUSES:
+                raise CatalogAccessRevoked(resp.status_code)
             resp.raise_for_status()
             data = resp.json()
+        except CatalogAccessRevoked:
+            raise
         except Exception as e:
             log.warning("Peer catalog manifest fetch failed", exc_info=True)
             record_failure(str(e))
@@ -547,6 +1026,8 @@ def _sync_peer_catalog_session(
             node_uid, revision, sync_generation=sync_generation
         )
         upsert_cursor(node_uid, revision, sync_generation=sync_generation)
+    # The manifest bootstrap completed: the replica's lease starts now.
+    _renew_catalog_lease(node_uid, sync_generation)
     delta_synced = 0
     if snapshot_cursor:
         try:
@@ -562,7 +1043,7 @@ def _sync_peer_catalog_session(
                     "catalog changes expired during bootstrap; retry full sync"
                 )
             delta_synced = int(catch_up.get("synced") or 0)
-        except CatalogSyncFenced:
+        except (CatalogSyncFenced, CatalogAccessRevoked):
             raise
         except Exception as exc:
             log.warning("Peer catalog delta catch-up failed", exc_info=True)
@@ -924,6 +1405,24 @@ def _handle_federation_build_catalog_summaries(
     return refresh_catalog_summaries(should_stop=lambda: is_cancelled(task_id))
 
 
+def _handle_federation_build_catalog_snapshots(
+    task_id: str, params: dict, config: dict
+) -> dict:
+    """Keep one ready snapshot generation per live scope (never in a request)."""
+    from crate.federation.snapshot_builder import refresh_catalog_snapshots
+
+    return refresh_catalog_snapshots(should_stop=lambda: is_cancelled(task_id))
+
+
+def _handle_federation_build_catalog_digests(
+    task_id: str, params: dict, config: dict
+) -> dict:
+    """Build the requested per-scope integrity digest sets (never in a request)."""
+    from crate.federation.integrity_builder import refresh_catalog_digest_sets
+
+    return refresh_catalog_digest_sets(should_stop=lambda: is_cancelled(task_id))
+
+
 def _handle_federation_fetch_peer_summaries(
     task_id: str, params: dict, config: dict
 ) -> dict:
@@ -946,5 +1445,7 @@ FEDERATION_TASK_HANDLERS: dict[str, TaskHandler] = {
     "federation_health_poll": _handle_health_poll,
     "federation_directory_refresh": _handle_directory_refresh,
     "federation_build_catalog_summaries": _handle_federation_build_catalog_summaries,
+    "federation_build_catalog_snapshots": _handle_federation_build_catalog_snapshots,
+    "federation_build_catalog_digests": _handle_federation_build_catalog_digests,
     "federation_fetch_peer_summaries": _handle_federation_fetch_peer_summaries,
 }

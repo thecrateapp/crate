@@ -25,6 +25,7 @@ DEFAULT_SCHEDULES = {
     "federation_health_poll": 60,  # 1min — poll approved peers for health
     "federation_sync_catalog": 120,  # 2min — consume peer catalog deltas
     "federation_directory_refresh": 300,  # 5min — refresh due signed directories
+    "federation_build_catalog_snapshots": 3600,  # 1h — keep one ready snapshot per live scope
     "federation_build_catalog_summaries": 300,  # 5min — rebuild stale per-scope summaries
     "federation_fetch_peer_summaries": 900,  # 15min — refresh peer summaries (conditional GET)
     "global_catalog_reconcile_incremental": 300,  # 5min — drain dirty sources
@@ -53,6 +54,7 @@ FEDERATION_SCHEDULED_TASKS = {
     "federation_health_poll",
     "federation_sync_catalog",
     "federation_build_catalog_summaries",
+    "federation_build_catalog_snapshots",
     "federation_fetch_peer_summaries",
 }
 

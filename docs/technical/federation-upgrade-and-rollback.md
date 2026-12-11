@@ -5,8 +5,16 @@ section: federation
 audience: [developer, operator]
 status: canonical
 order: 300
-verified: 2026-07-21
-sources: [scripts/deploy.sh, scripts/deploy-remote.sh, app/crate/db/migrations]
+verified: 2026-11-28
+sources:
+  [
+    scripts/deploy.sh,
+    scripts/deploy-remote.sh,
+    app/crate/db/migrations,
+    app/crate/federation/snapshot_builder.py,
+    app/crate/federation/snapshot_import.py,
+    app/crate/federation/replication.py,
+  ]
 ---
 
 # Federation upgrade and rollback
@@ -75,6 +83,100 @@ checkpoint or write its catalog rows while it is approved; an old image can
 still disable it. The generation never decreases. Run the explicit `160 → 159`
 downgrade before restarting pre-`160` receivers against this database; it
 removes the guards and the column.
+
+### Snapshot bootstrap and the source index (migration `184`, FED3)
+
+Migration `184` is additive. It creates `federation_catalog_snapshots` (the
+owner's generations) and `federation_snapshot_imports` (the receiver's import
+progress) and changes no existing table. The opaque delta cursor format is
+unchanged, and `/catalog/delta` resolves the same scope digest as before.
+
+**An image-only rollback across `184` is safe.** Older images ignore both
+tables and the `/cache/federation-snapshots` directory. The explicit
+`184 → 183` downgrade drops both tables, so it loses the owner's generations
+and the receiver's import history. It keeps every replica row in
+`federation_catalog_items` and every cursor in `federation_catalog_cursors`, so
+peers continue from deltas. After either rollback the block files under
+`/cache/federation-snapshots` are orphans and can be deleted. If the node is
+upgraded again instead, the first refresh sweeps every directory no snapshot
+row names and builds new generations.
+
+**An image rollback changes what the replication mode does.** Older images
+ignore `policy_json.replication`. They sync `on_demand` peers again, and they
+project those peers' rows into the global catalogue again. The mode value stays
+stored, so it takes effect again when the node returns to a FED3 image.
+
+**Mixed versions work in both directions.**
+
+- A FED3 receiver syncing from an older owner gets a 404 without the
+  `snapshot_pending` code from `/catalog/snapshot`. It falls back to the
+  manifest bootstrap in the same run.
+- An older receiver syncing from a FED3 owner is unaffected. It never calls the
+  snapshot routes, and the manifest and delta routes keep their contract.
+
+**Search changes at deploy, with no opt-in.** Every existing peer that already
+has `full_sync_completed_at` (a manifest sync under FED2) counts as a ready
+replica straight away. It leaves the live search fan-out and is answered from
+the local source index. Those answers use this node's node-level scope, not the
+asking user's grants (R12), and they carry no live availability check. A peer
+whose replica is stale still gets the live fan-out.
+
+**Containment is per peer.** The only switch is
+`PATCH /api/admin/federation/nodes/{node_uid}/replication` with
+`{"mode": "on_demand"}`. It also stops that peer's catalog sync. It removes the
+peer's rows from replica search at once, and from the global catalogue (browse,
+home and global search) at the next reconciliation. The rows stay in
+`federation_catalog_items`, so `{"mode": "full"}` resumes from deltas and the
+next reconciliation projects them again. No node-wide setting turns replica
+answers off. To keep a peer syncing but skip its snapshot, run
+`federation_sync_catalog` with `force_manifest`.
+
+### Metadata leases (migration `185`, FED4)
+
+Migration `185` adds `lease_expires_at` and `lease_revoked_at` to
+`federation_catalog_cursors`. It backfills `lease_expires_at = NOW() + 24 h` for
+every cursor with a completed full sync, so existing replicas stay visible after
+the upgrade; a `NULL` expiry is read as valid.
+
+**An image-only rollback across `185` is safe.** Older images ignore the columns,
+so they ignore leases: revoked or expired peers become visible again and nothing
+hides them. The explicit `185 -> 184` downgrade drops both columns, which loses
+every revocation. Upgrading again grants a fresh 24 h lease to synced peers, so a
+revoked peer is visible again until the next poll refuses it and revokes it once
+more.
+
+### Lease expiry marker (migration `186`, FED4b)
+
+Migration `186` adds `lease_expiry_announced_at` to
+`federation_catalog_cursors`. It records the `lease_expires_at` value whose
+expiry was already announced, so each expiry crossing is audited
+(`peer.catalog_access_expired`) and its caches refreshed once.
+
+The `186 -> 185` downgrade drops the column. After the next upgrade every
+expired lease is announced once again: one extra audit row and cache refresh per
+expired peer, nothing else.
+
+**An image-only rollback across `186` is safe.** Older images ignore the column
+and do not filter listings by lease, so revoked or expired peers appear in the
+canonical listings again until the upgrade is redone. Playback still fails
+closed.
+
+### Catalog integrity digests (migration `187`, FED7)
+
+Migration `187` adds the `federation_catalog_digest_sets` table (the owner's built
+digest sets and their build requests) and two columns on
+`federation_catalog_cursors`: `integrity_next_at` and `integrity_json` (the
+receiver's next due time and last check result). It backfills nothing; every
+replica is checked the first time a delta sync catches up after the upgrade.
+
+The `187 -> 186` downgrade drops the table and both columns. It loses only the
+digest sets and the last check result, all of which are rebuilt on demand; no
+catalogue row is touched.
+
+**Mixed versions are safe.** A new receiver asking an old owner gets a plain `404`
+or `405` and records `unsupported` (checked again in 24 h), with the sync result
+otherwise unchanged. An old receiver never calls the routes. An image-only
+rollback across `187` is safe: older images ignore the table and the columns.
 
 ## Canary evidence
 

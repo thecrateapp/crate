@@ -170,6 +170,7 @@ def artist_metadata(
             names,
             include_not_present=include_not_present,
             limit=min(max(int(count), 0), 100),
+            hide_lease_invalid=True,
         )
         by_name = {str(item["name"]).casefold(): item for item in candidates}
         similar_artists = []

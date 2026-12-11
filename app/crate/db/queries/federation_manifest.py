@@ -145,14 +145,24 @@ _ENTITY_SELECTS = {
 }
 
 
-def _entity_page_sql(entity_type: str) -> str:
+def _entity_page_sql(entity_type: str, *, bucket_bounded: bool = False) -> str:
     uid_column = "lt.entity_uid" if entity_type == "track" else "entity_uid"
     allowed_key = f"allowed_{entity_type}_uids"
+    bounds = (
+        f"""
+          AND {uid_column} >= CAST(:lower_uid AS uuid)
+          AND (CAST(:upper_uid AS uuid) IS NULL OR
+               {uid_column} < CAST(:upper_uid AS uuid))"""
+        if bucket_bounded
+        else ""
+    )
     return (
         _ENTITY_SELECTS[entity_type]
         + f"""
           AND (CAST(NULLIF(:after_entity_uid, '') AS uuid) IS NULL OR
-               {uid_column} > CAST(NULLIF(:after_entity_uid, '') AS uuid))
+               {uid_column} > CAST(NULLIF(:after_entity_uid, '') AS uuid))"""
+        + bounds
+        + f"""
           AND :share_allowed
           AND (
             cardinality(CAST(:grant_allowed_entity_types AS text[])) = 0
@@ -183,6 +193,7 @@ def list_federation_manifest_rows(
     after_entity_uid: str,
     limit: int,
     policy_params: dict[str, Any],
+    session: Session | None = None,
 ) -> list[dict[str, Any]]:
     """Read one bounded page using the per-entity UUID indexes."""
     if after_entity_type and after_entity_type not in _ENTITY_ORDER:
@@ -190,14 +201,15 @@ def list_federation_manifest_rows(
     page_limit = max(1, int(limit))
     start_index = _ENTITY_ORDER.index(after_entity_type) if after_entity_type else 0
     result: list[dict[str, Any]] = []
-    with read_scope() as session:
+
+    def _impl(current: Session) -> None:
         for index in range(start_index, len(_ENTITY_ORDER)):
             entity_type = _ENTITY_ORDER[index]
             remaining = page_limit - len(result)
             if remaining <= 0:
                 break
             rows = (
-                session.execute(
+                current.execute(
                     text(_entity_page_sql(entity_type)),
                     {
                         "after_entity_uid": (
@@ -213,7 +225,50 @@ def list_federation_manifest_rows(
                 .all()
             )
             result.extend(dict(row) for row in rows)
+
+    if session is not None:
+        _impl(session)
+    else:
+        with read_scope() as current:
+            _impl(current)
     return result
+
+
+def list_federation_manifest_bucket_rows(
+    *,
+    entity_type: str,
+    lower_uid: str,
+    upper_uid: str | None,
+    after_entity_uid: str,
+    limit: int,
+    policy_params: dict[str, Any],
+    session: Session | None = None,
+) -> list[dict[str, Any]]:
+    """Read one keyset page of one entity type with ``lower <= uid < upper``.
+
+    ``upper_uid`` None leaves the range open at the top. Rows follow the same
+    policy filters and uid order as ``list_federation_manifest_rows``.
+    """
+    if entity_type not in _ENTITY_ORDER:
+        raise ValueError("Unsupported manifest entity type")
+    params = {
+        "after_entity_uid": after_entity_uid,
+        "lower_uid": lower_uid,
+        "upper_uid": upper_uid,
+        "limit": max(1, int(limit)),
+        "grant_allowed_entity_types": [],
+        "grant_allowed_entity_uids": [],
+        **policy_params,
+    }
+    sql = text(_entity_page_sql(entity_type, bucket_bounded=True))
+
+    def _impl(current: Session) -> list[dict[str, Any]]:
+        return [dict(row) for row in current.execute(sql, params).mappings().all()]
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
 
 
 def get_federation_manifest_revision_row(
@@ -372,5 +427,6 @@ def federation_search_excluded_uids(
 __all__ = [
     "federation_search_excluded_uids",
     "get_federation_manifest_revision_row",
+    "list_federation_manifest_bucket_rows",
     "list_federation_manifest_rows",
 ]

@@ -9,8 +9,11 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.orm import Session
 
 from crate.db.repositories.federation_catalog_fence import (
     CatalogSyncFenced,
@@ -19,8 +22,15 @@ from crate.db.repositories.federation_catalog_fence import (
     fence_catalog_sync_write,
 )
 from crate.db.repositories.global_content_cache import invalidate_source_cache
-from crate.db.tx import read_scope, transaction_scope
+from crate.db.tx import optional_scope, read_scope, transaction_scope
 from crate.federation.events import emit_global_catalog_source_changed
+from crate.federation.leases import (
+    LEASE_VALID_SQL,  # noqa: F401  (re-exported for the read paths)
+    METADATA_LEASE_TTL,
+    REVOKED_BACKOFF_BASE_S,
+    REVOKED_BACKOFF_MAX_S,
+    lease_needs_renewal,
+)
 
 log = logging.getLogger(__name__)
 
@@ -246,17 +256,22 @@ def tombstone_catalog_items_missing_from_revision(
 
 
 def tombstone_catalog_items_missing_from_session(
-    node_uid: str, sync_session_uid: str, *, sync_generation: int
+    node_uid: str,
+    sync_session_uid: str,
+    *,
+    sync_generation: int,
+    session: Session | None = None,
 ) -> int:
     """Tombstone unseen rows only after a full snapshot session completes.
 
     Raises ``CatalogSyncFenced`` without writing when the session is stale.
+    With ``session`` it joins the caller's transaction.
     """
     now = datetime.now(UTC)
-    with transaction_scope() as session:
-        fence_catalog_sync_write(session, node_uid, sync_generation)
+    with optional_scope(session) as current:
+        fence_catalog_sync_write(current, node_uid, sync_generation)
         rows = (
-            session.execute(
+            current.execute(
                 text(
                     """
                     UPDATE federation_catalog_items
@@ -294,7 +309,7 @@ def tombstone_catalog_items_missing_from_session(
                 node_uid,
                 str(row["remote_entity_uid"]),
                 "delete",
-                session=session,
+                session=current,
             )
     return len(rows)
 
@@ -358,10 +373,14 @@ def upsert_cursor(
     sync_session_uid: str | None = None,
     full_verified: bool = False,
     sync_generation: int,
+    session: Session | None = None,
 ) -> dict:
-    """Mark a full sync session complete. Fenced like every session write."""
+    """Mark a full sync session complete. Fenced like every session write.
+
+    With ``session`` it joins the caller's transaction.
+    """
     now = datetime.now(UTC)
-    with transaction_scope() as s:
+    with optional_scope(session) as s:
         fence_catalog_sync_write(s, node_uid, sync_generation)
         s.execute(
             text(
@@ -412,6 +431,137 @@ def upsert_cursor(
             .one()
         )
         return dict(row)
+
+
+LeaseRenewal = Literal["renewed", "restored"]
+
+
+def renew_catalog_lease(
+    node_uid: str,
+    *,
+    sync_generation: int,
+    now: datetime | None = None,
+    session: Session | None = None,
+) -> LeaseRenewal | None:
+    """Renew the peer's metadata lease after a successful, authorised exchange.
+
+    Fenced like every session write. It writes only when the lease is missing,
+    past half-life or revoked, so a no-change poll adds no lease write.
+    Returns ``"restored"`` when the peer was hidden before this write: it
+    cleared a revocation (and its backoff) or replaced an expired lease (G5).
+    ``"renewed"`` is any other write (a half-life renewal), ``None`` means
+    nothing was due. ``now`` only sets the expiry; ``updated_at`` is the
+    database's.
+    """
+    now = now or datetime.now(UTC)
+    with optional_scope(session) as s:
+        locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        previous_expiry = locked.get("lease_expires_at")
+        restoring = locked.get("lease_revoked_at") is not None
+        expired = previous_expiry is not None and previous_expiry <= now
+        if not (restoring or lease_needs_renewal(previous_expiry, now=now)):
+            return None
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expires_at = :expires_at, lease_revoked_at = NULL, "
+                "retry_after = CASE WHEN :restoring THEN NULL ELSE retry_after END, "
+                "updated_at = NOW() WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {
+                "expires_at": now + METADATA_LEASE_TTL,
+                "restoring": restoring,
+                "uid": node_uid,
+            },
+        )
+        return "restored" if restoring or expired else "renewed"
+
+
+def revoke_catalog_lease(
+    node_uid: str,
+    *,
+    sync_generation: int,
+    session: Session | None = None,
+) -> bool:
+    """Hide the peer's rows: the owner answered 401 or 403. Rows are kept.
+
+    Fenced like every session write. An already revoked lease keeps its
+    first revocation time. Every refusal, new or repeated, sets
+    ``retry_after`` so the scheduler does not ask the owner every tick (F8):
+    the delay is the time the peer has been revoked, at least 30 s and at
+    most 1 h. As the next poll only comes after that delay, it doubles per
+    refusal, the same curve as a sync failure, but it is not one:
+    ``consecutive_failures`` and ``last_error`` are left alone. Manual
+    "sync now" (``ignore_backoff``) still bypasses it. Returns whether this
+    call revoked the lease (False when it was already revoked).
+    """
+    with optional_scope(session) as s:
+        locked = fence_catalog_sync_write(s, node_uid, sync_generation)
+        s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_revoked_at = COALESCE(lease_revoked_at, NOW()), "
+                "retry_after = NOW() + make_interval(secs => LEAST(:max_s, "
+                "GREATEST(:base_s, EXTRACT(EPOCH FROM "
+                "NOW() - COALESCE(lease_revoked_at, NOW()))))), "
+                "updated_at = NOW() "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {
+                "uid": node_uid,
+                "base_s": REVOKED_BACKOFF_BASE_S,
+                "max_s": REVOKED_BACKOFF_MAX_S,
+            },
+        )
+        return locked.get("lease_revoked_at") is None
+
+
+def claim_expired_lease_announcements(
+    *, session: Session | None = None
+) -> list[tuple[str, datetime]]:
+    """Claim each lease expiry that has not been announced yet (FED4b).
+
+    One conditional ``UPDATE ... RETURNING`` marks every peer whose lease is
+    not revoked, is past ``lease_expires_at`` and whose marker differs from
+    that expiry. Only the rows it returns are the caller's to announce, so two
+    concurrent sync runs never announce the same crossing twice. A renewal
+    writes a later ``lease_expires_at``, which makes the marker differ again.
+    Returns ``(node_uid, claimed lease_expires_at)`` pairs; the expiry lets a
+    failed announcement be released by compare-and-clear.
+    """
+    with optional_scope(session) as s:
+        rows = s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expiry_announced_at = lease_expires_at "
+                "WHERE lease_revoked_at IS NULL "
+                "AND lease_expires_at IS NOT NULL AND lease_expires_at <= NOW() "
+                "AND lease_expiry_announced_at IS DISTINCT FROM lease_expires_at "
+                "RETURNING node_uid, lease_expires_at"
+            )
+        ).all()
+        return [(str(row[0]), row[1]) for row in rows]
+
+
+def release_lease_expiry_announcement(
+    node_uid: str, claimed_expires_at: datetime, *, session: Session | None = None
+) -> bool:
+    """Forget the marker of a claim whose announcement failed, so the next run retries.
+
+    Compare-and-clear: only a marker still equal to the claimed expiry is
+    cleared, so a newer crossing claimed meanwhile is never clobbered.
+    """
+    with optional_scope(session) as s:
+        result = s.execute(
+            text(
+                "UPDATE federation_catalog_cursors SET "
+                "lease_expiry_announced_at = NULL "
+                "WHERE node_uid = CAST(:uid AS uuid) "
+                "AND lease_expiry_announced_at = :claimed"
+            ),
+            {"uid": node_uid, "claimed": claimed_expires_at},
+        )
+        return bool(cast(CursorResult, result).rowcount)
 
 
 def save_catalog_sync_checkpoint(
