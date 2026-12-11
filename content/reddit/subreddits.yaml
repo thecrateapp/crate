@@ -24,13 +24,21 @@ subreddits:
     notes: "Release posts, changelogs and support. Diego writes the rules."
   - name: r/selfhosted
     audiences: [self-hosters]
-    status: pending_review
-    reviewed_on: null
-    rules: []
-    self_promotion: { allowed: unknown, conditions: "" }
+    status: reviewed
+    reviewed_on: 2026-12-08
+    rules:
+      - "1 Low-Effort / Off-Topic: all posts must be about self-hosting. If you need help, explain what you have tried and what you are stuck on; posts lacking detail get a sticky asking for more info. Mobile apps are allowed only as companions to a self-hosted backend. All content in English or with an English translation."
+      - "2 Spam / Self-Promotion / Affiliate Links: do not spam or promote your own projects too much; follow Reddit's self-promotion guideline. Promoted apps must be production ready and have docs. No direct ads for web hosting or VPS. Only mention your service in comments if it is relevant and adds value."
+      - "3 Respect / Hate-speech / Bullying / Harassment: attack ideas, not people. Personal attacks or insults are removed. Report violations instead of engaging. Zero tolerance for uncivil discussion; follow the Reddiquette."
+      - "4 Blog Link Posts: blog posts are allowed, but not just a link; add an explanation of the blog, why it matters and how it helps users."
+      - "5 Dashboards / Companion Apps / Tools - Wednesday Exceptions: on Wednesdays you may post dashboards or tools that help self-hosters if flaired as such, even if they are not self-hosted. Mobile apps only as companions to a self-hosted backend."
+      - "6 New Projects - New Project Megathread Exceptions: only in the current New Project Megathread may you post projects younger than 3 months, measured by first public presence (git commit, social media post, etc.)."
+    self_promotion:
+      allowed: conditional
+      conditions: "Do not promote too much. The promoted app must be production ready and have docs. No hosting or VPS ads. Projects younger than 3 months only in the New Project Megathread."
     piracy_discussion: unknown
-    links_to_blog: unknown
-    notes: "Main audience. Check the current self-promotion and new-project rules before any post."
+    links_to_blog: conditional
+    notes: "Main audience. The six rules above were pasted by Diego on 2026-12-08; they do not mention AI disclosure or piracy, so check the sidebar and flairs for both. A 2026 post used the 'Release (AI)' flair. Crate itself is older than 3 months; Crate Decks (first public commits early November 2026) is not, so Decks belongs in the New Project Megathread and any mention elsewhere risks removal. No VPS names or prices (rule 2). Report insults instead of replying (rule 3)."
   - name: r/homelab
     audiences: [self-hosters]
     status: pending_review
