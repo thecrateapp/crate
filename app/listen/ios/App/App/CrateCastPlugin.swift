@@ -1,33 +1,31 @@
 import Capacitor
 import Foundation
+import GoogleCast
 import UIKit
 
-#if canImport(GoogleCast)
-import GoogleCast
-#endif
-
+/// Capacitor runs plugin methods on its serial "bridge" queue, while the Cast SDK
+/// must be used from the main thread. Every entry point hops to main first, so the
+/// plugin state and every GCK call live on one thread.
 @objc(CrateCastPlugin)
 class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
-    #if canImport(GoogleCast)
-    private static let castContextLock = NSLock()
-    private static var castContextConfigured = false
     private static let protocolNamespace = "urn:x-cast:app.cratemusic.crate.v1"
-    private var pendingRequestCall: CAPPluginCall?
-    private var observedSession: GCKCastSession?
-    private var observedClient: GCKRemoteMediaClient?
-    private lazy var protocolChannel: GCKGenericChannel = {
-        let channel = GCKGenericChannel(namespace: Self.protocolNamespace)
-        channel.delegate = self
-        return channel
-    }()
+
     private struct PendingCastOperation {
         let call: CAPPluginCall
         let failureMessage: String
         let successMessage: String?
         let activatesSession: Bool
     }
+
+    private var pendingRequestCall: CAPPluginCall?
+    private var observedSession: GCKCastSession?
+    private var observedClient: GCKRemoteMediaClient?
     private var pendingOperations: [GCKRequestID: PendingCastOperation] = [:]
-    #endif
+    private lazy var protocolChannel: GCKGenericChannel = {
+        let channel = GCKGenericChannel(namespace: Self.protocolNamespace)
+        channel.delegate = self
+        return channel
+    }()
 
     let identifier = "CrateCastPlugin"
     let jsName = "CrateCast"
@@ -50,283 +48,265 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "endSession", returnType: CAPPluginReturnPromise)
     ]
 
-    #if canImport(GoogleCast)
+    /// Called from `AppDelegate.application(_:didFinishLaunchingWithOptions:)`, before
+    /// any plugin loads, as the Cast SDK requires.
+    static func configureSharedCastContext(bundle: Bundle = .main) {
+        let criteria = GCKDiscoveryCriteria(
+            applicationID: receiverApplicationID(bundle: bundle)
+        )
+        GCKCastContext.setSharedInstanceWith(GCKCastOptions(discoveryCriteria: criteria))
+    }
+
+    static var isSharedCastContextConfigured: Bool {
+        GCKCastContext.isSharedInstanceInitialized()
+    }
+
+    static func receiverApplicationID(bundle: Bundle = .main) -> String {
+        let configuredID = bundle.object(
+            forInfoDictionaryKey: "CrateCastReceiverApplicationID"
+        ) as? String
+        guard let configuredID,
+              configuredID.range(of: "^[A-Za-z0-9]{8}$", options: .regularExpression) != nil
+        else {
+            return kGCKDefaultMediaReceiverApplicationID
+        }
+        return configuredID
+    }
+
     override func load() {
         super.load()
-        configureCastContext()
-        GCKCastContext.sharedInstance().sessionManager.add(self)
-        bindSession(GCKCastContext.sharedInstance().sessionManager.currentCastSession)
+        onMain {
+            let sessionManager = GCKCastContext.sharedInstance().sessionManager
+            sessionManager.add(self)
+            self.bindSession(sessionManager.currentCastSession)
+        }
     }
 
     deinit {
-        if Self.isCastContextConfigured() {
+        if GCKCastContext.isSharedInstanceInitialized() {
             GCKCastContext.sharedInstance().sessionManager.remove(self)
         }
-        unbindSession()
+        observedClient?.remove(self)
+        if let observedSession {
+            _ = observedSession.remove(protocolChannel)
+        }
     }
-    #endif
 
     @objc func getCapabilities(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        configureCastContext()
-        let context = GCKCastContext.sharedInstance()
-        let session = context.sessionManager.currentCastSession
-        let active = session != nil
-        // The SDK discovers receivers only once the Cast dialog is opened, so
-        // "no devices yet" must not disable the target that opens it.
-        var payload: [String: Any] = [
-            "platform": "native",
-            "visible": true,
-            "available": true,
-            "devicesKnown": active || context.castState != .noDevicesAvailable,
-            "activeSession": active,
-            "targetName": session?.device.friendlyName as Any,
-            "receiverApplicationId": configuredReceiverApplicationID()
-        ]
-        if let session {
-            bindSession(session)
-            addSessionMetadata(to: &payload, from: session)
+        onMain {
+            let context = GCKCastContext.sharedInstance()
+            let session = context.sessionManager.currentCastSession
+            let active = session != nil
+            // The SDK discovers receivers only once the Cast dialog is opened, so
+            // "no devices yet" must not disable the target that opens it.
+            var payload: [String: Any] = [
+                "platform": "native",
+                "visible": true,
+                "available": true,
+                "devicesKnown": active || context.castState != .noDevicesAvailable,
+                "activeSession": active,
+                "targetName": session?.device.friendlyName as Any,
+                "receiverApplicationId": Self.receiverApplicationID()
+            ]
+            if let session {
+                self.bindSession(session)
+                self.addSessionMetadata(to: &payload, from: session)
+            }
+            call.resolve(payload)
         }
-        call.resolve(payload)
-        #else
-        call.resolve(unavailable("Google Cast SDK is not linked in this iOS build."))
-        #endif
     }
 
     @objc func requestSession(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        configureCastContext()
-        if let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession {
-            loadMedia(call, session: session)
-            return
+        onMain {
+            if let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession {
+                self.loadMedia(call, session: session)
+                return
+            }
+            self.replacePendingCall(with: call)
+            GCKCastContext.sharedInstance().presentCastDialog()
+            self.schedulePendingTimeout(call)
         }
-        replacePendingCall(with: call)
-        presentCastPicker(call)
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
     }
 
     @objc func play(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        track(client.play(), call: call, failureMessage: "Could not resume Cast playback.")
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            self.track(client.play(), call: call, failureMessage: "Could not resume Cast playback.")
+        }
     }
 
     @objc func pause(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        track(client.pause(), call: call, failureMessage: "Could not pause Cast playback.")
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            self.track(client.pause(), call: call, failureMessage: "Could not pause Cast playback.")
+        }
     }
 
     @objc func seek(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
         let position = max(0, call.getDouble("currentTime", 0))
-        let options = GCKMediaSeekOptions()
-        options.interval = position
-        track(
-            client.seek(with: options),
-            call: call,
-            failureMessage: "Could not seek Cast playback."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            let options = GCKMediaSeekOptions()
+            options.interval = position
+            self.track(
+                client.seek(with: options),
+                call: call,
+                failureMessage: "Could not seek Cast playback."
+            )
+        }
     }
 
     @objc func setVolume(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        configureCastContext()
-        guard let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession else {
-            call.resolve(result(false, "No active Cast media session."))
-            return
+        let volume = Float(max(0, min(1, call.getDouble("volume", 1))))
+        onMain {
+            guard let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession else {
+                call.resolve(Self.result(false, "No active Cast media session."))
+                return
+            }
+            self.track(
+                session.setDeviceVolume(volume),
+                call: call,
+                failureMessage: "Could not set Cast volume."
+            )
         }
-        let volume = max(0, min(1, call.getDouble("volume", 1)))
-        track(
-            session.setDeviceVolume(Float(volume)),
-            call: call,
-            failureMessage: "Could not set Cast volume."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        track(client.stop(), call: call, failureMessage: "Could not stop Cast playback.")
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            self.track(client.stop(), call: call, failureMessage: "Could not stop Cast playback.")
+        }
     }
 
     @objc func getQueueSnapshot(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        guard let status = client.mediaStatus else {
-            call.resolve(["available": false, "items": []])
-            return
+        withClient(call) { client in
+            guard let status = client.mediaStatus else {
+                call.resolve(["available": false, "items": []])
+                return
+            }
+            var items: [[String: Any]] = []
+            for index in 0..<status.queueItemCount {
+                guard let item = status.queueItem(at: index),
+                      let stableID = self.stableItemID(item) else { continue }
+                items.append(["stableId": stableID, "itemId": item.itemID])
+            }
+            call.resolve(["available": true, "items": items])
         }
-        var items: [[String: Any]] = []
-        for index in 0..<status.queueItemCount {
-            guard let item = status.queueItem(at: index),
-                  let stableID = stableItemID(item) else { continue }
-            items.append(["stableId": stableID, "itemId": item.itemID])
-        }
-        call.resolve(["available": true, "items": items])
-        #else
-        call.resolve(["available": false, "items": []])
-        #endif
     }
 
     @objc func queueInsert(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call),
-              let rawItems = call.getArray("items") else { return }
-        let items = buildQueueItems(rawItems)
-        guard !items.isEmpty else {
-            call.resolve(result(false, "Invalid Cast queue items."))
+        guard let rawItems = call.getArray("items") else {
+            resolveOnMain(call, Self.result(false, "Invalid Cast queue items."))
             return
         }
-        let insertBefore = UInt(max(0, call.getInt("insertBefore", Int(kGCKMediaQueueInvalidItemID))))
-        track(
-            client.queueInsert(items, beforeItemWithID: insertBefore),
-            call: call,
-            failureMessage: "Could not insert Cast queue items."
+        let insertBefore = UInt(
+            max(0, call.getInt("insertBefore", Int(kGCKMediaQueueInvalidItemID)))
         )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            let items = self.buildQueueItems(rawItems)
+            guard !items.isEmpty else {
+                call.resolve(Self.result(false, "Invalid Cast queue items."))
+                return
+            }
+            self.track(
+                client.queueInsert(items, beforeItemWithID: insertBefore),
+                call: call,
+                failureMessage: "Could not insert Cast queue items."
+            )
+        }
     }
 
     @objc func queueRemove(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call),
-              let rawIDs = call.getArray("itemIds") else { return }
-        let itemIDs = rawIDs.compactMap { ($0 as? NSNumber) }
-        track(
-            client.queueRemoveItems(withIDs: itemIDs),
-            call: call,
-            failureMessage: "Could not remove Cast queue items."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        guard let itemIDs = Self.queueItemIDs(call.getArray("itemIds")) else {
+            resolveOnMain(call, Self.result(false, "Invalid Cast queue item IDs."))
+            return
+        }
+        withClient(call) { client in
+            self.track(
+                client.queueRemoveItems(withIDs: itemIDs),
+                call: call,
+                failureMessage: "Could not remove Cast queue items."
+            )
+        }
     }
 
     @objc func queueReorder(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call),
-              let rawIDs = call.getArray("itemIds") else { return }
-        let itemIDs = rawIDs.compactMap { ($0 as? NSNumber) }
-        track(
-            client.queueReorderItems(
-                withIDs: itemIDs,
-                insertBeforeItemWithID: kGCKMediaQueueInvalidItemID
-            ),
-            call: call,
-            failureMessage: "Could not reorder Cast queue items."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        guard let itemIDs = Self.queueItemIDs(call.getArray("itemIds")) else {
+            resolveOnMain(call, Self.result(false, "Invalid Cast queue item IDs."))
+            return
+        }
+        withClient(call) { client in
+            self.track(
+                client.queueReorderItems(
+                    withIDs: itemIDs,
+                    insertBeforeItemWithID: kGCKMediaQueueInvalidItemID
+                ),
+                call: call,
+                failureMessage: "Could not reorder Cast queue items."
+            )
+        }
     }
 
     @objc func queueSetRepeatMode(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        track(
-            client.queueSetRepeatMode(repeatMode(call.getString("repeatMode", "off"))),
-            call: call,
-            failureMessage: "Could not update Cast repeat mode."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        let mode = Self.repeatMode(call.getString("repeatMode", "off"))
+        withClient(call) { client in
+            self.track(
+                client.queueSetRepeatMode(mode),
+                call: call,
+                failureMessage: "Could not update Cast repeat mode."
+            )
+        }
     }
 
     @objc func queueNext(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        track(client.queueNextItem(), call: call, failureMessage: "Could not skip Cast item.")
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            self.track(client.queueNextItem(), call: call, failureMessage: "Could not skip Cast item.")
+        }
     }
 
     @objc func queuePrevious(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call) else { return }
-        track(
-            client.queuePreviousItem(),
-            call: call,
-            failureMessage: "Could not return to the previous Cast item."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
+        withClient(call) { client in
+            self.track(
+                client.queuePreviousItem(),
+                call: call,
+                failureMessage: "Could not return to the previous Cast item."
+            )
+        }
     }
 
     @objc func queueJumpTo(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        guard let client = remoteMediaClient(call),
-              let status = client.mediaStatus else { return }
         let index = max(0, call.getInt("index", 0))
-        guard index < status.queueItemCount,
-              let item = status.queueItem(at: UInt(index)) else {
-            call.resolve(result(false, "Cast queue item is unavailable."))
-            return
+        withClient(call) { client in
+            guard let status = client.mediaStatus,
+                  index < status.queueItemCount,
+                  let item = status.queueItem(at: UInt(index)) else {
+                call.resolve(Self.result(false, "Cast queue item is unavailable."))
+                return
+            }
+            self.track(
+                client.queueJumpToItem(withID: item.itemID),
+                call: call,
+                failureMessage: "Could not select Cast queue item."
+            )
         }
-        track(
-            client.queueJumpToItem(withID: item.itemID),
-            call: call,
-            failureMessage: "Could not select Cast queue item."
-        )
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
     }
 
     @objc func endSession(_ call: CAPPluginCall) {
-        #if canImport(GoogleCast)
-        configureCastContext()
-        let sessionManager = GCKCastContext.sharedInstance().sessionManager
-        guard sessionManager.currentCastSession != nil else {
-            call.resolve(result(true, nil))
-            return
-        }
         let stopCasting = call.getBool("stopCasting", true)
-        guard sessionManager.endSessionAndStopCasting(stopCasting) else {
-            call.resolve(result(false, "Could not end Cast session."))
-            return
+        onMain {
+            let sessionManager = GCKCastContext.sharedInstance().sessionManager
+            guard sessionManager.currentCastSession != nil else {
+                call.resolve(Self.result(true, nil))
+                return
+            }
+            guard sessionManager.endSessionAndStopCasting(stopCasting) else {
+                call.resolve(Self.result(false, "Could not end Cast session."))
+                return
+            }
+            // `sessionManager(_:didEnd:withError:)` unbinds and emits `sessionChanged`.
+            call.resolve(Self.result(true, nil))
         }
-        unbindSession()
-        notifyListeners("sessionChanged", data: ["active": false], retainUntilConsumed: true)
-        call.resolve(result(true, nil))
-        #else
-        call.resolve(result(false, "Google Cast SDK is not linked in this iOS build."))
-        #endif
     }
 
-    private func unavailable(_ reason: String) -> [String: Any] {
-        [
-            "platform": "native",
-            "visible": false,
-            "available": false,
-            "activeSession": false,
-            "reason": reason
-        ]
-    }
+    // MARK: - Pure helpers
 
-    private func result(_ ok: Bool, _ message: String?) -> [String: Any] {
+    static func result(_ ok: Bool, _ message: String?) -> [String: Any] {
         var payload: [String: Any] = ["ok": ok]
         if let message {
             payload["message"] = message
@@ -334,54 +314,48 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         return payload
     }
 
-    #if canImport(GoogleCast)
-    private static func isCastContextConfigured() -> Bool {
-        castContextLock.lock()
-        defer { castContextLock.unlock() }
-        return castContextConfigured
+    /// Returns nil when the argument is missing or holds anything other than numbers.
+    static func queueItemIDs(_ raw: [Any]?) -> [NSNumber]? {
+        guard let raw else { return nil }
+        let ids = raw.compactMap { $0 as? NSNumber }
+        return ids.count == raw.count ? ids : nil
     }
 
-    private func configureCastContext() {
-        Self.castContextLock.lock()
-        defer { Self.castContextLock.unlock() }
-        if Self.castContextConfigured { return }
-        let criteria = GCKDiscoveryCriteria(
-            applicationID: configuredReceiverApplicationID()
-        )
-        let options = GCKCastOptions(discoveryCriteria: criteria)
-        GCKCastContext.setSharedInstanceWith(options)
-        Self.castContextConfigured = true
-        _ = GCKCastContext.sharedInstance()
-    }
-
-    private func configuredReceiverApplicationID() -> String {
-        let configuredID = Bundle.main.object(
-            forInfoDictionaryKey: "CrateCastReceiverApplicationID"
-        ) as? String
-        guard let configuredID,
-              configuredID.range(
-                  of: "^[A-Za-z0-9]{8}$",
-                  options: .regularExpression
-              ) != nil else {
-            return kGCKDefaultMediaReceiverApplicationID
+    static func repeatMode(_ value: String) -> GCKMediaRepeatMode {
+        switch value {
+        case "all": return .all
+        case "one": return .single
+        default: return .off
         }
-        return configuredID
     }
 
-    private func remoteMediaClient(_ call: CAPPluginCall) -> GCKRemoteMediaClient? {
-        configureCastContext()
-        guard let client = GCKCastContext.sharedInstance()
-            .sessionManager
-            .currentCastSession?
-            .remoteMediaClient else {
-            call.resolve(result(false, "No active Cast media session."))
-            return nil
+    // MARK: - Threading
+
+    private func onMain(_ body: @escaping () -> Void) {
+        if Thread.isMainThread {
+            body()
+        } else {
+            DispatchQueue.main.async(execute: body)
         }
-        bindSession(
-            GCKCastContext.sharedInstance().sessionManager.currentCastSession
-        )
-        return client
     }
+
+    private func resolveOnMain(_ call: CAPPluginCall, _ payload: [String: Any]) {
+        onMain { call.resolve(payload) }
+    }
+
+    private func withClient(_ call: CAPPluginCall, _ body: @escaping (GCKRemoteMediaClient) -> Void) {
+        onMain {
+            let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession
+            guard let client = session?.remoteMediaClient else {
+                call.resolve(Self.result(false, "No active Cast media session."))
+                return
+            }
+            self.bindSession(session)
+            body(client)
+        }
+    }
+
+    // MARK: - Requests
 
     private func track(
         _ request: GCKRequest,
@@ -390,6 +364,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         successMessage: String? = nil,
         activatesSession: Bool = false
     ) {
+        dispatchPrecondition(condition: .onQueue(.main))
         pendingOperations[request.requestID] = PendingCastOperation(
             call: call,
             failureMessage: failureMessage,
@@ -397,21 +372,6 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
             activatesSession: activatesSession
         )
         request.delegate = self
-    }
-
-    private func presentCastPicker(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else {
-                call.resolve([
-                    "ok": false,
-                    "message": "Could not open the Cast device picker."
-                ])
-                return
-            }
-            self.configureCastContext()
-            GCKCastContext.sharedInstance().presentCastDialog()
-            self.schedulePendingTimeout(call)
-        }
     }
 
     private func replacePendingCall(with call: CAPPluginCall) {
@@ -437,13 +397,13 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func resolvePending(_ ok: Bool, _ message: String) {
-        pendingRequestCall?.resolve(result(ok, message))
+        pendingRequestCall?.resolve(Self.result(ok, message))
         pendingRequestCall = nil
     }
 
     private func loadMedia(_ call: CAPPluginCall, session: GCKCastSession) {
         guard let client = session.remoteMediaClient else {
-            call.resolve(result(false, "Cast receiver is not ready."))
+            call.resolve(Self.result(false, "Cast receiver is not ready."))
             return
         }
         bindSession(session)
@@ -451,7 +411,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         if let rawItems = call.getArray("items") {
             let queueItems = buildQueueItems(rawItems)
             guard !queueItems.isEmpty else {
-                call.resolve(result(false, "Cast queue is empty."))
+                call.resolve(Self.result(false, "Cast queue is empty."))
                 return
             }
             let startIndex = UInt(
@@ -467,7 +427,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
             let queueData = GCKMediaQueueDataBuilder(queueType: .generic)
             queueData.items = queueItems
             queueData.startIndex = startIndex
-            queueData.repeatMode = repeatMode(call.getString("repeatMode", "off"))
+            queueData.repeatMode = Self.repeatMode(call.getString("repeatMode", "off"))
             let request = GCKMediaLoadRequestDataBuilder()
             request.queueData = queueData.build()
             request.autoplay = true
@@ -494,7 +454,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
             "duration": call.getDouble("duration", 0)
         ]
         guard let mediaInformation = buildMediaInformation(payload) else {
-            call.resolve(result(false, "Invalid Cast stream URL."))
+            call.resolve(Self.result(false, "Invalid Cast stream URL."))
             return
         }
 
@@ -554,13 +514,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         return mediaInfoBuilder.build()
     }
 
-    private func repeatMode(_ value: String) -> GCKMediaRepeatMode {
-        switch value {
-        case "all": return .all
-        case "one": return .single
-        default: return .off
-        }
-    }
+    // MARK: - Session observation
 
     private func bindSession(_ session: GCKCastSession?) {
         if observedSession === session { return }
@@ -589,10 +543,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         return crateCast?["itemId"] as? String
     }
 
-    private func addSessionMetadata(
-        to payload: inout [String: Any],
-        from session: GCKCastSession
-    ) {
+    private func addSessionMetadata(to payload: inout [String: Any], from session: GCKCastSession) {
         let customData = session.remoteMediaClient?
             .mediaStatus?
             .mediaInformation?
@@ -601,8 +552,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         if let sessionID = crateCast?["sessionId"] as? String, !sessionID.isEmpty {
             payload["sessionId"] = sessionID
         }
-        if let bootstrapURL = crateCast?["bootstrapUrl"] as? String,
-           !bootstrapURL.isEmpty {
+        if let bootstrapURL = crateCast?["bootstrapUrl"] as? String, !bootstrapURL.isEmpty {
             payload["bootstrapUrl"] = bootstrapURL
         }
     }
@@ -636,31 +586,21 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         notifyListeners("playbackState", data: payload, retainUntilConsumed: true)
     }
-    #endif
 }
 
-#if canImport(GoogleCast)
 extension CrateCastPlugin: GCKSessionManagerListener {
     func sessionManager(_ sessionManager: GCKSessionManager, didStart session: GCKSession) {
         loadPendingMedia(session)
         let castSession = session as? GCKCastSession
         bindSession(castSession)
-        notifyListeners(
-            "sessionChanged",
-            data: sessionPayload(castSession),
-            retainUntilConsumed: true
-        )
+        notifyListeners("sessionChanged", data: sessionPayload(castSession), retainUntilConsumed: true)
     }
 
     func sessionManager(_ sessionManager: GCKSessionManager, didResume session: GCKSession) {
         loadPendingMedia(session)
         let castSession = session as? GCKCastSession
         bindSession(castSession)
-        notifyListeners(
-            "sessionChanged",
-            data: sessionPayload(castSession),
-            retainUntilConsumed: true
-        )
+        notifyListeners("sessionChanged", data: sessionPayload(castSession), retainUntilConsumed: true)
     }
 
     func sessionManager(_ sessionManager: GCKSessionManager, didEnd session: GCKSession, withError error: Error?) {
@@ -673,7 +613,11 @@ extension CrateCastPlugin: GCKSessionManagerListener {
         resolvePending(false, "Could not start Cast session.")
     }
 
-    func sessionManager(_ sessionManager: GCKSessionManager, didFailToResumeSession sessionID: String, withError error: Error?) {
+    func sessionManager(
+        _ sessionManager: GCKSessionManager,
+        didFailToResumeSession sessionID: String,
+        withError error: Error?
+    ) {
         resolvePending(false, "Could not resume Cast session.")
     }
 }
@@ -683,25 +627,15 @@ extension CrateCastPlugin: GCKRequestDelegate {
         guard let operation = pendingOperations.removeValue(forKey: request.requestID) else {
             return
         }
-        var payload = result(true, operation.successMessage)
-        if let targetName = GCKCastContext.sharedInstance()
-            .sessionManager
-            .currentCastSession?
-            .device
-            .friendlyName {
+        var payload = Self.result(true, operation.successMessage)
+        let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession
+        if let targetName = session?.device.friendlyName {
             payload["targetName"] = targetName
         }
         operation.call.resolve(payload)
         if operation.activatesSession {
-            let session = GCKCastContext.sharedInstance()
-                .sessionManager
-                .currentCastSession
             bindSession(session)
-            notifyListeners(
-                "sessionChanged",
-                data: sessionPayload(session),
-                retainUntilConsumed: true
-            )
+            notifyListeners("sessionChanged", data: sessionPayload(session), retainUntilConsumed: true)
             publishPlaybackState()
         }
     }
@@ -710,29 +644,23 @@ extension CrateCastPlugin: GCKRequestDelegate {
         guard let operation = pendingOperations.removeValue(forKey: request.requestID) else {
             return
         }
-        operation.call.resolve(result(false, operation.failureMessage))
+        operation.call.resolve(Self.result(false, operation.failureMessage))
     }
 
     func request(_ request: GCKRequest, didAbortWith reason: GCKRequestAbortReason) {
         guard let operation = pendingOperations.removeValue(forKey: request.requestID) else {
             return
         }
-        operation.call.resolve(result(false, operation.failureMessage))
+        operation.call.resolve(Self.result(false, operation.failureMessage))
     }
 }
 
 extension CrateCastPlugin: GCKRemoteMediaClientListener {
-    func remoteMediaClient(
-        _ client: GCKRemoteMediaClient,
-        didUpdate mediaStatus: GCKMediaStatus?
-    ) {
+    func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaStatus: GCKMediaStatus?) {
         publishPlaybackState()
     }
 
-    func remoteMediaClient(
-        _ client: GCKRemoteMediaClient,
-        didUpdate mediaMetadata: GCKMediaMetadata?
-    ) {
+    func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaMetadata: GCKMediaMetadata?) {
         publishPlaybackState()
     }
 
@@ -742,11 +670,7 @@ extension CrateCastPlugin: GCKRemoteMediaClientListener {
 }
 
 extension CrateCastPlugin: GCKGenericChannelDelegate {
-    func cast(
-        _ channel: GCKGenericChannel,
-        didReceiveTextMessage message: String,
-        withNamespace protocolNamespace: String
-    ) {
+    func cast(_ channel: GCKGenericChannel, didReceiveTextMessage message: String, withNamespace protocolNamespace: String) {
         notifyListeners(
             "protocolMessage",
             data: ["namespace": protocolNamespace, "message": message],
@@ -754,4 +678,3 @@ extension CrateCastPlugin: GCKGenericChannelDelegate {
         )
     }
 }
-#endif

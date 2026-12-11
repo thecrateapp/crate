@@ -112,13 +112,16 @@ Rama `fix/listen-ios-native-hardening`. Rutas relativas a `app/listen/ios/App/` 
   no lo admite en la versión instalada; comprobarlo en su código). `pendingOperations` solo en main.
   Asignar `request.delegate` antes de que pueda completarse la petición.
 - Mover la configuración de `GCKCastContext` a `AppDelegate.didFinishLaunching`.
-- Sustituir los 14 bloques `#if canImport(GoogleCast) … #else` por un único guard que rechaza con
-  `CAST_UNAVAILABLE`.
-- `queueInsert`, `queueRemove`, `queueReorder` y `queueJumpTo` rechazan con error tipado cuando
-  falta el array o `mediaStatus`. `endSession` emite `sessionChanged` una vez.
-- **Tests (XCTest):** con un doble de la capa de Cast detrás de un protocolo, aserciones de
-  `Thread.isMainThread` en cada llamada, resolución o rechazo de cada promesa, un solo
-  `sessionChanged`. **Vitest:** `src/lib/cast-sender.test.ts` cubre los nuevos códigos de error.
+- Eliminar los 14 bloques `#if canImport(GoogleCast) … #else`: la app solo se compila desde el
+  workspace que genera `pod install`, así que la rama sin SDK es código muerto.
+- `queueInsert`, `queueRemove`, `queueReorder` y `queueJumpTo` resuelven `{ok: false, message}`
+  (el contrato que ya espera `cast-sender.ts`) cuando falta el array o `mediaStatus`. `endSession`
+  deja que `sessionChanged` lo emita solo el delegado `didEnd`.
+- **Tests (XCTest):** cada método invocado desde una cola de fondo, como hace Capacitor, resuelve en
+  main y sin colgarse; las mutaciones de cola sin argumentos resuelven `ok: false`. Verificado por
+  mutación (sin el salto a main, el test falla). El bundle de tests enlaza su propia copia del SDK
+  estático de Cast por `-ObjC`, así que los tests no llaman a GCK directamente, sino a través del
+  plugin. El JS no cambia.
 - **Pendiente:** D-01.
 
 ### Tarea 0.4: sesión de audio

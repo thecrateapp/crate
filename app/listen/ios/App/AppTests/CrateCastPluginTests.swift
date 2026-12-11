@@ -1,0 +1,115 @@
+import Capacitor
+import XCTest
+@testable import App
+
+/// Runs in the host app, where AppDelegate configured the shared Cast context and no
+/// Cast session exists. Methods are invoked from a background queue, as Capacitor's
+/// bridge queue does, and must answer on the main thread without hanging.
+///
+/// The test bundle links its own copy of the static Google Cast SDK (`-ObjC`), so these
+/// tests never call GCK directly: they go through the plugin, which uses the app's copy.
+final class CrateCastPluginTests: XCTestCase {
+    private var plugin: CrateCastPlugin!
+
+    override func setUp() {
+        super.setUp()
+        plugin = CrateCastPlugin()
+    }
+
+    override func tearDown() {
+        plugin = nil
+        super.tearDown()
+    }
+
+    func testTheSharedCastContextIsConfiguredAtLaunch() {
+        XCTAssertTrue(CrateCastPlugin.isSharedCastContextConfigured)
+    }
+
+    func testEveryMethodWithoutASessionResolvesOnTheMainThread() {
+        let methods: [(String, [String: Any], (CrateCastPlugin) -> (CAPPluginCall) -> Void)] = [
+            ("play", [:], { $0.play }),
+            ("pause", [:], { $0.pause }),
+            ("seek", ["currentTime": 10], { $0.seek }),
+            ("setVolume", ["volume": 0.5], { $0.setVolume }),
+            ("stop", [:], { $0.stop }),
+            ("getQueueSnapshot", [:], { $0.getQueueSnapshot }),
+            ("queueInsert", ["items": []], { $0.queueInsert }),
+            ("queueRemove", ["itemIds": [1]], { $0.queueRemove }),
+            ("queueReorder", ["itemIds": [1]], { $0.queueReorder }),
+            ("queueSetRepeatMode", ["repeatMode": "all"], { $0.queueSetRepeatMode }),
+            ("queueNext", [:], { $0.queueNext }),
+            ("queuePrevious", [:], { $0.queuePrevious }),
+            ("queueJumpTo", ["index": 0], { $0.queueJumpTo }),
+            ("endSession", [:], { $0.endSession }),
+            ("getCapabilities", [:], { $0.getCapabilities })
+        ]
+
+        for (name, options, method) in methods {
+            let result = invokeFromBackground(name, options: options, method: method)
+            XCTAssertTrue(result.onMain, "\(name) resolved off the main thread")
+            XCTAssertNotNil(result.payload, "\(name) did not resolve")
+        }
+    }
+
+    func testQueueMutationsWithoutTheirArgumentsResolveInsteadOfHanging() {
+        let cases: [(String, (CrateCastPlugin) -> (CAPPluginCall) -> Void)] = [
+            ("queueInsert", { $0.queueInsert }),
+            ("queueRemove", { $0.queueRemove }),
+            ("queueReorder", { $0.queueReorder })
+        ]
+
+        for (name, method) in cases {
+            let result = invokeFromBackground(name, options: [:], method: method)
+            XCTAssertEqual(result.payload?["ok"] as? Bool, false, name)
+            XCTAssertTrue(result.onMain, name)
+        }
+    }
+
+    func testEndingWithoutASessionSucceeds() {
+        let result = invokeFromBackground("endSession", options: [:]) { $0.endSession }
+
+        XCTAssertEqual(result.payload?["ok"] as? Bool, true)
+    }
+
+    func testQueueItemIDsRejectsMissingOrNonNumericValues() {
+        XCTAssertNil(CrateCastPlugin.queueItemIDs(nil))
+        XCTAssertNil(CrateCastPlugin.queueItemIDs([1, "2"]))
+        XCTAssertEqual(CrateCastPlugin.queueItemIDs([1, 2]), [1, 2])
+        XCTAssertEqual(CrateCastPlugin.queueItemIDs([]), [])
+    }
+
+    func testReceiverApplicationIDFallsBackToTheDefaultReceiver() {
+        XCTAssertEqual(
+            CrateCastPlugin.receiverApplicationID(bundle: Bundle(for: Self.self)),
+            "CC1AD845"
+        )
+    }
+
+    private func invokeFromBackground(
+        _ name: String,
+        options: [String: Any],
+        method: @escaping (CrateCastPlugin) -> (CAPPluginCall) -> Void
+    ) -> (payload: [String: Any]?, onMain: Bool) {
+        let resolved = expectation(description: "\(name) resolves")
+        var payload: [String: Any]?
+        var onMain = false
+        let call = CAPPluginCall(
+            callbackId: name,
+            methodName: name,
+            options: options,
+            success: { result, _ in
+                payload = result?.data as? [String: Any]
+                onMain = Thread.isMainThread
+                resolved.fulfill()
+            },
+            error: { _ in
+                onMain = Thread.isMainThread
+                resolved.fulfill()
+            }
+        )!
+        let plugin = self.plugin!
+        DispatchQueue.global().async { method(plugin)(call) }
+        wait(for: [resolved], timeout: 5)
+        return (payload, onMain)
+    }
+}

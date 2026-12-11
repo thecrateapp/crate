@@ -34,6 +34,7 @@
 		C0DEF0010000000000000020 /* MediaSessionInterruptionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000021 /* MediaSessionInterruptionState.swift */; };
 		C0DEF0010000000000000022 /* MediaSessionArtworkState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000023 /* MediaSessionArtworkState.swift */; };
 		D5C9AE180E415BE9D527CF3F /* RemoteCommandConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */; };
+		F673E07B4EE180B72D7DBC01 /* CrateCastPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D9C9BBFA0CF3E9299DE8D03 /* CrateCastPluginTests.swift */; };
 		FFBE55C2B2EC48BD33A09BCE /* SecureSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -65,6 +66,7 @@
 		70D93972C325F4303F3B283C /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
 		760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineAssetIntegrityTests.swift; sourceTree = "<group>"; };
 		7A89F4293FBD99B336AFEF9A /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
+		7D9C9BBFA0CF3E9299DE8D03 /* CrateCastPluginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateCastPluginTests.swift; sourceTree = "<group>"; };
 		87655347CC83A64D66ABDD9B /* Pods-AppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AppTests.release.xcconfig"; path = "Target Support Files/Pods-AppTests/Pods-AppTests.release.xcconfig"; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		98DE6ED76CEB3D5E120773DF /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -195,6 +197,7 @@
 				760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */,
 				FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */,
 				0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */,
+				7D9C9BBFA0CF3E9299DE8D03 /* CrateCastPluginTests.swift */,
 			);
 			name = AppTests;
 			path = AppTests;
@@ -416,6 +419,7 @@
 				18255BCDDDC3E212D8F43D27 /* OfflineAssetIntegrityTests.swift in Sources */,
 				D5C9AE180E415BE9D527CF3F /* RemoteCommandConfigurationTests.swift in Sources */,
 				FFBE55C2B2EC48BD33A09BCE /* SecureSessionStoreTests.swift in Sources */,
+				F673E07B4EE180B72D7DBC01 /* CrateCastPluginTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
