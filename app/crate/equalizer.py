@@ -146,6 +146,22 @@ def resolve_effective_track_eq(
                 default_label="Your track preset",
             )
 
+    # A listener's own album curve outranks anything a curator set.
+    if context.album_entity_uid and user_id is not None:
+        preset = get_equalizer_preset(
+            scope="user",
+            target_type="album",
+            target_entity_uid=context.album_entity_uid,
+            user_id=user_id,
+        )
+        if preset is not None:
+            return _preset_result(
+                context,
+                preset,
+                source="user_album_preset",
+                default_label="Your album preset",
+            )
+
     if context.track_entity_uid:
         preset = get_equalizer_preset(
             scope="instance",
@@ -245,6 +261,53 @@ def clear_user_track_eq_preset(track_id: int, *, user_id: int) -> bool | None:
         scope="user",
         target_type="track",
         target_entity_uid=context.track_entity_uid,
+        user_id=user_id,
+    )
+
+
+def save_user_album_eq_preset(
+    track_id: int,
+    *,
+    user_id: int,
+    gains: list[float],
+    label: str = "",
+    reasoning: str = "",
+) -> EffectiveEqualizerResult | None:
+    """Save the listener's curve for the whole album the track belongs to."""
+    context = get_track_equalizer_context(track_id)
+    if context is None:
+        return None
+    if not context.album_entity_uid:
+        raise ValueError("Track does not belong to an album with an entity UID")
+    preset = upsert_equalizer_preset(
+        scope="user",
+        target_type="album",
+        target_entity_uid=context.album_entity_uid,
+        user_id=user_id,
+        gains=gains,
+        label=label,
+        reasoning=reasoning,
+        source="manual",
+        created_by=user_id,
+    )
+    return _preset_result(
+        context,
+        preset,
+        source="user_album_preset",
+        default_label="Your album preset",
+    )
+
+
+def clear_user_album_eq_preset(track_id: int, *, user_id: int) -> bool | None:
+    context = get_track_equalizer_context(track_id)
+    if context is None:
+        return None
+    if not context.album_entity_uid:
+        return False
+    return delete_equalizer_preset(
+        scope="user",
+        target_type="album",
+        target_entity_uid=context.album_entity_uid,
         user_id=user_id,
     )
 
@@ -489,11 +552,13 @@ __all__ = [
     "EffectiveEqualizerResult",
     "clear_instance_album_eq_preset",
     "clear_instance_track_eq_preset",
+    "clear_user_album_eq_preset",
     "clear_user_track_eq_preset",
     "compute_audio_analysis_gains",
     "resolve_effective_track_eq",
     "save_instance_album_eq_preset",
     "save_instance_track_eq_preset",
+    "save_user_album_eq_preset",
     "save_user_track_eq_preset",
 ]
 
@@ -505,15 +570,14 @@ def available_track_eq_curves(track_id: int, *, user_id: int) -> list[dict] | No
         return None
     context = TrackEqualizerContext(**data["context"])
     curves = []
-    order = ["user_track_preset", "instance_track_preset", "instance_album_preset"]
+    order = [
+        "user_track_preset",
+        "user_album_preset",
+        "instance_track_preset",
+        "instance_album_preset",
+    ]
     for preset in data["presets"]:
-        source = (
-            "user_track_preset"
-            if preset["scope"] == "user"
-            else "instance_track_preset"
-            if preset["target_type"] == "track"
-            else "instance_album_preset"
-        )
+        source = f"{preset['scope']}_{preset['target_type']}_preset"
         curves.append(
             {
                 "source": source,

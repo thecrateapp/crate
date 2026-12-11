@@ -66,6 +66,7 @@ const COMPLETED_LOCALIZATION_PREFIXES = [
 ] as const;
 
 export const COMPLETED_ENGLISH_FALLBACK_ALLOWLIST = new Set<string>([
+  "player.equalizer.saveForAlbumShort",
   "settings.devices.connectToggle",
   "settings.devices.badges.connect",
   "settings.playback.crossfade",

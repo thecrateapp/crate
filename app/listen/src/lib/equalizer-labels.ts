@@ -32,6 +32,7 @@ export const EQ_PRESET_LABEL_ENTRIES = Object.entries(EQ_PRESET_LABEL_KEYS) as [
 
 export const SMART_EQ_CHAIN: readonly EffectiveEq["source"][] = [
   "user_track_preset",
+  "user_album_preset",
   "instance_track_preset",
   "instance_album_preset",
   "genre_taxonomy_preset",
@@ -42,6 +43,7 @@ export const SMART_EQ_CHAIN: readonly EffectiveEq["source"][] = [
 export const SMART_EQ_SOURCE_LABEL_KEYS: Record<EffectiveEq["source"], string> =
   {
     user_track_preset: "player.equalizer.sources.userTrack",
+    user_album_preset: "player.equalizer.sources.userAlbum",
     instance_track_preset: "player.equalizer.sources.curatorTrack",
     instance_album_preset: "player.equalizer.sources.curatorAlbum",
     genre_taxonomy_preset: "player.equalizer.sources.genreTaxonomy",

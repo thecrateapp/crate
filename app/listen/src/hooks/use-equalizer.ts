@@ -6,9 +6,12 @@ import {
   useResolvedEqualizer,
 } from "@/hooks/use-equalizer-runtime";
 import {
+  clearAlbumEqPreset,
   clearTrackEqPreset,
+  saveAlbumEqPreset,
   saveTrackEqPreset,
 } from "@/hooks/use-effective-eq";
+import type { EffectiveEq } from "@/lib/equalizer-types";
 import {
   applyEqualizerPreset,
   setCustomEqualizerGains,
@@ -215,37 +218,59 @@ export function useEqualizer() {
     [setSnapshot],
   );
 
-  const saveForCurrentTrack = useCallback(async () => {
-    if (!currentTrack) return null;
-    const preset = await saveTrackEqPreset(currentTrack, [...effectiveGains]);
-    effectiveEqState.refetch?.();
-    if (preset) {
+  // After a preset is saved or cleared, Smart follows whatever now applies.
+  const followResolvedPreset = useCallback(
+    (preset: EffectiveEq | null) => {
+      effectiveEqState.refetch?.();
       setEqualizerSmart(true);
       setSnapshot((prev) => ({
         ...prev,
         smart: true,
         adaptive: false,
         genreAdaptive: false,
-        gains: [...preset.gains],
+        gains: preset ? [...preset.gains] : prev.gains,
       }));
-    }
-    return preset;
-  }, [currentTrack, effectiveEqState, effectiveGains, setSnapshot]);
+    },
+    [effectiveEqState, setSnapshot],
+  );
 
-  const clearCurrentTrackPreset = useCallback(async () => {
-    if (!currentTrack) return null;
-    const preset = await clearTrackEqPreset(currentTrack);
-    effectiveEqState.refetch?.();
-    setEqualizerSmart(true);
-    setSnapshot((prev) => ({
-      ...prev,
-      smart: true,
-      adaptive: false,
-      genreAdaptive: false,
-      gains: preset ? [...preset.gains] : prev.gains,
-    }));
-    return preset;
-  }, [currentTrack, effectiveEqState, setSnapshot]);
+  const savePresetFor = useCallback(
+    async (save: typeof saveTrackEqPreset) => {
+      if (!currentTrack) return null;
+      const preset = await save(currentTrack, [...effectiveGains]);
+      if (preset) followResolvedPreset(preset);
+      else effectiveEqState.refetch?.();
+      return preset;
+    },
+    [currentTrack, effectiveEqState, effectiveGains, followResolvedPreset],
+  );
+
+  const clearPresetFor = useCallback(
+    async (clear: typeof clearTrackEqPreset) => {
+      if (!currentTrack) return null;
+      const preset = await clear(currentTrack);
+      followResolvedPreset(preset);
+      return preset;
+    },
+    [currentTrack, followResolvedPreset],
+  );
+
+  const saveForCurrentTrack = useCallback(
+    () => savePresetFor(saveTrackEqPreset),
+    [savePresetFor],
+  );
+  const clearCurrentTrackPreset = useCallback(
+    () => clearPresetFor(clearTrackEqPreset),
+    [clearPresetFor],
+  );
+  const saveForCurrentAlbum = useCallback(
+    () => savePresetFor(saveAlbumEqPreset),
+    [savePresetFor],
+  );
+  const clearCurrentAlbumPreset = useCallback(
+    () => clearPresetFor(clearAlbumEqPreset),
+    [clearPresetFor],
+  );
 
   return {
     enabled: snapshot.enabled,
@@ -277,5 +302,7 @@ export function useEqualizer() {
     resetToFlat,
     saveForCurrentTrack,
     clearCurrentTrackPreset,
+    saveForCurrentAlbum,
+    clearCurrentAlbumPreset,
   };
 }

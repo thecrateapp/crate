@@ -1,5 +1,5 @@
 import { useReducer } from "react";
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EqualizerPanelView } from "./EqualizerPanelSections";
@@ -10,8 +10,21 @@ import { renderWithListenProviders } from "@/test/render-with-listen-providers";
 const equalizerMock = vi.hoisted(() => ({
   useEqualizer: vi.fn(),
 }));
+const inventoryMock = vi.hoisted(() => ({
+  useTrackEqCurves: vi.fn(),
+}));
+const notifyMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const playerMock = vi.hoisted(() => ({
+  currentTrack: undefined as { id: string; title: string } | undefined,
+}));
 
 vi.mock("@/hooks/use-equalizer", () => equalizerMock);
+vi.mock("@/hooks/use-track-eq-curves", () => inventoryMock);
+vi.mock("@crate/ui/lib/notify", () => ({ notify: notifyMock }));
+vi.mock("@/contexts/PlayerContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/PlayerContext")>()),
+  usePlayerActions: () => ({ currentTrack: playerMock.currentTrack }),
+}));
 
 function makeEqualizerState(overrides: Record<string, unknown> = {}) {
   return {
@@ -37,6 +50,8 @@ function makeEqualizerState(overrides: Record<string, unknown> = {}) {
     resetToFlat: vi.fn(),
     saveForCurrentTrack: vi.fn(),
     clearCurrentTrackPreset: vi.fn(),
+    saveForCurrentAlbum: vi.fn(),
+    clearCurrentAlbumPreset: vi.fn(),
     ...overrides,
   };
 }
@@ -56,6 +71,13 @@ describe("EqualizerPanel", () => {
   beforeEach(() => {
     equalizerMock.useEqualizer.mockReset();
     equalizerMock.useEqualizer.mockReturnValue(makeEqualizerState());
+    inventoryMock.useTrackEqCurves.mockReturnValue({
+      curves: null,
+      status: "idle",
+    });
+    playerMock.currentTrack = undefined;
+    notifyMock.success.mockReset();
+    notifyMock.error.mockReset();
   });
 
   afterEach(() => {
@@ -83,6 +105,259 @@ describe("EqualizerPanel", () => {
     expect(container.innerHTML).not.toContain("red-");
     expect(container.innerHTML).not.toContain("bg-black");
     expect(container.innerHTML).not.toContain("rgba(");
+  });
+
+  it("saves the current curve for the whole album", async () => {
+    const state = makeEqualizerState({
+      saveForCurrentAlbum: vi
+        .fn()
+        .mockResolvedValue({ source: "user_album_preset" }),
+    });
+    equalizerMock.useEqualizer.mockReturnValue(state);
+    renderWithListenProviders(<EqualizerPanel />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save for album" }));
+    });
+
+    expect(state.saveForCurrentAlbum).toHaveBeenCalledTimes(1);
+    expect(state.saveForCurrentTrack).not.toHaveBeenCalled();
+    expect(notifyMock.success).toHaveBeenCalledWith(
+      "EQ preset saved for this album",
+    );
+  });
+
+  it("says the track preset still wins after saving the album curve", async () => {
+    equalizerMock.useEqualizer.mockReturnValue(
+      makeEqualizerState({
+        saveForCurrentAlbum: vi
+          .fn()
+          .mockResolvedValue({ source: "user_track_preset" }),
+      }),
+    );
+    renderWithListenProviders(<EqualizerPanel />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save for album" }));
+    });
+
+    expect(notifyMock.success).toHaveBeenCalledWith(
+      "Saved for the album. This track keeps its own preset.",
+    );
+  });
+
+  it("reports a failed album save", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    equalizerMock.useEqualizer.mockReturnValue(
+      makeEqualizerState({
+        saveForCurrentAlbum: vi.fn().mockRejectedValue(new Error("400")),
+      }),
+    );
+    renderWithListenProviders(<EqualizerPanel />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save for album" }));
+    });
+
+    expect(notifyMock.error).toHaveBeenCalledWith(
+      "Could not save the EQ preset",
+    );
+  });
+
+  const savedCurve = (source: string) => ({
+    source,
+    gains: Array(10).fill(1),
+    label: "",
+    reasoning: "",
+    genre: null,
+  });
+
+  const press = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  };
+
+  it.each(["track", "album"] as const)(
+    "asks before replacing a saved %s preset",
+    async (level) => {
+      const state = makeEqualizerState();
+      equalizerMock.useEqualizer.mockReturnValue(state);
+      const refetch = vi.fn();
+      inventoryMock.useTrackEqCurves.mockReturnValue({
+        status: "ready",
+        curves: [savedCurve(`user_${level}_preset`)],
+        refetch,
+      });
+      const save =
+        level === "track"
+          ? state.saveForCurrentTrack
+          : state.saveForCurrentAlbum;
+      renderWithListenProviders(<EqualizerPanel />);
+
+      await press(`Save for ${level}`);
+
+      expect(save).not.toHaveBeenCalled();
+      expect(screen.getByRole("alertdialog")).toHaveTextContent(
+        `You already have a saved preset for this ${level}.`,
+      );
+
+      await press("Replace");
+
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(refetch).toHaveBeenCalled();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["track", "album"] as const)(
+    "deletes the saved %s preset from the confirmation",
+    async (level) => {
+      const state = makeEqualizerState();
+      equalizerMock.useEqualizer.mockReturnValue(state);
+      const refetch = vi.fn();
+      inventoryMock.useTrackEqCurves.mockReturnValue({
+        status: "ready",
+        curves: [
+          savedCurve("user_track_preset"),
+          savedCurve("user_album_preset"),
+        ],
+        refetch,
+      });
+      renderWithListenProviders(<EqualizerPanel />);
+
+      await press(`Save for ${level}`);
+      await press("Delete saved");
+
+      const [cleared, untouched] =
+        level === "track"
+          ? [state.clearCurrentTrackPreset, state.clearCurrentAlbumPreset]
+          : [state.clearCurrentAlbumPreset, state.clearCurrentTrackPreset];
+      expect(cleared).toHaveBeenCalledTimes(1);
+      expect(untouched).not.toHaveBeenCalled();
+      expect(state.saveForCurrentTrack).not.toHaveBeenCalled();
+      expect(state.saveForCurrentAlbum).not.toHaveBeenCalled();
+      expect(refetch).toHaveBeenCalled();
+      expect(notifyMock.success).toHaveBeenCalledWith(
+        level === "track"
+          ? "Track EQ preset cleared"
+          : "Album EQ preset cleared",
+      );
+    },
+  );
+
+  it("leaves the saved preset alone when the confirmation is cancelled", async () => {
+    const state = makeEqualizerState({
+      smart: true,
+      smartStatus: "ready",
+      effectiveEq: {
+        source: "user_track_preset",
+        label: "Mine",
+        reasoning: "",
+        genre: null,
+      },
+    });
+    equalizerMock.useEqualizer.mockReturnValue(state);
+    renderWithListenProviders(<EqualizerPanel />);
+
+    await press("Save for track");
+    await press("Cancel");
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(state.saveForCurrentTrack).not.toHaveBeenCalled();
+    expect(state.clearCurrentTrackPreset).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Save for track", "Track"],
+    ["Save for album", "Album"],
+  ])(
+    "shortens %s to %s on narrow screens without renaming the button",
+    (full, short) => {
+      renderWithListenProviders(<EqualizerPanel />);
+      const button = screen.getByRole("button", { name: full });
+
+      expect(within(button).getByText(short)).toHaveClass("sm:hidden");
+      expect(within(button).getByText(full)).toHaveClass("hidden", "sm:inline");
+    },
+  );
+
+  it("saves at once when that level has no preset yet", async () => {
+    const state = makeEqualizerState();
+    equalizerMock.useEqualizer.mockReturnValue(state);
+    inventoryMock.useTrackEqCurves.mockReturnValue({
+      status: "ready",
+      curves: [savedCurve("user_album_preset")],
+    });
+    renderWithListenProviders(<EqualizerPanel />);
+
+    await press("Save for track");
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(state.saveForCurrentTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the confirmation when the track changes under it", async () => {
+    const state = makeEqualizerState();
+    equalizerMock.useEqualizer.mockReturnValue(state);
+    inventoryMock.useTrackEqCurves.mockReturnValue({
+      status: "ready",
+      curves: [savedCurve("user_track_preset")],
+    });
+    playerMock.currentTrack = { id: "1", title: "One" };
+    const { refresh } = renderRefreshablePanel();
+
+    await press("Save for track");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    playerMock.currentTrack = { id: "2", title: "Two" };
+    refresh();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    playerMock.currentTrack = { id: "1", title: "One" };
+    refresh();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("waits for the saved presets before allowing a save", () => {
+    inventoryMock.useTrackEqCurves.mockReturnValue({
+      status: "loading",
+      curves: null,
+    });
+    renderWithListenProviders(<EqualizerPanel />);
+
+    expect(
+      screen.getByRole("button", { name: "Save for track" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Save for album" }),
+    ).toBeDisabled();
+  });
+
+  it("names the album preset when it is the applied source", () => {
+    equalizerMock.useEqualizer.mockReturnValue(
+      makeEqualizerState({
+        smart: true,
+        smartStatus: "ready",
+        effectiveEq: {
+          source: "user_album_preset",
+          label: "Your album preset",
+          reasoning: "",
+          genre: null,
+        },
+      }),
+    );
+    const { container } = renderWithListenProviders(<EqualizerPanel />);
+
+    expect(
+      container.querySelector('[data-source="user_album_preset"]'),
+    ).toHaveTextContent("User album preset");
+    expect(
+      screen.queryByRole("button", { name: /Clear .* preset/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Save for album" }),
+    ).toBeEnabled();
   });
 
   it("shows the Smart EQ chain with the resolved source highlighted", () => {
@@ -330,6 +605,8 @@ describe("EqualizerPanel", () => {
           saving={false}
           onClear={() => {}}
           onSave={() => {}}
+          onClearAlbum={() => {}}
+          onSaveAlbum={() => {}}
           t={((key: string) => key) as never}
         />,
       );
@@ -368,6 +645,8 @@ describe("EqualizerPanel", () => {
         saving={false}
         onClear={() => {}}
         onSave={() => {}}
+        onClearAlbum={() => {}}
+        onSaveAlbum={() => {}}
         t={((key: string) => key) as never}
       />,
     );

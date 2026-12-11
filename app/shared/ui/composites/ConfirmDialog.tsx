@@ -18,6 +18,11 @@ export interface ConfirmDialogProps {
   onCancel?: () => void;
   onConfirm: () => void | Promise<void>;
   onError?: (error: unknown) => void;
+  /** A second way to resolve the question, offered between cancel and confirm. */
+  secondaryAction?: {
+    label: string;
+    onSelect: () => void | Promise<void>;
+  };
   title: ReactNode;
   description?: ReactNode;
   body?: ReactNode;
@@ -44,6 +49,7 @@ function OpenConfirmDialog({
   onCancel,
   onConfirm,
   onError,
+  secondaryAction,
   title,
   description,
   body,
@@ -67,12 +73,13 @@ function OpenConfirmDialog({
   const activeRef = useRef(true);
   const submittingRef = useRef(false);
   const dismissedOnPointerDownRef = useRef(false);
-  const [internalPending, setInternalPending] = useState(false);
+  const [running, setRunning] = useState<"confirm" | "secondary" | null>(null);
   const [confirmationValue, setConfirmationValue] = useState("");
   const confirmationId = useId();
   const hasTitle = title != null && title !== false;
   const hasDescription = description != null && description !== false;
-  const pending = controlledPending || internalPending;
+  const pending = controlledPending || running !== null;
+  const busy = running ?? (controlledPending ? "confirm" : null);
   const resolvedInitialFocus =
     initialFocus ?? (tone === "danger" ? "cancel" : "confirm");
   const confirmed = !confirmation || confirmationValue === confirmation.value;
@@ -90,12 +97,15 @@ function OpenConfirmDialog({
     onOpenChange?.(false);
   };
 
-  const handleConfirm = async () => {
-    if (pending || submittingRef.current || !confirmed) return;
+  const runAction = async (
+    kind: "confirm" | "secondary",
+    action: () => void | Promise<void>,
+  ) => {
+    if (pending || submittingRef.current) return;
     submittingRef.current = true;
-    setInternalPending(true);
+    setRunning(kind);
     try {
-      await onConfirm();
+      await action();
       if (activeRef.current) onOpenChange?.(false);
     } catch (error) {
       if (!activeRef.current) return;
@@ -104,10 +114,22 @@ function OpenConfirmDialog({
     } finally {
       if (activeRef.current) {
         submittingRef.current = false;
-        setInternalPending(false);
+        setRunning(null);
       }
     }
   };
+
+  const handleConfirm = () => {
+    if (confirmed) void runAction("confirm", onConfirm);
+  };
+
+  const spinner = (
+    <Loader2
+      size={CRATE_ICON_SIZE.sm}
+      className="animate-spin"
+      aria-hidden="true"
+    />
+  );
 
   return (
     <AlertDialogPrimitive.Root
@@ -121,6 +143,8 @@ function OpenConfirmDialog({
             if (element) contentRef.current = element;
           }}
           aria-label={hasTitle ? undefined : ariaLabel}
+          // Portaled outside its opener, which must not read it as "outside".
+          data-dismissible-layer-boundary="true"
           {...(!hasDescription ? { "aria-describedby": undefined } : {})}
           className="fixed inset-0 z-app-modal flex items-center justify-center p-4"
           onOpenAutoFocus={(event) => {
@@ -152,6 +176,7 @@ function OpenConfirmDialog({
           }}
           onEscapeKeyDown={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             handleCancel();
           }}
         >
@@ -245,22 +270,30 @@ function OpenConfirmDialog({
               >
                 {cancelLabel}
               </Button>
+              {secondaryAction ? (
+                <Button
+                  type="button"
+                  variant="danger-soft"
+                  disabled={pending}
+                  aria-busy={busy === "secondary" || undefined}
+                  onClick={() =>
+                    void runAction("secondary", secondaryAction.onSelect)
+                  }
+                >
+                  {busy === "secondary" ? spinner : null}
+                  {secondaryAction.label}
+                </Button>
+              ) : null}
               <Button
                 ref={confirmButtonRef}
                 type="button"
                 variant={tone === "danger" ? "destructive" : "default"}
                 disabled={pending || !confirmed}
-                aria-busy={pending || undefined}
+                aria-busy={busy === "confirm" || undefined}
                 data-tone={tone}
-                onClick={() => void handleConfirm()}
+                onClick={handleConfirm}
               >
-                {pending ? (
-                  <Loader2
-                    size={CRATE_ICON_SIZE.sm}
-                    className="animate-spin"
-                    aria-hidden="true"
-                  />
-                ) : null}
+                {busy === "confirm" ? spinner : null}
                 {confirmLabel}
               </Button>
             </div>

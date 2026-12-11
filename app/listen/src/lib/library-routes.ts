@@ -21,6 +21,7 @@ import {
   trackEffectiveEqApiPath as _trackEffectiveEqApiPath,
   trackEqFeaturesApiPath as _trackEqFeaturesApiPath,
   trackEqPresetApiPath as _trackEqPresetApiPath,
+  trackAlbumEqPresetApiPath as _trackAlbumEqPresetApiPath,
   trackGenreApiPath as _trackGenreApiPath,
   trackInfoApiPath as _trackInfoApiPath,
   trackPlaybackApiPath as _trackPlaybackApiPath,
@@ -110,6 +111,7 @@ export const trackPlaybackApiPath = _trackPlaybackApiPath;
 export const trackEffectiveEqApiPath = _trackEffectiveEqApiPath;
 export const trackEqFeaturesApiPath = _trackEqFeaturesApiPath;
 export const trackEqPresetApiPath = _trackEqPresetApiPath;
+export const trackAlbumEqPresetApiPath = _trackAlbumEqPresetApiPath;
 export const trackGenreApiPath = _trackGenreApiPath;
 export const trackOfflineManifestApiPath = _trackOfflineManifestApiPath;
 

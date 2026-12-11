@@ -627,6 +627,12 @@ export function trackEqPresetApiPath(input: TrackRouteInput) {
   return "";
 }
 
+/** The listener's EQ preset for the album the track belongs to. */
+export function trackAlbumEqPresetApiPath(input: TrackRouteInput) {
+  const trackPresetPath = trackEqPresetApiPath(input);
+  return trackPresetPath ? `${trackPresetPath}/album` : "";
+}
+
 export function trackGenreApiPath(input: TrackRouteInput) {
   const globalTrackUid = resolveGlobalTrackUid(input);
   if (globalTrackUid)

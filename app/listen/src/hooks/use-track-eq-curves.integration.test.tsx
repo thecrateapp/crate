@@ -51,6 +51,10 @@ it("withdraws cached curves after authoritative refresh failure", async () => {
   act(() => stream.onmessage?.({ data: "library", lastEventId: "test-event" }));
   await waitFor(() => expect(vi.mocked(api)).toHaveBeenCalledTimes(2));
   await waitFor(() =>
-    expect(result.current).toEqual({ curves: [], status: "unavailable" }),
+    expect(result.current).toEqual({
+      curves: [],
+      status: "unavailable",
+      refetch: expect.any(Function),
+    }),
   );
 });
