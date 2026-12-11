@@ -1,6 +1,7 @@
 import csv
 
 from crate.db.queries.entities import get_artist_entities, get_entity
+from crate.db.repositories.entities import create_entity
 from crate.db.tx import transaction_scope
 from crate.entities_seed import DEFAULT_VOCABULARY_DIR, import_seed, validate_seed
 from sqlalchemy import text
@@ -113,6 +114,40 @@ def test_dry_run_writes_nothing(pg_db, tmp_path):
     assert (report.scenes, report.artist_scenes) == (2, 1)
     assert get_entity("scene", "emo-revival") is None
     assert get_artist_entities(artist)["scenes"] == []
+
+
+def test_dry_run_accepts_a_genre_the_seed_introduces(pg_db, tmp_path):
+    with transaction_scope() as session:
+        artist = insert_artist(session)
+    seed = _fixture(tmp_path)
+    _write(seed, "genres", "name,kind", [("Emo Revival", "dual"), ("Tronica X", "")])
+    _write(
+        seed,
+        "artist_genres",
+        "artist_id,artist_name,genre",
+        [(artist, "Fixture artist", "Tronica X")],
+    )
+
+    report = import_seed(seed, dry_run=True)
+
+    assert report.artist_genres == 1
+    with transaction_scope() as session:
+        nodes = session.execute(
+            text("SELECT count(*) FROM genre_taxonomy_nodes WHERE slug = 'tronica-x'")
+        ).scalar_one()
+    assert nodes == 0
+
+
+def test_shipped_vocabulary_leaves_a_migrated_east_bay_punk_scene_alone(pg_db):
+    create_entity(
+        "scene",
+        {"name": "east bay punk", "kind": "translocal"},
+        source="migrated",
+    )
+
+    import_seed(DEFAULT_VOCABULARY_DIR)
+
+    assert get_entity("scene", "east bay punk")["slug"] == "east-bay-punk"
 
 
 def test_unknown_artist_is_reported_not_fatal(pg_db, tmp_path):
