@@ -97,9 +97,12 @@ Rama `fix/listen-ios-native-hardening`. Rutas relativas a `app/listen/ios/App/` 
 ### Tarea 0.2: proyecto y build
 
 - `App/Info.plist:56`: `armv7` → `arm64`.
-- Alinear el deployment target: el mismo en el proyecto, el Podfile y `CapApp-SPM/Package.swift`.
-  Fijar 16.4 salvo que Capacitor 8 exija otro; registrar el valor.
-- `SWIFT_VERSION` a 5.10 (o 6 en modo de lenguaje 5) con `SWIFT_STRICT_CONCURRENCY = targeted`.
+- Deployment target: ya alineado en 16.4 (proyecto, targets y Podfile). El `.v16` de
+  `CapApp-SPM/Package.swift` lo gestiona el CLI de Capacitor y es el mínimo de los paquetes; no se
+  toca.
+- `SWIFT_VERSION` se queda en modo de lenguaje 5 (los valores válidos son 4, 4.2, 5 y 6) y se añade
+  `SWIFT_STRICT_CONCURRENCY = targeted` a todos los targets. El código nuevo de `Playback/` pasa a
+  `complete` por fichero cuando exista.
 - **Verificación:** build de simulador en CI sin warnings nuevos de concurrencia en los ficheros
   tocados.
 
