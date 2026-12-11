@@ -316,6 +316,28 @@ def _projection_actions(
     return actions, False
 
 
+def _broadcast_genre_snapshot_refreshed() -> None:
+    """Drop cached Explore pages built from the genre snapshot just replaced (B3).
+
+    A lease transition clears ``listen:explore_page:`` before this projection
+    rebuilds the snapshot, so a request in between re-caches the old genre
+    cards for the cache TTL. Clearing again once the snapshot is current
+    closes that window. The triggering event is already committed, so no new
+    outbox event is appended (that would make the projector refresh ops and
+    home a second time).
+    """
+    try:
+        from crate.api.cache_events import broadcast_committed_invalidation
+
+        broadcast_committed_invalidation("global_catalog")
+    except Exception as exc:
+        # The snapshot is published; a missed clear only leaves the cache TTL.
+        log.warning(
+            "Unable to broadcast the refreshed genre snapshot (%s)",
+            type(exc).__name__,
+        )
+
+
 def _execute_projection_action(action: tuple[str, int | None]) -> tuple[int, int]:
     name, subject = action
     if name == "global-catalog-genres":
@@ -324,6 +346,7 @@ def _execute_projection_action(action: tuple[str, int | None]) -> tuple[int, int
         )
 
         refresh_global_catalog_genre_snapshots()
+        _broadcast_genre_snapshot_refreshed()
         return 0, 0
     if name == "ops":
         get_cached_ops_snapshot(fresh=True)

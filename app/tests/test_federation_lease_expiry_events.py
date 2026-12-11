@@ -53,6 +53,17 @@ def _cursor(node: str = NODE, *, expires_in: timedelta, revoked: bool = False):
             ),
             {"n": node, "s": expires_in.total_seconds(), "r": revoked},
         )
+        # A peer is only hidden while it has something live to hide.
+        session.execute(
+            text(
+                "INSERT INTO global_catalog_sources (entity_type, global_entity_uid, "
+                "source_kind, node_uid, remote_entity_uid, match_key) "
+                "SELECT 'artist', gen_random_uuid(), 'federated', CAST(:n AS uuid), "
+                "'r-live', 'mk-live-' || :n WHERE NOT EXISTS (SELECT 1 FROM "
+                "global_catalog_sources WHERE node_uid = CAST(:n AS uuid))"
+            ),
+            {"n": node},
+        )
 
 
 def _set_expiry(node: str, expires_in: timedelta):
@@ -197,11 +208,15 @@ def test_lease_events_refresh_genre_snapshot(monkeypatch):
         "refresh_global_catalog_genre_snapshots",
         lambda: calls.append(1),
     )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_committed_invalidation",
+        lambda *_scopes: calls.append(2),
+    )
     assert projector._execute_projection_action(("global-catalog-genres", None)) == (
         0,
         0,
     )
-    assert calls == [1]
+    assert calls == [1, 2]
 
 
 def test_migration_186_up_and_down(monkeypatch, pg_db):
