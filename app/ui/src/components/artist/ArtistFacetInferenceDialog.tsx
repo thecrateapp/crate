@@ -18,6 +18,7 @@ import { useActionLLMStatus } from "@/hooks/use-llm";
 import type { EntityKind } from "@/lib/entities-api";
 import { ArtistFacetReviewList } from "./ArtistFacetReviewList";
 import {
+  ARTIST_FACET_DIMENSIONS,
   DIMENSION_LABEL,
   EDITABLE_FACET_DIMENSIONS,
   type ArtistFacetDimension,
@@ -166,7 +167,10 @@ export function ArtistFacetInferenceDialog({
   const valueInput = useRef<HTMLInputElement>(null);
   const catalog = proposal?.catalog;
   const reviewing = !waiting && !error && proposal !== null;
-  const missing = catalog?.available ? catalog.missing : [];
+  // A catalog with no answer leaves every dimension to the AI.
+  const missing: ArtistFacetDimension[] = catalog?.available
+    ? catalog.missing
+    : [...ARTIST_FACET_DIMENSIONS];
   const canRefine =
     !!onRefine &&
     !!model?.available &&
@@ -207,7 +211,7 @@ export function ArtistFacetInferenceDialog({
               <p className="m-0 text-sm text-text-secondary">
                 {waitingFor === "refinement"
                   ? "Refining with the model. This can take up to 3 minutes."
-                  : "Asking the catalog first, then the model if needed. This can take up to 3 minutes."}
+                  : "Reading the catalog. The model runs only if you refine."}
               </p>
               <p className="m-0 text-xs text-text-muted">
                 You can close this dialog; Crate will let you know when the
@@ -246,7 +250,7 @@ export function ArtistFacetInferenceDialog({
                         disabled={saving}
                         onClick={() => onRefine?.(missing)}
                       >
-                        Refine with AI
+                        {catalog.available ? "Refine with AI" : "Ask AI"}
                       </Button>
                     ) : null}
                   </div>

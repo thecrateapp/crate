@@ -818,21 +818,12 @@ def _infer(
     return ai_proposals._handle_infer_artist_facets("infer-task", params, {})
 
 
-def test_without_catalog_behaves_as_before(monkeypatch):
-    model = FakeModel([_ai_facet("era", "1980s"), _ai_facet("scene", "east bay")])
+def test_without_catalog_never_asks_the_model_unprompted(monkeypatch):
+    result = _infer(monkeypatch, catalog=None, model=_no_model(), resume=False)
 
-    result = _infer(monkeypatch, catalog=None, model=model)
-
-    assert len(model.prompts) == 1
-    assert "catalog_facets" not in _facts(model.prompts[0])
-    assert "Only propose" not in model.prompts[0]
-    assert [(f["type"], f["value"], f["origin"]) for f in result["facets"]] == [
-        ("era", "1980s", "ai"),
-        ("scene", "east bay", "ai"),
-    ]
-    assert not any(facet["unsupported"] for facet in result["facets"])
-    assert result["model"] == "fixture-model"
-    assert result["summary"] == "model summary"
+    assert result["facets"] == []
+    assert result["model"] is None
+    assert result["refine"] is None
     assert result["saved"] is False
     assert result["catalog"] == {
         "available": False,
@@ -854,19 +845,16 @@ def test_without_catalog_behaves_as_before(monkeypatch):
     ],
     ids=["unreachable", "not-found", "other-name", "no-version", "no-facet-data"],
 )
-def test_unusable_catalog_answer_behaves_as_before(monkeypatch, catalog):
-    model = FakeModel([_ai_facet("era", "1980s")])
-
-    result = _infer(monkeypatch, catalog=catalog, model=model)
+def test_unusable_catalog_answer_does_not_fall_back_to_the_model(monkeypatch, catalog):
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
 
     assert len(catalog.requests) == 1
-    assert len(model.prompts) == 1
-    assert "catalog_facets" not in _facts(model.prompts[0])
     assert result["catalog"]["available"] is False
-    assert [(f["type"], f["origin"]) for f in result["facets"]] == [("era", "ai")]
+    assert result["facets"] == []
+    assert result["model"] is None
 
 
-def test_unreachable_catalog_behaves_as_before(monkeypatch):
+def test_unreachable_catalog_does_not_fall_back_to_the_model(monkeypatch):
     import httpx
     from crate.catalog_brain.client import BrainClient
 
@@ -878,41 +866,39 @@ def test_unreachable_catalog_behaves_as_before(monkeypatch):
 
     catalog = FakeCatalog()
     catalog.client = client
-    model = FakeModel([_ai_facet("era", "1980s")])
 
-    result = _infer(monkeypatch, catalog=catalog, model=model)
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
 
-    assert len(model.prompts) == 1
     assert result["catalog"]["available"] is False
+    assert result["model"] is None
 
 
-def test_malformed_catalog_url_behaves_as_before(monkeypatch):
+def test_malformed_catalog_url_does_not_fall_back_to_the_model(monkeypatch):
     from crate.catalog_brain.client import BrainClient
 
     catalog = FakeCatalog()
     catalog.client = lambda **_kwargs: BrainClient("http://x:abc")
-    model = FakeModel([_ai_facet("era", "1980s")])
 
-    result = _infer(monkeypatch, catalog=catalog, model=model)
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
 
-    assert len(model.prompts) == 1
     assert result["catalog"]["available"] is False
+    assert result["model"] is None
 
 
-def test_artist_without_mbid_behaves_as_before(monkeypatch):
+def test_artist_without_mbid_does_not_fall_back_to_the_model(monkeypatch):
     catalog = FakeCatalog([_catalog_value("origin", "irun")])
-    model = FakeModel([_ai_facet("era", "1980s")])
 
     result = _infer(
         monkeypatch,
         catalog=catalog,
-        model=model,
+        model=_no_model(),
+        resume=False,
         artist={"id": 7, "name": "No Mbid", "mbid": None},
     )
 
     assert catalog.requests == []
-    assert len(model.prompts) == 1
     assert result["catalog"]["available"] is False
+    assert result["model"] is None
 
 
 def test_with_catalog_returns_values_and_reviews_entity_membership(monkeypatch):
@@ -924,10 +910,7 @@ def test_with_catalog_returns_values_and_reviews_entity_membership(monkeypatch):
         ]
     )
 
-    model = FakeModel()
-    result = _infer(monkeypatch, catalog=catalog, model=model)
-
-    assert "scene, label" in model.prompts[0]
+    result = _infer(monkeypatch, catalog=catalog, model=_no_model(), resume=False)
 
     assert catalog.requests == [
         {"items": [{"id": CATALOG_MBID, "name": "Fixture Artist"}]}
@@ -978,7 +961,7 @@ def test_with_catalog_returns_values_and_reviews_entity_membership(monkeypatch):
             "low_confidence": False,
         },
     ]
-    assert result["model"] == "fixture-model"
+    assert result["model"] is None
     assert result["abstained"] is False
     assert result["saved"] is False
     assert result["refine"] is None
@@ -1098,6 +1081,26 @@ def test_refine_calls_llm_only_for_requested_dimensions_with_catalog_values_as_d
     assert result["model"] == "fixture-model"
 
 
+def test_refine_sends_only_the_vocabulary_of_the_requested_dimensions(monkeypatch):
+    model = FakeModel([_ai_facet("scene", "east bay")])
+
+    _infer(monkeypatch, catalog=None, model=model, refine=["scene"])
+
+    vocabulary = _facts(model.prompts[0])["vocabulary"]
+    assert list(vocabulary) == ["scenes"]
+    assert all(
+        set(item) <= {"slug", "name", "aliases"} for item in vocabulary["scenes"]
+    )
+
+    model = FakeModel([_ai_facet("label", "sst")])
+    _infer(monkeypatch, catalog=None, model=model, refine=["label", "era"])
+    assert list(_facts(model.prompts[0])["vocabulary"]) == ["labels"]
+
+    model = FakeModel([_ai_facet("era", "1980s")])
+    _infer(monkeypatch, catalog=None, model=model, refine=["era"])
+    assert "vocabulary" not in _facts(model.prompts[0])
+
+
 def test_unsupported_label_is_flagged(monkeypatch):
     catalog = FakeCatalog([_catalog_value("label", "sst", "medium")])
     model = FakeModel([_ai_facet("label", "SST"), _ai_facet("label", "unknown label")])
@@ -1164,6 +1167,8 @@ def test_refine_is_queued_with_its_own_dedup_key(monkeypatch):
     artist_research.infer_artist_facets_by_id(object(), 7)
     assert "refine" not in queued["params"]
     assert queued["dedup_key"] == "artist-facet-inference:artist-uid"
+    # The first pass reads the catalog only: it needs no AI acceptance.
+    assert "ai_acceptance" not in queued["params"]
 
 
 # --- catalog-first approval (database-backed) --------------------------------

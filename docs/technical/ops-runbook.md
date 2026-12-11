@@ -247,6 +247,6 @@ result as a harmless cache clear.
 
 Crate Brain is optional and Crate keeps working without it. To stop using it, unset
 `CRATE_BRAIN_URL` and recreate `crate-api`, `crate-worker` and
-`crate-maintenance-worker`: nothing is scheduled and "Infer facets" asks only the AI
-model. Facets already stored stay. A bad catalog is handled by its activator, which
+`crate-maintenance-worker`: nothing is scheduled and "Infer facets" returns no catalog
+values (the review offers "Ask AI"). Facets already stored stay. A bad catalog is handled by its activator, which
 reports `rejected` or `rolled_back`; see [Crate Brain](crate-brain.md#rolling-back).

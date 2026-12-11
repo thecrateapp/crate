@@ -54,7 +54,7 @@ def test_artist_facet_inference_action_is_registered_for_manual_review():
     assert action.permission == "library.metadata.write"
     assert action.location == "/browse"
     assert action.maxima.timeout_seconds == 90
-    assert action.maxima.max_output_tokens == 4096
+    assert action.maxima.max_output_tokens == 8192
     assert "artists.facets.infer" in {item["id"] for item in list_actions()}
 
 

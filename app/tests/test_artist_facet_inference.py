@@ -62,6 +62,7 @@ def test_worker_infers_from_an_ephemeral_artist_snapshot(monkeypatch):
         {
             "artist_snapshot": {"name": "Green Day", "area": "Berkeley, California"},
             "canonical_genres": ["punk rock"],
+            "refine": ["scene"],
             "ai_acceptance": {"action_id": "artists.facets.infer"},
         },
         {},
@@ -223,7 +224,9 @@ def test_handler_never_saves(monkeypatch):
             ]
         ),
     )
-    result = worker._handle_infer_artist_facets("task", {"artist_id": 7}, {})
+    result = worker._handle_infer_artist_facets(
+        "task", {"artist_id": 7, "refine": ["scene"]}, {}
+    )
     assert result["saved"] is False
     assert [row["entity_slug"] for row in result["scenes"]] == ["canterbury-scene"]
     assert [row["value"] for row in result["unsupported"]] == ["unknown scene"]

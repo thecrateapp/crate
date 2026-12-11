@@ -4,7 +4,6 @@ import {
   AI_BUSY_CONTROL_STYLE,
   AiThinkingOrb,
 } from "@/components/ui/AiThinkingOrb";
-import { useActionLLMStatus } from "@/hooks/use-llm";
 
 export function ArtistFacetInferenceAction({
   onClick,
@@ -13,16 +12,17 @@ export function ArtistFacetInferenceAction({
   onClick: () => void;
   loading?: boolean;
 }) {
-  const model = useActionLLMStatus("artists.facets.infer");
+  // The first pass reads the catalog, so it needs no AI model: the model is
+  // asked only from the review dialog, behind its own button.
   return (
     <ActionButton
       label={loading ? "Inferring facets" : "Infer facets"}
       tooltip={
         loading
           ? "Inferring artist facets"
-          : "Infer artist facets from the catalog, or with AI"
+          : "Infer artist facets from the catalog"
       }
-      disabled={!model?.available || loading}
+      disabled={loading}
       aria-busy={loading || undefined}
       style={loading ? AI_BUSY_CONTROL_STYLE : undefined}
       onClick={onClick}

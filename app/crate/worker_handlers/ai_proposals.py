@@ -296,7 +296,7 @@ def _catalog_answer(artist: Mapping[str, Any]) -> dict[str, Any] | None:
         with client:
             answer = client.artists_batch([(mbid, name)])
     except (BrainError, httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
-        # The model is asked instead, as before the catalog existed.
+        # The review simply has no catalog values; the curator may refine.
         log.info(
             "Catalog not used for artist %s facets: %s",
             artist_id,
@@ -351,9 +351,10 @@ def _curated(artist: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dict:
     """Propose facets for one artist; nothing is saved until a curator approves.
 
-    The catalog supplies its available facts. Entity membership is assessed
-    against the vocabulary, and a stored-facet-only request skips the model
-    when the catalog covers every requested dimension.
+    A plain request reads the catalog and never calls the model. Only a
+    refinement does, for the dimensions the curator asked about, with the
+    catalog's values as data and entity membership checked against the
+    vocabulary; a refinement the catalog already covers skips the model too.
     """
     del config
     from crate.ai.consumers import resume_action
@@ -406,9 +407,11 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
     catalog = _catalog_answer(artist) or no_catalog()
     from_catalog = catalog_candidates(catalog)
     curated = _curated(artist)
-    if (
+    # The model runs only on an explicit refinement. A plain inference reads the
+    # catalog and stops, whether or not the catalog answered: a curator who wants
+    # the AI for what the catalog lacks asks for it with a click.
+    if not refine or (
         catalog["available"]
-        and refine
         and set(refine) <= {"era", "origin"}
         and set(refine) <= set(catalog["covered"])
     ):
@@ -421,7 +424,7 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
             "catalog": catalog,
             "curated": curated,
             "refine": refine,
-            "scenes": [],
+            "scenes": [item for item in from_catalog if item["type"] == "scene"],
             "labels": [item for item in from_catalog if item["type"] == "label"],
             "unsupported": [],
             "saved": False,
@@ -459,13 +462,12 @@ def _handle_infer_artist_facets(task_id: str, params: dict, config: dict) -> dic
         entity_facts = (
             get_artist_entity_facts(artist_id) if isinstance(artist_id, int) else {}
         )
-        dimensions = refine or (["scene", "label"] if catalog["available"] else None)
         proposal = infer_artist_facets(
             artist=dict(artist),
             genres=[str(value) for value in genres],
             tags=[str(value) for value in tags if isinstance(value, (str, int, float))],
             ai_call=ai_call,
-            dimensions=dimensions,
+            dimensions=refine,
             catalog_values=catalog["values"] if catalog["available"] else None,
             vocabulary=vocabulary(),
             artist_entities=entity_facts,

@@ -34,8 +34,8 @@ sources:
 Crate Brain is a separate service, `crate-brain`, with a precomputed music catalog:
 facets of artists, albums and tracks answered from a SQLite file in milliseconds, with
 no GPU and no calls to an AI model. Crate asks it for artist facets during enrichment,
-in "Infer facets" and in a periodic sweep. It is optional. Without it Crate behaves as
-it did before and asks only the AI model.
+in "Infer facets" and in a periodic sweep. It is optional. Without it "Infer facets"
+has no catalog values and the review offers "Ask AI", the only way to call the model.
 
 The service has its own repository and its own release. This page covers the Crate side
 and what the two sides agree on.
@@ -163,8 +163,8 @@ a failed activation has no alert of its own, it shows in the dashboard and the i
 ## Rolling back
 
 - **Turn it off in Crate:** unset `CRATE_BRAIN_URL` (and, in development, drop the `brain`
-  profile). Nothing is scheduled, enrichment skips the catalog step and "Infer facets" asks
-  only the AI model. Facets already stored stay.
+  profile). Nothing is scheduled, enrichment skips the catalog step and "Infer facets"
+  returns no catalog values; the review offers "Ask AI". Facets already stored stay.
 - **A bad catalog:** the activator reports `rejected` or `rolled_back` as the activation
   state, which the dashboard shows as failed.
 
