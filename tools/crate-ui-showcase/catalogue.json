@@ -336,9 +336,9 @@
       ],
       "knownIssues": [],
       "fingerprints": {
-        "app/shared/ui/composites/ConfirmDialog.tsx": "81cafd9567109558e1ef71443217354d26623311eb7de3c9e8c5e7b7590dc6a1",
-        "tools/crate-ui-showcase/stories/ConfirmDialog.stories.tsx": "b6c520f1c0b1bf48218632b58ba0505b2c3839646cf4051ffc88d18f5d4250de",
-        "tools/crate-ui-showcase/docs/ConfirmDialog.mdx": "890a18bbbbe07e26d05b97edf348a55b27db810eca955ea75465789d5a04ec02"
+        "app/shared/ui/composites/ConfirmDialog.tsx": "5b1b3201597f54278a20925f57dfef49b4fdecd6022e42749e1231146d3048bf",
+        "tools/crate-ui-showcase/stories/ConfirmDialog.stories.tsx": "239141719303cba1fc013d9fcda75f2af18669a8476b08cc345d625859712ed1",
+        "tools/crate-ui-showcase/docs/ConfirmDialog.mdx": "7b63ba3432a9d0f4b15b63236811e8fe22937885c0e04430c682963e9828cfab"
       },
       "category": "Overlays"
     },

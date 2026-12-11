@@ -11,3 +11,4 @@ type Story = StoryObj<typeof meta>;
 export const Base: Story = {};
 export const Typed: Story = { args: { typed: true } };
 export const Failure: Story = { args: { fail: true } };
+export const SecondaryAction: Story = { args: { secondary: true } };

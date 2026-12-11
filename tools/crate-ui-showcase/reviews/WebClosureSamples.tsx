@@ -45,9 +45,11 @@ export function ClosureSample({
 export function ConfirmationExample({
   typed = false,
   fail = false,
+  secondary = false,
 }: {
   typed?: boolean;
   fail?: boolean;
+  secondary?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("No change made");
@@ -68,6 +70,14 @@ export function ConfirmationExample({
         confirmLabel="Remove item"
         cancelLabel="Keep item"
         closeLabel="Close confirmation"
+        secondaryAction={
+          secondary
+            ? {
+                label: "Archive instead",
+                onSelect: () => setNotice("Item archived in this example"),
+              }
+            : undefined
+        }
         confirmation={
           typed
             ? { value: "REMOVE", label: "Type REMOVE to confirm" }
