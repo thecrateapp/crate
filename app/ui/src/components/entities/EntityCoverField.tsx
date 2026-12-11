@@ -3,6 +3,7 @@ import { ImageCropUpload } from "@/components/ImageCropUpload";
 import {
   entityUrl,
   getEntity,
+  removeEntityCover,
   type EntityKind,
   type MusicEntity,
 } from "@/lib/entities-api";
@@ -14,7 +15,7 @@ type Props = {
   onChanged: (entity: MusicEntity) => void;
 };
 
-/** Cover image of a scene or label: preview and crop-and-upload. */
+/** Cover image of a scene or label: preview, crop-and-upload, and remove. */
 export function EntityCoverField({
   kind,
   entity,
@@ -27,14 +28,18 @@ export function EntityCoverField({
   const [error, setError] = useState("");
   const showImage = Boolean(entity.cover_url) && !broken;
 
-  async function run(operation: () => Promise<MusicEntity>) {
+  function apply(updated: MusicEntity) {
+    onChanged(updated);
+    setBroken(false);
+    setVersion((current) => current + 1);
+  }
+
+  async function reloadAfterUpload() {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      onChanged(await operation());
-      setBroken(false);
-      setVersion((current) => current + 1);
+      apply(await getEntity(kind, entity.slug));
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -75,7 +80,13 @@ export function EntityCoverField({
             endpoint={`${entityUrl(kind, entity.slug)}/cover`}
             aspect={2}
             label={entity.cover_url ? "Replace cover" : "Upload cover"}
-            onUploaded={() => void run(() => getEntity(kind, entity.slug))}
+            onUploaded={() => void reloadAfterUpload()}
+            onRemove={
+              entity.cover_url
+                ? async () => apply(await removeEntityCover(kind, entity.slug))
+                : undefined
+            }
+            removeLabel="Remove cover"
             className="absolute bottom-2 right-2 z-10"
           />
         )}

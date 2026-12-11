@@ -848,6 +848,18 @@ function NodeDetailPanel({
                     aspect={2}
                     onUploaded={refreshCover}
                     label="Edit cover"
+                    onRemove={
+                      coverUrl && !coverBroken
+                        ? async () => {
+                            await api(
+                              `/api/genres/taxonomy/${encodeURIComponent(node.slug)}/cover`,
+                              "DELETE",
+                            );
+                            refreshCover();
+                          }
+                        : undefined
+                    }
+                    removeLabel="Remove cover"
                     className="absolute inset-0 z-10 flex items-end justify-center gap-1.5 bg-black/0 p-3 text-xs font-semibold text-white/0 transition hover:bg-black/35 hover:text-white/85 focus-visible:bg-black/35 focus-visible:text-accent-action-hi"
                   />
                 </div>

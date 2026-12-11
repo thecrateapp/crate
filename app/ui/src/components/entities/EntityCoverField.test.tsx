@@ -13,20 +13,34 @@ vi.mock("@/components/ImageCropUpload", () => ({
     aspect,
     label,
     onUploaded,
+    onRemove,
+    removeLabel,
   }: {
     endpoint: string;
     aspect: number;
     label?: string;
     onUploaded?: () => void;
+    onRemove?: () => Promise<void>;
+    removeLabel?: string;
   }) => (
-    <button
-      type="button"
-      data-endpoint={endpoint}
-      data-aspect={aspect}
-      onClick={() => onUploaded?.()}
-    >
-      {label}
-    </button>
+    <>
+      <button
+        type="button"
+        data-endpoint={endpoint}
+        data-aspect={aspect}
+        onClick={() => onUploaded?.()}
+      >
+        {label}
+      </button>
+      {onRemove ? (
+        <button
+          type="button"
+          onClick={() => void onRemove().catch(() => undefined)}
+        >
+          {removeLabel}
+        </button>
+      ) : null}
+    </>
   ),
 }));
 
@@ -43,14 +57,18 @@ describe("EntityCoverField", () => {
     render(<EntityCoverField kind="scene" entity={bare} onChanged={vi.fn()} />);
     expect(screen.getByText("No cover image")).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove cover" })).toBeNull();
   });
 
-  it("renders the cover", () => {
+  it("renders the cover and a remove action", () => {
     render(
       <EntityCoverField kind="scene" entity={covered} onChanged={vi.fn()} />,
     );
     const image = screen.getByRole("img", { name: "Canterbury Scene cover" });
     expect(image.getAttribute("src")).toContain(covered.cover_url);
+    expect(
+      screen.getByRole("button", { name: "Remove cover" }),
+    ).toBeInTheDocument();
   });
 
   it("uploads to the entity cover route with a 2:1 crop", () => {
@@ -104,6 +122,23 @@ describe("EntityCoverField", () => {
     );
   });
 
+  it("removes the cover through the API and reports the result", async () => {
+    const cleared = { ...bare, cover_url: null };
+    vi.mocked(api).mockResolvedValue(cleared);
+    const onChanged = vi.fn();
+    render(
+      <EntityCoverField kind="scene" entity={covered} onChanged={onChanged} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove cover" }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(cleared));
+    expect(api).toHaveBeenCalledWith(
+      "/api/scenes/canterbury-scene/cover",
+      "DELETE",
+    );
+  });
+
   it("falls back to the placeholder when the image fails to load", () => {
     render(
       <EntityCoverField kind="scene" entity={covered} onChanged={vi.fn()} />,
@@ -127,5 +162,6 @@ describe("EntityCoverField", () => {
       screen.getByRole("img", { name: "Canterbury Scene cover" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Replace cover" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove cover" })).toBeNull();
   });
 });
