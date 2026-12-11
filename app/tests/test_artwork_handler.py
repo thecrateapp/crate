@@ -1007,6 +1007,82 @@ class TestHandleUploadImage:
         assert result["type"] == "genre_cover"
         assert queued == [("genre-cover", "post-hardcore", "source-write")]
 
+    def test_entity_cover_upload_stores_by_uid_and_queues_variants(
+        self, monkeypatch, tmp_path
+    ):
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 180), color="navy").save(buf, "PNG")
+        uid = "6f1d3c1e-2b7a-4c55-9d52-0f4a1d6a9e10"
+        queued, stored, invalidated = [], [], []
+        monkeypatch.setattr(
+            "crate.db.queries.entities.get_entity",
+            lambda kind, slug, **_kw: {"slug": slug, "entity_uid": uid},
+        )
+        monkeypatch.setattr(
+            "crate.entity_covers.persist_entity_cover",
+            lambda kind, entity_uid, **kwargs: f"{kind}s/{entity_uid}.png",
+        )
+        monkeypatch.setattr(
+            "crate.db.repositories.entities.set_cover_path",
+            lambda kind, slug, path: stored.append((kind, slug, path)),
+        )
+        monkeypatch.setattr(
+            "crate.worker_handlers.artwork.queue_artwork_materialization",
+            lambda asset, *, reason: queued.append(
+                (asset.kind, asset.entity_key, reason)
+            ),
+        )
+        monkeypatch.setattr(
+            "crate.worker_handlers.artwork._broadcast_artwork_invalidation",
+            lambda *scopes: invalidated.extend(scopes),
+        )
+
+        result = _handle_upload_image(
+            "task-1",
+            {
+                "type": "entity_cover",
+                "kind": "scene",
+                "slug": "canterbury-scene",
+                "filename": "cover.png",
+                "content_type": "image/png",
+                "data_b64": base64.b64encode(buf.getvalue()).decode(),
+            },
+            {"library_path": str(tmp_path / "music")},
+        )
+
+        assert result["type"] == "entity_cover"
+        assert stored == [("scene", "canterbury-scene", f"scenes/{uid}.png")]
+        assert queued == [("scene-cover", uid, "source-write")]
+        assert "scene:canterbury-scene" in invalidated
+
+    def test_entity_cover_upload_for_an_unknown_entity_is_an_error(
+        self, monkeypatch, tmp_path
+    ):
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(buf, "PNG")
+        monkeypatch.setattr(
+            "crate.db.queries.entities.get_entity", lambda *_a, **_kw: None
+        )
+
+        result = _handle_upload_image(
+            "task-1",
+            {
+                "type": "entity_cover",
+                "kind": "label",
+                "slug": "nope",
+                "filename": "c.png",
+                "content_type": "image/png",
+                "data_b64": base64.b64encode(buf.getvalue()).decode(),
+            },
+            {"library_path": str(tmp_path / "music")},
+        )
+
+        assert result == {"error": "Label not found"}
+
     def test_path_traversal_blocked(self, monkeypatch, tmp_path):
         from PIL import Image
 

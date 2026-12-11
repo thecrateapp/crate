@@ -64,6 +64,8 @@ def test_external_artist_identity_is_hashed():
         ("artist-background", None, 2048),
         ("artist-hero", None, 2048),
         ("genre-cover", 1280, 1280),
+        ("scene-cover", 1280, 1280),
+        ("label-cover", 2048, 2048),
     ],
 )
 def test_select_variant_size_uses_canonical_buckets(kind, requested, expected):

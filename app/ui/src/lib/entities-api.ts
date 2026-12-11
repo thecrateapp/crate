@@ -31,6 +31,7 @@ export type MusicEntity = EntityRef & {
   description?: string;
   description_source?: string;
   description_model?: string | null;
+  cover_url?: string | null;
   musicbrainz_mbid?: string | null;
   discogs_ids?: (number | string)[];
   source: "seed" | "manual" | "ai" | "migrated";

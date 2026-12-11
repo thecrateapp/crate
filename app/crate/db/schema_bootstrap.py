@@ -277,3 +277,9 @@ def create_schema(cur):
     from crate.db.schema_sections.entities_v183 import create_entities_v183_schema
 
     create_entities_v183_schema(cur)
+
+    from crate.db.schema_sections.entity_covers_v184 import (
+        create_entity_covers_v184_schema,
+    )
+
+    create_entity_covers_v184_schema(cur)

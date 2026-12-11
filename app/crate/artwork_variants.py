@@ -20,6 +20,8 @@ ArtworkKind = Literal[
     "artist-hero",
     "external-artist",
     "genre-cover",
+    "scene-cover",
+    "label-cover",
     "release-cover",
     "playlist-cover",
 ]
@@ -32,6 +34,8 @@ ARTWORK_KINDS: frozenset[str] = frozenset(
         "artist-hero",
         "external-artist",
         "genre-cover",
+        "scene-cover",
+        "label-cover",
         "release-cover",
         "playlist-cover",
     }
@@ -44,6 +48,8 @@ _MAX_SIZE_BY_KIND: dict[str, int] = {
     "artist-hero": 2048,
     "external-artist": 768,
     "genre-cover": 2048,
+    "scene-cover": 2048,
+    "label-cover": 2048,
     "release-cover": 1024,
     "playlist-cover": 1024,
 }

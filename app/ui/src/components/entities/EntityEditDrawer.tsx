@@ -15,6 +15,7 @@ import {
   removeAlias, saveEntity, setAnchors, setRawTagLinks,
   type EntityKind, type EntityPage, type EntityRef, type MusicEntity, type SceneKind,
 } from "@/lib/entities-api";
+import { EntityCoverField } from "./EntityCoverField";
 import { EntityDescriptionEditor } from "./EntityDescriptionEditor";
 
 type Props = {
@@ -141,6 +142,7 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
           </form>
 
           {entity && <>
+            <EntityCoverField kind={kind} entity={entity} readOnly={readOnly} onChanged={onSaved} />
             <section className="space-y-3 border-t border-border pt-4">
               <h3 className="font-display font-semibold">Aliases</h3>
               <div className="flex flex-wrap gap-2">

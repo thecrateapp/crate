@@ -158,3 +158,34 @@ def test_updating_scene_keeps_existing_broader(pg_db):
     updated = update_entity("scene", child["slug"], {"name": "Renamed Child"})
     assert updated["broader"] == {"slug": "parent", "name": "Parent"}
     assert updated["slug"] == child["slug"]
+
+
+def test_set_cover_path_stores_and_clears_the_path(pg_db):
+    from crate.db.queries.entities import get_entity_cover_path
+    from crate.db.repositories.entities import set_cover_path
+
+    scene = create_entity(
+        "scene", {"name": "Cover Scene", "kind": "collective"}, source="manual"
+    )
+    label = create_entity("label", {"name": "Cover Label"}, source="manual")
+
+    stored = set_cover_path("scene", scene["slug"], f"scenes/{scene['entity_uid']}.png")
+    set_cover_path("label", label["slug"], f"labels/{label['entity_uid']}.webp")
+
+    assert stored["cover_path"] == f"scenes/{scene['entity_uid']}.png"
+    assert (
+        get_entity_cover_path("scene", str(scene["entity_uid"])) == stored["cover_path"]
+    )
+    assert get_entity_cover_path("label", str(label["entity_uid"])).endswith(".webp")
+    assert get_entity_cover_path("scene", str(label["entity_uid"])) is None
+
+    cleared = set_cover_path("scene", scene["slug"], None)
+    assert cleared["cover_path"] is None
+    assert get_entity_cover_path("scene", str(scene["entity_uid"])) is None
+
+
+def test_set_cover_path_requires_an_existing_entity(pg_db):
+    from crate.db.repositories.entities import EntityNotFoundError, set_cover_path
+
+    with pytest.raises(EntityNotFoundError):
+        set_cover_path("scene", "missing", "scenes/x.png")
