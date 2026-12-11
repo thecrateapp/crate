@@ -11,10 +11,14 @@ class CrateSocialSharePlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func canShareInstagramStory(_ call: CAPPluginCall) {
-        call.resolve(["available": canOpenInstagramStories()])
+        performOnMain { call.resolve(["available": self.canOpenInstagramStories()]) }
     }
 
     @objc func shareInstagramStory(_ call: CAPPluginCall) {
+        performOnMain { self.share(call) }
+    }
+
+    private func share(_ call: CAPPluginCall) {
         guard canOpenInstagramStories() else {
             call.reject("Instagram is not installed")
             return
@@ -37,17 +41,15 @@ class CrateSocialSharePlugin: CAPPlugin, CAPBridgedPlugin {
         ]
         UIPasteboard.general.setItems([pasteboardItem], options: pasteboardOptions)
 
-        DispatchQueue.main.async {
-            guard let url = URL(string: "instagram-stories://share") else {
-                call.reject("Invalid Instagram Stories URL")
-                return
-            }
-            UIApplication.shared.open(url, options: [:]) { opened in
-                if opened {
-                    call.resolve(["shared": true])
-                } else {
-                    call.reject("Failed to open Instagram Stories")
-                }
+        guard let url = URL(string: "instagram-stories://share") else {
+            call.reject("Invalid Instagram Stories URL")
+            return
+        }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            if opened {
+                call.resolve(["shared": true])
+            } else {
+                call.reject("Failed to open Instagram Stories")
             }
         }
     }

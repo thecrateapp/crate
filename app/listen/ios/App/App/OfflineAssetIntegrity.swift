@@ -14,4 +14,27 @@ enum OfflineAssetIntegrity {
         var mutableUrl = url
         try mutableUrl.setResourceValues(values)
     }
+
+    /// True when `url` stays inside `root` once `..` and symlinks are resolved.
+    static func isContained(_ url: URL, in root: URL) -> Bool {
+        let rootPath = canonicalPath(root)
+        let path = canonicalPath(url)
+        return path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+    }
+
+    /// Resolves symlinks in the deepest existing ancestor, then appends the missing components:
+    /// `resolvingSymlinksInPath()` leaves a path untouched when its last component is missing.
+    static func canonicalPath(_ url: URL) -> String {
+        var existing = url.standardizedFileURL
+        var missing: [String] = []
+        while !FileManager.default.fileExists(atPath: existing.path), existing.pathComponents.count > 1 {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        var resolved = existing.resolvingSymlinksInPath()
+        for component in missing {
+            resolved.appendPathComponent(component)
+        }
+        return resolved.standardizedFileURL.path
+    }
 }

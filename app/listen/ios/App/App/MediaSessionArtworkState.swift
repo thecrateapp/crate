@@ -65,27 +65,9 @@ struct CrateMediaSessionArtworkState {
         case "http", "https":
             return url.host != nil
         case "file":
-            let root = Self.canonicalPath(offlineRoot)
-            let path = Self.canonicalPath(url)
-            return path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+            return OfflineAssetIntegrity.isContained(url, in: offlineRoot)
         default:
             return false
         }
-    }
-
-    /// Resolves symlinks in the deepest existing ancestor, then appends the missing components:
-    /// `resolvingSymlinksInPath()` leaves a path untouched when its last component is missing.
-    private static func canonicalPath(_ url: URL) -> String {
-        var existing = url.standardizedFileURL
-        var missing: [String] = []
-        while !FileManager.default.fileExists(atPath: existing.path), existing.pathComponents.count > 1 {
-            missing.insert(existing.lastPathComponent, at: 0)
-            existing.deleteLastPathComponent()
-        }
-        var resolved = existing.resolvingSymlinksInPath()
-        for component in missing {
-            resolved.appendPathComponent(component)
-        }
-        return resolved.standardizedFileURL.path
     }
 }

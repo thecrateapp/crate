@@ -167,12 +167,18 @@ máquinas de estado que reutiliza el motor.
 
 ### Tarea 0.7: integridad offline y compartir
 
-- `CrateOfflineIntegrityPlugin`: separar `verifyAssets` (solo informa) de `purgeAssets` (borra).
-  Resolver symlinks en la comprobación de ruta. Actualizar el consumidor JS.
-- `CrateSocialSharePlugin`: `canOpenURL` en main. Consultar la documentación vigente de Meta sobre
-  `source_application` en Stories y añadirlo si es obligatorio (registrar la fuente en el commit).
-- **Tests:** XCTest de `OfflineAssetIntegrity` con symlink que escapa del contenedor; Vitest del
-  consumidor de verificación y purga.
+- `verifyAssets` (nativo y fallback de `Filesystem`) solo informa. JS borra el fichero con
+  `Filesystem.deleteFile` después de quitar sus entradas del índice dentro de la actualización
+  atómica, y solo si ningún otro alias apunta a esa ruta; así una re-descarga concurrente nunca se
+  borra. No hace falta un método nativo de purga. JS no tenía limpieza de huérfanos y Android no
+  borraba los inválidos, así que este cambio también evita que se acumulen en Android.
+- La comprobación de contención resuelve symlinks (`OfflineAssetIntegrity.isContained`) y la
+  comparten la verificación, `excludeFromBackup` y la carátula offline.
+- `CrateSocialSharePlugin`: todo en main. Meta exige desde enero de 2023 un Facebook App ID en
+  `source_application`; Crate no tiene uno. **Bloqueado por decisión de Diego** (registrar o no una
+  app de Meta); sin ID se mantiene el comportamiento actual.
+- **Tests:** XCTest de contención con symlink y de que verificar no borra; Vitest de la poda con
+  borrado, del caso de ruta compartida y de que el fallback no borra.
 
 ### Cierre de la fase 0
 

@@ -185,6 +185,40 @@ describe("native offline playback bootstrap", () => {
     expect(filesystemMock.stat).toHaveBeenCalledTimes(1200);
   });
 
+  it("reports an invalid file from the filesystem fallback without deleting it", async () => {
+    verifyAssetsMock.mockRejectedValue(new Error("native batch unavailable"));
+    filesystemMock.stat.mockResolvedValue({ size: 0, uri: "file:///empty.m4a" });
+    const { verifyNativeOfflineAssets } = await import("@/lib/offline-native");
+
+    const [result] = await verifyNativeOfflineAssets([
+      { path: "offline-media/profile/empty.m4a", expectedBytes: 128 },
+    ]);
+
+    expect(result).toMatchObject({ exists: true, valid: false });
+    expect(filesystemMock.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("removes each pruned file once and ignores files already gone", async () => {
+    filesystemMock.deleteFile
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("missing"));
+    const { removeNativeOfflineAssetFiles } = await import(
+      "@/lib/offline-native"
+    );
+
+    await removeNativeOfflineAssetFiles([
+      "offline-media/profile/a.m4a",
+      "offline-media/profile/b.m4a",
+      "offline-media/profile/a.m4a",
+    ]);
+
+    expect(filesystemMock.deleteFile).toHaveBeenCalledTimes(2);
+    expect(filesystemMock.deleteFile).toHaveBeenCalledWith({
+      path: "offline-media/profile/b.m4a",
+      directory: "DATA",
+    });
+  });
+
   it("protects iOS offline media from device backups", async () => {
     excludeFromBackupMock.mockResolvedValue({ excluded: true });
     const { excludeNativeOfflineAssetFromBackup } = await import(

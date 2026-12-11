@@ -9,6 +9,7 @@ import { isOfflineNativeRuntime } from "@/lib/offline-runtime";
 import { isTauriRuntime } from "@/lib/platform";
 import {
   excludeNativeOfflineAssetFromBackup,
+  removeNativeOfflineAssetFiles,
   verifyNativeOfflineAssets,
 } from "@/lib/offline-native";
 import type { PlaybackResolution } from "@/lib/track-playback";
@@ -113,9 +114,12 @@ export async function hasCachedNativeTrackAssets(
     // the index from inside the atomic update instead of reusing the
     // snapshot captured before it, so a concurrent cache/delete that
     // landed in the meantime isn't clobbered by this stale-entry prune.
+    // Files are deleted only once their entries are gone from the index, and
+    // only when no remaining alias still points at the same path.
+    let orphanedPaths: string[] = [];
     await updateOfflineNativeAssetIndex(profileKey, (current) => {
       const next = { ...current };
-      let changed = false;
+      const prunedPaths = new Set<string>();
       for (const [alias, staleEntry] of staleEntries) {
         const currentEntry = next[alias];
         if (
@@ -124,10 +128,13 @@ export async function hasCachedNativeTrackAssets(
         )
           continue;
         delete next[alias];
-        changed = true;
+        prunedPaths.add(staleEntry.path);
       }
-      return changed ? next : current;
+      const referenced = new Set(Object.values(next).map(({ path }) => path));
+      orphanedPaths = [...prunedPaths].filter((path) => !referenced.has(path));
+      return prunedPaths.size ? next : current;
     });
+    await removeNativeOfflineAssetFiles(orphanedPaths);
   }
   return found;
 }

@@ -88,13 +88,9 @@ async function verifyWithFilesystem(
           const expected = Math.max(0, Number(expectedBytes || 0));
           // A 0-byte file is never a legitimately cached asset. A size
           // mismatch means the transfer stopped before its durable commit.
+          // Verification only reports: removeNativeOfflineAssetFiles deletes
+          // the file once its index entry has been pruned.
           const valid = size > 0 && (expected === 0 || size === expected);
-          if (!valid) {
-            await Filesystem.deleteFile({
-              path,
-              directory: Directory.Data,
-            }).catch(() => undefined);
-          }
           return { path, exists: true, size, valid };
         } catch {
           return { path, exists: false, size: 0, valid: false };
@@ -144,6 +140,21 @@ async function verifyNativeOfflineAssetBatch(
     // Older native shells fall back until the bridge upgrade is installed.
   }
   return verifyWithFilesystem(assets);
+}
+
+/** Deletes files whose index entries were pruned. Missing files are ignored. */
+export async function removeNativeOfflineAssetFiles(
+  paths: Iterable<string>,
+): Promise<void> {
+  await Promise.all(
+    [...new Set(paths)].map((path) =>
+      FILESYSTEM_VERIFICATION_SLOTS.run(() =>
+        Filesystem.deleteFile({ path, directory: Directory.Data }).catch(
+          () => undefined,
+        ),
+      ),
+    ),
+  );
 }
 
 export async function verifyNativeOfflineAssets(
