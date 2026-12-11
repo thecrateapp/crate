@@ -85,6 +85,8 @@ describe("EqualizerSmartReadout", () => {
   it.each([
     ["user_track_preset", "Your track preset"],
     ["user_album_preset", "Your album preset"],
+    ["instance_track_preset", "Curator track preset"],
+    ["instance_album_preset", "Curator album preset"],
   ] as const)(
     "does not repeat the server's default English name for %s",
     (source, label) => {

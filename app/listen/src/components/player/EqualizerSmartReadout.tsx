@@ -19,6 +19,8 @@ interface EqualizerSmartReadoutProps {
 const SERVER_DEFAULT_NAMES: Partial<Record<EqSource, string>> = {
   user_track_preset: "Your track preset",
   user_album_preset: "Your album preset",
+  instance_track_preset: "Curator track preset",
+  instance_album_preset: "Curator album preset",
 };
 
 /** Reports the applied source; availability never implies that a curve is playing. */
