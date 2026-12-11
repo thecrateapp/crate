@@ -235,27 +235,69 @@ def _entity_visibility(alias: str, entity_type: str, hidden: frozenset[str]) -> 
     )
 
 
-def _membership_visibility(
-    alias: str, hidden: frozenset[str], entity_types: tuple[str, ...]
-) -> str:
-    """Keep-predicate for genre-membership rows of mixed entity types.
+def _visible_entity_ctes(hidden: frozenset[str], entity_types: tuple[str, ...]) -> str:
+    """``visible_<type>`` CTEs: each type's kept uids, computed once (FED4b).
 
-    Memberships carry no ``has_local``, so each type is checked against its
-    canonical row. ``TRUE`` when no peer is hidden.
+    Each set is MATERIALIZED, so the keep predicate runs once per statement
+    and the memberships hash semi-join to it instead of re-evaluating
+    correlated EXISTS per row. Empty when no peer is hidden. Every CTE ends
+    with a comma, so the fragment goes first in a ``WITH`` list.
     """
     if not hidden:
-        return "TRUE"
-    clauses = []
+        return ""
+    ctes = []
     for entity_type, table, uid_column in _CANONICAL_TABLES:
         if entity_type not in entity_types:
             continue
         keep = _entity_visibility("vis_entity", entity_type, hidden)
-        clauses.append(
-            f"({alias}.entity_type = '{entity_type}' AND EXISTS (SELECT 1 FROM "
-            f"{table} vis_entity WHERE vis_entity.{uid_column} = "
-            f"{alias}.global_entity_uid AND {keep}))"
+        ctes.append(
+            f"visible_{entity_type} AS MATERIALIZED (SELECT "
+            f"vis_entity.{uid_column} AS global_entity_uid FROM {table} vis_entity "
+            f"WHERE {keep}),"
         )
-    return "(" + " OR ".join(clauses) + ")"
+    return "\n".join(ctes)
+
+
+def _visible_memberships(
+    columns: str, hidden: frozenset[str], entity_types: tuple[str, ...]
+) -> str:
+    """Genre memberships (score >= 0.700) of ``entity_types`` aliased ``membership``.
+
+    While a peer is hidden, each type joins its ``visible_<type>`` set (unique
+    uids, so the join is a semi-join); a membership whose canonical row is
+    missing or hidden-only drops out, as before. Unfiltered otherwise.
+    """
+    if not hidden:
+        types = ", ".join(f"'{entity_type}'" for entity_type in entity_types)
+        type_filter = (
+            f"membership.entity_type IN ({types}) AND "
+            if len(entity_types) < len(_CANONICAL_TABLES)
+            else ""
+        )
+        return (
+            f"SELECT {columns} FROM global_catalog_entity_genres membership "
+            f"WHERE {type_filter}membership.aggregate_score >= 0.700"
+        )
+    return "\nUNION ALL\n".join(
+        f"SELECT {columns} FROM global_catalog_entity_genres membership "
+        f"JOIN visible_{entity_type} visible "
+        "ON visible.global_entity_uid = membership.global_entity_uid "
+        f"WHERE membership.entity_type = '{entity_type}' "
+        "AND membership.aggregate_score >= 0.700"
+        for entity_type, _, _ in _CANONICAL_TABLES
+        if entity_type in entity_types
+    )
+
+
+def _visible_uid_filter(
+    alias: str, uid_column: str, entity_type: str, hidden: frozenset[str]
+) -> str:
+    """``alias.uid_column`` is in ``visible_<type>`` (``TRUE`` if none hidden)."""
+    if not hidden:
+        return "TRUE"
+    return (
+        f"{alias}.{uid_column} IN (SELECT global_entity_uid FROM visible_{entity_type})"
+    )
 
 
 _PLACEHOLDER = re.compile(r"@@[A-Z_]+@@")
@@ -418,197 +460,7 @@ def list_global_catalog_genres() -> list[dict]:
     with read_scope() as session:
         hidden = hidden_peer_uids(session=session)
         rows = (
-            session.execute(
-                _render(
-                    """
-                    WITH RECURSIVE inherited AS (
-                        SELECT
-                            membership.entity_type,
-                            membership.global_entity_uid,
-                            membership.global_genre_uid,
-                            membership.global_genre_uid AS direct_genre_uid,
-                            membership.direct_score,
-                            membership.aggregate_score,
-                            membership.supporting_source_count,
-                            membership.supporting_node_count
-                        FROM global_catalog_entity_genres membership
-                        WHERE membership.aggregate_score >= 0.700
-                          AND @@MEMBERSHIP_VISIBILITY@@
-                        UNION
-                        SELECT
-                            inherited.entity_type,
-                            inherited.global_entity_uid,
-                            parent.global_genre_uid,
-                            inherited.direct_genre_uid,
-                            inherited.direct_score,
-                            inherited.aggregate_score,
-                            inherited.supporting_source_count,
-                            inherited.supporting_node_count
-                        FROM inherited
-                        JOIN genre_taxonomy_nodes child
-                          ON child.taxonomy_id = 'crate-core'
-                         AND child.global_genre_uid = inherited.global_genre_uid
-                        JOIN genre_taxonomy_edges edge
-                          ON edge.source_genre_id = child.id
-                         AND edge.relation_type = 'parent'
-                         AND edge.locked
-                        JOIN genre_taxonomy_nodes parent ON parent.id = edge.target_genre_id
-                    ),
-                    artist_paths AS (
-                        SELECT
-                            inherited.global_genre_uid,
-                            artist.global_artist_uid,
-                            artist.canonical_name AS artist_name,
-                            artist.local_artist_id,
-                            artist.has_photo,
-                            (
-                                inherited.direct_genre_uid
-                                = inherited.global_genre_uid
-                            ) AS direct_membership,
-                            inherited.direct_score,
-                            inherited.aggregate_score,
-                            inherited.supporting_source_count,
-                            inherited.supporting_node_count,
-                            local_artist.listeners,
-                            local_artist.spotify_popularity,
-                            COALESCE(album_counts.album_count, 0)::integer
-                                AS album_count,
-                            ROW_NUMBER() OVER (
-                                PARTITION BY
-                                    inherited.global_genre_uid,
-                                    artist.global_artist_uid
-                                ORDER BY
-                                    (
-                                        inherited.direct_genre_uid
-                                        = inherited.global_genre_uid
-                                    ) DESC,
-                                    inherited.aggregate_score DESC,
-                                    inherited.direct_score DESC,
-                                    inherited.supporting_source_count DESC,
-                                    inherited.supporting_node_count DESC
-                            ) AS path_rank
-                        FROM inherited
-                        JOIN global_catalog_artists artist
-                          ON artist.global_artist_uid
-                           = inherited.global_entity_uid
-                        LEFT JOIN library_artists local_artist
-                          ON local_artist.id = artist.local_artist_id
-                        LEFT JOIN (
-                            SELECT
-                                counted_album.global_artist_uid,
-                                COUNT(*)::integer AS album_count
-                            FROM global_catalog_albums counted_album
-                            WHERE @@ALBUM_COUNT_VISIBILITY@@
-                            GROUP BY counted_album.global_artist_uid
-                        ) album_counts
-                          ON album_counts.global_artist_uid
-                           = artist.global_artist_uid
-                        WHERE inherited.entity_type = 'artist'
-                    ),
-                    ranked_artists AS (
-                        SELECT
-                            artist_paths.*,
-                            ROW_NUMBER() OVER (
-                                PARTITION BY global_genre_uid
-                                ORDER BY
-                                    direct_membership DESC,
-                                    aggregate_score DESC,
-                                    direct_score DESC,
-                                    supporting_source_count DESC,
-                                    supporting_node_count DESC,
-                                    listeners DESC NULLS LAST,
-                                    spotify_popularity DESC NULLS LAST,
-                                    album_count DESC,
-                                    artist_name ASC,
-                                    global_artist_uid ASC
-                            ) AS genre_rank
-                        FROM artist_paths
-                        WHERE path_rank = 1
-                          AND direct_membership
-                    )
-                    SELECT
-                        taxonomy.global_genre_uid::text AS global_genre_uid,
-                        taxonomy.slug AS canonical_slug,
-                        taxonomy.name AS canonical_name,
-                        COALESCE(
-                            NULLIF(taxonomy.description, ''),
-                            NULLIF(taxonomy.external_description, '')
-                        ) AS description,
-                        taxonomy.cover_path,
-                        COUNT(DISTINCT (
-                            inherited.entity_type::text || ':' || inherited.global_entity_uid::text
-                        ))::integer AS entity_count,
-                        COUNT(DISTINCT inherited.global_entity_uid)
-                            FILTER (WHERE inherited.entity_type = 'artist')::integer
-                            AS artist_count,
-                        COUNT(DISTINCT inherited.global_entity_uid)
-                            FILTER (WHERE inherited.entity_type = 'album')::integer
-                            AS album_count,
-                        COUNT(DISTINCT inherited.global_entity_uid)
-                            FILTER (WHERE inherited.entity_type = 'track')::integer
-                            AS track_count,
-                        top_artists.top_artists,
-                        top_artists.top_artist_global_uid,
-                        top_artists.top_artist_id,
-                        top_artists.top_artist_has_photo
-                    FROM genre_taxonomy_nodes taxonomy
-                    LEFT JOIN inherited
-                      ON inherited.global_genre_uid = taxonomy.global_genre_uid
-                    LEFT JOIN LATERAL (
-                        SELECT
-                            ARRAY_AGG(
-                                ranked.artist_name
-                                ORDER BY ranked.genre_rank
-                            ) AS top_artists,
-                            (
-                                ARRAY_AGG(
-                                    ranked.global_artist_uid::text
-                                    ORDER BY ranked.genre_rank
-                                )
-                            )[1] AS top_artist_global_uid,
-                            (
-                                ARRAY_AGG(
-                                    ranked.local_artist_id
-                                    ORDER BY ranked.genre_rank
-                                )
-                            )[1] AS top_artist_id,
-                            (
-                                ARRAY_AGG(
-                                    ranked.has_photo
-                                    ORDER BY ranked.genre_rank
-                                )
-                            )[1] AS top_artist_has_photo
-                        FROM ranked_artists ranked
-                        WHERE ranked.global_genre_uid
-                            = taxonomy.global_genre_uid
-                          AND ranked.genre_rank <= 3
-                    ) top_artists ON TRUE
-                    WHERE taxonomy.taxonomy_id = 'crate-core'
-                      AND taxonomy.origin = 'core'
-                    GROUP BY
-                        taxonomy.global_genre_uid,
-                        taxonomy.slug,
-                        taxonomy.name,
-                        taxonomy.description,
-                        taxonomy.external_description,
-                        taxonomy.cover_path,
-                        top_artists.top_artists,
-                        top_artists.top_artist_global_uid,
-                        top_artists.top_artist_id,
-                        top_artists.top_artist_has_photo
-                    ORDER BY entity_count DESC, taxonomy.name ASC
-                    """,
-                    {
-                        "MEMBERSHIP_VISIBILITY": _membership_visibility(
-                            "membership", hidden, ("artist", "album", "track")
-                        ),
-                        "ALBUM_COUNT_VISIBILITY": _entity_visibility(
-                            "counted_album", "album", hidden
-                        ),
-                    },
-                ),
-                visibility_params(hidden),
-            )
+            session.execute(_global_genres_sql(hidden), visibility_params(hidden))
             .mappings()
             .all()
         )
@@ -632,6 +484,220 @@ def list_global_catalog_genres() -> list[dict]:
             payload["cover_url"] = None
         payloads.append(payload)
     return payloads
+
+
+_MEMBERSHIP_PATH_COLUMNS = (
+    "membership.entity_type, membership.global_entity_uid, "
+    "membership.global_genre_uid, membership.direct_score, "
+    "membership.aggregate_score, membership.supporting_source_count, "
+    "membership.supporting_node_count"
+)
+
+# Each CTE below is read once: counts and top artists are aggregated per genre
+# and hash-joined to the taxonomy. A LATERAL per genre over the membership CTE
+# rescanned it per genre and, while a peer was hidden, per artist (B1).
+_GLOBAL_GENRES_TEMPLATE = """
+    WITH RECURSIVE
+    @@VISIBLE_ENTITIES@@
+    inherited AS (
+        SELECT
+            membership.entity_type,
+            membership.global_entity_uid,
+            membership.global_genre_uid,
+            membership.global_genre_uid AS direct_genre_uid,
+            membership.direct_score,
+            membership.aggregate_score,
+            membership.supporting_source_count,
+            membership.supporting_node_count
+        FROM (@@MEMBERSHIPS@@) membership
+        UNION
+        SELECT
+            inherited.entity_type,
+            inherited.global_entity_uid,
+            parent.global_genre_uid,
+            inherited.direct_genre_uid,
+            inherited.direct_score,
+            inherited.aggregate_score,
+            inherited.supporting_source_count,
+            inherited.supporting_node_count
+        FROM inherited
+        JOIN genre_taxonomy_nodes child
+          ON child.taxonomy_id = 'crate-core'
+         AND child.global_genre_uid = inherited.global_genre_uid
+        JOIN genre_taxonomy_edges edge
+          ON edge.source_genre_id = child.id
+         AND edge.relation_type = 'parent'
+         AND edge.locked
+        JOIN genre_taxonomy_nodes parent ON parent.id = edge.target_genre_id
+    ),
+    artist_inherited AS MATERIALIZED (
+        SELECT inherited.*
+        FROM inherited
+        WHERE inherited.entity_type = 'artist'
+    ),
+    album_counts AS MATERIALIZED (
+        SELECT
+            counted_album.global_artist_uid,
+            COUNT(*)::integer AS album_count
+        FROM global_catalog_albums counted_album
+        WHERE @@ALBUM_COUNT_VISIBILITY@@
+        GROUP BY counted_album.global_artist_uid
+    ),
+    artist_paths AS (
+        SELECT
+            inherited.global_genre_uid,
+            artist.global_artist_uid,
+            artist.canonical_name AS artist_name,
+            artist.local_artist_id,
+            artist.has_photo,
+            (
+                inherited.direct_genre_uid
+                = inherited.global_genre_uid
+            ) AS direct_membership,
+            inherited.direct_score,
+            inherited.aggregate_score,
+            inherited.supporting_source_count,
+            inherited.supporting_node_count,
+            local_artist.listeners,
+            local_artist.spotify_popularity,
+            COALESCE(album_counts.album_count, 0)::integer
+                AS album_count,
+            ROW_NUMBER() OVER (
+                PARTITION BY
+                    inherited.global_genre_uid,
+                    artist.global_artist_uid
+                ORDER BY
+                    (
+                        inherited.direct_genre_uid
+                        = inherited.global_genre_uid
+                    ) DESC,
+                    inherited.aggregate_score DESC,
+                    inherited.direct_score DESC,
+                    inherited.supporting_source_count DESC,
+                    inherited.supporting_node_count DESC
+            ) AS path_rank
+        FROM artist_inherited inherited
+        JOIN global_catalog_artists artist
+          ON artist.global_artist_uid
+           = inherited.global_entity_uid
+        LEFT JOIN library_artists local_artist
+          ON local_artist.id = artist.local_artist_id
+        LEFT JOIN album_counts
+          ON album_counts.global_artist_uid
+           = artist.global_artist_uid
+    ),
+    ranked_artists AS (
+        SELECT
+            artist_paths.*,
+            ROW_NUMBER() OVER (
+                PARTITION BY global_genre_uid
+                ORDER BY
+                    direct_membership DESC,
+                    aggregate_score DESC,
+                    direct_score DESC,
+                    supporting_source_count DESC,
+                    supporting_node_count DESC,
+                    listeners DESC NULLS LAST,
+                    spotify_popularity DESC NULLS LAST,
+                    album_count DESC,
+                    artist_name ASC,
+                    global_artist_uid ASC
+            ) AS genre_rank
+        FROM artist_paths
+        WHERE path_rank = 1
+          AND direct_membership
+    ),
+    top_artists AS MATERIALIZED (
+        SELECT
+            ranked.global_genre_uid,
+            ARRAY_AGG(
+                ranked.artist_name
+                ORDER BY ranked.genre_rank
+            ) AS top_artists,
+            (
+                ARRAY_AGG(
+                    ranked.global_artist_uid::text
+                    ORDER BY ranked.genre_rank
+                )
+            )[1] AS top_artist_global_uid,
+            (
+                ARRAY_AGG(
+                    ranked.local_artist_id
+                    ORDER BY ranked.genre_rank
+                )
+            )[1] AS top_artist_id,
+            (
+                ARRAY_AGG(
+                    ranked.has_photo
+                    ORDER BY ranked.genre_rank
+                )
+            )[1] AS top_artist_has_photo
+        FROM ranked_artists ranked
+        WHERE ranked.genre_rank <= 3
+        GROUP BY ranked.global_genre_uid
+    ),
+    genre_counts AS MATERIALIZED (
+        SELECT
+            inherited.global_genre_uid,
+            COUNT(DISTINCT (
+                inherited.entity_type::text || ':' || inherited.global_entity_uid::text
+            ))::integer AS entity_count,
+            COUNT(DISTINCT inherited.global_entity_uid)
+                FILTER (WHERE inherited.entity_type = 'artist')::integer
+                AS artist_count,
+            COUNT(DISTINCT inherited.global_entity_uid)
+                FILTER (WHERE inherited.entity_type = 'album')::integer
+                AS album_count,
+            COUNT(DISTINCT inherited.global_entity_uid)
+                FILTER (WHERE inherited.entity_type = 'track')::integer
+                AS track_count
+        FROM inherited
+        GROUP BY inherited.global_genre_uid
+    )
+    SELECT
+        taxonomy.global_genre_uid::text AS global_genre_uid,
+        taxonomy.slug AS canonical_slug,
+        taxonomy.name AS canonical_name,
+        COALESCE(
+            NULLIF(taxonomy.description, ''),
+            NULLIF(taxonomy.external_description, '')
+        ) AS description,
+        taxonomy.cover_path,
+        COALESCE(genre_counts.entity_count, 0) AS entity_count,
+        COALESCE(genre_counts.artist_count, 0) AS artist_count,
+        COALESCE(genre_counts.album_count, 0) AS album_count,
+        COALESCE(genre_counts.track_count, 0) AS track_count,
+        top_artists.top_artists,
+        top_artists.top_artist_global_uid,
+        top_artists.top_artist_id,
+        top_artists.top_artist_has_photo
+    FROM genre_taxonomy_nodes taxonomy
+    LEFT JOIN genre_counts
+      ON genre_counts.global_genre_uid = taxonomy.global_genre_uid
+    LEFT JOIN top_artists
+      ON top_artists.global_genre_uid = taxonomy.global_genre_uid
+    WHERE taxonomy.taxonomy_id = 'crate-core'
+      AND taxonomy.origin = 'core'
+    ORDER BY entity_count DESC, taxonomy.name ASC
+    """
+
+
+def _global_genres_sql(hidden: frozenset[str]):
+    """Core genres with counts and top artists, without hidden-only entities."""
+    return _render(
+        _GLOBAL_GENRES_TEMPLATE,
+        {
+            "VISIBLE_ENTITIES": _visible_entity_ctes(
+                hidden, ("artist", "album", "track")
+            ),
+            "MEMBERSHIPS": _visible_memberships(
+                _MEMBERSHIP_PATH_COLUMNS, hidden, ("artist", "album", "track")
+            ),
+            "ALBUM_COUNT_VISIBILITY": _visible_uid_filter(
+                "counted_album", "global_album_uid", "album", hidden
+            ),
+        },
+    )
 
 
 def get_global_genre_detail(slug: str) -> dict | None:
@@ -753,6 +819,34 @@ _GLOBAL_GENRE_ARTISTS_TEMPLATE = """
          AND edge.locked
         JOIN genre_taxonomy_nodes parent ON parent.id = edge.target_genre_id
     ),
+    members AS MATERIALIZED (
+        SELECT inherited.*
+        FROM inherited
+        WHERE inherited.global_genre_uid
+            = CAST(:global_genre_uid AS uuid)
+    ),
+    member_artists AS MATERIALIZED (
+        SELECT DISTINCT members.global_entity_uid AS global_artist_uid
+        FROM members
+    ),
+    album_counts AS (
+        SELECT counted_album.global_artist_uid, COUNT(*)::integer AS album_count
+        FROM global_catalog_albums counted_album
+        WHERE counted_album.global_artist_uid IN (
+                SELECT global_artist_uid FROM member_artists
+            )
+          AND @@ALBUM_COUNT_VISIBILITY@@
+        GROUP BY counted_album.global_artist_uid
+    ),
+    track_counts AS (
+        SELECT counted_track.global_artist_uid, COUNT(*)::integer AS track_count
+        FROM global_catalog_tracks counted_track
+        WHERE counted_track.global_artist_uid IN (
+                SELECT global_artist_uid FROM member_artists
+            )
+          AND @@TRACK_COUNT_VISIBILITY@@
+        GROUP BY counted_track.global_artist_uid
+    ),
     ranked AS (
         SELECT
             artist.global_artist_uid::text AS global_artist_uid,
@@ -789,28 +883,16 @@ _GLOBAL_GENRE_ARTISTS_TEMPLATE = """
                     inherited.supporting_source_count DESC,
                     inherited.supporting_node_count DESC
             ) AS path_rank
-        FROM inherited
+        FROM members inherited
         JOIN global_catalog_artists artist
           ON artist.global_artist_uid = inherited.global_entity_uid
         LEFT JOIN library_artists local_artist
           ON local_artist.id = artist.local_artist_id
-        LEFT JOIN (
-            SELECT counted_album.global_artist_uid, COUNT(*)::integer AS album_count
-            FROM global_catalog_albums counted_album
-            WHERE @@ALBUM_COUNT_VISIBILITY@@
-            GROUP BY counted_album.global_artist_uid
-        ) album_counts
+        LEFT JOIN album_counts
           ON album_counts.global_artist_uid = artist.global_artist_uid
-        LEFT JOIN (
-            SELECT counted_track.global_artist_uid, COUNT(*)::integer AS track_count
-            FROM global_catalog_tracks counted_track
-            WHERE @@TRACK_COUNT_VISIBILITY@@
-            GROUP BY counted_track.global_artist_uid
-        ) track_counts
+        LEFT JOIN track_counts
           ON track_counts.global_artist_uid = artist.global_artist_uid
-        WHERE inherited.global_genre_uid
-            = CAST(:global_genre_uid AS uuid)
-          AND @@ARTIST_VISIBILITY@@
+        WHERE @@ARTIST_VISIBILITY@@
     )
     SELECT
         global_artist_uid,
@@ -850,7 +932,11 @@ _GLOBAL_GENRE_ARTISTS_TEMPLATE = """
 
 
 def _global_genre_artists_sql(hidden: frozenset[str]):
-    """Genre members (artists) and their counts, without hidden-only entities."""
+    """Genre members (artists) and their counts, without hidden-only entities.
+
+    Album and track counts cover only the genre's artists, so the keep
+    predicate runs on their rows rather than on the whole catalogue (B2).
+    """
     return _render(
         _GLOBAL_GENRE_ARTISTS_TEMPLATE,
         {
@@ -899,6 +985,13 @@ _GLOBAL_GENRE_ALBUMS_TEMPLATE = """
          AND edge.locked
         JOIN genre_taxonomy_nodes parent ON parent.id = edge.target_genre_id
     ),
+    members AS MATERIALIZED (
+        SELECT inherited.*
+        FROM inherited
+        WHERE inherited.global_genre_uid
+            = CAST(:global_genre_uid AS uuid)
+    ),
+    @@HIDDEN_TRACK_COUNTS@@
     ranked AS (
         SELECT
             album.global_album_uid::text AS global_album_uid,
@@ -939,7 +1032,7 @@ _GLOBAL_GENRE_ALBUMS_TEMPLATE = """
                     inherited.supporting_source_count DESC,
                     inherited.supporting_node_count DESC
             ) AS path_rank
-        FROM inherited
+        FROM members inherited
         JOIN global_catalog_albums album
           ON album.global_album_uid = inherited.global_entity_uid
         JOIN global_catalog_artists artist
@@ -948,9 +1041,8 @@ _GLOBAL_GENRE_ALBUMS_TEMPLATE = """
           ON local_album.id = album.local_album_id
         LEFT JOIN library_artists local_artist
           ON local_artist.id = artist.local_artist_id
-        WHERE inherited.global_genre_uid
-            = CAST(:global_genre_uid AS uuid)
-          AND @@ALBUM_VISIBILITY@@
+        @@HIDDEN_TRACK_COUNTS_JOIN@@
+        WHERE @@ALBUM_VISIBILITY@@
     )
     SELECT
         global_album_uid,
@@ -995,35 +1087,53 @@ def _global_genre_albums_sql(hidden: frozenset[str]):
     """Genre members (albums), without hidden-only albums or tracks in the counts.
 
     The stored ``track_count`` stays the count while no peer is hidden; while
-    one is, the album's hidden-only tracks are subtracted from it.
+    one is, the album's hidden-only tracks are subtracted from it. They are
+    counted once, for the genre's albums only (B2).
     """
     track_count = "COALESCE(album.track_count, 0)"
+    hidden_counts = ""
+    hidden_counts_join = ""
     if hidden:
-        hidden_only = (
-            "SELECT COUNT(*) FROM global_catalog_tracks counted_track "
-            "WHERE counted_track.global_album_uid = album.global_album_uid "
-            f"AND NOT {_entity_visibility('counted_track', 'track', hidden)}"
+        hidden_counts = (
+            "hidden_track_counts AS (SELECT counted_track.global_album_uid, "
+            "COUNT(*) AS hidden_track_count FROM global_catalog_tracks counted_track "
+            "WHERE counted_track.global_album_uid IN "
+            "(SELECT members.global_entity_uid FROM members) "
+            f"AND NOT {_entity_visibility('counted_track', 'track', hidden)} "
+            "GROUP BY counted_track.global_album_uid),"
         )
-        track_count = f"GREATEST({track_count} - ({hidden_only}), 0)"
+        hidden_counts_join = (
+            "LEFT JOIN hidden_track_counts "
+            "ON hidden_track_counts.global_album_uid = album.global_album_uid"
+        )
+        track_count = (
+            f"GREATEST({track_count} - "
+            "COALESCE(hidden_track_counts.hidden_track_count, 0), 0)"
+        )
     return _render(
         _GLOBAL_GENRE_ALBUMS_TEMPLATE,
         {
+            "HIDDEN_TRACK_COUNTS": hidden_counts,
+            "HIDDEN_TRACK_COUNTS_JOIN": hidden_counts_join,
             "ALBUM_VISIBILITY": _entity_visibility("album", "album", hidden),
             "ALBUM_TRACK_COUNT": track_count,
         },
     )
 
 
+_MEMBERSHIP_GENRE_COLUMNS = (
+    "membership.entity_type, membership.global_entity_uid, membership.global_genre_uid"
+)
+
 _GLOBAL_GENRE_RELATED_TEMPLATE = """
-    WITH RECURSIVE inherited AS (
+    WITH RECURSIVE
+    @@VISIBLE_ENTITIES@@
+    inherited AS (
         SELECT
             membership.entity_type,
             membership.global_entity_uid,
             membership.global_genre_uid
-        FROM global_catalog_entity_genres membership
-        WHERE membership.entity_type IN ('artist', 'album')
-          AND membership.aggregate_score >= 0.700
-          AND @@MEMBERSHIP_VISIBILITY@@
+        FROM (@@MEMBERSHIPS@@) membership
         UNION
         SELECT
             inherited.entity_type,
@@ -1038,16 +1148,72 @@ _GLOBAL_GENRE_RELATED_TEMPLATE = """
          AND parent_edge.relation_type = 'parent'
          AND parent_edge.locked
         JOIN genre_taxonomy_nodes parent ON parent.id = parent_edge.target_genre_id
+    ),
+    related_genres AS MATERIALIZED (
+        SELECT
+            related.global_genre_uid,
+            related.slug,
+            related.name,
+            related.description,
+            related.external_description,
+            related.cover_path,
+            edge.relation_type
+        FROM genre_taxonomy_nodes source
+        JOIN genre_taxonomy_edges edge
+          ON edge.source_genre_id = source.id
+         AND edge.locked
+        JOIN genre_taxonomy_nodes related ON related.id = edge.target_genre_id
+        WHERE source.taxonomy_id = 'crate-core'
+          AND source.global_genre_uid = CAST(:global_genre_uid AS uuid)
+          AND related.taxonomy_id = 'crate-core'
+          AND edge.relation_type IN ('parent', 'related')
+    ),
+    related_members AS MATERIALIZED (
+        SELECT DISTINCT
+            inherited.entity_type,
+            inherited.global_entity_uid,
+            inherited.global_genre_uid
+        FROM inherited
+        WHERE inherited.global_genre_uid IN (
+            SELECT related_genres.global_genre_uid FROM related_genres
+        )
+    ),
+    related_counts AS MATERIALIZED (
+        SELECT
+            member.global_genre_uid,
+            COUNT(DISTINCT member.global_entity_uid)
+                FILTER (WHERE member.entity_type = 'artist') AS artist_count,
+            COUNT(DISTINCT member.global_entity_uid)
+                FILTER (WHERE member.entity_type = 'album') AS album_count
+        FROM related_members member
+        GROUP BY member.global_genre_uid
+    ),
+    related_top_artist AS MATERIALIZED (
+        SELECT DISTINCT ON (member.global_genre_uid)
+            member.global_genre_uid,
+            artist.global_artist_uid,
+            artist.local_artist_id
+        FROM related_members member
+        JOIN global_catalog_artists artist
+          ON artist.global_artist_uid = member.global_entity_uid
+        WHERE member.entity_type = 'artist'
+          AND artist.has_photo
+        ORDER BY
+            member.global_genre_uid,
+            artist.has_local DESC,
+            artist.source_count DESC,
+            artist.canonical_name ASC,
+            artist.global_artist_uid ASC
     )
     SELECT
         related.slug,
         related.name,
         related.slug AS page_slug,
-        edge.relation_type,
-        CASE edge.relation_type
+        related.relation_type,
+        CASE related.relation_type
             WHEN 'parent' THEN 'Parent genre'
             WHEN 'related' THEN 'Related'
-            ELSE edge.relation_type
+            ELSE related.relation_type
         END AS relation_label,
         COALESCE(related.description, related.external_description) AS description,
         COALESCE(counts.artist_count, 0)::integer AS artist_count,
@@ -1069,57 +1235,29 @@ _GLOBAL_GENRE_RELATED_TEMPLATE = """
                 || '/photo?size=640&format=webp'
             ELSE NULL
         END AS top_artist_photo_url
-    FROM genre_taxonomy_nodes source
-    JOIN genre_taxonomy_edges edge
-      ON edge.source_genre_id = source.id
-     AND edge.locked
-    JOIN genre_taxonomy_nodes related ON related.id = edge.target_genre_id
-    LEFT JOIN LATERAL (
-        SELECT
-            COUNT(DISTINCT inherited.global_entity_uid)
-                FILTER (WHERE inherited.entity_type = 'artist') AS artist_count,
-            COUNT(DISTINCT inherited.global_entity_uid)
-                FILTER (WHERE inherited.entity_type = 'album') AS album_count
-        FROM inherited
-        WHERE inherited.global_genre_uid = related.global_genre_uid
-    ) counts ON TRUE
-    LEFT JOIN LATERAL (
-        SELECT artist.global_artist_uid, artist.local_artist_id
-        FROM global_catalog_artists artist
-        WHERE artist.has_photo
-          AND EXISTS (
-              SELECT 1
-              FROM inherited
-              WHERE inherited.entity_type = 'artist'
-                AND inherited.global_entity_uid = artist.global_artist_uid
-                AND inherited.global_genre_uid = related.global_genre_uid
-          )
-        ORDER BY
-            artist.has_local DESC,
-            artist.source_count DESC,
-            artist.canonical_name ASC
-        LIMIT 1
-    ) top_artist ON TRUE
-    WHERE source.taxonomy_id = 'crate-core'
-      AND source.global_genre_uid = CAST(:global_genre_uid AS uuid)
-      AND related.taxonomy_id = 'crate-core'
-      AND edge.relation_type IN ('parent', 'related')
-      AND (
-          COALESCE(counts.artist_count, 0) > 0
-          OR COALESCE(counts.album_count, 0) > 0
-      )
-    ORDER BY edge.relation_type, related.name
+    FROM related_genres related
+    LEFT JOIN related_counts counts
+      ON counts.global_genre_uid = related.global_genre_uid
+    LEFT JOIN related_top_artist top_artist
+      ON top_artist.global_genre_uid = related.global_genre_uid
+    WHERE COALESCE(counts.artist_count, 0) > 0
+       OR COALESCE(counts.album_count, 0) > 0
+    ORDER BY related.relation_type, related.name
     """
 
 
 def _global_genre_related_sql(hidden: frozenset[str]):
-    """Related genres with member counts that skip hidden-only entities."""
+    """Related genres with member counts that skip hidden-only entities.
+
+    Counts and the top artist are aggregated once for all related genres.
+    """
     return _render(
         _GLOBAL_GENRE_RELATED_TEMPLATE,
         {
-            "MEMBERSHIP_VISIBILITY": _membership_visibility(
-                "membership", hidden, ("artist", "album")
-            )
+            "VISIBLE_ENTITIES": _visible_entity_ctes(hidden, ("artist", "album")),
+            "MEMBERSHIPS": _visible_memberships(
+                _MEMBERSHIP_GENRE_COLUMNS, hidden, ("artist", "album")
+            ),
         },
     )
 
