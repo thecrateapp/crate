@@ -1,51 +1,65 @@
-@main
-enum MediaSessionInterruptionStateContract {
-    static func main() {
-        var interruptedPlayback = CrateMediaSessionInterruptionState()
-        interruptedPlayback.begin(wasPlaying: true)
-        guard interruptedPlayback.end(systemAllowsResume: true) else {
-            fatalError("Playback interrupted while active should resume")
-        }
-        guard !interruptedPlayback.end(systemAllowsResume: true) else {
-            fatalError("A consumed resume intent must not be reused")
-        }
+import XCTest
+@testable import App
 
-        var stoppedPlayback = CrateMediaSessionInterruptionState()
-        stoppedPlayback.begin(wasPlaying: true)
-        stoppedPlayback.stop()
-        guard !stoppedPlayback.end(systemAllowsResume: true) else {
-            fatalError("Explicit stop during interruption must cancel resume")
-        }
+final class MediaSessionInterruptionStateTests: XCTestCase {
+    func testPlaybackInterruptedWhileActiveResumesOnce() {
+        var state = CrateMediaSessionInterruptionState()
+        state.begin(wasPlaying: true)
 
-        var pausedPlayback = CrateMediaSessionInterruptionState()
-        pausedPlayback.begin(wasPlaying: false)
-        guard !pausedPlayback.end(systemAllowsResume: true) else {
-            fatalError("Playback paused before interruption must stay paused")
-        }
+        XCTAssertTrue(state.end(systemAllowsResume: true))
+        XCTAssertFalse(state.end(systemAllowsResume: true))
+    }
 
-        var deniedResume = CrateMediaSessionInterruptionState()
-        deniedResume.begin(wasPlaying: true)
-        guard !deniedResume.end(systemAllowsResume: false) else {
-            fatalError("The system resume policy must remain authoritative")
-        }
+    func testAnExplicitStopDuringTheInterruptionCancelsTheResume() {
+        var state = CrateMediaSessionInterruptionState()
+        state.begin(wasPlaying: true)
+        state.stop()
 
-        var explicitlyPaused = CrateMediaSessionInterruptionState()
-        explicitlyPaused.begin(wasPlaying: true)
-        explicitlyPaused.pause()
-        guard !explicitlyPaused.end(systemAllowsResume: true) else {
-            fatalError("Explicit pause during interruption must cancel resume")
-        }
+        XCTAssertFalse(state.end(systemAllowsResume: true))
+    }
 
+    func testPlaybackPausedBeforeTheInterruptionStaysPaused() {
+        var state = CrateMediaSessionInterruptionState()
+        state.begin(wasPlaying: false)
+
+        XCTAssertFalse(state.end(systemAllowsResume: true))
+    }
+
+    func testTheSystemResumePolicyIsAuthoritative() {
+        var state = CrateMediaSessionInterruptionState()
+        state.begin(wasPlaying: true)
+
+        XCTAssertFalse(state.end(systemAllowsResume: false))
+    }
+
+    func testAnExplicitPauseDuringTheInterruptionCancelsTheResume() {
+        var state = CrateMediaSessionInterruptionState()
+        state.begin(wasPlaying: true)
+        state.pause()
+
+        XCTAssertFalse(state.end(systemAllowsResume: true))
+    }
+
+    func testActivationIsIdempotent() {
         var activation = CrateMediaSessionActivationState()
-        guard activation.activate(), !activation.activate() else {
-            fatalError("Audio activation must be idempotent")
-        }
+
+        XCTAssertTrue(activation.activate())
+        XCTAssertFalse(activation.activate())
+    }
+
+    func testAnInterruptedSessionCanBeActivatedAgain() {
+        var activation = CrateMediaSessionActivationState()
+        _ = activation.activate()
         activation.interrupted()
-        guard activation.activate() else {
-            fatalError("An interrupted audio session must be re-activatable")
-        }
-        guard activation.deactivate(), !activation.deactivate() else {
-            fatalError("Audio deactivation must be idempotent")
-        }
+
+        XCTAssertTrue(activation.activate())
+    }
+
+    func testDeactivationIsIdempotent() {
+        var activation = CrateMediaSessionActivationState()
+        _ = activation.activate()
+
+        XCTAssertTrue(activation.deactivate())
+        XCTAssertFalse(activation.deactivate())
     }
 }

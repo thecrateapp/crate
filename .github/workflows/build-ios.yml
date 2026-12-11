@@ -60,21 +60,6 @@ jobs:
         run: node scripts/assert-release-mobile-config.mjs
         working-directory: app/listen
 
-      - name: Test bounded iOS artwork decoding
-        run: app/listen/scripts/test-ios-artwork-downsample.sh
-
-      - name: Test iOS secure-session Keychain round trip
-        run: app/listen/scripts/test-ios-secure-session.sh
-
-      - name: Test iOS offline asset integrity check
-        run: app/listen/scripts/test-ios-offline-integrity.sh
-
-      - name: Test iOS media-session interruption state
-        run: app/listen/scripts/test-ios-media-session-interruption.sh
-
-      - name: Test iOS media-session artwork state
-        run: app/listen/scripts/test-ios-media-session-artwork.sh
-
       - name: Build and sync Capacitor bundle
         env:
           SENTRY_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.SENTRY_AUTH_TOKEN || '' }}
@@ -90,6 +75,9 @@ jobs:
       - name: Install locked iOS dependencies
         run: pod install --deployment
         working-directory: app/listen/ios/App
+
+      - name: Test iOS native code (XCTest, iPhone 13 simulator, iOS 18)
+        run: app/listen/scripts/test-ios.sh
 
       - name: Resolve iOS version
         shell: bash

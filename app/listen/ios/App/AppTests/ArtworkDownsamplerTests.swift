@@ -1,61 +1,42 @@
 import CoreGraphics
-import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import XCTest
+@testable import App
 
-@main
-enum ArtworkDownsamplerContract {
-    static func main() {
-        let width = 2048
-        let height = 1536
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard
-            let context = CGContext(
+final class ArtworkDownsamplerTests: XCTestCase {
+    func testDecodesLargeArtworkWithinTheRequestedBound() throws {
+        let encoded = try makeJpeg(width: 2048, height: 1536)
+
+        let thumbnail = try XCTUnwrap(
+            CrateArtworkDownsampler.decode(data: encoded, maxPixelSize: 512)
+        )
+
+        XCTAssertLessThanOrEqual(max(thumbnail.width, thumbnail.height), 512)
+    }
+
+    private func makeJpeg(width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(
+            CGContext(
                 data: nil,
                 width: width,
                 height: height,
                 bitsPerComponent: 8,
                 bytesPerRow: width * 4,
-                space: colorSpace,
+                space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             )
-        else {
-            fatalError("Unable to create artwork fixture")
-        }
+        )
         context.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.8, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        guard let sourceImage = context.makeImage() else {
-            fatalError("Unable to render artwork fixture")
-        }
+        let image = try XCTUnwrap(context.makeImage())
 
         let encoded = NSMutableData()
-        guard
-            let destination = CGImageDestinationCreateWithData(
-                encoded,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-            )
-        else {
-            fatalError("Unable to create artwork encoder")
-        }
-        CGImageDestinationAddImage(destination, sourceImage, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            fatalError("Unable to encode artwork fixture")
-        }
-
-        guard
-            let thumbnail = CrateArtworkDownsampler.decode(
-                data: encoded as Data,
-                maxPixelSize: 512
-            )
-        else {
-            fatalError("Unable to decode bounded artwork")
-        }
-        guard max(thumbnail.width, thumbnail.height) <= 512 else {
-            fatalError(
-                "Artwork was decoded at \(thumbnail.width)x\(thumbnail.height)"
-            )
-        }
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return encoded as Data
     }
 }

@@ -1,38 +1,55 @@
-import Foundation
+import XCTest
+@testable import App
 
-@main
-struct MediaSessionArtworkStateContract {
-    static func main() {
+final class MediaSessionArtworkStateTests: XCTestCase {
+    func testAValidUrlStartsARequest() throws {
         var state = CrateMediaSessionArtworkState()
 
-        guard let first = state.beginRequest(for: "https://example.com/first.jpg") else {
-            fatalError("A valid artwork URL should start a request")
-        }
-        precondition(state.isCurrent(first.id))
+        let request = try XCTUnwrap(state.beginRequest(for: "https://example.com/first.jpg"))
 
-        precondition(state.beginRequest(for: "") == nil)
-        precondition(!state.isCurrent(first.id))
-        precondition(state.pendingUrl == nil)
+        XCTAssertTrue(state.isCurrent(request.id))
+    }
 
-        guard let second = state.beginRequest(for: "https://example.com/second.jpg") else {
-            fatalError("A replacement artwork URL should start a request")
-        }
-        precondition(state.beginRequest(for: "https://example.com/second.jpg") == nil)
-        precondition(state.isCurrent(second.id))
+    func testAnEmptyUrlCancelsThePendingRequest() throws {
+        var state = CrateMediaSessionArtworkState()
+        let first = try XCTUnwrap(state.beginRequest(for: "https://example.com/first.jpg"))
 
-        precondition(state.beginRequest(for: "%") == nil)
-        precondition(!state.isCurrent(second.id))
-        precondition(state.pendingUrl == nil)
+        XCTAssertNil(state.beginRequest(for: ""))
 
-        guard let third = state.beginRequest(for: "https://example.com/third.jpg") else {
-            fatalError("Artwork should retry after an invalid replacement")
-        }
+        XCTAssertFalse(state.isCurrent(first.id))
+        XCTAssertNil(state.pendingUrl)
+    }
+
+    func testTheSameUrlDoesNotStartASecondRequest() throws {
+        var state = CrateMediaSessionArtworkState()
+        let second = try XCTUnwrap(state.beginRequest(for: "https://example.com/second.jpg"))
+
+        XCTAssertNil(state.beginRequest(for: "https://example.com/second.jpg"))
+
+        XCTAssertTrue(state.isCurrent(second.id))
+    }
+
+    func testAnInvalidReplacementCancelsAndAllowsARetry() throws {
+        var state = CrateMediaSessionArtworkState()
+        let second = try XCTUnwrap(state.beginRequest(for: "https://example.com/second.jpg"))
+
+        XCTAssertNil(state.beginRequest(for: "%"))
+        XCTAssertFalse(state.isCurrent(second.id))
+        XCTAssertNil(state.pendingUrl)
+
+        XCTAssertNotNil(state.beginRequest(for: "https://example.com/third.jpg"))
+    }
+
+    func testCancelAndStopInvalidateTheCurrentRequest() throws {
+        var state = CrateMediaSessionArtworkState()
+        let third = try XCTUnwrap(state.beginRequest(for: "https://example.com/third.jpg"))
+
         state.cancelPendingRequest()
-        precondition(!state.isCurrent(third.id))
-        precondition(state.pendingUrl == nil)
+        XCTAssertFalse(state.isCurrent(third.id))
+        XCTAssertNil(state.pendingUrl)
 
         state.stop()
-        precondition(!state.isCurrent(third.id))
-        precondition(state.pendingUrl == nil)
+        XCTAssertFalse(state.isCurrent(third.id))
+        XCTAssertNil(state.pendingUrl)
     }
 }

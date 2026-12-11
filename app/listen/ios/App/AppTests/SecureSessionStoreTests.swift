@@ -1,39 +1,50 @@
-import Foundation
+import XCTest
+@testable import App
 
-@main
-enum SecureSessionStoreContract {
-    static func main() throws {
-        let service = "app.cratemusic.crate.contract.\(UUID().uuidString)"
-        let store = CrateSecureSessionStore(service: service)
-        let sessionKey = "crate.session.contract"
-        let oauthKey = "crate.oauth.contract"
-        let value = #"{"token":"secret","refreshToken":"refresh"}"#
+final class SecureSessionStoreTests: XCTestCase {
+    private let sessionKey = "crate.session.contract"
+    private let oauthKey = "crate.oauth.contract"
+    private let value = #"{"token":"secret","refreshToken":"refresh"}"#
+    private var store: CrateSecureSessionStore!
 
-        defer {
-            _ = try? store.clearPrefix("crate.session.")
-            _ = try? store.clearPrefix("crate.oauth.")
-        }
+    override func setUp() {
+        super.setUp()
+        store = CrateSecureSessionStore(service: "app.cratemusic.crate.tests.\(UUID().uuidString)")
+    }
 
+    override func tearDown() {
+        _ = try? store.clearPrefix("crate.session.")
+        _ = try? store.clearPrefix("crate.oauth.")
+        store = nil
+        super.tearDown()
+    }
+
+    func testRoundTripPreservesTheValue() throws {
         try store.set(key: sessionKey, value: value)
-        guard try store.get(key: sessionKey) == value else {
-            fatalError("Keychain round trip did not preserve the value")
-        }
 
+        XCTAssertEqual(try store.get(key: sessionKey), value)
+    }
+
+    func testPrefixListingStaysWithinItsNamespace() throws {
+        try store.set(key: sessionKey, value: value)
         try store.set(key: oauthKey, value: #"{"verifier":"value"}"#)
-        guard try store.listKeys(prefix: "crate.session.") == [sessionKey] else {
-            fatalError("Keychain prefix listing leaked another namespace")
-        }
+
+        XCTAssertEqual(try store.listKeys(prefix: "crate.session."), [sessionKey])
+    }
+
+    func testRemovalDeletesTheEntry() throws {
+        try store.set(key: sessionKey, value: value)
 
         try store.remove(key: sessionKey)
-        guard try store.get(key: sessionKey) == nil else {
-            fatalError("Keychain removal did not delete the entry")
-        }
 
-        guard (try? store.set(key: "invalid", value: value)) == nil else {
-            fatalError("Invalid secure-session namespace was accepted")
-        }
-        guard (try? store.set(key: oauthKey, value: "not-json")) == nil else {
-            fatalError("Non-JSON secure-session value was accepted")
-        }
+        XCTAssertNil(try store.get(key: sessionKey))
+    }
+
+    func testAKeyOutsideTheAllowedNamespacesIsRejected() {
+        XCTAssertThrowsError(try store.set(key: "invalid", value: value))
+    }
+
+    func testANonJsonValueIsRejected() {
+        XCTAssertThrowsError(try store.set(key: oauthKey, value: "not-json"))
     }
 }

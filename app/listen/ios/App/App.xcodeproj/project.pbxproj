@@ -7,8 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		18255BCDDDC3E212D8F43D27 /* OfflineAssetIntegrityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */; };
 		2569C23E62FA62D4ECA9003D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 98DE6ED76CEB3D5E120773DF /* Pods_App.framework */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
+		4739F2C56798483ED74BA273 /* MediaSessionInterruptionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E34185E3FC7EADB914911FF /* MediaSessionInterruptionStateTests.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
@@ -16,6 +18,10 @@
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		5836B8489A6223DC5978525D /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C39D2FCAF49F51B09CCCE5CA /* Foundation.framework */; };
+		6FAF4A9AB0E445988E2B5E07 /* ArtworkDownsamplerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B016BBD3617EF485BBB1DE5B /* ArtworkDownsamplerTests.swift */; };
+		850FB3008D7E8A02244476BF /* MediaSessionArtworkStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4261629C10CBB3859F4CED /* MediaSessionArtworkStateTests.swift */; };
+		A2B0A7D31DF9F4592612FC04 /* Pods_AppTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0E8579B034D675EECC32F4CC /* Pods_AppTests.framework */; };
 		C0DEF0010000000000000001 /* BridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000002 /* BridgeViewController.swift */; };
 		C0DEF0010000000000000003 /* CrateMediaSessionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000004 /* CrateMediaSessionPlugin.swift */; };
 		C0DEF0010000000000000006 /* CrateCastPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000007 /* CrateCastPlugin.swift */; };
@@ -27,10 +33,26 @@
 		C0DEF0010000000000000018 /* OfflineAssetIntegrity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000019 /* OfflineAssetIntegrity.swift */; };
 		C0DEF0010000000000000020 /* MediaSessionInterruptionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000021 /* MediaSessionInterruptionState.swift */; };
 		C0DEF0010000000000000022 /* MediaSessionArtworkState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEF0010000000000000023 /* MediaSessionArtworkState.swift */; };
+		D5C9AE180E415BE9D527CF3F /* RemoteCommandConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */; };
+		FFBE55C2B2EC48BD33A09BCE /* SecureSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		49FADE9DAA648A4A814C5182 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 504EC3031FED79650016851F;
+			remoteInfo = App;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		0E8579B034D675EECC32F4CC /* Pods_AppTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_AppTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SecureSessionStoreTests.swift; sourceTree = "<group>"; };
+		158775FB13C8B5ACACD93BE4 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
+		4E4261629C10CBB3859F4CED /* MediaSessionArtworkStateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaSessionArtworkStateTests.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -39,10 +61,14 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		6E34185E3FC7EADB914911FF /* MediaSessionInterruptionStateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaSessionInterruptionStateTests.swift; sourceTree = "<group>"; };
 		70D93972C325F4303F3B283C /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
+		760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineAssetIntegrityTests.swift; sourceTree = "<group>"; };
 		7A89F4293FBD99B336AFEF9A /* Pods-App.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.release.xcconfig"; path = "Target Support Files/Pods-App/Pods-App.release.xcconfig"; sourceTree = "<group>"; };
+		87655347CC83A64D66ABDD9B /* Pods-AppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AppTests.release.xcconfig"; path = "Target Support Files/Pods-AppTests/Pods-AppTests.release.xcconfig"; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		98DE6ED76CEB3D5E120773DF /* Pods_App.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_App.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		B016BBD3617EF485BBB1DE5B /* ArtworkDownsamplerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArtworkDownsamplerTests.swift; sourceTree = "<group>"; };
 		C0DEF0010000000000000002 /* BridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeViewController.swift; sourceTree = "<group>"; };
 		C0DEF0010000000000000004 /* CrateMediaSessionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrateMediaSessionPlugin.swift; sourceTree = "<group>"; };
 		C0DEF0010000000000000005 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
@@ -55,6 +81,9 @@
 		C0DEF0010000000000000019 /* OfflineAssetIntegrity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineAssetIntegrity.swift; sourceTree = "<group>"; };
 		C0DEF0010000000000000021 /* MediaSessionInterruptionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSessionInterruptionState.swift; sourceTree = "<group>"; };
 		C0DEF0010000000000000023 /* MediaSessionArtworkState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSessionArtworkState.swift; sourceTree = "<group>"; };
+		C39D2FCAF49F51B09CCCE5CA /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		FB9FFFC715BF012D373D89F6 /* Pods-AppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AppTests.debug.xcconfig"; path = "Target Support Files/Pods-AppTests/Pods-AppTests.debug.xcconfig"; sourceTree = "<group>"; };
+		FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemoteCommandConfigurationTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,9 +96,26 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A3E1EEC5BD6ED557C2D3FCE9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5836B8489A6223DC5978525D /* Foundation.framework in Frameworks */,
+				A2B0A7D31DF9F4592612FC04 /* Pods_AppTests.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0D71FFC199C5168255822A31 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				C39D2FCAF49F51B09CCCE5CA /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
 		504EC2FB1FED79650016851F = {
 			isa = PBXGroup;
 			children = (
@@ -78,6 +124,7 @@
 				504EC3051FED79650016851F /* Products */,
 				691D09E24E725EB68E063E9E /* Pods */,
 				9E10B31C3201A97AB47EF3E9 /* Frameworks */,
+				D4F7B91FE2ACA284EB7D02AF /* AppTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -85,6 +132,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				158775FB13C8B5ACACD93BE4 /* AppTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -121,6 +169,8 @@
 			children = (
 				70D93972C325F4303F3B283C /* Pods-App.debug.xcconfig */,
 				7A89F4293FBD99B336AFEF9A /* Pods-App.release.xcconfig */,
+				87655347CC83A64D66ABDD9B /* Pods-AppTests.release.xcconfig */,
+				FB9FFFC715BF012D373D89F6 /* Pods-AppTests.debug.xcconfig */,
 			);
 			name = Pods;
 			path = Pods;
@@ -130,8 +180,24 @@
 			isa = PBXGroup;
 			children = (
 				98DE6ED76CEB3D5E120773DF /* Pods_App.framework */,
+				0D71FFC199C5168255822A31 /* iOS */,
+				0E8579B034D675EECC32F4CC /* Pods_AppTests.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		D4F7B91FE2ACA284EB7D02AF /* AppTests */ = {
+			isa = PBXGroup;
+			children = (
+				B016BBD3617EF485BBB1DE5B /* ArtworkDownsamplerTests.swift */,
+				4E4261629C10CBB3859F4CED /* MediaSessionArtworkStateTests.swift */,
+				6E34185E3FC7EADB914911FF /* MediaSessionInterruptionStateTests.swift */,
+				760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */,
+				FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */,
+				0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */,
+			);
+			name = AppTests;
+			path = AppTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -159,6 +225,25 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		F47308C28E7D258BF407C161 /* AppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 53AFDC02143E0C207457518D /* Build configuration list for PBXNativeTarget "AppTests" */;
+			buildPhases = (
+				0228270F2BFDDF423BD495A0 /* [CP] Check Pods Manifest.lock */,
+				3D4DC7149DDBFFDBB8E9D068 /* Sources */,
+				A3E1EEC5BD6ED557C2D3FCE9 /* Frameworks */,
+				7694553461DE36108A82A642 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				9C0BE796D90C57FD171DC573 /* PBXTargetDependency */,
+			);
+			name = AppTests;
+			productName = AppTests;
+			productReference = 158775FB13C8B5ACACD93BE4 /* AppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -193,6 +278,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				F47308C28E7D258BF407C161 /* AppTests */,
 			);
 		};
 /* End PBXProject section */
@@ -211,27 +297,36 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7694553461DE36108A82A642 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		C0DEF0010000000000000024 /* Validate Cast receiver */ = {
+		0228270F2BFDDF423BD495A0 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
 			);
-			name = "Validate Cast receiver";
+			name = "[CP] Check Pods Manifest.lock";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-AppTests-checkManifestLockResult.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"${CONFIGURATION}\" = \"Release\" ] && [ \"${CRATE_ALLOW_DEFAULT_CAST_RECEIVER}\" != \"YES\" ]; then\n  if [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"\" ] || [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"CC1AD845\" ]; then\n    echo \"error: Release build requires a registered CRATE_CAST_RECEIVER_APP_ID\" >&2\n    exit 1\n  fi\n  if ! printf '%s' \"${CRATE_CAST_RECEIVER_APP_ID}\" | grep -Eq '^[A-Za-z0-9]{8}$'; then\n    echo \"error: CRATE_CAST_RECEIVER_APP_ID must contain exactly 8 alphanumeric characters\" >&2\n    exit 1\n  fi\nfi\n";
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 		9C4D66EF56B4F830693B7F64 /* [CP] Copy Pods Resources */ = {
@@ -266,6 +361,26 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-App/Pods-App-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
+		C0DEF0010000000000000024 /* Validate Cast receiver */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Validate Cast receiver";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"${CONFIGURATION}\" = \"Release\" ] && [ \"${CRATE_ALLOW_DEFAULT_CAST_RECEIVER}\" != \"YES\" ]; then\n  if [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"\" ] || [ \"${CRATE_CAST_RECEIVER_APP_ID}\" = \"CC1AD845\" ]; then\n    echo \"error: Release build requires a registered CRATE_CAST_RECEIVER_APP_ID\" >&2\n    exit 1\n  fi\n  if ! printf '%s' \"${CRATE_CAST_RECEIVER_APP_ID}\" | grep -Eq '^[A-Za-z0-9]{8}$'; then\n    echo \"error: CRATE_CAST_RECEIVER_APP_ID must contain exactly 8 alphanumeric characters\" >&2\n    exit 1\n  fi\nfi\n";
+			showEnvVarsInLog = 0;
+		};
 		D3C99BCB99F668F4A13AC1E0 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -291,6 +406,19 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		3D4DC7149DDBFFDBB8E9D068 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6FAF4A9AB0E445988E2B5E07 /* ArtworkDownsamplerTests.swift in Sources */,
+				850FB3008D7E8A02244476BF /* MediaSessionArtworkStateTests.swift in Sources */,
+				4739F2C56798483ED74BA273 /* MediaSessionInterruptionStateTests.swift in Sources */,
+				18255BCDDDC3E212D8F43D27 /* OfflineAssetIntegrityTests.swift in Sources */,
+				D5C9AE180E415BE9D527CF3F /* RemoteCommandConfigurationTests.swift in Sources */,
+				FFBE55C2B2EC48BD33A09BCE /* SecureSessionStoreTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		504EC3001FED79650016851F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -312,6 +440,15 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		9C0BE796D90C57FD171DC573 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = App;
+			target = 504EC3031FED79650016851F /* App */;
+			targetProxy = 49FADE9DAA648A4A814C5182 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin PBXVariantGroup section */
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
 			isa = PBXVariantGroup;
@@ -332,6 +469,43 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		0C860725D26CC9BA63E846AD /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 87655347CC83A64D66ABDD9B /* Pods-AppTests.release.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				PRODUCT_BUNDLE_IDENTIFIER = app.cratemusic.crate.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4D3775758F452F33835B607C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = FB9FFFC715BF012D373D89F6 /* Pods-AppTests.debug.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				PRODUCT_BUNDLE_IDENTIFIER = app.cratemusic.crate.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
+			};
+			name = Debug;
+		};
 		504EC3141FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
@@ -507,6 +681,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		53AFDC02143E0C207457518D /* Build configuration list for PBXNativeTarget "AppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0C860725D26CC9BA63E846AD /* Release */,
+				4D3775758F452F33835B607C /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
