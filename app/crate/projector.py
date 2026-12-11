@@ -12,7 +12,6 @@ from crate.db.domain_events import (
     mark_domain_events_processed,
 )
 from crate.db.home import get_cached_home_discovery
-from crate.db.jobs.global_catalog_genres import refresh_global_catalog_genre_snapshots
 from crate.db.home_discovery_surface import refresh_home_recently_played_snapshot
 from crate.db.home_warming import list_recent_home_user_ids
 from crate.db.ops_snapshot import get_cached_ops_snapshot
@@ -331,9 +330,6 @@ def _execute_projection_action(action: tuple[str, int | None]) -> tuple[int, int
         return 1, 0
     if name == "recent-global":
         return 0, _warm_recent_home_discovery_snapshots()
-    if name == "global-catalog-genres":
-        refresh_global_catalog_genre_snapshots()
-        return 0, 0
     if name == "collection-insights":
         schedule_collection_insights_refresh()
         return 0, 0

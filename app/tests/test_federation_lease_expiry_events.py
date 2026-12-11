@@ -189,9 +189,13 @@ def test_lease_events_refresh_genre_snapshot(monkeypatch):
     )
     assert ("global-catalog-genres", None) not in actions
 
+    from crate.db.jobs import global_catalog_genres
+
     calls = []
     monkeypatch.setattr(
-        projector, "refresh_global_catalog_genre_snapshots", lambda: calls.append(1)
+        global_catalog_genres,
+        "refresh_global_catalog_genre_snapshots",
+        lambda: calls.append(1),
     )
     assert projector._execute_projection_action(("global-catalog-genres", None)) == (
         0,
