@@ -21,6 +21,7 @@ import { SettingsFixtureProvider } from "./SettingsFixtureProvider";
 import {
   EQ_SCENARIOS,
   TRACK_CURVES,
+  ALBUM_CURVE,
   GENRE_GAINS,
   EQ_FEATURES,
   TRACK_GENRE,
@@ -62,7 +63,9 @@ export function PlayerEqExample({
       ? [...GENRE_GAINS]
       : value === "adaptive"
         ? [...computeAdaptiveGains(EQ_FEATURES)]
-        : [...TRACK_CURVES[0]!.gains];
+        : value === "album"
+          ? [...ALBUM_CURVE.gains]
+          : [...TRACK_CURVES[0]!.gains];
   const [gains, setGains] = useState(initialGains(initialScenario));
   const [preset, setPreset] = useState("custom");
   const [notice, setNotice] = useState("");
@@ -99,12 +102,16 @@ export function PlayerEqExample({
                     genre: TRACK_GENRE.primary,
                     label: "Genre: Grindcore",
                   }
-                : TRACK_CURVES[0]!,
+                : scenario === "album"
+                  ? ALBUM_CURVE
+                  : TRACK_CURVES[0]!,
             ),
             reasoning:
               scenario === "long"
                 ? "A saved personal equalization curve for this recording, preserving its low-end balance and the detail of its high frequencies. This description wraps naturally inside the same production panel."
-                : "Your saved track curve.",
+                : scenario === "album"
+                  ? ALBUM_CURVE.reasoning
+                  : "Your saved track curve.",
           },
     smartStatus:
       scenario === "loading"
@@ -158,7 +165,12 @@ export function PlayerEqExample({
       setGenre(false);
     },
   };
-  const curves = missing || scenario === "legacy" ? null : TRACK_CURVES;
+  const curves =
+    missing || scenario === "legacy"
+      ? null
+      : scenario === "album"
+        ? [ALBUM_CURVE, ...TRACK_CURVES.slice(1)]
+        : TRACK_CURVES;
   return (
     <div className="grid min-w-0 gap-6">
       <div
@@ -222,6 +234,10 @@ export function PlayerEqExample({
               onClose={() => setPanelOpen(false)}
               onClear={() => setNotice("Track curve cleared (local example)")}
               onSave={() => setNotice("Track curve saved (local example)")}
+              onClearAlbum={() =>
+                setNotice("Album curve cleared (local example)")
+              }
+              onSaveAlbum={() => setNotice("Album curve saved (local example)")}
             />
           </EqualizerAnchoredSurface>
         ) : null}

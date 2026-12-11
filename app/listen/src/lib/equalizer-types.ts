@@ -7,6 +7,7 @@ export interface EffectiveEq {
   gains: number[];
   source:
     | "user_track_preset"
+    | "user_album_preset"
     | "instance_track_preset"
     | "instance_album_preset"
     | "genre_taxonomy_preset"

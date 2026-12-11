@@ -4,6 +4,7 @@ import type { Track } from "@/contexts/player-types";
 import { useApi } from "@/hooks/use-api";
 import { api } from "@/lib/api";
 import {
+  trackAlbumEqPresetApiPath,
   trackEffectiveEqApiPath,
   trackEqPresetApiPath,
 } from "@/lib/library-routes";
@@ -39,30 +40,52 @@ export function useEffectiveEq(
   return { status: "unavailable", refetch: state.refetch };
 }
 
-export async function saveTrackEqPreset(
+type PresetResponse = { ok: boolean; preset: EffectiveEq | null };
+
+async function savePreset(
+  endpoint: string,
+  gains: number[],
+  label: string,
+  reasoning: string,
+): Promise<EffectiveEq | null> {
+  if (!endpoint) return null;
+  const response = await api<PresetResponse>(endpoint, "PUT", {
+    gains,
+    label,
+    reasoning,
+  });
+  return response.preset;
+}
+
+async function clearPreset(endpoint: string): Promise<EffectiveEq | null> {
+  if (!endpoint) return null;
+  const response = await api<PresetResponse>(endpoint, "DELETE");
+  return response.preset;
+}
+
+export function saveTrackEqPreset(
   track: Track,
   gains: number[],
   label = "",
   reasoning = "",
 ): Promise<EffectiveEq | null> {
-  const endpoint = trackEqPresetApiPath(track);
-  if (!endpoint) return null;
-  const response = await api<{ ok: boolean; preset: EffectiveEq | null }>(
-    endpoint,
-    "PUT",
-    { gains, label, reasoning },
-  );
-  return response.preset;
+  return savePreset(trackEqPresetApiPath(track), gains, label, reasoning);
 }
 
-export async function clearTrackEqPreset(
+export function clearTrackEqPreset(track: Track): Promise<EffectiveEq | null> {
+  return clearPreset(trackEqPresetApiPath(track));
+}
+
+/** Resolves to the curve that applies now, which a track preset may still own. */
+export function saveAlbumEqPreset(
   track: Track,
+  gains: number[],
+  label = "",
+  reasoning = "",
 ): Promise<EffectiveEq | null> {
-  const endpoint = trackEqPresetApiPath(track);
-  if (!endpoint) return null;
-  const response = await api<{ ok: boolean; preset: EffectiveEq | null }>(
-    endpoint,
-    "DELETE",
-  );
-  return response.preset;
+  return savePreset(trackAlbumEqPresetApiPath(track), gains, label, reasoning);
+}
+
+export function clearAlbumEqPreset(track: Track): Promise<EffectiveEq | null> {
+  return clearPreset(trackAlbumEqPresetApiPath(track));
 }

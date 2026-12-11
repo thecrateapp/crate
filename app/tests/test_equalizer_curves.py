@@ -66,6 +66,20 @@ def test_available_curves_preserve_priority_and_show_only_present_candidates(
                 "label": "My curve",
                 "reasoning": "",
             },
+            {
+                "scope": "instance",
+                "target_type": "track",
+                "gains": [4] * 10,
+                "label": "Curator track",
+                "reasoning": "",
+            },
+            {
+                "scope": "user",
+                "target_type": "album",
+                "gains": [5] * 10,
+                "label": "My album",
+                "reasoning": "",
+            },
         ],
         "album_genres": [],
         "artist_genres": [],
@@ -76,6 +90,8 @@ def test_available_curves_preserve_priority_and_show_only_present_candidates(
     curves = equalizer.available_track_eq_curves(10, user_id=7)
     assert [c["source"] for c in curves] == [
         "user_track_preset",
+        "user_album_preset",
+        "instance_track_preset",
         "instance_album_preset",
         "audio_analysis_preset",
         "flat",
@@ -185,12 +201,18 @@ def test_inventory_sql_is_private_and_handles_real_postgres(pg_db):
             text("""INSERT INTO equalizer_presets(scope,target_type,target_entity_uid,user_id,gains,label) VALUES
             ('user','track','11111111-1111-1111-1111-111111111111',7,ARRAY[1.0,1,1,1,1,1,1,1,1,1],'mine'),
             ('user','track','11111111-1111-1111-1111-111111111111',8,ARRAY[2.0,2,2,2,2,2,2,2,2,2],'private'),
-            ('instance','album','22222222-2222-2222-2222-222222222222',NULL,ARRAY[3.0,3,3,3,3,3,3,3,3,3],'album')""")
+            ('instance','album','22222222-2222-2222-2222-222222222222',NULL,ARRAY[3.0,3,3,3,3,3,3,3,3,3],'album'),
+            ('user','album','22222222-2222-2222-2222-222222222222',7,ARRAY[4.0,4,4,4,4,4,4,4,4,4],'my album'),
+            ('user','album','22222222-2222-2222-2222-222222222222',8,ARRAY[5.0,5,5,5,5,5,5,5,5,5],'private album')""")
         )
         result = equalizer_curves.get_track_eq_curve_context(
             10, user_id=7, session=session
         )
-        assert {p["label"] for p in result["presets"]} == {"mine", "album"}
+        assert {p["label"] for p in result["presets"]} == {
+            "mine",
+            "album",
+            "my album",
+        }
         assert result["context"]["track_id"] == 10
         assert (
             equalizer_curves.get_track_eq_curve_context(999, user_id=7, session=session)

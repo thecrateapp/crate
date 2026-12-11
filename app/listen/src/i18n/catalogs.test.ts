@@ -90,6 +90,7 @@ const completedPlayerEnglishFallbackAllowlist = new Set<string>([
   "player.equalizer.presets.rock",
   "player.equalizer.presets.shoegaze",
   "player.equalizer.presets.thrash",
+  "player.equalizer.saveForAlbumShort",
   "player.info.metric.valence",
 ]);
 const fullyLocalizedLibraryPrefixes = ["library."] as const;

@@ -89,10 +89,12 @@ from crate.equalizer import (
     available_track_eq_curves,
     clear_instance_album_eq_preset,
     clear_instance_track_eq_preset,
+    clear_user_album_eq_preset,
     clear_user_track_eq_preset,
     resolve_effective_track_eq,
     save_instance_album_eq_preset,
     save_instance_track_eq_preset,
+    save_user_album_eq_preset,
     save_user_track_eq_preset,
 )
 from crate.federation.global_playback import (
@@ -796,6 +798,58 @@ def api_clear_user_track_eq_preset(request: Request, track_id: int):
             resolve_effective_track_eq(track_id, user_id=int(user["id"]))
         ),
     }
+
+
+@router.put(
+    "/api/tracks/{track_id}/eq-preset/album",
+    response_model=EqualizerPresetMutationResponse,
+    responses=_BROWSE_MEDIA_RESPONSES,
+    summary="Save the current user's EQ preset for the album of a track",
+)
+def api_save_user_album_eq_preset(
+    request: Request,
+    track_id: int,
+    body: EqualizerPresetMutationRequest,
+):
+    user = _require_auth(request)
+    try:
+        saved = save_user_album_eq_preset(
+            track_id,
+            user_id=int(user["id"]),
+            gains=body.gains,
+            label=body.label,
+            reasoning=body.reasoning,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if saved is None:
+        raise HTTPException(status_code=404, detail="Track not found")
+    _broadcast_eq_preset_changed(track_id=track_id, album_id=saved.album_id)
+    # A track preset still wins, so report what applies now, not what was saved.
+    return {
+        "ok": True,
+        "preset": _eq_response(
+            resolve_effective_track_eq(track_id, user_id=int(user["id"]))
+        ),
+    }
+
+
+@router.delete(
+    "/api/tracks/{track_id}/eq-preset/album",
+    response_model=EqualizerPresetMutationResponse,
+    responses=_BROWSE_MEDIA_RESPONSES,
+    summary="Clear the current user's EQ preset for the album of a track",
+)
+def api_clear_user_album_eq_preset(request: Request, track_id: int):
+    user = _require_auth(request)
+    if clear_user_album_eq_preset(track_id, user_id=int(user["id"])) is None:
+        raise HTTPException(status_code=404, detail="Track not found")
+    effective = resolve_effective_track_eq(track_id, user_id=int(user["id"]))
+    _broadcast_eq_preset_changed(
+        track_id=track_id,
+        album_id=effective.album_id if effective else None,
+    )
+    return {"ok": True, "preset": _eq_response(effective)}
 
 
 @router.put(

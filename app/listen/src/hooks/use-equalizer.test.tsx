@@ -17,10 +17,19 @@ const engine = vi.hoisted(() => ({
   resolvedGains: null as number[] | null,
   setEq: vi.fn(() => Promise.resolve()),
   setEqualizer: vi.fn(),
+  track: undefined as unknown,
+  saveAlbum: vi.fn(),
+  clearAlbum: vi.fn(),
 }));
 
 vi.mock("@/contexts/PlayerContext", () => ({
-  usePlayerActions: () => ({ currentTrack: undefined }),
+  usePlayerActions: () => ({ currentTrack: engine.track }),
+}));
+
+vi.mock("@/hooks/use-effective-eq", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/use-effective-eq")>()),
+  saveAlbumEqPreset: engine.saveAlbum,
+  clearAlbumEqPreset: engine.clearAlbum,
 }));
 
 vi.mock("@/hooks/use-equalizer-runtime", async (importOriginal) => {
@@ -192,5 +201,66 @@ describe("useEqualizer drag writes", () => {
     act(() => vi.advanceTimersByTime(NATIVE_EQ_LIVE_INTERVAL_MS * 2));
 
     expect(engine.setEq).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useEqualizer album preset", () => {
+  const track = { id: "10", libraryTrackId: 10, title: "T", artist: "A" };
+
+  beforeEach(() => {
+    localStorage.clear();
+    setCustomEqualizerGains(Array.from({ length: 10 }, () => 2));
+    engine.track = track;
+    engine.resolvedGains = null;
+    engine.saveAlbum.mockReset();
+    engine.clearAlbum.mockReset();
+  });
+
+  afterEach(() => {
+    engine.track = undefined;
+    localStorage.clear();
+  });
+
+  it("saves the audible curve for the album and switches to Smart", async () => {
+    const preset = { source: "user_album_preset", gains: Array(10).fill(2) };
+    engine.saveAlbum.mockResolvedValue(preset);
+    const { result } = renderHook(() => useEqualizer());
+
+    let saved: unknown;
+    await act(async () => {
+      saved = await result.current.saveForCurrentAlbum();
+    });
+
+    expect(engine.saveAlbum).toHaveBeenCalledWith(track, Array(10).fill(2));
+    expect(saved).toBe(preset);
+    expect(result.current.smart).toBe(true);
+  });
+
+  it("clears the album preset and follows the curve that applies next", async () => {
+    engine.clearAlbum.mockResolvedValue({
+      source: "flat",
+      gains: Array(10).fill(0),
+    });
+    const { result } = renderHook(() => useEqualizer());
+
+    await act(async () => {
+      await result.current.clearCurrentAlbumPreset();
+    });
+
+    expect(engine.clearAlbum).toHaveBeenCalledWith(track);
+    expect(result.current.smart).toBe(true);
+  });
+
+  it("does nothing without a current track", async () => {
+    engine.track = undefined;
+    const { result } = renderHook(() => useEqualizer());
+
+    await act(async () => {
+      expect(await result.current.saveForCurrentAlbum()).toBeNull();
+      expect(await result.current.clearCurrentAlbumPreset()).toBeNull();
+    });
+
+    expect(engine.saveAlbum).not.toHaveBeenCalled();
+    expect(engine.clearAlbum).not.toHaveBeenCalled();
   });
 });

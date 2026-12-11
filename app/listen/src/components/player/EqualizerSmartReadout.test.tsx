@@ -82,6 +82,45 @@ describe("EqualizerSmartReadout", () => {
     },
   );
 
+  it.each([
+    ["user_track_preset", "Your track preset"],
+    ["user_album_preset", "Your album preset"],
+    ["instance_track_preset", "Curator track preset"],
+    ["instance_album_preset", "Curator album preset"],
+  ] as const)(
+    "does not repeat the server's default English name for %s",
+    (source, label) => {
+      const { container } = renderWithListenProviders(
+        <EqualizerSmartReadout
+          eq={smartEq({ source, label, genre: null })}
+          status="ready"
+        />,
+        { locale: "es" },
+      );
+
+      expect(
+        container.querySelector(`[data-source="${source}"]`)!.textContent,
+      ).toBe(CATALOGS.es[SMART_EQ_SOURCE_LABEL_KEYS[source]]);
+    },
+  );
+
+  it("keeps a name the listener actually gave a preset", () => {
+    const { container } = renderWithListenProviders(
+      <EqualizerSmartReadout
+        eq={smartEq({
+          source: "user_album_preset",
+          label: "Late night",
+          genre: null,
+        })}
+        status="ready"
+      />,
+    );
+
+    expect(
+      container.querySelector('[data-source="user_album_preset"]'),
+    ).toHaveTextContent("User album preset: Late night");
+  });
+
   it("keeps the inherited source in a localized tooltip and the band concise", async () => {
     renderWithListenProviders(
       <EqualizerSmartReadout

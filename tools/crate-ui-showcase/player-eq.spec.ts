@@ -156,11 +156,73 @@ for (const host of ["storybook", "standalone"] as const)
       })
       .toBe(true);
     await panel
-      .getByRole("button", { name: "Clear track preset", exact: true })
+      .getByRole("button", { name: "Save for track", exact: true })
       .focus();
     await expect(
-      panel.getByRole("button", { name: "Clear track preset", exact: true }),
+      panel.getByRole("button", { name: "Save for track", exact: true }),
     ).toBeInViewport();
+  });
+for (const width of [375, 1200])
+  test(`storybook EQ save and reset share one row ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto("/iframe.html?id=listen-player-eq--manual&viewMode=story");
+    const panel = page.getByRole("dialog", { name: "Equalizer", exact: true });
+    const row = panel
+      .getByRole("button", { name: "Reset", exact: true })
+      .locator("..");
+    await expect(row.getByRole("button")).toHaveCount(3);
+    // One read for all three: the panel is still animating in.
+    await expect
+      .poll(() =>
+        row.evaluate((element) => {
+          const centres = [...element.children].map((child) => {
+            const box = child.getBoundingClientRect();
+            return box.y + box.height / 2;
+          });
+          return Math.max(...centres) - Math.min(...centres);
+        }),
+      )
+      .toBeLessThan(2);
+    const narrow = width < 640;
+    await expect(panel.getByText("Album", { exact: true })).toBeVisible({
+      visible: narrow,
+    });
+    await expect(
+      panel.getByText("Save for album", { exact: true }),
+    ).toBeVisible({ visible: !narrow });
+  });
+for (const width of [375, 1200])
+  test(`storybook EQ replace confirmation ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto(
+      "/iframe.html?id=listen-player-eq--album-preset&viewMode=story",
+    );
+    const panel = page.getByRole("dialog", { name: "Equalizer", exact: true });
+    const save = panel.getByRole("button", {
+      name: "Save for album",
+      exact: true,
+    });
+    const confirmation = page.getByRole("alertdialog");
+
+    await save.click();
+    await expect(confirmation).toContainText("saved preset for this album");
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
+    await expect(panel).toBeVisible();
+
+    for (const [action, notice] of [
+      ["Replace", "Album curve saved (local example)"],
+      ["Delete saved", "Album curve cleared (local example)"],
+    ] as const) {
+      await save.click();
+      await confirmation
+        .getByRole("button", { name: action, exact: true })
+        .click();
+      await expect(page.getByText(notice)).toBeVisible();
+      await expect(panel).toBeVisible();
+    }
   });
 for (const host of ["storybook", "standalone"] as const)
   test(`${host} EQ fractional values fit narrow viewport`, async ({ page }) => {

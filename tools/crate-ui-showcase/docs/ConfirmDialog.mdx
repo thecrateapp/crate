@@ -19,6 +19,12 @@ The approved mockup and Diego's later amendments are the visual reference. This 
 <Canvas of={Stories.Base} />
 <Canvas of={Stories.Typed} />
 <Canvas of={Stories.Failure} />
+<Canvas of={Stories.SecondaryAction} />
+
+Secondary action (2026-12-11): `secondaryAction` offers a second way to resolve the same question,
+between cancel and confirm, in the soft danger style. It shares the pending lock and closes the
+dialog when it settles; typed confirmation guards only the confirm button. The dialog is a
+dismissible-layer boundary and keeps Escape to itself, so a popover that opens it stays open.
 
 Tone (2026-10-26): `tone="danger"` is the only way to mark a destructive confirmation in both apps.
 The legacy `variant="destructive"` alias is removed; Admin callers now pass `tone`.

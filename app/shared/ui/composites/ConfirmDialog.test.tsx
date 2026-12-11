@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { useDismissibleLayer } from "../lib/use-dismissible-layer";
 import { AppModal } from "../primitives/AppModal";
 import {
   Dialog,
@@ -11,7 +12,121 @@ import {
   DialogTitle,
 } from "../shadcn/dialog";
 
+function DialogOverLayer({
+  onLayerDismiss,
+  onConfirm,
+  onOpenChange,
+}: {
+  onLayerDismiss: () => void;
+  onConfirm: () => void;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const layerRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(true);
+  useDismissibleLayer({
+    active: true,
+    refs: [layerRef],
+    onDismiss: onLayerDismiss,
+  });
+  return (
+    <div ref={layerRef}>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(value) => {
+          setOpen(value);
+          onOpenChange(value);
+        }}
+        title="Replace?"
+        onConfirm={onConfirm}
+      />
+    </div>
+  );
+}
+
 describe("ConfirmDialog", () => {
+  it("runs the secondary action instead of confirming and then closes", async () => {
+    const onConfirm = vi.fn();
+    const onSelect = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="Replace?"
+        confirmLabel="Replace"
+        secondaryAction={{ label: "Delete saved", onSelect }}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete saved" }));
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("locks every action while the secondary action is pending", async () => {
+    let finish = () => {};
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => {}}
+        title="Replace?"
+        confirmLabel="Replace"
+        secondaryAction={{
+          label: "Delete saved",
+          onSelect: () => new Promise<void>((resolve) => (finish = resolve)),
+        }}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete saved" }));
+
+    expect(
+      screen.getByRole("button", { name: "Delete saved" }),
+    ).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Replace" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await act(async () => finish());
+  });
+
+  it("does not dismiss the layer underneath when an action is pressed", async () => {
+    const onLayerDismiss = vi.fn();
+    const onConfirm = vi.fn();
+    render(
+      <DialogOverLayer
+        onLayerDismiss={onLayerDismiss}
+        onConfirm={onConfirm}
+        onOpenChange={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onLayerDismiss).not.toHaveBeenCalled();
+  });
+
+  it("closes only itself on Escape", async () => {
+    const onLayerDismiss = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <DialogOverLayer
+        onLayerDismiss={onLayerDismiss}
+        onConfirm={() => {}}
+        onOpenChange={onOpenChange}
+      />,
+    );
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onLayerDismiss).not.toHaveBeenCalled();
+  });
+
   it("renders title and description", () => {
     render(
       <ConfirmDialog
