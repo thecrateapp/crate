@@ -124,11 +124,12 @@ def import_seed_files(
         if seed.problems:
             raise EntityValidationError(*seed.problems)
         report = SeedReport(len(seed.scenes), len(seed.labels), len(seed.genres))
+        for slug in seed.genres:
+            canonical.setdefault(slug, slug)
         if not dry_run:
             _prepare_entities(current)
             for slug, name in seed.genres.items():
-                target = canonical.setdefault(slug, slug)
-                upsert_genre_taxonomy_node(target, name=name, session=current)
+                upsert_genre_taxonomy_node(canonical[slug], name=name, session=current)
             _upsert_entities(current, seed, canonical)
 
         by_id, by_name = _artists(current, seed)
