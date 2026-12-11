@@ -1,0 +1,445 @@
+# Listen iOS: motor de reproducción nativo — plan de implementación
+
+**Objetivo:** dar a la app iOS de Listen un motor de reproducción nativo con el mismo contrato
+`CrateNativePlayback` que Android, para que Smart Mix, crossfade, EQ, continuación en segundo
+plano, play reporting nativo y reanudación funcionen en iOS. Antes, corregir los defectos del Swift
+actual (fase 0).
+
+**Diseño:** [`2026-12-11-listen-ios-native-playback-design.md`](2026-12-11-listen-ios-native-playback-design.md).
+Léelo primero; este plan solo añade orden, tareas, tests y evidencias.
+
+**Stack:** Swift 5.10+ (Capacitor 8 por SPM, Google Cast por CocoaPods), AVFoundation, XCTest;
+React 19 + Vitest en `app/listen`; Java + JUnit en `app/listen/android`; FastAPI + pytest para
+capacidades.
+
+## Restricciones globales
+
+- **Sin iPhone físico.** Toda la validación es en el simulador de Xcode (iPhone 13, runtime iOS 18)
+  y en el runner `macos-15` de CI. Lo que solo se puede comprobar en dispositivo va a la tabla de
+  pendientes (§Pendientes de dispositivo) y no bloquea ni el cierre de las fases ni el corte: es un
+  riesgo aceptado por Diego (diseño §8.2).
+- **Entorno local (2026-12-11):** Xcode 27.2 (27B52), SDK iOS 27.2. Xcode 27.2 no ofrece runtimes
+  de iOS 18 por `-downloadPlatform`; el de iOS 18.2 (22C150) se importó a mano desde
+  developer.apple.com. Simuladores:
+  - `Crate iPhone 13 iOS 18.2` — referencia de todas las puertas.
+  - `Crate iPhone 13 iOS 27.2` — comprobación con el SDK actual.
+    Destino local: `-destination 'platform=iOS Simulator,name=Crate iPhone 13 iOS 18.2'`.
+- **CI:** `macos-15` usa otra versión de Xcode. La tarea 0.1 fija el Xcode y el destino de CI y
+  registra la diferencia con el entorno local.
+- El motor nativo **sustituye al web en iOS** al cerrar la fase 4 (tarea 4.3), sin fallback ni
+  preferencia para desactivarlo. Hasta entonces convive con el web detrás del flag de build
+  `VITE_IOS_NATIVE_PLAYER` (solo en builds de desarrollo). `GaplessWebEngine` se mantiene para web
+  y Tauri.
+- No se invierte en código que el corte va a borrar: los arreglos de la fase 0 en
+  `CrateMediaSessionPlugin` se limitan a lo que pasa al motor nativo (máquinas de estado) y a lo
+  que puede colgar o corromper estado mientras siga en producción.
+- Una rama por fase desde `main`, con commits locales por tarea siguiendo Conventional Commits y sin
+  atribución de IA. Sin push, PR ni workflows sin permiso expreso de Diego.
+- Android no cambia de comportamiento en ninguna fase, salvo la retirada del desactivado del
+  player nativo (tarea 2.5). Toda tarea que toque código compartido o
+  Android ejecuta los tests JUnit afectados (`./gradlew testDebugUnitTest` en `app/listen/android`).
+- Swift: código nuevo `@MainActor` salvo los taps de audio. Los taps no reservan memoria, no
+  bloquean y solo leen parámetros atómicos. Sin comentarios superfluos; los `TEST_GAP:` explican lo
+  que solo se valida en dispositivo.
+- Cadenas visibles en ficheros de traducción de Listen, nunca literales en Swift ni en TSX.
+- Contrato: cualquier método o evento nuevo de `CrateNativePlayback` se añade a
+  `src/lib/native-playback-contract.fixtures.json` y lo validan Vitest, JUnit y XCTest.
+- Tests durante el desarrollo: solo los afectados. Suite completa (`make dev-test` y el workflow
+  `build-ios.yml` en local con `xcodebuild test`) al cerrar cada fase.
+
+## Foco de revisión
+
+- Cualquier acceso a estado del plugin o del coordinador fuera de main.
+- Taps de audio que reserven memoria, usen locks o lean estado no atómico.
+- Revisiones antiguas aceptadas tras `setQueue`; planes aplicados a una pista distinta de la del plan.
+- Eventos durables perdidos o duplicados al matar la app entre `getDurableEvents` y `ackEvents`.
+- URLs firmadas, tickets o cabeceras `Authorization` en checkpoint, outbox, logs o eventos.
+- 401/403 servidos desde la caché de streams.
+- Cambios de comportamiento en Android ocultos dentro del refactor de gating.
+
+## Pendientes de dispositivo
+
+Se rellena durante el plan. Cada fila tiene un procedimiento ejecutable en un iPhone 13 con iOS 18
+y un resultado vacío hasta que se ejecute.
+
+| ID   | Fase | Comprobación                                                                                             | Procedimiento                                                             | Resultado |
+| ---- | ---- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------- |
+| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                            | Chromecast en la misma red; checklist de `ios-release-and-cast.md`        |           |
+| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada | Llamada entrante y Siri con música sonando                                |           |
+| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                   | EarPods y auriculares Bluetooth                                           |           |
+| D-04 | 3    | Desconectar auriculares pausa                                                                            | Quitar auriculares con música sonando                                     |           |
+| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ                                                 | Instruments (Time Profiler) durante la batería de transiciones del spike  |           |
+| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                    | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono              |           |
+| D-07 | 3    | AirPlay                                                                                                  | Enviar a un receptor AirPlay y volver                                     |           |
+| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                         | Radio de artista; comparar escuchas en el servidor con las pistas sonadas |           |
+| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                     | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                        |           |
+| D-10 | 6    | Beatmatch audible y estable                                                                              | Batería de transiciones de referencia con beatmatch                       |           |
+| D-11 | 7    | Descarga de un álbum con la app suspendida                                                               | Iniciar descarga y bloquear el teléfono 10 min                            |           |
+
+---
+
+## Fase 0: arreglos del Swift actual
+
+Rama `fix/listen-ios-native-hardening`. Rutas relativas a `app/listen/ios/App/` salvo indicación.
+
+### Tarea 0.1: target XCTest real
+
+- Añadir el target `AppTests` (unit tests, host `App`) a `App.xcodeproj` y al esquema `App`.
+- Migrar `AppTests/*Contract.swift` de ejecutables `@main` a `XCTestCase`, manteniendo los casos.
+  El contrato de Keychain pasa a ejecutarse en el simulador.
+- `build-ios.yml`: sustituir los cinco pasos `scripts/test-ios-*.sh` por
+  `xcodebuild test -workspace App.xcworkspace -scheme App -destination 'platform=iOS Simulator,name=iPhone 13,OS=18.x'`
+  (en CI, el destino disponible en `macos-15` más cercano al iPhone 13 con iOS 18 si no existe el
+  exacto; registrar cuál). Borrar los scripts `test-ios-*.sh`.
+- **Verificación:** `xcodebuild test` verde en local (si ya hay Xcode) y en CI con el mismo número
+  de casos que antes.
+
+### Tarea 0.2: proyecto y build
+
+- `App/Info.plist:56`: `armv7` → `arm64`.
+- Deployment target: ya alineado en 16.4 (proyecto, targets y Podfile). El `.v16` de
+  `CapApp-SPM/Package.swift` lo gestiona el CLI de Capacitor y es el mínimo de los paquetes; no se
+  toca.
+- `SWIFT_VERSION` se queda en modo de lenguaje 5 (los valores válidos son 4, 4.2, 5 y 6) y se añade
+  `SWIFT_STRICT_CONCURRENCY = targeted` a todos los targets. El código nuevo de `Playback/` pasa a
+  `complete` por fichero cuando exista.
+- **Verificación:** build de simulador en CI sin warnings nuevos de concurrencia en los ficheros
+  tocados.
+
+### Tarea 0.3: Cast en el hilo principal
+
+- `CrateCastPlugin`: `@MainActor` en la clase (o `DispatchQueue.main` en cada método si Capacitor
+  no lo admite en la versión instalada; comprobarlo en su código). `pendingOperations` solo en main.
+  Asignar `request.delegate` antes de que pueda completarse la petición.
+- Mover la configuración de `GCKCastContext` a `AppDelegate.didFinishLaunching`.
+- Eliminar los 14 bloques `#if canImport(GoogleCast) … #else`: la app solo se compila desde el
+  workspace que genera `pod install`, así que la rama sin SDK es código muerto.
+- `queueInsert`, `queueRemove`, `queueReorder` y `queueJumpTo` resuelven `{ok: false, message}`
+  (el contrato que ya espera `cast-sender.ts`) cuando falta el array o `mediaStatus`. `endSession`
+  deja que `sessionChanged` lo emita solo el delegado `didEnd`.
+- **Tests (XCTest):** cada método invocado desde una cola de fondo, como hace Capacitor, resuelve en
+  main y sin colgarse; las mutaciones de cola sin argumentos resuelven `ok: false`. Verificado por
+  mutación (sin el salto a main, el test falla). El bundle de tests enlaza su propia copia del SDK
+  estático de Cast por `-ObjC`, así que los tests no llaman a GCK directamente, sino a través del
+  plugin. El JS no cambia.
+- **Pendiente:** D-01.
+
+### Tarea 0.4: sesión de audio
+
+El plugin se borra en el corte (4.3); aquí solo se corrige lo que cuelga o corrompe estado y las
+máquinas de estado que reutiliza el motor.
+
+- `CrateMediaSessionPlugin`: confinar todo el estado a main, incluido `handleRouteChanged`
+  (`:275-282`) y los handlers de interrupción.
+- Configurar la categoría una vez (en `load()`). Activar la sesión solo cuando JS informa de que
+  está reproduciendo y nunca con una interrupción en curso (`:60`, `:194-204`). La regla vive en la
+  máquina de estado pura `CrateMediaSessionActivationState`, que ya existía y reutilizará
+  `AudioSessionCoordinator`. Como iOS no siempre envía `.ended`, tras una interrupción la sesión
+  vuelve a activarse cuando JS ha pausado y el usuario reanuda. El selector de salida deja de
+  activar la sesión.
+- **Tests (XCTest):** la máquina de estado cubre: un `update` reproduciendo tardío durante la
+  interrupción no activa; la reanudación del usuario sin `.ended` sí; `shouldResume` activa una
+  vez. El plugin, cargado en el host, recibe llamadas desde una cola de fondo y notificaciones de
+  interrupción y de ruta desde otro hilo, y responde en main. Verificado por mutación.
+- Pasan a la fase 3 (`NowPlayingController`, `AudioSessionCoordinator`): `.longFormAudio`,
+  `mediaServicesWereReset`, `togglePlayPauseCommand`, rate 0 en buffering, tipo de medio y
+  posición en la cola, pausa al desconectar auriculares y selector de salida con textos traducidos.
+  `suppressControl` y `showSystemOutputSwitcher` desaparecen con el plugin.
+- **Pendiente:** D-02.
+
+### Tarea 0.5: eventos retenidos
+
+- Capacitor guarda los eventos retenidos en una lista sin límite y los reproduce todos. Solo se
+  retiene `sessionChanged` de Cast (poco frecuente y necesario al engancharse a una sesión ya
+  iniciada). No se retienen los comandos (`control`), `playbackState`, `protocolMessage` ni
+  `routeChanged`, que JS lee al suscribirse con `getCurrentRoute()`. La política vive en
+  `PluginEventRetention` y ambos plugins emiten a través de ella.
+- **Tests:** XCTest de la política y de que un `control` emitido sin listener no llega a uno que se
+  registra después (el fallo previo de la tarea 0.4 lo reproducía).
+
+### Tarea 0.6: carátula offline
+
+- `MediaSessionArtworkState.swift:22`: aceptar `file://` dentro del contenedor de la app,
+  rechazando rutas fuera de él (resolver symlinks). El motor nativo la reutiliza con la carátula
+  local de cada `EngineTrack`; el cambio en `use-media-session.ts` no se hace porque iOS deja de
+  usarlo en el corte.
+- **Tests:** XCTest de aceptación y rechazo de rutas.
+
+### Tarea 0.7: integridad offline y compartir
+
+- `verifyAssets` (nativo y fallback de `Filesystem`) solo informa. JS borra el fichero con
+  `Filesystem.deleteFile` después de quitar sus entradas del índice dentro de la actualización
+  atómica, y solo si ningún otro alias apunta a esa ruta; así una re-descarga concurrente nunca se
+  No hace falta un método nativo de purga. Corrección: Android sí borra dentro de la
+  verificación (`OfflineAssetVerifier.java:28-29`); se deja igual por ahora (borrar dos veces es
+  inocuo) y se alinea con el contrato de solo informar en la fase 2, cuando haya JUnit.
+- La comprobación de contención resuelve symlinks (`OfflineAssetIntegrity.isContained`) y la
+  comparten la verificación, `excludeFromBackup` y la carátula offline.
+- `CrateSocialSharePlugin`: todo en main. Meta exige desde enero de 2023 un Facebook App ID en
+  `source_application`; Crate no tiene uno. **Bloqueado por decisión de Diego** (registrar o no una
+  app de Meta); sin ID se mantiene el comportamiento actual.
+- **Tests:** XCTest de contención con symlink y de que verificar no borra; Vitest de la poda con
+  borrado, del caso de ruta compartida y de que el fallback no borra.
+
+### Cierre de la fase 0
+
+`xcodebuild test` y build de simulador verdes en CI; Vitest de Listen afectado verde; revisión
+independiente del diff. Filas D-01 y D-02 añadidas a pendientes (D-03 y D-04 pasan a la fase 3).
+
+Cerrada el 2026-12-12: 55 XCTest en simulador iPhone 13 iOS 18.2, build Release de simulador,
+Vitest de Listen (4.564) y desktop (95), typecheck y lint verdes. La revisión independiente no
+encontró defectos altos; se corrigieron sus dos medios (salida de la interrupción cuando ya estaba
+pausado o sin `.ended`; `endSession` deja de observar la sesión antes de resolver) y dos bajos
+(`getCapabilities` publica el estado actual de Cast; rechazo de rutas con `..`). Pendiente: la
+alineación de Android citada arriba y el App ID de Meta. **Requisito de la fase 2:** este Mac no
+tiene JDK ni Android SDK; hay que instalarlos para ejecutar JUnit.
+---
+
+## Fase 1: spike del deck
+
+Rama `spike/listen-ios-native-deck`. El código del spike no se mergea tal cual: la fase 3 rehace lo
+que sirva con tests.
+
+### Tarea 1.1: banco de pruebas
+
+- Pistas sintéticas generadas por un script (`app/listen/ios/App/AppTests/Fixtures/make-click-tracks.py`):
+  clics a 120 y 126 BPM, 60 s, en FLAC 44,1 kHz y MP3 320, con marcas de inicio y fin sin silencio
+  para medir huecos.
+- Servidor HTTP local en el test (`Network.framework`, rangos HTTP y cabecera `Authorization`
+  obligatoria) para servir esas pistas como lo hace Crate.
+- Grabador de PCM en el tap: escribe en un buffer en anillo preasignado; el test lo vuelca a WAV
+  después.
+
+### Tarea 1.2: deck A (AVPlayer + tap)
+
+- `NativeDeck` con `AVPlayer`, `AVURLAsset` con esquema propio y `AVAssetResourceLoaderDelegate`
+  que añade `Authorization` y pide rangos al servidor local.
+- Tap con ganancia por muestra y biquad low-shelf.
+- Arranque sincronizado con `setRate(_:time:atHostTime:)`; tempo con `rate` y `.timeDomain`.
+
+### Tarea 1.3: mediciones
+
+- XCTest que ejecuta: gapless entre dos pistas; crossfade de 8 s equal-power; beatmatch 120 → 126
+  con `incomingTempoRatio` y `beatPhaseOffsetMs`; mezcla de 30 s con rate 0,94 y 1,06. Analiza la
+  captura y compara con los umbrales de simulador del diseño (§3).
+- Comprobar qué formatos y contenedores devuelve la política de `delivery` real
+  (`getEffectivePlaybackDeliveryPolicy` y el endpoint de stream) y que AVPlayer los reproduce con el
+  tap activo.
+
+### Tarea 1.4: informe
+
+- `docs/plans/2026-12-11-listen-ios-native-playback-spike.md`: valores medidos, entorno (Xcode,
+  runtime, Mac), limitaciones del simulador y recomendación A o B.
+- **Parada:** Diego confirma A o B antes de la fase 3. Añadir D-05 a pendientes.
+
+---
+
+## Fase 2: gating nativo en JS, Android y servidor
+
+Rama `refactor/listen-native-player-gating`. Puede ir en paralelo con la fase 1.
+
+### Tarea 2.1: fixtures de contrato
+
+- Extraer los payloads de cada método y evento de `CrateNativePlayback` a
+  `src/lib/native-playback-contract.fixtures.json`.
+- Vitest valida los tipos de `playback-engine.ts` y del cliente contra los fixtures. JUnit
+  (`NativePlaybackContractFixturesTest`) parsea cada fixture con los parsers de
+  `CrateNativePlaybackPlugin`.
+- Tipar en `EngineEventMap` los eventos que Android ya emite: `continuationAuthorizationRequired`,
+  `crossfadeChanged`, `eqChanged`.
+
+### Tarea 2.2: `getCapabilities` en Android
+
+- Añadir `getCapabilities()` a `CrateNativePlaybackPlugin.java` con
+  `{platform:"android", contractVersion, crossfade, eq, beatmatch, bassHandoff, streamCache, nativePlayReporting}`
+  según lo que ya soporta.
+- **Tests:** JUnit del payload; fixture añadido.
+
+### Tarea 2.3: runtime nativo en JS
+
+- `src/lib/native-playback-runtime.ts`: `isNativePlayerAvailable`, `shouldUseNativePlayer`,
+  `nativePlayerPlatform`, `nativeCapabilities` (cacheada tras `getCapabilities`; si el plugin no lo
+  implementa, valores actuales de Android para no romper shells antiguos).
+- Renombrar `android-native-engine.ts` → `native-playback-engine.ts`. Lo específico de Android
+  (permisos de notificación, `CrateDevice`, entrega de assets offline) va a `android-native-*.ts`.
+- Sustituir en los consumidores `shouldUseAndroidNativePlayer`/`isAndroidNativePlayerAvailable` y
+  `target: "android-native"` → `"native"` (unos 30 ficheros en `src/contexts`, `src/hooks`,
+  `src/components` y `src/lib`; lista con `tgrep -l "AndroidNative\|android-native" app/listen/src`).
+- `offline-native-assets.ts:687-697`: decidir por `nativePlayerPlatform()`.
+- `isNativeMixRuntime`, `SmartMixSettings`, `PlaybackSection`, `FullscreenPlayer`,
+  `use-equalizer*` y `usePlayerBarController` leen `nativeCapabilities()`.
+- `SmartMixCapabilities.androidBeatmatch`/`androidBassHandoff` → `nativeBeatmatch`/`nativeBassHandoff`,
+  leyendo `native_*` del servidor con fallback a `android_*`.
+- En iOS `isNativePlayerAvailable()` es false hasta la fase 3: ningún cambio visible.
+- **Tests:** los Vitest existentes de cada consumidor siguen verdes sin cambiar aserciones de
+  comportamiento (solo renombres); nuevos casos de `native-playback-runtime` para Android, iOS con
+  plugin, iOS sin plugin y preferencia desactivada.
+
+### Tarea 2.4: capacidades en servidor
+
+- `app/crate/config.py`: `ios_beatmatch_enabled()` (default false).
+- `app/crate/api/capabilities.py` y `schemas/capabilities.py`: publicar `native_beatmatch` y
+  `native_bass_handoff` junto a los campos `android_*` existentes, más `ios_beatmatch`.
+- **Tests:** pytest de la respuesta con los flags activados y desactivados; el contrato OpenAPI se
+  regenera si el repo lo versiona.
+
+### Tarea 2.5: retirar el desactivado del player nativo en Android
+
+Decisión de Diego (2026-12-11): ninguna plataforma con motor nativo vuelve al motor web. Es el único
+cambio funcional de la fase en Android.
+
+- Borrar `NATIVE_PLAYER_DISABLED_KEY` (`src/lib/player-playback-prefs.ts:29,184`) y
+  `setAndroidNativePlayerEnabled` (`src/lib/android-native-engine.ts:236-247`); no tiene UI, solo
+  se activaba escribiendo en `localStorage`. `shouldUseNativePlayer()` pasa a ser
+  `isNativePlayerAvailable()`.
+- Al arrancar, borrar la clave `crate-native-player-disabled` de `localStorage`, igual que ya se
+  hace con la clave antigua de crossfade.
+- Borrar el evento `crate:native-player-pref-changed` y simplificar `use-native-mix-availability.ts`
+  a un valor fijo por sesión.
+- **Tests:** borrar los casos de `android-native-engine.test.ts:60-67` y los de
+  `use-native-mix-availability.test.tsx` que despachan el evento; nuevo caso: con la clave antigua
+  en `true`, Android usa el motor nativo y la clave desaparece.
+
+### Cierre de la fase 2
+
+Vitest de Listen completo, JUnit de Android y pytest de capacidades verdes. Prueba manual en un
+dispositivo Android (Smart Mix, EQ, Android Auto, reanudación): mismo comportamiento que antes.
+
+---
+
+## Fase 3: motor básico
+
+Rama `feat/listen-ios-native-engine`. Estructura de §4 del diseño en `ios/App/App/Playback/`.
+
+### Tarea 3.1: piezas puras
+
+- `NativeQueueState`, `PlaybackCheckpointStore`, `NativeDurableEventLog` y la validación de
+  revisiones, portadas desde sus equivalentes Java con los mismos casos de test (los tests JUnit
+  son la especificación: `NativeQueueStateTest`, `PlaybackCheckpointStoreTest`).
+- **Tests:** XCTest, uno por caso JUnit equivalente, más los fixtures de contrato.
+
+### Tarea 3.2: deck y coordinador
+
+- `NativeDeck` (según la decisión de la fase 1), `NativeStreamLoader` (auth por pista sin
+  persistirla), `NativePlaybackCoordinator` con activo/standby, precarga y gapless.
+- `AudioSessionCoordinator` y `NowPlayingController`, reutilizando las máquinas de estado de la
+  fase 0 y con lo aplazado de la tarea 0.4: `.longFormAudio`, `mediaServicesWereReset`,
+  `togglePlayPauseCommand`, rate 0 en buffering, tipo de medio, posición en la cola, pausa al
+  desconectar auriculares y selector de salida AirPlay (método `showOutputPicker` del plugin, textos
+  desde JS con claves de traducción). XCTest con notificaciones y comandos inyectados. Añadir D-03 y
+  D-04 a pendientes.
+- `NWPathMonitor` para recuperar tras perder la red; `error` con `networkRecoverable`.
+
+### Tarea 3.3: plugin
+
+- `CrateNativePlaybackPlugin` con todos los métodos y eventos del contrato salvo `setTransitionPlans`
+  y `setContinuation` (devuelven `{accepted:false}` / no-op documentado) y `setEq` (estado guardado,
+  sin efecto hasta la fase 5). `getCapabilities` refleja exactamente lo soportado.
+- Registrar el plugin y activar `isNativePlayerAvailable()` en iOS solo cuando el build tiene
+  `VITE_IOS_NATIVE_PLAYER=true`. Sirve para comparar con el motor web hasta el corte;
+  `scripts/assert-release-mobile-config.mjs` falla si el flag aparece en un build de release.
+- `use-media-session.ts` no publica nada con el player nativo activo.
+
+### Tarea 3.4: pruebas de integración en simulador
+
+- XCTest con el servidor local de la fase 1: `setQueue` → `play` → avance gapless → `trackChanged`
+  una vez por pista; seek; next/previous; revisión antigua descartada; checkpoint escrito y
+  reanudación en un coordinador nuevo; `drainEvents`/`getDurableEvents`/`ackEvents`.
+- Prueba manual en simulador: álbum con el simulador bloqueado y la app en segundo plano; comandos
+  desde la pantalla de bloqueo del simulador.
+- Añadir D-06 y D-07 a pendientes.
+
+---
+
+## Fase 4: play reporting nativo y continuación
+
+### Tarea 4.1: reporting y outbox
+
+- `NativePlayReporter`, `NativePlayOutbox` (fichero en Application Support, excluido de backup),
+  `source: "ios-native"`. JS no reporta cuando `isPlayReportedNatively()`.
+- **Tests:** portar `NativePlayReporterTest`, `NativePlayOutboxTest` y `NativePlayReportingTest`;
+  caso de kill entre `getDurableEvents` y `ackEvents`.
+
+### Tarea 4.2: continuación
+
+- `NativeContinuationClient` con token `crv_`, `getAppendedTracks`, `nearQueueEnd`,
+  `continuationAuthorizationRequired`. Política portada de `NativeContinuationPolicy`.
+- **Tests:** portar `NativeContinuationClientTest` y `NativeContinuationPolicyTest` con un
+  `URLProtocol` de test.
+- Prueba en simulador: radio de 2 h con la app en segundo plano y Network Link Conditioner con
+  cortes. Añadir D-08 y D-09.
+
+### Tarea 4.3: corte — el motor nativo sustituye al web en iOS
+
+Diseño §8.3. Un solo commit de corte tras 4.1 y 4.2 verdes.
+
+- `isNativePlayerAvailable()` true siempre en iOS; borrar `VITE_IOS_NATIVE_PLAYER` y su
+  comprobación de release.
+- Borrar `CrateMediaSessionPlugin.swift`, su registro y el camino iOS de
+  `src/lib/native-media-session.ts`. Las piezas reutilizadas (`MediaSessionInterruptionState`,
+  `MediaSessionArtworkState`, `AudioSessionActivationState`, `ArtworkDownsampler`) se mueven a
+  `Playback/` con sus tests.
+- Borrar las ramas de iOS del camino web: localizar con
+  `tgrep -n "isIosRuntime\|isIOS\|ios" app/listen/src/lib/gapless-* app/listen/src/lib/mobile-audio-mode.ts app/listen/src/contexts`
+  y decidir rama a rama; lo que solo existía para iOS se borra junto con sus tests. Lo compartido con
+  Android web-fallback o con la PWA se queda.
+- `build-ios.yml`: quitar del paso de contratos los tests JS que desaparezcan.
+- **Verificación:** Vitest de Listen completo, `xcodebuild test`, build de simulador; en simulador,
+  arranque en frío, álbum, radio, offline con modo avión y reanudación tras kill con el motor
+  nativo como único camino.
+
+---
+
+## Fase 5: crossfade con planes, EQ y caché de streams
+
+### Tarea 5.1: planes y envolvente
+
+- `NativeTransitionPlan` (validación), `MixEnvelope` (equal-power y dj-blend),
+  `NativeMixController` sin tempo ni bass. `setTransitionPlans` acepta planes `gapless` y
+  `adaptive`; `beatmatch` cae a `adaptive` con `fallbackReason`.
+- `getCapabilities`: `crossfade: true`.
+- **Tests:** portar `NativeTransitionPlanTest`, `NativeMixControllerTest` y los casos sin tempo de
+  `NativeMixLifecycleTest`; XCTest de integración con la captura de PCM comparando la envolvente con
+  el plan.
+
+### Tarea 5.2: EQ
+
+- `NativeEqState` de 10 bandas (32 Hz-16 kHz) con rampas, aplicado en el tap de cada deck.
+- **Tests:** respuesta en frecuencia de la captura con ruido rosa frente a las ganancias; sin
+  discontinuidades al cambiar la EQ.
+
+### Tarea 5.3: caché de streams
+
+- `NativeStreamCache` LRU de 1 GiB en Caches, misma política que `NativeStreamCache.java`. Nunca
+  sirve tras 401/403.
+- **Tests:** portar `NativeStreamCacheTest`; caso de revocación.
+
+---
+
+## Fase 6: beatmatch y bass handoff
+
+- Tempo con `incomingTempoRatio`, arranque con `beatPhaseOffsetMs` vía `atHostTime`, bass handoff
+  con el biquad del tap. Solo con `ios_beatmatch_enabled` y la capacidad del servidor.
+- `getCapabilities`: `beatmatch`, `bassHandoff`.
+- **Tests:** portar los casos de beatmatch de `NativeMixControllerTest` y `NativeMixLifecycleTest`;
+  batería de transiciones de referencia en simulador con los umbrales del diseño. Añadir D-10.
+
+---
+
+## Fase 7: descargas offline en segundo plano
+
+- Plugin de descargas con `URLSession` de configuración `background`, reanudable, que entrega en las
+  mismas rutas que hoy usa `offline-native-assets.ts` y verifica con `OfflineAssetIntegrity`.
+  `handleEventsForBackgroundURLSession` en `AppDelegate`.
+- **Tests:** XCTest de la máquina de estados de descarga; Vitest del consumidor. Prueba en
+  simulador con la app en segundo plano. Añadir D-11.
+
+---
+
+## Cierre del plan
+
+- Suite completa: `make dev-test`, `xcodebuild test` en simulador y workflow `build-ios.yml` verde.
+- Documentación: actualizar `docs/technical/smart-mix-operations.md` (paridad de iOS),
+  `ios-release-and-cast.md` y `listen-mobile-device-matrix.md`.
+- La tabla de pendientes de dispositivo se ejecuta en cuanto haya un iPhone 13 con iOS 18; cada
+  fallo se corrige en el motor nativo, sin volver al web.
