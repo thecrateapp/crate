@@ -79,7 +79,10 @@ every image, as do unreadable workflow history, a missing PyYAML or an
 unavailable release baseline. The agent image bakes the release context and is
 rebuilt for every change. `crate-ryoku-site` copies only the `app/web` sources it
 imports (styles, motion scripts, the clipboard helper, fonts and icons), so other
-website changes, such as blog posts, do not rebuild it.
+website changes, such as blog posts, do not rebuild it. `crate-decks-site`
+(decks.cratemusic.app) works the same way; its build also reads the published
+Decks release from GitHub, and its demo audio and captures are uploaded to the
+host with `make decks-media-sync`.
 
 The Crate Agent and Crate Operator containers carry no per-release environment:
 their Compose services do not set `CRATE_RELEASE_SHA`, so a release changes them

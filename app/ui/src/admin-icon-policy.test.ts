@@ -30,6 +30,9 @@ const libraryScope = [
   "app/ui/src/components/artist/ArtistAvatar.tsx",
   "app/ui/src/components/artist/ArtistBioResearchAction.tsx",
   "app/ui/src/components/artist/ArtistBioResearchDialog.tsx",
+  "app/ui/src/components/artist/ArtistFacetInferenceAction.tsx",
+  "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx",
+  "app/ui/src/components/artist/ArtistFacetReviewList.tsx",
   "app/ui/src/components/artist/ArtistCard.tsx",
   "app/ui/src/components/artist/ArtistDiscographySection.tsx",
   "app/ui/src/components/artist/ArtistGenreSelector.tsx",
@@ -670,7 +673,7 @@ const approvedLibraryControls = new Map<string, number>([
   ],
   [
     "app/ui/src/pages/Playlists.tsx:@crate/ui/primitives/ErrorState:ErrorState",
-    4,
+    5,
   ],
   [
     "app/ui/src/pages/Upcoming.tsx:@crate/ui/primitives/ErrorState:ErrorState",
@@ -679,7 +682,7 @@ const approvedLibraryControls = new Map<string, number>([
   ["app/ui/src/pages/Users.tsx:@crate/ui/primitives/ErrorState:ErrorState", 1],
   // Final review: exact shared controls and locally composed surfaces, all bounded.
   // PlaylistEditor: retry/disclosure/busy controls, with child glyphs audited below.
-  ["app/ui/src/pages/PlaylistEditor.tsx:@crate/ui/domain/states:ErrorState", 3],
+  ["app/ui/src/pages/PlaylistEditor.tsx:@crate/ui/domain/states:ErrorState", 4],
   [
     "app/ui/src/pages/PlaylistEditor.tsx:@crate/ui/domain/navigation/BackLink:BackLink",
     2,
@@ -1084,6 +1087,43 @@ const approvedLibraryControls = new Map<string, number>([
     1,
   ],
   [
+    "app/ui/src/components/artist/ArtistFacetInferenceAction.tsx:@crate/ui/primitives/ActionGroup:ActionButton",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/dialog:DialogContent",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/dialog:DialogFooter",
+    1,
+  ],
+  // Catalog review (catalog facets T9): Close, Approve, Refine with AI and
+  // Add facet are text buttons; the added value's dimension is the shared
+  // Select. The reviewed values are the grouped list below.
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@crate/ui/shadcn/button:Button",
+    4,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:@/components/ui/AdminSelect:AdminSelect",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:./ArtistFacetReviewList:ArtistFacetReviewList",
+    1,
+  ],
+  // Each proposed or curated value has a Keep switch (no glyph); a value the
+  // curator added has a text Remove button instead.
+  [
+    "app/ui/src/components/artist/ArtistFacetReviewList.tsx:@crate/ui/shadcn/button:Button",
+    1,
+  ],
+  [
+    "app/ui/src/components/artist/ArtistHeroSection.tsx:./ArtistFacetInferenceAction:ArtistFacetInferenceAction",
+    1,
+  ],
+  [
     "app/ui/src/components/artist/ArtistCard.tsx:@crate/ui/domain/entity:EntityCard",
     1,
   ],
@@ -1141,7 +1181,7 @@ const approvedLibraryControls = new Map<string, number>([
   ],
   [
     "app/ui/src/components/artist/ArtistHeroSection.tsx:@crate/ui/primitives/ActionGroup:ActionButton",
-    11,
+    14,
   ],
   [
     "app/ui/src/components/artist/ArtistHeroSection.tsx:@/components/genres/GenrePill:GenrePillRow",
@@ -1341,7 +1381,15 @@ const approvedLibraryControls = new Map<string, number>([
     1,
   ],
   [
+    "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistFacetInferenceDialog:ArtistFacetInferenceDialog",
+    1,
+  ],
+  [
     "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistHeroSection:ArtistHeroSection",
+    1,
+  ],
+  [
+    "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistEntityPicker:ArtistEntityPicker",
     1,
   ],
   ["app/ui/src/pages/Artist.tsx:@crate/ui/primitives/ErrorState:ErrorState", 4],
@@ -1472,6 +1520,9 @@ const approvedUx = new Map([
   ["ArtistHeroSection:artist-enrich", ["@crate/ui/icons", "RefreshCw"]],
   ["ArtistHeroSection:artist-analyze", ["@crate/ui/icons", "AudioLines"]],
   ["ArtistHeroSection:artist-edit", ["@crate/ui/icons", "Pencil"]],
+  ["ArtistHeroSection:artist-edit-scenes", ["@crate/ui/icons", "MapPin"]],
+  ["ArtistHeroSection:artist-edit-labels", ["@crate/ui/icons", "Disc3"]],
+  ["ArtistHeroSection:artist-review-entities", ["@crate/ui/icons", "Sparkles"]],
   ["ArtistHeroSection:artist-core-playlist", ["@crate/ui/icons", "ListMusic"]],
   ["ArtistHeroSection:artist-sync-lyrics", ["@crate/ui/icons", "AlignLeft"]],
   ["ArtistHeroSection:artist-write-metadata", ["@crate/ui/icons", "Tag"]],
@@ -1498,12 +1549,16 @@ const approvedUx = new Map([
     "ArtistGenreSelector:artist-genres-disclosure",
     ["@crate/ui/icons", "ChevronDown"],
   ],
+  ["ArtistBioResearchDialog:bio-apply-loading", ["@crate/ui/icons", "Loader2"]],
   [
-    "ArtistBioResearchDialog:bio-research-loading",
+    "ArtistFacetInferenceDialog:artist-infer-facets-loading",
     ["@crate/ui/icons", "Loader2"],
   ],
-  ["ArtistBioResearchDialog:bio-apply-loading", ["@crate/ui/icons", "Loader2"]],
   ["ArtistBioResearchAction:artist-research-bio", ["@crate/ui/icons", "Bot"]],
+  [
+    "ArtistFacetInferenceAction:artist-infer-facets",
+    ["@crate/ui/icons", "TagHorizontal"],
+  ],
   ["ArtistArtworkGallery:artwork-upload", ["@crate/ui/icons", "ImagePlus"]],
   ["ArtistArtworkGallery:artwork-search", ["@crate/ui/icons", "Search"]],
   ["ArtistArtworkGallery:artwork-loading", ["@crate/ui/icons", "Loader2"]],
@@ -2851,4 +2906,58 @@ it("does not let badge icon props or opaque spreads bypass the migrated page gua
     };
     expect(violations(new Map([[path, source]]), [entry])).toHaveLength(count);
   }
+});
+
+// Diego approved D1 on 2026-12-03: AI actions keep their white Solar glyph at
+// rest and show the library's thinking orb, not a spinner, while the model runs.
+describe("Admin AI action running state", () => {
+  const sites = [
+    ["components/artist/ArtistFacetInferenceAction.tsx", "facet-inference"],
+    ["components/artist/ArtistFacetInferenceDialog.tsx", "facet-inference"],
+    ["components/genres/RawTagActions.tsx", "facet-inference"],
+    ["components/genres/RawTagActions.tsx", "taxonomy-inference"],
+    ["components/album/AlbumHeader.tsx", "album-enrichment"],
+    ["components/artist/ArtistArtworkGallery.tsx", "artwork-analysis"],
+    ["components/genres/GenreTaxonomyTree.tsx", "taxonomy-node-enrichment"],
+    ["components/artist/ArtistBioResearchDialog.tsx", "biography-research"],
+  ] as const;
+
+  it.each(sites)("%s runs %s with the thinking orb", (path, kind) => {
+    const source = readFileSync(resolve(process.cwd(), "src", path), "utf8");
+    expect(source).toContain(`kind="${kind}"`);
+    expect(source).toContain('from "@/components/ui/AiThinkingOrb"');
+  });
+
+  it("retires the spinner glyphs that AI work used to show", () => {
+    const bio = readFileSync(
+      resolve(
+        process.cwd(),
+        "src/components/artist/ArtistBioResearchDialog.tsx",
+      ),
+      "utf8",
+    );
+    expect(bio).not.toContain("bio-research-loading");
+    const tree = readFileSync(
+      resolve(process.cwd(), "src/components/genres/GenreTaxonomyTree.tsx"),
+      "utf8",
+    );
+    const enrich = tree.slice(
+      tree.indexOf('title="Enrich with AI"'),
+      tree.indexOf(
+        "<GenreManagementIconAction",
+        tree.indexOf('title="Enrich with AI"'),
+      ),
+    );
+    expect(enrich).toContain("<AiThinkingOrb");
+    expect(enrich).not.toContain("Loader2");
+  });
+
+  it("keeps the thinking-orbs library behind the single Admin wrapper", () => {
+    const importers = productionTsx(resolve(process.cwd(), "src")).filter(
+      (path) => /from "thinking-orbs/.test(readFileSync(path, "utf8")),
+    );
+    expect(importers.map((path) => path.split("/src/")[1])).toEqual([
+      "components/ui/AiThinkingOrb.tsx",
+    ]);
+  });
 });

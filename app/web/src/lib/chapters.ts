@@ -8,6 +8,7 @@ export function chapterId(index: number, title: string): string {
 
 export type Status =
   | "in-development"
+  | "beta"
   | "optional-llm"
   | "opt-in"
   | "available"

@@ -34,7 +34,7 @@
     "background": 3,
     "border": 2,
     "height": 10,
-    "margin": 6,
+    "margin": 4,
     "padding": 14,
     "radius": 6,
     "shadow": 1,
@@ -70,7 +70,7 @@
     "padding": 1
   },
   "DialogTitle": {
-    "typography": 22
+    "typography": 23
   },
   "DropdownMenuLabel": {
     "padding": 1
@@ -105,10 +105,10 @@
     "padding": 3
   },
   "GenrePill": {
-    "background": 3,
-    "border": 3,
+    "background": 1,
+    "border": 1,
     "shadow": 1,
-    "textColor": 3
+    "textColor": 1
   },
   "GenrePillRow": {
     "margin": 5
@@ -164,7 +164,7 @@
   "MonoLabel": {
     "background": 2,
     "border": 2,
-    "margin": 44,
+    "margin": 40,
     "padding": 11,
     "radius": 2,
     "textColor": 28,

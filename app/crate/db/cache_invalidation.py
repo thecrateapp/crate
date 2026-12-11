@@ -22,6 +22,8 @@ _EVENT_ID_KEY = "cache:invalidation:next_id"
 _SCOPE_CACHE_PREFIXES = {
     "home": ("home:", "home_playlist:", "home_section:"),
     "history": ("stats:",),
+    "scene": (),
+    "label": (),
     "library": (
         "discover:",
         "listen:artist_page:",

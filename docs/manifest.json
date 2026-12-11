@@ -72,6 +72,15 @@
     "order": 90
   },
   {
+    "sourcePath": "docs/technical/scenes-and-labels.md",
+    "route": "/architecture/scenes-and-labels",
+    "section": "architecture",
+    "title": "Scenes and labels",
+    "summary": "Local scene and label entities, seed import, artist membership and enrichment.",
+    "keywords": ["scenes", "labels", "enrichment", "seed"],
+    "order": 91
+  },
+  {
     "sourcePath": "docs/technical/06-audio-analysis-similarity-and-discovery.md",
     "route": "/architecture/audio-analysis-and-discovery",
     "section": "architecture",
@@ -260,6 +269,22 @@
       "adoption"
     ],
     "order": 122
+  },
+  {
+    "sourcePath": "docs/technical/crate-brain.md",
+    "route": "/operations/crate-brain",
+    "section": "operations",
+    "title": "Crate Brain",
+    "summary": "The precomputed music catalog service next to Crate, how to turn it on and off, what it exposes to Prometheus and Grafana, and what is still pending.",
+    "keywords": [
+      "crate brain",
+      "catalog",
+      "facets",
+      "metrics",
+      "grafana",
+      "activator"
+    ],
+    "order": 123
   },
   {
     "sourcePath": "docs/technical/crate-agent.md",
@@ -524,15 +549,19 @@
     "sourcePath": "docs/technical/crate-decks.md",
     "route": "/reference/crate-decks",
     "section": "reference",
-    "title": "Crate Decks server contract",
-    "summary": "What the server offers the Crate Decks desktop DJ client - session, capabilities, synchronised cues and the fields it relies on.",
+    "title": "Decks client and server contract",
+    "summary": "How the Decks desktop DJ client works with a Crate server - client architecture, the S1-S7 contract, operation, compatibility and releases.",
     "keywords": [
       "crate decks",
       "mixxx",
       "dj",
       "capabilities",
       "native oauth",
-      "refresh token"
+      "refresh token",
+      "decks",
+      "audio cache",
+      "update check",
+      "release"
     ],
     "order": 35
   },

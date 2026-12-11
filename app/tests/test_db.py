@@ -2750,6 +2750,59 @@ class TestLibraryCRUD:
         assert artist["country"] == "GB"
         assert artist["listeners"] == 200
 
+    def test_enrichment_does_not_erase_existing_data_with_blank_values(self, pg_db):
+        pg_db.upsert_artist({"name": "Blank Guard Artist"})
+        pg_db.update_artist_enrichment(
+            "Blank Guard Artist",
+            {
+                "bio": "Existing bio",
+                "tags": ["rock"],
+                "similar": [{"name": "Other"}],
+                "urls": {"lastfm": "https://last.fm/x"},
+                "listeners": 100,
+            },
+        )
+
+        pg_db.update_artist_enrichment(
+            "Blank Guard Artist",
+            {"bio": "", "tags": [], "similar": [], "urls": {}, "listeners": 0},
+        )
+
+        artist = pg_db.get_library_artist("Blank Guard Artist")
+        assert artist is not None
+        assert artist["bio"] == "Existing bio"
+        assert artist["tags_json"] == ["rock"]
+        assert artist["similar_json"] == [{"name": "Other"}]
+        assert artist["urls_json"] == {"lastfm": "https://last.fm/x"}
+        # Numbers are real values, so a zero still replaces the old count.
+        assert artist["listeners"] == 0
+
+    def test_enrichment_replaces_existing_data_with_new_non_blank_values(self, pg_db):
+        pg_db.upsert_artist({"name": "Refresh Artist"})
+        pg_db.update_artist_enrichment(
+            "Refresh Artist", {"bio": "Old bio", "tags": ["old"]}
+        )
+
+        pg_db.update_artist_enrichment(
+            "Refresh Artist", {"bio": "New bio", "tags": ["new"]}
+        )
+
+        artist = pg_db.get_library_artist("Refresh Artist")
+        assert artist is not None
+        assert artist["bio"] == "New bio"
+        assert artist["tags_json"] == ["new"]
+
+    def test_enrichment_writes_blank_values_when_nothing_is_stored(self, pg_db):
+        pg_db.upsert_artist({"name": "Empty First Artist"})
+
+        pg_db.update_artist_enrichment("Empty First Artist", {"bio": "", "tags": []})
+
+        artist = pg_db.get_library_artist("Empty First Artist")
+        assert artist is not None
+        assert artist["bio"] == ""
+        assert artist["tags_json"] == []
+        assert artist["enriched_at"] is not None
+
     def test_manual_artist_metadata_rejects_artist_without_numeric_id(self, pg_db):
         from crate.db.repositories.library_enrichment_writes import (
             update_artist_metadata,

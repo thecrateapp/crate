@@ -282,11 +282,22 @@ def test_ryoku_site_change_only_selects_the_ryoku_site_image() -> None:
         "app/web/src/styles/tokens.css",
         "app/web/src/scripts/motion/reveal.ts",
         "app/web/public/fonts/roboto/latin.woff2",
-        "app/web/public/icons/logo.svg",
     ],
 )
-def test_crate_web_foundation_change_rebuilds_both_sites(path: str) -> None:
-    assert detect_changed_images([path]) == {"site", "ryoku-site"}
+def test_crate_web_foundation_change_rebuilds_every_site(path: str) -> None:
+    assert detect_changed_images([path]) == {"site", "ryoku-site", "decks-site"}
+
+
+def test_crate_icons_do_not_rebuild_the_decks_site() -> None:
+    # decks.cratemusic.app ships Decks' own icons, in app/decks/public/icons
+    assert detect_changed_images(["app/web/public/icons/logo.svg"]) == {
+        "site",
+        "ryoku-site",
+    }
+
+
+def test_decks_site_change_only_selects_the_decks_site_image() -> None:
+    assert detect_changed_images(["app/decks/src/pages/index.astro"]) == {"decks-site"}
 
 
 def test_ryoku_site_release_env_names_its_image() -> None:
@@ -348,6 +359,7 @@ def test_backend_change_selects_backend_compatibility_group() -> None:
         ("app/listen/Dockerfile.dockerignore", {"listen"}),
         ("app/cast-receiver/Dockerfile.dockerignore", {"cast-receiver"}),
         ("app/ryoku/Dockerfile.dockerignore", {"ryoku-site"}),
+        ("app/decks/Dockerfile.dockerignore", {"decks-site"}),
         ("app/web/README.md", {"site"}),
         (".github/workflows/build-images.yml", set(IMAGE_SPECS)),
         (".github/workflows/build-image.yml", set(IMAGE_SPECS)),
@@ -582,10 +594,18 @@ WEB_REFERENCE = re.compile(
 WEB_SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".mjs", ".astro", ".css")
 
 
-def _ryoku_web_copies() -> set[str]:
-    """app/web sources the ryoku-site image copies, as change-detection patterns."""
+# Sites that build on app/web through the @crate-web alias.
+WEB_SITES = ("ryoku", "decks")
+
+
+def _site_dockerfile(site: str) -> Path:
+    return ROOT / f"app/{site}/Dockerfile"
+
+
+def _site_web_copies(site: str) -> set[str]:
+    """app/web sources a site's image copies, as change-detection patterns."""
     copies = set()
-    for line in RYOKU_DOCKERFILE.read_text().splitlines():
+    for line in _site_dockerfile(site).read_text().splitlines():
         parts = line.split()
         if parts[:1] != ["COPY"] or any(part.startswith("--") for part in parts):
             continue
@@ -648,11 +668,11 @@ def _web_dependencies(
     return seen
 
 
-def _ryoku_web_dependencies() -> set[str]:
+def _site_web_dependencies(site: str) -> set[str]:
     web = ROOT / "app/web"
     return {
         str(path.relative_to(ROOT))
-        for path in _web_dependencies(ROOT / "app/ryoku/src", web)
+        for path in _web_dependencies(ROOT / f"app/{site}/src", web)
     }
 
 
@@ -695,23 +715,25 @@ def test_web_dependency_walker_follows_every_reference_form(tmp_path: Path) -> N
     }
 
 
-def test_ryoku_site_patterns_match_exactly_what_its_image_copies() -> None:
+@pytest.mark.parametrize("site", WEB_SITES)
+def test_site_patterns_match_exactly_what_its_image_copies(site: str) -> None:
     web_patterns = {
         pattern
-        for pattern in IMAGE_SPECS["ryoku-site"].patterns
+        for pattern in IMAGE_SPECS[f"{site}-site"].patterns
         if pattern.startswith("app/web/")
     }
-    assert web_patterns == _ryoku_web_copies()
+    assert web_patterns == _site_web_copies(site)
     assert not any(
         pattern.startswith(("app/web/src/content", "app/web/src/**"))
         for pattern in web_patterns
     )
 
 
-def test_ryoku_image_copies_every_app_web_file_the_ryoku_site_imports() -> None:
-    dependencies = _ryoku_web_dependencies()
-    assert dependencies, "app/ryoku no longer imports @crate-web"
-    copies = _ryoku_web_copies()
+@pytest.mark.parametrize("site", WEB_SITES)
+def test_site_image_copies_every_app_web_file_the_site_imports(site: str) -> None:
+    dependencies = _site_web_dependencies(site)
+    assert dependencies, f"app/{site} no longer imports @crate-web"
+    copies = _site_web_copies(site)
     assert {
         path
         for path in dependencies
@@ -719,21 +741,21 @@ def test_ryoku_image_copies_every_app_web_file_the_ryoku_site_imports() -> None:
     } == set()
 
 
-def _ryoku_shared_copies() -> set[str]:
-    """app/shared files the ryoku-site image copies (the bar's hover scramble)."""
+def _site_shared_copies(site: str) -> set[str]:
+    """app/shared files a site's image copies (the bar's hover scramble)."""
     return {
         source
-        for line in RYOKU_DOCKERFILE.read_text().splitlines()
+        for line in _site_dockerfile(site).read_text().splitlines()
         if line.startswith("COPY ") and "--" not in line
         for source in line.split()[1:-1]
         if source.startswith("app/shared/")
     }
 
 
-def _ryoku_shared_imports() -> set[str]:
-    """app/shared files that app/ryoku/src reaches by relative import."""
+def _site_shared_imports(site: str) -> set[str]:
+    """app/shared files that a site's sources reach by relative import."""
     found = set()
-    for source in (ROOT / "app/ryoku/src").rglob("*"):
+    for source in (ROOT / f"app/{site}/src").rglob("*"):
         if not source.is_file() or source.suffix not in WEB_SOURCE_SUFFIXES:
             continue
         for reference in _web_references(source.read_text(errors="ignore")):
@@ -746,19 +768,21 @@ def _ryoku_shared_imports() -> set[str]:
     return found
 
 
-def test_ryoku_image_copies_every_shared_file_the_ryoku_site_imports() -> None:
-    imports = _ryoku_shared_imports()
-    assert imports, "app/ryoku no longer imports app/shared"
-    assert imports <= _ryoku_shared_copies()
+@pytest.mark.parametrize("site", WEB_SITES)
+def test_site_image_copies_every_shared_file_the_site_imports(site: str) -> None:
+    imports = _site_shared_imports(site)
+    assert imports, f"app/{site} no longer imports app/shared"
+    assert imports <= _site_shared_copies(site)
 
 
-def test_ryoku_site_watches_exactly_the_shared_files_its_image_copies() -> None:
+@pytest.mark.parametrize("site", WEB_SITES)
+def test_site_watches_exactly_the_shared_files_its_image_copies(site: str) -> None:
     shared_patterns = {
         pattern
-        for pattern in IMAGE_SPECS["ryoku-site"].patterns
+        for pattern in IMAGE_SPECS[f"{site}-site"].patterns
         if pattern.startswith("app/shared/")
     }
-    assert shared_patterns == _ryoku_shared_copies()
+    assert shared_patterns == _site_shared_copies(site)
 
 
 @pytest.mark.parametrize(
@@ -769,7 +793,7 @@ def test_ryoku_site_watches_exactly_the_shared_files_its_image_copies() -> None:
         "app/web/src/lib/blog.ts",
     ],
 )
-def test_blog_edit_does_not_rebuild_the_ryoku_site(path: str) -> None:
+def test_blog_edit_does_not_rebuild_the_other_sites(path: str) -> None:
     assert detect_changed_images([path]) == {"site"}
 
 
@@ -856,7 +880,8 @@ def test_job_aliasing_a_shared_anchor_is_unchanged_until_that_anchor_changes() -
     ) == set(release_manifest.ALL_IMAGE_SPECS)
 
 
-def test_deploy_tooling_ci_runs_when_the_ryoku_web_sources_change() -> None:
+@pytest.mark.parametrize("site", WEB_SITES)
+def test_deploy_tooling_ci_runs_when_a_site_web_sources_change(site: str) -> None:
     import yaml
 
     workflow = yaml.safe_load(
@@ -865,7 +890,7 @@ def test_deploy_tooling_ci_runs_when_the_ryoku_web_sources_change() -> None:
     triggers = workflow.get("on", workflow.get(True))
     watched = [
         pattern
-        for pattern in IMAGE_SPECS["ryoku-site"].patterns
+        for pattern in IMAGE_SPECS[f"{site}-site"].patterns
         if pattern.startswith("app/web/src/")
     ]
     for event in ("push", "pull_request"):

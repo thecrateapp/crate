@@ -1,0 +1,228 @@
+---
+// The controller mappings of the released Decks, extracted from its source by
+// scripts/extract-controllers.mjs. Every one is in the HTML; the page filters.
+import DownloadCall from "../components/DownloadCall.astro";
+import data from "../data/controllers.json";
+import Site from "../layouts/Site.astro";
+
+const TYPES = ["all", "MIDI", "HID", "USB bulk"];
+const count = data.mappings.length;
+---
+
+<Site title="Controllers · Decks" description={`The ${count} controller mappings included with Decks, searchable.`}>
+  <section class="section page-head">
+    <p class="eyebrow"><b>Decks</b> controllers</p>
+    <h1 class="display">Controllers.</h1>
+    <p class="lede">
+      The {count} mappings included with {data.tag}, all of them from Mixxx and written by its community.
+      Included is not tested: we have no hardware to check them on. A controller that is not here may still work with a
+      mapping of your own.
+    </p>
+  </section>
+  <section class="section list">
+    <div class="filters">
+      <input type="search" aria-label="Search mappings" placeholder="Maker or model" autocomplete="off" data-search />
+      <fieldset>
+        <legend class="sr">Type</legend>
+        {
+          TYPES.map((type) => (
+            <label>
+              <input type="radio" name="type" value={type} checked={type === "all"} />
+              <span>{type === "all" ? "All" : type}</span>
+            </label>
+          ))
+        }
+      </fieldset>
+      <p class="count" data-count aria-live="polite">{count} of {count} mappings</p>
+    </div>
+    <ul>
+      {
+        data.mappings.map((mapping) => (
+          <li data-mapping={mapping.file}>
+            <span class="name">{mapping.name}</span>
+            <span class="type">{mapping.type}</span>
+            <span class="author">{mapping.author}</span>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="none" data-none hidden>No mapping matches.</p>
+    <p><a class="u-link" href="https://docs.cratemusic.app/decks/controllers">Controllers in the manual</a></p>
+  </section>
+  <DownloadCall />
+</Site>
+
+<script>
+  import data from "../data/controllers.json";
+  import { searchMappings, type Mapping } from "../lib/controllers";
+
+  const search = document.querySelector<HTMLInputElement>("[data-search]")!;
+  const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-mapping]"));
+  const count = document.querySelector<HTMLElement>("[data-count]")!;
+  const none = document.querySelector<HTMLElement>("[data-none]")!;
+
+  function filter() {
+    const type = document.querySelector<HTMLInputElement>('input[name="type"]:checked')!.value;
+    const found = new Set(
+      searchMappings(data.mappings as Mapping[], search.value, type as Mapping["type"] | "all").map((m) => m.file),
+    );
+    for (const row of rows) row.hidden = !found.has(row.dataset.mapping!);
+    count.textContent = `${found.size} of ${rows.length} mappings`;
+    none.hidden = found.size > 0;
+  }
+
+  search.addEventListener("input", filter);
+  for (const radio of document.querySelectorAll('input[name="type"]')) radio.addEventListener("change", filter);
+  // A reload may keep what was typed
+  filter();
+</script>
+
+<style>
+  .page-head {
+    display: grid;
+    gap: 22px;
+    padding-bottom: 6vh;
+  }
+
+  .page-head h1 {
+    font-size: clamp(40px, 7vw, 96px);
+  }
+
+  .lede {
+    margin: 0;
+    max-width: 62ch;
+    color: var(--fg-2);
+    font-size: clamp(17px, 1.8vw, 20px);
+    line-height: 1.55;
+  }
+
+  .list {
+    padding-top: 0;
+  }
+
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 22px;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+
+  input[type="search"] {
+    flex: 1 1 260px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(10, 10, 15, 0.82);
+    color: var(--fg);
+    font: 16px var(--sans);
+  }
+
+  input[type="search"]:focus-visible {
+    border-color: var(--cyan-hi);
+    outline: none;
+  }
+
+  fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  label {
+    position: relative;
+  }
+
+  label input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  label span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--fg-2);
+    font-size: 14px;
+    pointer-events: none;
+  }
+
+  label input:checked + span {
+    border-color: var(--cyan-hi);
+    color: var(--fg);
+  }
+
+  label input:focus-visible + span {
+    outline: 2px solid var(--cyan-hi);
+    outline-offset: 2px;
+  }
+
+  .count {
+    margin: 0;
+    color: var(--fg-3);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  ul {
+    margin: 0 0 24px;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) 90px minmax(0, 2fr);
+    gap: 16px;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+
+  li[hidden] {
+    display: none;
+  }
+
+  .type,
+  .author {
+    color: var(--fg-3);
+    font-size: 13px;
+  }
+
+  .type {
+    font-family: var(--mono);
+  }
+
+  .none {
+    color: var(--fg-2);
+  }
+
+  @media (max-width: 700px) {
+    li {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .author {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

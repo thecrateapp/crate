@@ -149,6 +149,16 @@ const GlobalCatalog = lazy(() =>
     default: m.GlobalCatalog,
   })),
 );
+const CrateBrain = lazy(() =>
+  import("@/pages/CrateBrain").then((m) => ({
+    default: m.CrateBrain,
+  })),
+);
+const CatalogFacetsRedirect = lazy(() =>
+  import("@/pages/CrateBrain").then((m) => ({
+    default: m.CatalogFacetsRedirect,
+  })),
+);
 
 function ProfileRedirect() {
   const { user, loading, hasCapability } = useAuth();
@@ -231,6 +241,7 @@ const UPCOMING_CURATION = [
 ] as const;
 const SYSTEM_PLAYLISTS_WRITE = ["curation.playlists.write"] as const;
 const FEDERATION_NODES_VIEW = ["federation.nodes.view"] as const;
+const LIBRARY_METADATA_WRITE = ["library.metadata.write"] as const;
 export default function App() {
   return (
     <BrowserRouter>
@@ -589,6 +600,21 @@ export default function App() {
                       <GlobalCatalog />
                     </RequireCapabilities>
                   }
+                />
+                <Route
+                  path="brain"
+                  element={
+                    <RequireCapabilities anyOf={LIBRARY_METADATA_WRITE}>
+                      <CrateBrain />
+                    </RequireCapabilities>
+                  }
+                />
+                {/* The page was "Catalog facets" before it became the Crate
+                    Brain integration page; old links open its Artist facets
+                    section (covered in CrateBrain.test.tsx). */}
+                <Route
+                  path="catalog-facets"
+                  element={<CatalogFacetsRedirect />}
                 />
               </Route>
             </Routes>

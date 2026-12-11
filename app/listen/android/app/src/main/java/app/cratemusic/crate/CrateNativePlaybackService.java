@@ -274,6 +274,13 @@ public class CrateNativePlaybackService extends MediaLibraryService {
 
     // The Cast queue refill (CQ) reads the queue through this provider.
     private final NativeCastQueueSource.Provider castQueueProvider = this::castQueueSnapshot;
+    // While a Cast session is connected the receiver's plays are
+    // CastPlayReporter's: the local reporter hands over (phase CR).
+    private final CastPlayReportingHost.RemotePlaybackListener castPlaybackListener =
+        active -> {
+            NativePlayReporting reporting = playReporting;
+            if (reporting != null) reporting.onRemotePlaybackChanged(active);
+        };
 
     public final class LocalBinder extends Binder {
         CrateNativePlaybackService getService() {
@@ -664,6 +671,8 @@ public class CrateNativePlaybackService extends MediaLibraryService {
         );
         NativeEventSequence.advanceTo(durableEventLog.maxSequence());
         startPlayReporting();
+        CastPlayReportingHost.addRemotePlaybackListener(castPlaybackListener);
+        castPlaybackListener.onRemotePlaybackChanged(CastPlayReportingHost.isRemoteActive());
         checkpointStore = new PlaybackCheckpointStore(this);
         restoreCheckpoint();
         MediaSession.Callback sessionCallback = new MediaSession.Callback() {
@@ -1941,6 +1950,7 @@ public class CrateNativePlaybackService extends MediaLibraryService {
 
     @Override
     public void onDestroy() {
+        CastPlayReportingHost.removeRemotePlaybackListener(castPlaybackListener);
         stopPlayReporting();
         NativeCastQueueSource.detach(castQueueProvider);
         disarmNetworkRecovery();

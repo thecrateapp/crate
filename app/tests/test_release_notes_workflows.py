@@ -8,6 +8,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 RELEASE_STEPS = {
     "build-android.yml": "Attach signed Android artifacts to GitHub Release",
     "build-desktop.yml": "Attach desktop artifacts to GitHub Release",
+    "build-ios.yml": "Attach the IPA and source to the GitHub Release",
     "build-installer.yml": "Attach the installer to the GitHub Release",
     "vdj-plugin-release.yml": "Publish the VirtualDJ plugin release",
 }

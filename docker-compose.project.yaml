@@ -150,6 +150,35 @@ services:
       traefik.http.routers.ryoku.tls: true
       traefik.http.routers.ryoku.tls.certresolver: letsencrypt
 
+  crate-decks-site:
+    image: ${CRATE_DECKS_SITE_IMAGE:-${CRATE_IMAGE_REGISTRY:-ghcr.io}/${CRATE_IMAGE_OWNER:-thecrateapp}/crate-decks-site:${CRATE_IMAGE_TAG:-latest}}
+    build:
+      context: .
+      dockerfile: app/decks/Dockerfile
+      args:
+        DECKS_RELEASES: ${DECKS_RELEASES:-live}
+        DECKS_BUILD_STAMP: ${DECKS_BUILD_STAMP:-}
+    container_name: crate-decks-site
+    restart: unless-stopped
+    # Demo audio and captures stay out of the image and git; `make decks-media-sync` uploads them.
+    volumes:
+      - ./media/decks:/usr/share/nginx/media:ro
+    healthcheck:
+      test: [CMD-SHELL, "wget -q -O /dev/null -T 3 http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - crate
+    labels:
+      traefik.enable: true
+      traefik.docker.network: crate
+      traefik.http.routers.decks.rule: Host(`decks.cratemusic.app`)
+      traefik.http.routers.decks.entryPoints: websecure
+      traefik.http.services.decks.loadbalancer.server.port: 80
+      traefik.http.routers.decks.tls: true
+      traefik.http.routers.decks.tls.certresolver: letsencrypt
+
 networks:
   crate:
     external: true

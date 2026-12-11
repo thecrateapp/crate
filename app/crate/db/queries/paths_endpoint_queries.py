@@ -6,6 +6,14 @@ from sqlalchemy import text
 
 from crate.db.queries.paths_shared import _canonical_reference_params
 from crate.db.tx import optional_scope
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
+
+
+def _facet_reference(value: str) -> tuple[str, str] | None:
+    dimension, separator, slug = str(value).partition(":")
+    if not separator or dimension not in ARTIST_FACET_DIMENSIONS or not slug:
+        return None
+    return dimension, slug
 
 
 def fetch_bliss_vectors_for_endpoint(
@@ -114,6 +122,46 @@ def fetch_bliss_vectors_for_endpoint(
             )
             return [list(r["bliss_vector"]) for r in rows]
 
+        if endpoint_type == "facet":
+            reference = _facet_reference(value)
+            if not reference:
+                return []
+            dimension, slug = reference
+            rows = (
+                s.execute(
+                    text("""
+                    WITH artist_vectors AS (
+                        SELECT artist.id AS artist_id, t.bliss_vector,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY artist.id
+                                   ORDER BY COALESCE(t.lastfm_playcount, 0) DESC, t.id
+                               ) AS artist_track_rank
+                        FROM artist_facet_assignments f
+                        JOIN library_artists artist ON artist.id = f.artist_id
+                        JOIN library_albums album ON album.artist = artist.name
+                        JOIN library_tracks t ON t.album_id = album.id
+                        WHERE f.dimension = :dimension
+                          AND f.slug = COALESCE((
+                              SELECT alias.slug
+                              FROM artist_facet_aliases alias
+                              WHERE alias.dimension = :dimension
+                                AND alias.alias_slug = :slug
+                              LIMIT 1
+                          ), :slug)
+                          AND t.bliss_vector IS NOT NULL
+                    )
+                    SELECT bliss_vector FROM artist_vectors
+                    WHERE artist_track_rank <= 3
+                    ORDER BY artist_id
+                    LIMIT 200
+                """),
+                    {"dimension": dimension, "slug": slug},
+                )
+                .mappings()
+                .all()
+            )
+            return [list(row["bliss_vector"]) for row in rows]
+
     return []
 
 
@@ -201,6 +249,32 @@ def resolve_endpoint_label(endpoint_type: str, value: str, *, session=None) -> s
                 .first()
             )
             return row["name"] if row else value
+
+        if endpoint_type == "facet":
+            reference = _facet_reference(value)
+            if not reference:
+                return value
+            dimension, slug = reference
+            row = (
+                s.execute(
+                    text("""
+                    SELECT name FROM artist_facet_assignments
+                    WHERE dimension = :dimension
+                      AND slug = COALESCE((
+                          SELECT alias.slug
+                          FROM artist_facet_aliases alias
+                          WHERE alias.dimension = :dimension
+                            AND alias.alias_slug = :slug
+                          LIMIT 1
+                      ), :slug)
+                    ORDER BY name LIMIT 1
+                """),
+                    {"dimension": dimension, "slug": slug},
+                )
+                .mappings()
+                .first()
+            )
+            return f"{dimension}: {row['name']}" if row else f"{dimension}: {slug}"
 
     return value
 

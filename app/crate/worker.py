@@ -853,6 +853,16 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("analyze_playlist_stems",),
     ),
     (
+        "crate.worker_handlers.entities",
+        "ENTITY_TASK_HANDLERS",
+        (
+            "generate_entity_description",
+            "infer_entity_artist",
+            "sweep_entity_artists",
+            "import_entity_seed",
+        ),
+    ),
+    (
         "crate.worker_handlers.ai_proposals",
         "AI_PROPOSAL_TASK_HANDLERS",
         (
@@ -861,6 +871,7 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "propose_genre_taxonomy_node",
             "refine_music_path",
             "analyze_artist_hero_candidate",
+            "infer_artist_facets",
         ),
     ),
     (
@@ -892,6 +903,19 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "federation_build_catalog_digests",
             "federation_fetch_peer_summaries",
         ),
+    ),
+    (
+        "crate.worker_handlers.catalog_facets",
+        "CATALOG_FACETS_TASK_HANDLERS",
+        (
+            "sync_catalog_artist_facets",
+            "refresh_catalog_facets",
+        ),
+    ),
+    (
+        "crate.worker_handlers.catalog_registry",
+        "CATALOG_REGISTRY_TASK_HANDLERS",
+        ("sync_catalog_registry",),
     ),
     (
         "crate.worker_handlers.global_catalog",

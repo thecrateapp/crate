@@ -108,6 +108,10 @@ const loaders: Record<string, MarkdownLoader> = {
     import("../../../docs/technical/05-enrichment-acquisition-and-integrations.md?raw").then(
       (module) => module.default,
     ),
+  "docs/technical/scenes-and-labels.md": () =>
+    import("../../../docs/technical/scenes-and-labels.md?raw").then(
+      (module) => module.default,
+    ),
   "docs/technical/06-audio-analysis-similarity-and-discovery.md": () =>
     import("../../../docs/technical/06-audio-analysis-similarity-and-discovery.md?raw").then(
       (module) => module.default,
@@ -234,6 +238,10 @@ const loaders: Record<string, MarkdownLoader> = {
     ),
   "docs/technical/crate-operator.md": () =>
     import("../../../docs/technical/crate-operator.md?raw").then(
+      (module) => module.default,
+    ),
+  "docs/technical/crate-brain.md": () =>
+    import("../../../docs/technical/crate-brain.md?raw").then(
       (module) => module.default,
     ),
   "docs/technical/upgrade-v2-to-v3.md": () =>

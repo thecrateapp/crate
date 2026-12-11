@@ -66,10 +66,32 @@ const DYNAMIC_SELECTS: Record<string, string> = {
     "Release type options are returned by the catalog API.",
   "app/ui/src/pages/Playlists.tsx:AdminSelect:categoryFilter":
     "Playlist category facets come from the API and include server-defined categories.",
-  "app/ui/src/pages/Playlists.tsx:AdminSelect:rule.value":
-    "Rule value choices depend on the selected field and catalog facets.",
-  'app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:String(rule.value ?? "")':
-    "Rule value choices depend on the selected field and catalog facets.",
+  "app/ui/src/pages/Playlists.tsx:AdminSelect:dropdownConfig.facetDimension ? artistFacetRuleValue(rule.value, dropdownOptions) : rule.value":
+    "Rule value choices depend on the selected field and catalog facets, including approved artist facet values from /api/facets/artists.",
+  'app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:dropdownConfig.facetDimension ? artistFacetRuleValue( rule.value, dropdownOptions, ) : String(rule.value ?? "")':
+    "Rule value choices depend on the selected field and catalog facets, including approved artist facet values from /api/facets/artists.",
+  "app/ui/src/pages/Playlists.tsx:AdminSelect:rule.field":
+    "Smart rule Field is a static catalogue of more than seven fields; it spreads the shared ARTIST_FACET_RULE_FIELDS module, which this scanner cannot resolve across files.",
+  "app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:rule.field":
+    "Smart rule Field is a static catalogue of more than seven fields; it spreads the shared ARTIST_FACET_RULE_FIELDS module, which this scanner cannot resolve across files.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:sceneKind":
+    "Scene kind is a required form field with five typed SCENE_KIND_OPTIONS validated by the API.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:anchor":
+    "Anchor labels come from the entity API.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:broader":
+    "Parent scenes come from the entity API.",
+  "app/ui/src/components/entities/EntityEditDrawer.tsx:AdminSelect:rawTag":
+    "Hybrid raw tags come from the tag search API.",
+  "app/ui/src/components/entities/EntityMergeDialog.tsx:AdminSelect:target":
+    "Merge destinations come from the entity search API.",
+  "app/ui/src/components/genres/FacetAssignmentsEditor.tsx:AdminSelect:dimension":
+    "Facet dimensions are the server-defined list returned by the facet inventory API (GENRE_FACET_DIMENSIONS); categorical form field.",
+  'app/ui/src/components/genres/FacetAssignmentsEditor.tsx:AdminSelect:picked ? sourceKey(picked) : ""':
+    "Assignment sources are hybrid tags returned by the facet-source search API for the current query.",
+  "app/ui/src/components/genres/GenreFacetsPane.tsx:AdminSelect:dimension":
+    "Dimension filter choices are the server-defined dimensions returned by the facet inventory API, plus All.",
+  "app/ui/src/components/genres/GenreMergeDialog.tsx:AdminSelect:targetSlug":
+    "Merge targets are the genres of the runtime taxonomy, excluding the source genre.",
   "app/ui/src/pages/Playlists.tsx:AdminSelect:rule.op":
     "Approved1AP operator Select; comparator options vary with the rule field type.",
   "app/ui/src/pages/PlaylistEditor.tsx:AdminSelect:rule.op":
@@ -86,12 +108,19 @@ const DYNAMIC_SELECTS: Record<string, string> = {
     "Locales are obtained from translation bundle metadata; the wrapper is checked per caller.",
   "app/ui/src/pages/I18nReview.tsx:FilterSelect:sourceFilter":
     "Source versions are obtained from translation bundles; the wrapper is checked per caller.",
+  "app/ui/src/components/artist/ArtistFacetInferenceDialog.tsx:AdminSelect:dimension":
+    "Categorical form field of the add-facet dialog; its choices are the four typed FACET_DIMENSIONS of the catalog contract, mapped once.",
+  "app/ui/src/components/crate-brain/artist-facets/CatalogRejectionsPanel.tsx:AdminSelect:dimension":
+    "Categorical form field of the clear-rejection form; its choices are the four typed FACET_DIMENSIONS of the catalog contract, mapped once.",
+  'app/ui/src/components/crate-brain/artist-facets/CatalogPolicyPanel.tsx:AdminSelect:policy.min_confidence[dimension] ?? "medium"':
+    "Per-dimension minimum confidence: one form field per catalog dimension over the three typed FACET_CONFIDENCES; the row is rendered once per dimension.",
 };
 
 type FormSelect = { choices: number; sites: number; reason: string };
 // Diego's1AQ amendment: categorical form fields use Select, while existing filter chips stay.
 // Exact cardinality and site count prevent blanket exemptions or accidental extra controls.
 const FORM_SELECTS: Record<string, FormSelect> = {
+
   "app/listen/src/components/crates/CrateForm.tsx:Select:values.visibility": {
     choices: 2,
     sites: 1,
@@ -191,6 +220,19 @@ const FORM_SELECTS: Record<string, FormSelect> = {
     reason:
       "Search scope form field;1AQ search-layout feedback, same rules/library values.",
   },
+  "app/ui/src/components/genres/SuppressValueDialog.tsx:AdminSelect:mode": {
+    choices: 2,
+    sites: 1,
+    reason:
+      "What a suppression does (hide or lower confidence) is a categorical form field of the dialog, not a filter.",
+  },
+  "app/ui/src/components/genres/SuppressValueDialog.tsx:AdminSelect:minConfidence":
+    {
+      choices: 2,
+      sites: 1,
+      reason:
+        "Minimum confidence a suppression keeps is a categorical form field of the dialog, not a filter.",
+    },
 };
 
 function unwrap(node: ts.Expression): ts.Expression {

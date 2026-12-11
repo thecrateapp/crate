@@ -1,0 +1,433 @@
+"""Authenticated local-library scene and label APIs."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Annotated, TypeVar
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+from crate.ai.contracts import AIConfigurationError
+from crate.api import cache_events
+from crate.api.openapi_responses import (
+    AUTH_ERROR_RESPONSES,
+    error_response,
+    merge_responses,
+)
+from crate.api.permissions import require_permission
+from crate.api.schemas.common import TaskEnqueueResponse
+from crate.api.schemas.entities import (
+    AliasRequest,
+    AnchorRequest,
+    EntityAssignmentRequest,
+    EntityListOut,
+    EntityMemberListOut,
+    EntityMutationOut,
+    EntitySweepRequest,
+    LabelCreate,
+    LabelOut,
+    LabelUpdate,
+    MergeRequest,
+    RawTagLinksRequest,
+    SceneCreate,
+    SceneKind,
+    SceneOut,
+    SceneUpdate,
+)
+from crate.db.queries.entities import (
+    EntityKind,
+    get_entity,
+    get_entity_page,
+    list_entities,
+)
+from crate.db.repositories import entities as repository
+from crate.entities import EntityValidationError
+from crate.llm.prompts.entity_description import ENTITY_DESCRIPTION_ACTIONS
+from crate.worker_handlers.entities import ARTIST_ACTION
+
+_RESPONSES = merge_responses(
+    AUTH_ERROR_RESPONSES,
+    {
+        404: error_response("Entity or artist not found."),
+        409: error_response("The entity change conflicts with existing data."),
+        422: error_response("Invalid entity attributes or membership."),
+    },
+)
+_T = TypeVar("_T")
+_ViewLimit = Annotated[int, Query(ge=1, le=200)]
+_ViewOffset = Annotated[int, Query(ge=0)]
+_CURATE = "curation.genres.write"
+_ASSIGN = "library.metadata.write"
+_VIEW = "library.view"
+
+
+def _entity_or_404(kind: EntityKind, slug: str) -> dict:
+    entity = get_entity(kind, slug)
+    if entity is None:
+        raise HTTPException(404, f"Unknown {kind}: {slug}")
+    return entity
+
+
+def _entity_page_or_404(kind: EntityKind, slug: str, limit: int, offset: int) -> dict:
+    entity = get_entity_page(kind, slug, limit=limit, offset=offset)
+    if entity is None:
+        raise HTTPException(404, f"Unknown {kind}: {slug}")
+    return entity
+
+
+def _write(operation: Callable[..., _T], *args, **kwargs) -> _T:
+    try:
+        return operation(*args, **kwargs)
+    except repository.EntityNotFoundError as error:
+        raise HTTPException(404, str(error)) from error
+    except repository.EntityConflictError as error:
+        raise HTTPException(409, str(error)) from error
+    except EntityValidationError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+def _invalidate(kind: EntityKind, *slugs: str, artist_id: int | None = None) -> None:
+    artist = (f"artist:{artist_id}",) if artist_id is not None else ()
+    cache_events.broadcast_invalidation(
+        "library", "browse:artists", *artist, *(f"{kind}:{slug}" for slug in slugs)
+    )
+    cache_events.wait_for_cache_invalidation()
+
+
+def _attributes(
+    body: SceneCreate | SceneUpdate | LabelCreate | LabelUpdate,
+    *,
+    entity_kind: EntityKind | None = None,
+    entity: dict | None = None,
+) -> dict:
+    attrs = body.model_dump(exclude_unset=True)
+    if task_id := attrs.pop("ai_task_id", None):
+        if entity is None:
+            raise HTTPException(422, "A description draft requires an existing entity")
+        attrs.update(
+            _description_metadata(
+                task_id, entity_kind, entity, attrs.get("description")
+            )
+        )
+    if any(
+        field in attrs and attrs[field] is None
+        for field in ("name", "kind", "reviewed")
+    ):
+        raise HTTPException(422, "Name, kind and reviewed cannot be null")
+    return attrs
+
+
+def _description_metadata(
+    task_id: str, kind: EntityKind | None, entity: dict, description: str | None
+) -> dict:
+    from crate.db.queries.tasks import get_task
+
+    task = get_task(task_id) or {}
+    params = task.get("params") or {}
+    result = task.get("result") or {}
+    if (
+        task.get("type") != "generate_entity_description"
+        or task.get("status") != "completed"
+        or params.get("kind") != kind
+        or params.get("slug") != entity["slug"]
+        or (
+            params.get("entity_uid")
+            and params["entity_uid"] != str(entity["entity_uid"])
+        )
+        or not description
+        or result.get("description") != description
+        or not result.get("model")
+    ):
+        raise HTTPException(
+            422, "Description must match a completed draft for this entity"
+        )
+    return {"description_source": "ai", "description_model": result["model"]}
+
+
+def _queue_enrichment(
+    task_type: str, action: str, actor: dict, params: dict, dedup_key: str
+) -> dict:
+    from crate.ai.consumers import accept_action
+    from crate.db.repositories.tasks import (
+        create_task_dedup,
+        find_active_task_by_type_params,
+    )
+
+    try:
+        acceptance = accept_action(action)
+    except AIConfigurationError as error:
+        raise HTTPException(
+            422, detail={"code": error.code, "message": error.message}
+        ) from error
+    payload = {**params, "actor_user_id": actor.get("id"), "ai_acceptance": acceptance}
+    task_id = create_task_dedup(task_type, payload, dedup_key=dedup_key)
+    if task_id is None:
+        task_id = find_active_task_by_type_params(task_type, dedup_key=dedup_key)
+    if task_id is None:
+        raise HTTPException(409, "Entity enrichment is already running")
+    return {"task_id": task_id}
+
+
+def _router_for(entity_kind: EntityKind) -> APIRouter:
+    router = APIRouter(prefix=f"/api/{entity_kind}s", tags=["genres"])
+    output = SceneOut if entity_kind == "scene" else LabelOut
+
+    if entity_kind == "scene":
+
+        @router.post(
+            "/enrichment/sweep",
+            response_model=TaskEnqueueResponse,
+            responses=_RESPONSES,
+            summary="Queue an artist entity enrichment sweep",
+        )
+        def sweep(request: Request, body: EntitySweepRequest):
+            actor = require_permission(request, _ASSIGN)
+            return _queue_enrichment(
+                "sweep_entity_artists",
+                ARTIST_ACTION,
+                actor,
+                {"limit": body.limit},
+                "artist-entities-sweep",
+            )
+
+    @router.post(
+        "/{slug}/description/generate",
+        response_model=TaskEnqueueResponse,
+        responses=_RESPONSES,
+        summary=f"Queue a draft {entity_kind} description",
+    )
+    def generate_description(request: Request, slug: str):
+        actor = require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug)
+        return _queue_enrichment(
+            "generate_entity_description",
+            ENTITY_DESCRIPTION_ACTIONS[entity_kind],
+            actor,
+            {
+                "kind": entity_kind,
+                "slug": entity["slug"],
+                "entity_uid": str(entity["entity_uid"]),
+            },
+            f"entity-description:{entity_kind}:{entity['entity_uid']}",
+        )
+
+    @router.get(
+        "",
+        response_model=EntityListOut,
+        responses=_RESPONSES,
+        summary=f"List {entity_kind}s",
+    )
+    def list_route(
+        request: Request,
+        q: Annotated[str | None, Query(max_length=200)] = None,
+        kind: SceneKind | None = None,
+        reviewed: bool | None = None,
+        limit: _ViewLimit = 50,
+        offset: _ViewOffset = 0,
+    ):
+        require_permission(request, _VIEW)
+        if entity_kind == "label" and kind is not None:
+            raise HTTPException(422, "Kind is a scene filter")
+        items, total = list_entities(
+            entity_kind,
+            q=q,
+            scene_kind=kind,
+            reviewed=reviewed,
+            limit=limit,
+            offset=offset,
+        )
+        return {"items": items, "total": total}
+
+    def create_route(request: Request, body: SceneCreate | LabelCreate):
+        require_permission(request, _CURATE)
+        result = _write(
+            repository.create_entity, entity_kind, _attributes(body), source="manual"
+        )
+        _invalidate(entity_kind, result["slug"])
+        return result
+
+    create_route.__annotations__["body"] = (
+        SceneCreate if entity_kind == "scene" else LabelCreate
+    )
+    router.add_api_route(
+        "",
+        create_route,
+        methods=["POST"],
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Create a {entity_kind}",
+    )
+
+    @router.get(
+        "/{slug}/artists",
+        response_model=EntityMemberListOut,
+        responses=_RESPONSES,
+        summary=f"List artists in a {entity_kind}",
+    )
+    def members(
+        request: Request, slug: str, limit: _ViewLimit = 50, offset: _ViewOffset = 0
+    ):
+        require_permission(request, _VIEW)
+        entity = _entity_page_or_404(entity_kind, slug, limit, offset)
+        return {"items": entity["members"], "total": entity["artist_count"]}
+
+    @router.put(
+        "/{slug}/artists/{artist_id}",
+        response_model=EntityMutationOut,
+        responses=_RESPONSES,
+        summary=f"Assign an artist to a {entity_kind}",
+    )
+    def assign(
+        request: Request,
+        slug: str,
+        artist_id: int,
+        body: EntityAssignmentRequest | None = None,
+    ):
+        require_permission(request, _ASSIGN)
+        entity = _entity_or_404(entity_kind, slug)
+        options = body.model_dump() if body is not None else {}
+        _write(
+            repository.assign_artist,
+            entity_kind,
+            artist_id,
+            entity["slug"],
+            source="manual",
+            **options,
+        )
+        _invalidate(entity_kind, entity["slug"], artist_id=artist_id)
+        return {"ok": True, "slug": entity["slug"]}
+
+    @router.delete(
+        "/{slug}/artists/{artist_id}",
+        response_model=EntityMutationOut,
+        responses=_RESPONSES,
+        summary=f"Remove an artist from a {entity_kind}",
+    )
+    def unassign(request: Request, slug: str, artist_id: int):
+        require_permission(request, _ASSIGN)
+        entity = _entity_or_404(entity_kind, slug)
+        _write(repository.unassign_artist, entity_kind, artist_id, entity["slug"])
+        _invalidate(entity_kind, entity["slug"], artist_id=artist_id)
+        return {"ok": True, "slug": entity["slug"]}
+
+    @router.put(
+        "/{slug}/raw-tags",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Replace hybrid raw tag links for a {entity_kind}",
+    )
+    def set_raw_tags(request: Request, slug: str, body: RawTagLinksRequest):
+        require_permission(request, _CURATE)
+        result = _write(
+            repository.set_raw_tag_links, entity_kind, slug, body.genre_slugs
+        )
+        _invalidate(entity_kind, result["slug"])
+        return result
+
+    @router.post(
+        "/{slug}/aliases",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Add a {entity_kind} alias",
+    )
+    def add_alias(request: Request, slug: str, body: AliasRequest):
+        require_permission(request, _CURATE)
+        result = _write(repository.add_alias, entity_kind, slug, body.alias)
+        _invalidate(entity_kind, result["slug"])
+        return result
+
+    @router.delete(
+        "/{slug}/aliases/{alias_slug}",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Remove a {entity_kind} alias",
+    )
+    def remove_alias(request: Request, slug: str, alias_slug: str):
+        require_permission(request, _CURATE)
+        result = _write(repository.remove_alias, entity_kind, slug, alias_slug)
+        _invalidate(entity_kind, result["slug"])
+        return result
+
+    @router.post(
+        "/{slug}/merge",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Merge a {entity_kind} into another",
+    )
+    def merge(request: Request, slug: str, body: MergeRequest):
+        require_permission(request, _CURATE)
+        source = _entity_or_404(entity_kind, slug)
+        result = _write(
+            repository.merge_entities, entity_kind, source["slug"], body.into
+        )
+        _invalidate(entity_kind, source["slug"], result["slug"])
+        return result
+
+    if entity_kind == "scene":
+
+        @router.put(
+            "/{slug}/anchors",
+            response_model=SceneOut,
+            responses=_RESPONSES,
+            summary="Set a scene's anchor labels",
+        )
+        def set_anchors(request: Request, slug: str, body: AnchorRequest):
+            require_permission(request, _CURATE)
+            result = _write(repository.set_anchors, slug, body.label_slugs)
+            _invalidate("scene", result["slug"])
+            return result
+
+    @router.get(
+        "/{slug}",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Get {entity_kind} details",
+    )
+    def detail(
+        request: Request, slug: str, limit: _ViewLimit = 50, offset: _ViewOffset = 0
+    ):
+        require_permission(request, _VIEW)
+        return _entity_page_or_404(entity_kind, slug, limit, offset)
+
+    def update(request: Request, slug: str, body: SceneUpdate | LabelUpdate):
+        require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug) if body.ai_task_id else None
+        result = _write(
+            repository.update_entity,
+            entity_kind,
+            slug,
+            _attributes(body, entity_kind=entity_kind, entity=entity),
+        )
+        _invalidate(entity_kind, result["slug"])
+        return result
+
+    update.__annotations__["body"] = (
+        SceneUpdate if entity_kind == "scene" else LabelUpdate
+    )
+    router.add_api_route(
+        "/{slug}",
+        update,
+        methods=["PATCH"],
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Edit a {entity_kind}",
+    )
+
+    @router.delete(
+        "/{slug}",
+        response_model=EntityMutationOut,
+        responses=_RESPONSES,
+        summary=f"Delete a {entity_kind} without members",
+    )
+    def delete(request: Request, slug: str):
+        require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug)
+        _write(repository.delete_entity, entity_kind, entity["slug"])
+        _invalidate(entity_kind, entity["slug"])
+        return {"ok": True, "slug": entity["slug"]}
+
+    return router
+
+
+scenes_router = _router_for("scene")
+labels_router = _router_for("label")

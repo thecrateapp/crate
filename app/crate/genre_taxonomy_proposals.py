@@ -16,7 +16,7 @@ from crate.db.queries.genres_library_catalog import list_unmapped_genres_for_inf
 from crate.db.queries.genres_library_detail import get_genre_detail
 from crate.db.queries.sound_intelligence import get_sound_intelligence_health
 from crate.db.repositories.genres_taxonomy_edges import VALID_RELATION_TYPES
-from crate.genre_facets import normalize_genre_facets
+from crate.genre_facets import normalize_genre_facets, slugify_facet
 from crate.genre_taxonomy import get_genre_catalog
 
 log = logging.getLogger(__name__)
@@ -136,13 +136,13 @@ def node_proposal_input_fingerprint(slug: str) -> str | None:
 
 
 def build_genre_taxonomy_node_proposal(
-    slug: str, *, ai_call: dict | None = None
+    slug: str, *, ai_call: dict | None = None, facet_intent: bool = False
 ) -> dict:
     canonical_slug = _normalize_slug(slug)
     catalog = get_genre_catalog()
     node = catalog.get(canonical_slug)
     raw_evidence = None if node else _raw_genre_evidence(canonical_slug)
-    if not node and not raw_evidence:
+    if (facet_intent and node) or (not node and not raw_evidence):
         return {"ok": False, "reason": "unknown_node", "slug": canonical_slug}
 
     candidate_targets = [
@@ -199,24 +199,44 @@ def build_genre_taxonomy_node_proposal(
         )
 
     from crate.llm.prompts.genre_taxonomy_node_proposal import (
+        GenreTaxonomyNodeProposalResponse,
         generate_genre_taxonomy_node_proposal,
+        generate_raw_tag_facet_proposal,
     )
 
-    response = generate_genre_taxonomy_node_proposal(
-        genre_name=genre_name,
-        slug=canonical_slug,
-        source_kind=source_kind,
-        current_description=current_description,
-        current_relations=current_relations,
-        aliases=aliases,
-        seed_artists=seed_artists,
-        sample_albums=sample_albums,
-        cooccurring_genres=cooccurring_genres,
-        artist_count=artist_count,
-        album_count=album_count,
-        candidate_targets=candidate_targets,
-        ai_call=ai_call,
-    )
+    if facet_intent:
+        # A compact candidate list keeps the CPU model's input predictable.
+        candidate_slugs = [target["slug"] for target in candidate_targets[:24]]
+        allowed_targets = set(candidate_slugs)
+        triage = generate_raw_tag_facet_proposal(
+            name=genre_name, candidate_slugs=candidate_slugs, ai_call=ai_call
+        )
+        draft = triage.model_dump()
+        if canonical_slug == "instrumental":
+            # This exact tag denotes the absence of vocals in Crate. Genres such
+            # as instrumental rock still go through normal model classification.
+            draft = {
+                "recommended_action": "classify_facet",
+                "facets": [{"dimension": "vocals", "name": "Instrumental"}],
+                "reasoning": "In Crate, this tag describes the absence of vocals.",
+            }
+        response = GenreTaxonomyNodeProposalResponse.model_validate(draft)
+    else:
+        response = generate_genre_taxonomy_node_proposal(
+            genre_name=genre_name,
+            slug=canonical_slug,
+            source_kind=source_kind,
+            current_description=current_description,
+            current_relations=current_relations,
+            aliases=aliases,
+            seed_artists=seed_artists,
+            sample_albums=sample_albums,
+            cooccurring_genres=cooccurring_genres,
+            artist_count=artist_count,
+            album_count=album_count,
+            candidate_targets=candidate_targets,
+            ai_call=ai_call,
+        )
 
     revalidate_call(ai_call)
     recommended_action = getattr(response, "recommended_action", "needs_review")
@@ -225,15 +245,31 @@ def build_genre_taxonomy_node_proposal(
         "alias_existing",
         "delete_marginal",
         "classify_facet",
+        "classify_hybrid",
         "needs_review",
     }
     if recommended_action not in valid_actions:
         recommended_action = "needs_review"
-    if source_kind != "raw_genre" and recommended_action == "classify_facet":
+    if source_kind != "raw_genre" and recommended_action in {
+        "classify_facet",
+        "classify_hybrid",
+    }:
+        recommended_action = "needs_review"
+
+    recommended_target_slug = _normalize_slug(
+        str(getattr(response, "recommended_target_slug", "") or "")
+    )
+    if recommended_target_slug not in allowed_targets:
+        recommended_target_slug = None
+    if (
+        facet_intent
+        and recommended_action == "alias_existing"
+        and not recommended_target_slug
+    ):
         recommended_action = "needs_review"
 
     facet_suggestions: list[dict] = []
-    if recommended_action == "classify_facet":
+    if recommended_action in {"classify_facet", "classify_hybrid"}:
         raw_facets = [
             (
                 facet.model_dump()
@@ -253,12 +289,35 @@ def build_genre_taxonomy_node_proposal(
             log.info(
                 "Invalid facet suggestion returned for raw genre %s", canonical_slug
             )
-        if not facet_suggestions:
+        if recommended_action == "classify_hybrid" and recommended_target_slug:
+            target = catalog[recommended_target_slug]
+            genre_terms = {
+                slugify_facet(recommended_target_slug),
+                slugify_facet(target.get("name") or recommended_target_slug),
+            }
+            genre_aliases = {
+                slugify_facet(alias) for alias in (target.get("aliases") or [])
+            }
+            # Aliases can also describe a real facet in other dimensions.
+            facet_suggestions = [
+                facet
+                for facet in facet_suggestions
+                if facet["slug"] not in genre_terms
+                and not (
+                    facet["dimension"] in {"scene", "sound"}
+                    and facet["slug"] in genre_aliases
+                )
+            ]
+        if not facet_suggestions or (
+            recommended_action == "classify_hybrid" and not recommended_target_slug
+        ):
             recommended_action = "needs_review"
+    if recommended_action == "classify_facet":
+        recommended_target_slug = None
 
     relation_proposals = []
     for suggestion in response.relations:
-        if recommended_action == "classify_facet":
+        if recommended_action in {"classify_facet", "classify_hybrid"}:
             break
         relation_type = suggestion.relation_type
         if relation_type not in VALID_RELATION_TYPES:
@@ -299,7 +358,7 @@ def build_genre_taxonomy_node_proposal(
         for alias in response.aliases
         if alias.strip() and len(alias.strip()) <= 80
     ]
-    if recommended_action == "classify_facet":
+    if recommended_action in {"classify_facet", "classify_hybrid"}:
         description = ""
         aliases = []
         relation_proposals = []
@@ -307,11 +366,6 @@ def build_genre_taxonomy_node_proposal(
         eq_reasoning = ""
     else:
         facet_suggestions = []
-    recommended_target_slug = _normalize_slug(
-        str(getattr(response, "recommended_target_slug", "") or "")
-    )
-    if recommended_target_slug not in allowed_targets:
-        recommended_target_slug = None
 
     return {
         "ok": True,

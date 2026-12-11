@@ -53,13 +53,12 @@ describe("blog calendar", () => {
     }
   });
 
-  it("publishes every written post", () => {
-    const published = new Set(
-      calendar.filter((item) => item.status === "published").map((item) => item.slug),
-    );
+  it("matches each written post's draft flag to its calendar status", () => {
+    const entries = new Map(calendar.map((item) => [item.slug, item]));
     for (const file of posts) {
-      expect(published, file).toContain(file.replace(/\.md$/, ""));
-      expect(frontmatter(file).draft, file).toBe(false);
+      const entry = entries.get(file.replace(/\.md$/, ""));
+      expect(entry, file).toBeDefined();
+      expect(frontmatter(file).draft, file).toBe(entry!.status !== "published");
     }
   });
 
@@ -114,8 +113,8 @@ describe("blog calendar", () => {
     let excerpts = 0;
     for (const file of posts) {
       const text = readFileSync(`${postsDir}${file}`, "utf8");
-      for (const [, language, metadata] of text.matchAll(
-        /^```(\S+)([^\n]*)\n[\s\S]*?^```[ \t]*$/gm,
+      for (const [, language, metadata, body] of text.matchAll(
+        /^```(\S+)([^\n]*)\n([\s\S]*?)^```[ \t]*$/gm,
       )) {
         const source = metadata.match(/\bsource="([^"]+)"/)?.[1];
         const commit = metadata.match(/\bcommit="([^"]+)"/)?.[1];
@@ -123,6 +122,10 @@ describe("blog calendar", () => {
         // Authored shell commands use the documented terminal format.
         if (language === "sh" && !source) {
           expect(metadata, context).toMatch(/\btitle="[^"]+"/);
+          continue;
+        }
+        if (language === "json" && /\bexample="true"/.test(metadata)) {
+          expect(() => JSON.parse(body!)).not.toThrow();
           continue;
         }
         excerpts++;

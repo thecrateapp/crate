@@ -42,6 +42,7 @@ DEFAULT_SCHEDULES = {
     "backup_policies_tick": 300,  # 5min — start due backup policies, verify, drill (BK3)
     "backup_alerts": 300,  # 5min — push backup alerts and refresh backup metrics (BK6)
     "cleanup_user_data_exports": 3600,  # 1h — expire account data exports
+    "refresh_catalog_facets": 86400,  # 24h — sweep artists when the catalog changes
 }
 
 SCHEDULED_TASKS = [
@@ -83,6 +84,9 @@ BACKUP_POLICY_SCHEDULED_TASKS = {"backup_policies_tick"}
 # Backup alerts and metrics (BK6): while backups are in use, that is with the
 # engine on, a destination, or an alert still open (so it can resolve).
 BACKUP_ALERT_SCHEDULED_TASKS = {"backup_alerts"}
+# Only scheduled while a catalog URL (crate-brain) is configured: without one,
+# nothing asks the catalog.
+CATALOG_FACETS_SCHEDULED_TASKS = {"refresh_catalog_facets"}
 
 
 def get_schedules() -> dict[str, int]:
@@ -168,7 +172,20 @@ def _scheduled_task_enabled(task_type: str) -> bool:
     if task_type in BACKUP_ALERT_SCHEDULED_TASKS:
         return _backups_in_use()
 
+    if task_type in CATALOG_FACETS_SCHEDULED_TASKS:
+        return _has_catalog_brain_url()
+
     return True
+
+
+def _has_catalog_brain_url() -> bool:
+    try:
+        from crate.worker_handlers.catalog_facets import catalog_configured
+
+        return catalog_configured()
+    except Exception:
+        log.debug("Unable to read the catalog URL", exc_info=True)
+        return False
 
 
 def _has_scheduled_backup_policies() -> bool:

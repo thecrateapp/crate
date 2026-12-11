@@ -16,6 +16,7 @@ import {
   type PersonalizedRadioStation,
   type PersonalizedRadioStationsResponse,
   type RadioGenre,
+  type RadioFacet,
   type RadioSearchResponse,
   type SearchResult,
 } from "./radio-model";
@@ -45,16 +46,21 @@ export function useRadioController() {
     const timer = window.setTimeout(async () => {
       dispatch({ type: "search-started" });
       try {
-        const [searchData, genresData] = await Promise.all([
+        const [searchData, genresData, facetsData] = await Promise.all([
           api<RadioSearchResponse>(
             `/api/catalog/search?q=${encodeURIComponent(query)}&limit=5`,
           ),
           api<RadioGenre[]>("/api/genres"),
+          // Facets only add seeds: a failed facet read (or a server without
+          // the route) must not turn a valid catalog search into an error.
+          api<RadioFacet[]>("/api/facets/artists").catch(
+            () => [] as RadioFacet[],
+          ),
         ]);
         if (!active) return;
         dispatch({
           type: "search-succeeded",
-          value: buildSearchResults(searchData, genresData, query),
+          value: buildSearchResults(searchData, genresData, query, facetsData),
         });
       } catch {
         if (active) dispatch({ type: "search-failed" });

@@ -1,7 +1,7 @@
 """Schema models for browse artist and album endpoints."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
@@ -62,6 +62,12 @@ class GenreProfileResponse(BaseModel):
     weight: float | None = None
     share: float | None = None
     percent: int | None = None
+
+
+class GenreFacetProfileResponse(BaseModel):
+    dimension: str
+    slug: str
+    name: str
 
 
 class ArtistBrowseItemResponse(IdentityFieldsMixin):
@@ -134,6 +140,21 @@ class ArtistAlbumSummaryResponse(IdentityFieldsMixin):
     source_url: str | None = None
 
 
+class ArtistSceneResponse(BaseModel):
+    slug: str
+    name: str
+    kind: Literal["city", "region", "national", "collective", "translocal"]
+    place: str | None = None
+    source: str
+
+
+class ArtistLabelResponse(BaseModel):
+    slug: str
+    name: str
+    role: str | None = None
+    source: str
+
+
 class ArtistDetailResponse(IdentityFieldsMixin):
     model_config = ConfigDict(extra="allow")
 
@@ -148,6 +169,10 @@ class ArtistDetailResponse(IdentityFieldsMixin):
     primary_format: str | None = None
     genres: list[str] = Field(default_factory=list)
     genre_profile: list[GenreProfileResponse] = Field(default_factory=list)
+    facet_profile: list[GenreFacetProfileResponse] = Field(default_factory=list)
+    scenes: list[ArtistSceneResponse] = Field(default_factory=list)
+    entity_suggestion_task_id: str | None = None
+    labels: list[ArtistLabelResponse] = Field(default_factory=list)
     manual_genres: list[str] = Field(default_factory=list)
     issue_count: int
     is_v2: bool

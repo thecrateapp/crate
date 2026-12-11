@@ -199,6 +199,39 @@ placement only (`linux_desktop_theme_snapshot`); do not reintroduce GTK palette/
 - **Volume caveat:** Listen's player volume is the webview's own gain, not the system
   volume, so desktop widgets do not offer it (the Ryoku bar plugin dropped its slider).
 
+## Updates and quitting
+
+- **Updater.** `tauri-plugin-updater` reads
+  `https://github.com/thecrateapp/crate/releases/latest/download/latest.json` and trusts the
+  minisign public key in `tauri.conf.json` (`plugins.updater.pubkey`). The private key and its
+  password live in the repo secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and, as a backup, in `~/.tauri/crate-updater.*` on
+  Diego's Mac. Losing the key means no installed client can be updated again: they must
+  reinstall by hand. Rotating it does the same, so do not.
+- `createUpdaterArtifacts` is not in `tauri.conf.json`: `scripts/tauri-cli.mjs` adds it only when
+  `TAURI_SIGNING_PRIVATE_KEY` is set (tag builds; the workflow exposes the secret to tags only).
+  Without the key `tauri build` would fail, so local and fork builds stay unsigned.
+- `latest.json` is built by the `updater-manifest` job of `build-desktop.yml` (after all three
+  matrix jobs) with `scripts/updater-manifest.mjs`. Tauri validates the whole file, so the script
+  fails when any of macOS arm64/Intel, Linux AppImage or Windows NSIS has no `.sig`.
+  The asset names the script expects come from `collect-artifacts.sh` and `make
+tauri-build-macos-testers` (`Crate-macos-{arm64,intel}-<v>.app.tar.gz`).
+- Only macOS, Windows and the AppImage update themselves (`desktop_update_in_place`); `.deb`,
+  `.rpm` and the Arch package only link to the release page.
+- The updater cannot run from a path with a symlink (`/tmp` on macOS): test from `/private/tmp`
+  with a throwaway key and `dangerousInsecureTransportProtocol` plus a local `latest.json`.
+  Give the test build its own `identifier` so it neither hands off to a running Crate through the
+  single-instance plugin nor touches its keyring.
+- The first release with the updater cannot be reached by installs without it: those update by
+  hand once. The ad-hoc signature changes with every build, so macOS may ask for the Keychain
+  or the login again after an update (accepted risk R11).
+- **Quitting.** Never call `app.exit` for a user quit: `graceful_exit::request_exit` tells Listen
+  (`crate:quit-requested`), which closes the open play and waits for its POST (`exit-flush.ts`,
+  2 s), then calls `quit_app`; Rust forces the exit at 2.5 s and a second request exits at
+  once. `prevent_exit` is ignored for `AppHandle::exit`, so only system-initiated exits
+  (`code: None`) are held back in `on_exit_requested`. Register new work to flush on exit with
+  `registerExitFlusher`.
+
 ## Vendored crates
 
 - `vendor/wry`: resolves WebKitGTK 2.42 cookie symbols dynamically so the binary still

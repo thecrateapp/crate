@@ -100,6 +100,32 @@ services:
     networks:
       - crate-dev
 
+  # Precomputed music catalog (crate-brain). Off unless the `brain` profile is on
+  # AND CRATE_BRAIN_URL points here (see .env.example): both, or neither.
+  # The image is local: `make dev-brain-image CRATE_BRAIN_SRC=<checkout>`.
+  # No activator: the dev catalog is static, and a writer could prune its files.
+  crate-brain:
+    image: ${CRATE_BRAIN_IMAGE:-crate-brain:local}
+    pull_policy: never
+    container_name: crate-dev-crate-brain
+    profiles: [brain]
+    restart: unless-stopped
+    volumes:
+      # Read-only: catalog.sqlite may be a relative symlink inside the directory.
+      - ${CRATE_BRAIN_CATALOG_DIR:-./data/crate-brain/catalog}:/catalog:ro
+      - dev_crate_brain_state:/state
+    # Loopback only, for curl checks from the host. Containers use crate-brain:8077.
+    ports:
+      - "127.0.0.1:${CRATE_BRAIN_DEV_PORT:-8077}:8077"
+    networks:
+      - crate-dev
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8077/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
   api:
     build:
       context: ./app
@@ -120,6 +146,7 @@ services:
       - POSTGRES_SUPERUSER_PASSWORD=crate
       - POSTGRES_SUPERUSER_DB=crate
       - CRATE_RUNTIME=api
+      - CRATE_CORS_EXTRA_ORIGINS=${CRATE_CORS_EXTRA_ORIGINS:-http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174}
       - CRATE_MCP_ENABLED=${CRATE_MCP_ENABLED:-false}
       - CRATE_MCP_ACTIONS_ENABLED=${CRATE_MCP_ACTIONS_ENABLED:-false}
       - CRATE_MCP_OAUTH_ENABLED=${CRATE_MCP_OAUTH_ENABLED:-false}
@@ -189,6 +216,10 @@ services:
       - BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY:-}
       - CRATE_MEDIA_WORKER_URL=http://media-worker:8687
       - CRATE_MEDIA_WORKER_MAX_ACTIVE=${CRATE_MEDIA_WORKER_MAX_ACTIVE:-1}
+      # Catalog facets (crate-brain): the admin status probe and the sweep gate read
+      # the URL. No token here: the API only calls /v1/health. Empty means unset.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - CRATE_READPLANE_SERVICE_TOKEN=crate-dev-readplane-service-token-at-least-32-bytes
     volumes:
       - ./app/crate:/app/crate:ro
@@ -250,6 +281,12 @@ services:
       - CRATE_MCP_OAUTH_ALLOW_LOCALHOST=${CRATE_MCP_OAUTH_ALLOW_LOCALHOST:-false}
       - SENTRY_SERVICE=worker-default
       - CRATE_POSTGRES_STATEMENT_TIMEOUT_MS=${CRATE_WORKER_POSTGRES_STATEMENT_TIMEOUT_MS:-900000}
+      # Catalog facets (crate-brain): unset, the feature is off. The scheduler, the
+      # enrichment step and "Infer facets" read it in the worker, the sweeps in the
+      # maintenance worker. Empty means unset; the token is a secret.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TOKEN=${CRATE_BRAIN_TOKEN:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - SENTRY_DSN=${SENTRY_WORKERS_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-development}
       - SENTRY_RELEASE=${SENTRY_RELEASE:-}
@@ -437,6 +474,12 @@ services:
       - CRATE_MCP_OAUTH_ALLOW_LOCALHOST=${CRATE_MCP_OAUTH_ALLOW_LOCALHOST:-false}
       - SENTRY_SERVICE=worker-maintenance
       - CRATE_POSTGRES_STATEMENT_TIMEOUT_MS=${CRATE_WORKER_POSTGRES_STATEMENT_TIMEOUT_MS:-900000}
+      # Catalog facets (crate-brain): unset, the feature is off. The scheduler, the
+      # enrichment step and "Infer facets" read it in the worker, the sweeps in the
+      # maintenance worker. Empty means unset; the token is a secret.
+      - CRATE_BRAIN_URL=${CRATE_BRAIN_URL:-}
+      - CRATE_BRAIN_TOKEN=${CRATE_BRAIN_TOKEN:-}
+      - CRATE_BRAIN_TIMEOUT_SECONDS=${CRATE_BRAIN_TIMEOUT_SECONDS:-}
       - SENTRY_DSN=${SENTRY_WORKERS_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-development}
       - SENTRY_RELEASE=${SENTRY_RELEASE:-}
@@ -761,5 +804,6 @@ volumes:
   dev_data:
   dev_cache:
   dev_slskd:
+  dev_crate_brain_state:
   dev_caddy_data:
   dev_caddy_config:

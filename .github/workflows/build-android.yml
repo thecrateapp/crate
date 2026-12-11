@@ -82,6 +82,8 @@ jobs:
           src/lib/native-secure-session.test.ts
           src/lib/media-access.test.ts
           src/lib/native-output-router.test.ts
+          src/lib/app-update.test.ts
+          src/lib/android-update-driver.test.ts
           src/contexts/use-media-session.test.tsx
         working-directory: app/listen
 
@@ -176,6 +178,13 @@ jobs:
           echo "apk_dest=$APK_DEST" >> "$GITHUB_OUTPUT"
           echo "aab_dest=$AAB_DEST" >> "$GITHUB_OUTPUT"
 
+      - name: Write the in-app update manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: >-
+          node app/listen/scripts/android-update-manifest.mjs
+          "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
+          "${{ steps.rename.outputs.apk_dest }}" android-latest.json
+
       - name: Upload signed APK build artifact
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v7
@@ -205,6 +214,7 @@ jobs:
             ${{ steps.rename.outputs.apk_dest }}
             ${{ steps.rename.outputs.aab_dest }}
             crate.apk
+            android-latest.json
           body: |
             ## Crate — ${{ github.ref_name }}
 

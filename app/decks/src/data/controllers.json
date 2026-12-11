@@ -1,0 +1,989 @@
+{
+ "tag": "decks-v1.0.0-beta",
+ "mappings": [
+  {
+   "name": "Akai LPD8",
+   "author": "Rob K",
+   "type": "MIDI",
+   "file": "Akai-LPD8-RK.midi.xml"
+  },
+  {
+   "name": "Akai MPD24",
+   "author": "klico",
+   "type": "MIDI",
+   "file": "Akai MPD24.midi.xml"
+  },
+  {
+   "name": "Allen&Heath Xone K1/K2/K3",
+   "author": "Be",
+   "type": "MIDI",
+   "file": "Allen and Heath Xone K2.midi.xml"
+  },
+  {
+   "name": "American Audio Radius 2000 CH1",
+   "author": "Markus Steinbauer",
+   "type": "MIDI",
+   "file": "American Audio RADIUS 2000 CH1.midi.xml"
+  },
+  {
+   "name": "American Audio Radius 2000 CH2",
+   "author": "Markus Steinbauer",
+   "type": "MIDI",
+   "file": "American Audio RADIUS 2000 CH2.midi.xml"
+  },
+  {
+   "name": "American Audio VMS2",
+   "author": "Stefan Nuernberger",
+   "type": "MIDI",
+   "file": "American Audio VMS2.midi.xml"
+  },
+  {
+   "name": "American Audio VMS4/4.1",
+   "author": "Anders Gunnarsson & Sean M. Pappalardo",
+   "type": "MIDI",
+   "file": "American Audio VMS4.midi.xml"
+  },
+  {
+   "name": "Arturia KeyLab Mk 1",
+   "author": "Sam Whited",
+   "type": "MIDI",
+   "file": "ArturiaKeyLab.midi.xml"
+  },
+  {
+   "name": "Behringer BCD2000",
+   "author": "Golzo",
+   "type": "MIDI",
+   "file": "Behringer BCD2000.midi.xml"
+  },
+  {
+   "name": "Behringer BCD3000",
+   "author": "Aposto",
+   "type": "MIDI",
+   "file": "Behringer BCD3000.midi.xml"
+  },
+  {
+   "name": "Behringer BCD3000 Advanced",
+   "author": "Joachim",
+   "type": "MIDI",
+   "file": "Behringer BCD3000 Advanced.midi.xml"
+  },
+  {
+   "name": "Behringer BCR2000",
+   "author": "Christian",
+   "type": "MIDI",
+   "file": "Behringer BCR2000.midi.xml"
+  },
+  {
+   "name": "Behringer CMD Micro",
+   "author": "tecywiz121",
+   "type": "MIDI",
+   "file": "Behringer CMD Micro.midi.xml"
+  },
+  {
+   "name": "Behringer CMD MM-1",
+   "author": "Swiftb0y",
+   "type": "MIDI",
+   "file": "Behringer CMD MM1.midi.xml"
+  },
+  {
+   "name": "Behringer CMD STUDIO 4a",
+   "author": "Craig Easton",
+   "type": "MIDI",
+   "file": "Behringer CMDStudio4a.midi.xml"
+  },
+  {
+   "name": "Behringer DDM4000",
+   "author": "Christian",
+   "type": "MIDI",
+   "file": "Behringer DDM4000.midi.xml"
+  },
+  {
+   "name": "Denon DN SC2000",
+   "author": "Jan Riewe, Moba",
+   "type": "MIDI",
+   "file": "Denon DN SC2000.midi.xml"
+  },
+  {
+   "name": "Denon HS5500",
+   "author": "Owen Williams",
+   "type": "MIDI",
+   "file": "Denon DN HS5500.midi.xml"
+  },
+  {
+   "name": "Denon MC3000 v0.995",
+   "author": "BeMixxx",
+   "type": "MIDI",
+   "file": "Denon MC3000.midi.xml"
+  },
+  {
+   "name": "Denon MC4000",
+   "author": "Tim Rae",
+   "type": "MIDI",
+   "file": "Denon MC4000.midi.xml"
+  },
+  {
+   "name": "Denon MC6000MK2",
+   "author": "Uwe Klotz a/k/a tapir",
+   "type": "MIDI",
+   "file": "Denon-MC6000MK2.midi.xml"
+  },
+  {
+   "name": "Denon MC7000",
+   "author": "OsZ, JL",
+   "type": "MIDI",
+   "file": "Denon-MC7000.midi.xml"
+  },
+  {
+   "name": "DJ TechTools MIDI Fighter",
+   "author": "RJ Ryan",
+   "type": "MIDI",
+   "file": "DJTechTools MIDI Fighter.midi.xml"
+  },
+  {
+   "name": "DJ TechTools MIDI Fighter Spectra",
+   "author": "Sam Whited",
+   "type": "MIDI",
+   "file": "DJ TechTools MIDI Fighter Spectra.midi.xml"
+  },
+  {
+   "name": "DJ TechTools MIDI Fighter Twister",
+   "author": "tock203, Sam Whited",
+   "type": "MIDI",
+   "file": "DJ TechTools MIDI Fighter Twister.midi.xml"
+  },
+  {
+   "name": "DJ-Tech CDJ-101",
+   "author": "zestoi",
+   "type": "MIDI",
+   "file": "DJ-Tech CDJ-101.midi.xml"
+  },
+  {
+   "name": "DJ-Tech DJM-101",
+   "author": "zestoi",
+   "type": "MIDI",
+   "file": "DJ-Tech DJM-101.midi.xml"
+  },
+  {
+   "name": "DJ-Tech i-Mix Reload",
+   "author": "vininim",
+   "type": "MIDI",
+   "file": "DJ-Tech i-Mix Reload.midi.xml"
+  },
+  {
+   "name": "DJ-Tech Kontrol One",
+   "author": "Rob K",
+   "type": "MIDI",
+   "file": "DJ-Tech Kontrol One.midi.xml"
+  },
+  {
+   "name": "DJ-Tech MIX-101",
+   "author": "rasda",
+   "type": "MIDI",
+   "file": "DJ-Tech Mix-101.midi.xml"
+  },
+  {
+   "name": "DJ-Tech Mixer One",
+   "author": "Rob K",
+   "type": "MIDI",
+   "file": "DJ-Tech Mixer One.midi.xml"
+  },
+  {
+   "name": "Dummy Device (Screens)",
+   "author": "A. Colombier",
+   "type": "HID",
+   "file": "Dummy Device Screen.hid.xml"
+  },
+  {
+   "name": "EKS Otus HID",
+   "author": "Ilkka Tuohela",
+   "type": "HID",
+   "file": "EKS Otus.hid.xml"
+  },
+  {
+   "name": "Electrix Tweaker",
+   "author": "Be",
+   "type": "MIDI",
+   "file": "Electrix Tweaker.midi.xml"
+  },
+  {
+   "name": "Evolution X-Session",
+   "author": "Amias Channer",
+   "type": "MIDI",
+   "file": "Evolution_Xsession.midi.xml"
+  },
+  {
+   "name": "FaderFox DJ2",
+   "author": "Sacha Berger, Gosseyn",
+   "type": "MIDI",
+   "file": "FaderFoxDJ2.midi.xml"
+  },
+  {
+   "name": "Gemini CDMP-7000 L",
+   "author": "djtrinidad",
+   "type": "MIDI",
+   "file": "Gemini CDMP-7000 L audio.midi.xml"
+  },
+  {
+   "name": "Gemini CDMP-7000 R",
+   "author": "djtrinidad",
+   "type": "MIDI",
+   "file": "Gemini CDMP-7000 R audio.midi.xml"
+  },
+  {
+   "name": "Gemini FirstMix",
+   "author": "mcsquared88",
+   "type": "MIDI",
+   "file": "Gemini FirstMix.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console 4-Mx",
+   "author": "josepma",
+   "type": "MIDI",
+   "file": "Hercules DJ Console 4-Mx.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console Mac Edition",
+   "author": "Daniel Svensson",
+   "type": "MIDI",
+   "file": "Hercules DJ Console Mac Edition.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console MK1",
+   "author": "zestoi changes for mk1 by ewanuno",
+   "type": "HID",
+   "file": "Hercules DJ Console Mk1.hid.xml"
+  },
+  {
+   "name": "Hercules DJ Console Mk2",
+   "author": "Garth Dahlstrom",
+   "type": "MIDI",
+   "file": "Hercules DJ Console Mk2.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console MK2 HID",
+   "author": "zestoi",
+   "type": "HID",
+   "file": "Hercules DJ Console Mk2.hid.xml"
+  },
+  {
+   "name": "Hercules DJ Console MK4",
+   "author": "Dj kork",
+   "type": "MIDI",
+   "file": "Hercules DJ Console Mk4.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console RMX",
+   "author": "Anders Gunnarsson",
+   "type": "MIDI",
+   "file": "Hercules DJ Console RMX.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console RMX Advanced",
+   "author": "Anders Gunnarsson",
+   "type": "MIDI",
+   "file": "Hercules DJ Console RMX Advanced.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Console RMX HID",
+   "author": "richterskala",
+   "type": "HID",
+   "file": "Hercules DJ Console RMX.hid.xml"
+  },
+  {
+   "name": "Hercules DJ Console RMX2",
+   "author": "Circuitfry",
+   "type": "MIDI",
+   "file": "Hercules DJ Console RMX 2.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Control AIR",
+   "author": "rojaro",
+   "type": "MIDI",
+   "file": "Hercules DJ Control AIR.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Control Instinct",
+   "author": "Mich Wyser",
+   "type": "MIDI",
+   "file": "Hercules DJ Control Instinct.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Control MP3",
+   "author": "Vittorio Colao",
+   "type": "MIDI",
+   "file": "Hercules DJ Control MP3.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Control MP3 e2 / MP3 LE / Glow",
+   "author": "Neale Pickett",
+   "type": "USB bulk",
+   "file": "Hercules DJ Control MP3 e2.bulk.xml"
+  },
+  {
+   "name": "Hercules DJ Control MP3 e2 / MP3 LE / Glow",
+   "author": "Gianfe, Taucher and SBlaisot",
+   "type": "MIDI",
+   "file": "Hercules DJ Control MP3 e2.midi.xml"
+  },
+  {
+   "name": "Hercules DJ Control MP3 HID",
+   "author": "Shalty\nAdaptation for the MP3 reusing the work on the Mk1 by zestoy/ewanuno",
+   "type": "HID",
+   "file": "Hercules DJ Control MP3.hid.xml"
+  },
+  {
+   "name": "Hercules DJ Control Steel",
+   "author": "Stephane List, from the work of Anders Gunnarsson",
+   "type": "MIDI",
+   "file": "Hercules DJ Control Steel.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl Compact",
+   "author": "Owen Williams",
+   "type": "MIDI",
+   "file": "Hercules DJControl Compact.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl Inpulse 200",
+   "author": "DJ Phatso for Hercules Technical Support",
+   "type": "MIDI",
+   "file": "Hercules_DJControl_Inpulse_200.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl Inpulse 300",
+   "author": "DJ Phatso for Hercules Technical Support",
+   "type": "MIDI",
+   "file": "Hercules_DJControl_Inpulse_300.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl Inpulse 500",
+   "author": "DJ Phatso, Event1ne and Reset Reboot",
+   "type": "MIDI",
+   "file": "Hercules_DJControl_Inpulse_500.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl Jogvision",
+   "author": "DJ Phatso for Hercules Technical Support",
+   "type": "MIDI",
+   "file": "Hercules_DJControl_Jogvision.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl MIX",
+   "author": "DJ Phatso for Hercules Technical Support, contributions by Kerrick Staley",
+   "type": "MIDI",
+   "file": "Hercules DJControl MIX.midi.xml"
+  },
+  {
+   "name": "Hercules DJControl Starlight",
+   "author": "DJ Phatso for Hercules Technical Support, contributions by Kerrick Staley",
+   "type": "MIDI",
+   "file": "Hercules DJControl Starlight.midi.xml"
+  },
+  {
+   "name": "Hercules P32 DJ",
+   "author": "Be",
+   "type": "MIDI",
+   "file": "Hercules P32 DJ.midi.xml"
+  },
+  {
+   "name": "Icon iControls",
+   "author": "Sam Whited",
+   "type": "MIDI",
+   "file": "Icon-iControls.midi.xml"
+  },
+  {
+   "name": "Icon P1-Nano MIDI 1",
+   "author": "Sam Whited",
+   "type": "MIDI",
+   "file": "Icon-P1Nano.midi.xml"
+  },
+  {
+   "name": "Intech TEK2",
+   "author": "",
+   "type": "MIDI",
+   "file": "Intech TEK2.midi.xml"
+  },
+  {
+   "name": "Ion Discover DJ",
+   "author": "Rick Prokup",
+   "type": "MIDI",
+   "file": "Ion Discover DJ.midi.xml"
+  },
+  {
+   "name": "Ion Discover DJ Pro",
+   "author": "joachim,meltedpianoman",
+   "type": "MIDI",
+   "file": "Ion-Discover-DJ-Pro.midi.xml"
+  },
+  {
+   "name": "Keith McMillen Instruments QuNeo",
+   "author": "Daniel Leja",
+   "type": "MIDI",
+   "file": "KANE_QuNeo.midi.xml"
+  },
+  {
+   "name": "Kontrol DJ KDJ500",
+   "author": "bonkhead and dnine",
+   "type": "MIDI",
+   "file": "Kontrol Dj KDJ500.midi.xml"
+  },
+  {
+   "name": "Korg KAOSS DJ",
+   "author": "Seb Dooris, Fayaaz Ahmed, Lee Arromba, Raphael Quast",
+   "type": "MIDI",
+   "file": "Korg-KAOSS-DJ.midi.xml"
+  },
+  {
+   "name": "Korg nanoKONTROL",
+   "author": "ePoxi",
+   "type": "MIDI",
+   "file": "Korg nanoKONTROL.midi.xml"
+  },
+  {
+   "name": "Korg nanoKONTROL2",
+   "author": "Rob K",
+   "type": "MIDI",
+   "file": "Korg nanoKONTROL 2.midi.xml"
+  },
+  {
+   "name": "Korg nanoPAD2",
+   "author": "Rob K",
+   "type": "MIDI",
+   "file": "Korg nanoPAD2.midi.xml"
+  },
+  {
+   "name": "M-Audio X-Session Pro",
+   "author": "Karli",
+   "type": "MIDI",
+   "file": "M-Audio_Xsession_pro.midi.xml"
+  },
+  {
+   "name": "M-Vave SMC-Mixer",
+   "author": "Sam Whited",
+   "type": "MIDI",
+   "file": "MVave-SMC-Mixer.midi.xml"
+  },
+  {
+   "name": "M-Vave SMK-25 II",
+   "author": "Sam Whited",
+   "type": "MIDI",
+   "file": "MVave-SMK-25-II.midi.xml"
+  },
+  {
+   "name": "MIDI for light",
+   "author": "Michael Stahl / DG3NEC",
+   "type": "MIDI",
+   "file": "Midi_for_light.midi.xml"
+  },
+  {
+   "name": "MIDI Keyboard",
+   "author": "",
+   "type": "MIDI",
+   "file": "Midi-Keyboard.midi.xml"
+  },
+  {
+   "name": "MidiTech MidiControl",
+   "author": "",
+   "type": "MIDI",
+   "file": "MidiTech-MidiControl.midi.xml"
+  },
+  {
+   "name": "Mixman DM2 (Linux)",
+   "author": "Jan Jockusch",
+   "type": "MIDI",
+   "file": "Mixman DM2 (Linux).midi.xml"
+  },
+  {
+   "name": "Mixman DM2 (OS X)",
+   "author": "Joe M.",
+   "type": "MIDI",
+   "file": "Mixman DM2 (OS X).midi.xml"
+  },
+  {
+   "name": "Mixman DM2 (Windows)",
+   "author": "Joe M.",
+   "type": "MIDI",
+   "file": "Mixman DM2 (Windows).midi.xml"
+  },
+  {
+   "name": "MixVibes U-Mix Control 2",
+   "author": "peper",
+   "type": "MIDI",
+   "file": "MixVibes U-Mix Control 2.midi.xml"
+  },
+  {
+   "name": "MixVibes U-Mix Control Pro 2",
+   "author": "tomtom (thomas-8)",
+   "type": "MIDI",
+   "file": "MixVibes U-Mix Control Pro 2.midi.xml"
+  },
+  {
+   "name": "Native Instruments Traktor Kontrol F1",
+   "author": "Ilkka Tuohela",
+   "type": "HID",
+   "file": "Traktor Kontrol F1.hid.xml"
+  },
+  {
+   "name": "Native Instruments Traktor Kontrol S2 Mk1",
+   "author": "leifhelm",
+   "type": "HID",
+   "file": "Traktor Kontrol S2 Mk1.hid.xml"
+  },
+  {
+   "name": "Native Instruments Traktor Kontrol S2 MK2",
+   "author": "Be",
+   "type": "HID",
+   "file": "Traktor Kontrol S2 Mk2.hid.xml"
+  },
+  {
+   "name": "Native Instruments Traktor Kontrol X1",
+   "author": "Ilkka Tuohela <hile@iki.fi>",
+   "type": "MIDI",
+   "file": "Traktor Kontrol X1.midi.xml"
+  },
+  {
+   "name": "Native Instruments Traktor Kontrol Z1",
+   "author": "djantti",
+   "type": "HID",
+   "file": "Traktor Kontrol Z1.hid.xml"
+  },
+  {
+   "name": "Nintendo Wii Remote",
+   "author": "Ilkka Tuohela",
+   "type": "HID",
+   "file": "Nintendo Wiimote.hid.xml"
+  },
+  {
+   "name": "Novation Dicer",
+   "author": "Shaun (DJPandemonium@gmail.com)",
+   "type": "MIDI",
+   "file": "Novation Dicer.midi.xml"
+  },
+  {
+   "name": "Novation Launchpad",
+   "author": "Midiparse",
+   "type": "MIDI",
+   "file": "Novation Launchpad.midi.xml"
+  },
+  {
+   "name": "Novation Launchpad Mini",
+   "author": "marczis",
+   "type": "MIDI",
+   "file": "Novation-Launchpad-Mini.midi.xml"
+  },
+  {
+   "name": "Novation Launchpad Mini MK3",
+   "author": "Christian Neumann",
+   "type": "MIDI",
+   "file": "Novation Launchpad Mini MK3.midi.xml"
+  },
+  {
+   "name": "Novation Launchpad MK2",
+   "author": "Midiparse",
+   "type": "MIDI",
+   "file": "Novation Launchpad MK2.midi.xml"
+  },
+  {
+   "name": "Numark DJ2Go",
+   "author": "Alimantado, mod by Coval",
+   "type": "MIDI",
+   "file": "Numark DJ2Go.midi.xml"
+  },
+  {
+   "name": "Numark DJ2GO2 Touch",
+   "author": "tandy1000",
+   "type": "MIDI",
+   "file": "Numark_DJ2GO2_Touch.midi.xml"
+  },
+  {
+   "name": "Numark iDJ Live II",
+   "author": "Nathan Korth",
+   "type": "MIDI",
+   "file": "Numark iDJ Live II.midi.xml"
+  },
+  {
+   "name": "Numark Mixstream Pro",
+   "author": "danielkinahan and ptrex (aka audministrator)",
+   "type": "MIDI",
+   "file": "Numark-Mixstream-Pro.midi.xml"
+  },
+  {
+   "name": "Numark MIXTRACK",
+   "author": "Matteo (matteo@magm3.com), RAWRR, and uncleeugene",
+   "type": "MIDI",
+   "file": "Numark MIXTRACK.midi.xml"
+  },
+  {
+   "name": "Numark Mixtrack (Pro) 3",
+   "author": "Stéphane Morin",
+   "type": "MIDI",
+   "file": "Numark-Mixtrack-3.midi.xml"
+  },
+  {
+   "name": "Numark MixTrack (Pro) II",
+   "author": "SNOWY, Armen Rizal, ninomp, special thanks to Thomas Preston and Ricecows (rj@ricecows.net)",
+   "type": "MIDI",
+   "file": "Numark Mixtrack 2.midi.xml"
+  },
+  {
+   "name": "Numark Mixtrack Platinum",
+   "author": "Matthew Nicholson",
+   "type": "MIDI",
+   "file": "Numark Mixtrack Platinum.midi.xml"
+  },
+  {
+   "name": "Numark Mixtrack Platinum FX",
+   "author": "Evoixmr mixxx 2.4 version updated from - QGazQ tweaks of Octopussy based on mapping from h67ma, bad1dea5, photoenix, Matthew Nicholson, Ending, Kaj Bostrom",
+   "type": "MIDI",
+   "file": "Numark Mixtrack Platinum FX.midi.xml"
+  },
+  {
+   "name": "Numark MixTrack Pro",
+   "author": "Matteo (matteo@magm3.com), James Ralston, and D. J. Freije (dario2004@gmail.com)",
+   "type": "MIDI",
+   "file": "Numark Mixtrack Pro.midi.xml"
+  },
+  {
+   "name": "Numark Mixtrack Pro FX",
+   "author": "h67ma, bad1dea5, photoenix",
+   "type": "MIDI",
+   "file": "Numark Mixtrack Pro FX.midi.xml"
+  },
+  {
+   "name": "Numark N4",
+   "author": "Swiftb0y",
+   "type": "MIDI",
+   "file": "Numark N4.midi.xml"
+  },
+  {
+   "name": "Numark NS4FX",
+   "author": "Tomáš Bažant, Erik Puschendorf, Matthew Nicholson",
+   "type": "MIDI",
+   "file": "Numark NS4FX.midi.xml"
+  },
+  {
+   "name": "Numark NS6II",
+   "author": "Swiftb0y",
+   "type": "MIDI",
+   "file": "Numark NS6II.midi.xml"
+  },
+  {
+   "name": "Numark NS7",
+   "author": "Anders Gunnarsson",
+   "type": "MIDI",
+   "file": "Numark NS7.midi.xml"
+  },
+  {
+   "name": "Numark Omni Control",
+   "author": "Baxter",
+   "type": "MIDI",
+   "file": "Numark Omni Control.midi.xml"
+  },
+  {
+   "name": "Numark Party Mix",
+   "author": "olaf",
+   "type": "MIDI",
+   "file": "Numark-Party-Mix.midi.xml"
+  },
+  {
+   "name": "Numark Scratch",
+   "author": "Al Hadebe(NotYourAverageAl)",
+   "type": "MIDI",
+   "file": "Numark-Scratch.midi.xml"
+  },
+  {
+   "name": "Numark Total Control",
+   "author": "Smashuu / David Gnedt",
+   "type": "MIDI",
+   "file": "Numark Total Control.midi.xml"
+  },
+  {
+   "name": "Numark V7",
+   "author": "Mike Bucceroni",
+   "type": "MIDI",
+   "file": "Numark V7.midi.xml"
+  },
+  {
+   "name": "Pioneer CDJ HID",
+   "author": "Ilkka Tuohela",
+   "type": "HID",
+   "file": "Pioneer CDJ HID.hid.xml"
+  },
+  {
+   "name": "Pioneer CDJ-2000",
+   "author": "Ilkka Tuohela <hile@iki.fi>",
+   "type": "MIDI",
+   "file": "Pioneer CDJ-2000.midi.xml"
+  },
+  {
+   "name": "Pioneer CDJ-350 CH1",
+   "author": "Kazuaki and DJ Tiger",
+   "type": "MIDI",
+   "file": "Pioneer CDJ-350 Ch1.midi.xml"
+  },
+  {
+   "name": "Pioneer CDJ-350 CH2",
+   "author": "Kazuaki and DJ Tiger",
+   "type": "MIDI",
+   "file": "Pioneer CDJ-350 Ch2.midi.xml"
+  },
+  {
+   "name": "Pioneer CDJ-850",
+   "author": "Ilkka Tuohela <hile@iki.fi>",
+   "type": "MIDI",
+   "file": "Pioneer CDJ-850.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-200",
+   "author": "Dan Giddins, Frank.Breitling at gmx.de",
+   "type": "MIDI",
+   "file": "Pioneer DDJ-200.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-400",
+   "author": "Warker, nschloe, dj3730, jusko, tiesjan",
+   "type": "MIDI",
+   "file": "Pioneer-DDJ-400.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-FLX4",
+   "author": "Robert904",
+   "type": "MIDI",
+   "file": "Pioneer-DDJ-FLX4.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-SB",
+   "author": "Joan Ardiaca Jové",
+   "type": "MIDI",
+   "file": "Pioneer-DDJ-SB.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-SB2",
+   "author": "Be, Michael Stahl (DG3NEC)",
+   "type": "MIDI",
+   "file": "Pioneer-DDJ-SB2.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-SB3",
+   "author": "Dancephy.com",
+   "type": "MIDI",
+   "file": "Pioneer-DDJ-SB3.midi.xml"
+  },
+  {
+   "name": "Pioneer DDJ-SX",
+   "author": "Maximilian Beiersdorfer, DJMaxergy",
+   "type": "MIDI",
+   "file": "Pioneer DDJ-SX.midi.xml"
+  },
+  {
+   "name": "Reloop Beatmix 2/4 MK2",
+   "author": "Sébastien Blaisot <sebastien@blaisot.org>",
+   "type": "MIDI",
+   "file": "Reloop-Beatmix-2-4-MK2.midi.xml"
+  },
+  {
+   "name": "Reloop Beatpad",
+   "author": "Chloé Avrillon (DJ Chloé)",
+   "type": "MIDI",
+   "file": "Reloop Beatpad.midi.xml"
+  },
+  {
+   "name": "Reloop Digital Jockey 2 Controller",
+   "author": "Tobias Rafreider and Sandor Ivicsics",
+   "type": "MIDI",
+   "file": "Reloop Digital Jockey 2 Controller Edition.midi.xml"
+  },
+  {
+   "name": "Reloop Digital Jockey 2 Interface Edition",
+   "author": "DJ aK",
+   "type": "MIDI",
+   "file": "Reloop-Digital-Jockey-2-IE.midi.xml"
+  },
+  {
+   "name": "Reloop Jockey 3 ME",
+   "author": "Chris2000SP",
+   "type": "MIDI",
+   "file": "Reloop Jockey 3 ME.midi.xml"
+  },
+  {
+   "name": "Reloop Mixage",
+   "author": "HorstBaerbel & gqzomer",
+   "type": "MIDI",
+   "file": "Reloop-Mixage.midi.xml"
+  },
+  {
+   "name": "Reloop Terminal Mix 2/4",
+   "author": "Sean M. Pappalardo (1.11), ronso0 (2.1 update)",
+   "type": "MIDI",
+   "file": "Reloop Terminal Mix 2-4.midi.xml"
+  },
+  {
+   "name": "Roland DJ-505",
+   "author": "Jan Holthuis",
+   "type": "MIDI",
+   "file": "Roland_DJ-505.midi.xml"
+  },
+  {
+   "name": "Sony SixxAxis",
+   "author": "Ilkka Tuohela",
+   "type": "HID",
+   "file": "Sony SixxAxis.hid.xml"
+  },
+  {
+   "name": "Soundless joyMIDI",
+   "author": "Ozzy Chiu",
+   "type": "MIDI",
+   "file": "Soundless_joyMIDI.midi.xml"
+  },
+  {
+   "name": "Stanton DJC.4",
+   "author": "Martin Bruset Solberg, Christoph Zimmermann",
+   "type": "MIDI",
+   "file": "Stanton-DJC-4.midi.xml"
+  },
+  {
+   "name": "Stanton SCS.1d (unfinished)",
+   "author": "Sean M. Pappalardo",
+   "type": "MIDI",
+   "file": "Stanton SCS.1d.midi.xml"
+  },
+  {
+   "name": "Stanton SCS.1m",
+   "author": "Sean M. Pappalardo",
+   "type": "MIDI",
+   "file": "Stanton SCS.1m.midi.xml"
+  },
+  {
+   "name": "Stanton SCS.3d",
+   "author": "Sean M. Pappalardo",
+   "type": "MIDI",
+   "file": "Stanton SCS.3d.midi.xml"
+  },
+  {
+   "name": "Stanton SCS.3d (alternate)",
+   "author": "sbalmer",
+   "type": "MIDI",
+   "file": "Stanton SCS.3d Alternate.midi.xml"
+  },
+  {
+   "name": "Stanton SCS.3m",
+   "author": "sbalmer",
+   "type": "MIDI",
+   "file": "Stanton SCS.3m.midi.xml"
+  },
+  {
+   "name": "Tascam US-428",
+   "author": "Auto-converted by madjesta's PHP script",
+   "type": "MIDI",
+   "file": "us428.midi.xml"
+  },
+  {
+   "name": "TrakProDJ iPad",
+   "author": "Ilkka Tuohela <hile@iki.fi>",
+   "type": "MIDI",
+   "file": "TrakProDJ iPad.midi.xml"
+  },
+  {
+   "name": "Traktor Kontrol S2 MK3",
+   "author": "Michael Schmidt",
+   "type": "HID",
+   "file": "Traktor Kontrol S2 MK3.hid.xml"
+  },
+  {
+   "name": "Traktor Kontrol S3",
+   "author": "Owen Williams",
+   "type": "HID",
+   "file": "Traktor Kontrol S3.hid.xml"
+  },
+  {
+   "name": "Traktor Kontrol S4 MK2",
+   "author": "Owen Williams, Fayaaz Ahmed",
+   "type": "HID",
+   "file": "Traktor Kontrol S4 MK2.hid.xml"
+  },
+  {
+   "name": "Traktor Kontrol S4 MK3",
+   "author": "Be, A. Colombier",
+   "type": "HID",
+   "file": "Traktor Kontrol S4 MK3.hid.xml"
+  },
+  {
+   "name": "Traktor Kontrol S4 MK3 (Screens)",
+   "author": "A. Colombier",
+   "type": "USB bulk",
+   "file": "Traktor Kontrol S4 MK3.bulk.xml"
+  },
+  {
+   "name": "Traktor MX2",
+   "author": "K7",
+   "type": "HID",
+   "file": "Traktor MX2.hid.xml"
+  },
+  {
+   "name": "Vestax Spin",
+   "author": "Bill Good, based on the work of Anders Gunnarsson",
+   "type": "MIDI",
+   "file": "Vestax Spin.midi.xml"
+  },
+  {
+   "name": "Vestax Typhoon",
+   "author": "bestdani",
+   "type": "MIDI",
+   "file": "Vestax Typhoon.midi.xml"
+  },
+  {
+   "name": "Vestax Typhoon Enhanced",
+   "author": "bestdani",
+   "type": "MIDI",
+   "file": "Vestax Typhoon Enhanced.midi.xml"
+  },
+  {
+   "name": "Vestax VCI-100",
+   "author": "Anders Gunnarsson",
+   "type": "MIDI",
+   "file": "Vestax VCI-100.midi.xml"
+  },
+  {
+   "name": "Vestax VCI-100 (MixVibes 3DEX Editon)",
+   "author": "Julius Alexander Kohout edler von Dolnobransky",
+   "type": "MIDI",
+   "file": "Vestax VCI-100-3DEX.midi.xml"
+  },
+  {
+   "name": "Vestax VCI-100 Hile Mod",
+   "author": "Ilkka Tuohela",
+   "type": "MIDI",
+   "file": "Vestax VCI-100-hile.midi.xml"
+  },
+  {
+   "name": "Vestax VCI-100MKII",
+   "author": "Takeshi Soejima",
+   "type": "MIDI",
+   "file": "Vestax VCI-100MKII.midi.xml"
+  },
+  {
+   "name": "Vestax VCI-300",
+   "author": "Uwe Klotz",
+   "type": "MIDI",
+   "file": "Vestax VCI-300.midi.xml"
+  },
+  {
+   "name": "Vestax VCI-400",
+   "author": "Owen Williams, Tobias Rafreider",
+   "type": "MIDI",
+   "file": "Vestax VCI-400.midi.xml"
+  },
+  {
+   "name": "Wireless DJ App",
+   "author": "Evgen Bodunov / Ilya Birman",
+   "type": "MIDI",
+   "file": "Wireless DJ App.midi.xml"
+  },
+  {
+   "name": "Yaeltex MiniMixxx",
+   "author": "Owen Williams",
+   "type": "MIDI",
+   "file": "Yaeltex MiniMixxx.midi.xml"
+  }
+ ]
+}

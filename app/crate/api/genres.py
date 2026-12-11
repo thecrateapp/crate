@@ -1,5 +1,7 @@
-import re
 import base64
+import logging
+import re
+from difflib import SequenceMatcher
 from datetime import date
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
@@ -18,13 +20,22 @@ from crate.api.schemas.genres import (
     EqPresetUpdateResponse,
     GenreDeleteResponse,
     GenreDetailResponse,
+    GenreFacetDimension,
+    GenreFacetDuplicateSuggestionsResponse,
+    GenreFacetInventoryResponse,
+    GenreFacetMergeRequest,
+    GenreFacetMergeResponse,
+    GenreFacetProvenanceFilter,
+    GenreFacetSourceKind,
+    GenreFacetSourcesResponse,
     GenreGraphResponse,
+    GenreRawTagsResponse,
     GenreSummaryResponse,
     GenreTaxonomyAliasesUpdateRequest,
     GenreTaxonomyAliasesUpdateResponse,
     GenreTaxonomyCoverUpdateResponse,
-    GenreTaxonomyFacetsUpdateRequest,
-    GenreTaxonomyFacetsUpdateResponse,
+    GenreTaxonomyMergeRequest,
+    GenreTaxonomyMergeResponse,
     GenreTaxonomyRawTagClassificationUpdateRequest,
     GenreTaxonomyRawTagClassificationUpdateResponse,
     GenreTaxonomyNodeProposalApplyRequest,
@@ -51,6 +62,22 @@ from crate.db.genres import (
     set_genre_eq_gains,
 )
 from crate.db.queries.genres_library_detail import get_genre_upcoming_shows
+from crate.db.queries.genres_library_catalog import list_genre_raw_tags
+from crate.db.queries.genre_facet_inventory import (
+    list_facet_inventory,
+    list_facet_sources,
+)
+from crate.catalog_brain.policy import allowed, load_policy
+from crate.db.queries.catalog_registry import (
+    current_version as registry_current_version,
+)
+from crate.db.queries.catalog_registry import entry as registry_entry
+from crate.db.repositories.genre_facet_values import FacetAssignmentConflict
+from crate.db.repositories.artist_facet_values import (
+    FacetValueMergeConflict,
+    merge_artist_facet_values,
+)
+from crate.genre_facets import GENRE_FACET_DIMENSIONS, genre_facet_revision
 from crate.db.cache_store import get_volatile_cache, set_volatile_cache
 from crate.db.queries.tasks import list_tasks
 from crate.db.repositories.auth import get_user_by_id
@@ -64,14 +91,16 @@ from crate.db.repositories.genres_taxonomy_edges import (
 from crate.db.repositories.genres_taxonomy_metadata import (
     update_genre_taxonomy_node_metadata,
 )
-from crate.db.repositories.genres_taxonomy_facets import (
-    replace_genre_taxonomy_facets,
-)
 from crate.db.repositories.genres_taxonomy_raw_tags import (
+    apply_hybrid_tag_mapping,
     clear_raw_genre_classification,
     update_raw_genre_classification as save_raw_genre_classification,
 )
 from crate.db.repositories.genres_taxonomy_nodes import upsert_genre_taxonomy_node
+from crate.db.repositories.genres_taxonomy_merge import (
+    GenreTaxonomyMergeConflict,
+    merge_genre_taxonomy_nodes,
+)
 from crate.db.repositories.genres_delete import (
     delete_library_genre,
     delete_taxonomy_genre,
@@ -86,6 +115,8 @@ from crate.genre_taxonomy import (
     resolve_genre_eq_preset,
 )
 from crate.genre_taxonomy_proposals import node_proposal_input_fingerprint
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/genres", tags=["genres"])
 
@@ -106,6 +137,11 @@ _GENRE_ADMIN_RESPONSES = merge_responses(
         404: error_response("The requested genre could not be found."),
         422: error_response("The request payload failed validation."),
     },
+)
+
+_GENRE_FACET_WRITE_RESPONSES = merge_responses(
+    _GENRE_ADMIN_RESPONSES,
+    {409: error_response("The facet assignments changed while being edited.")},
 )
 
 _GENRE_IMAGE_RESPONSES = merge_responses(
@@ -134,7 +170,11 @@ def _broadcast_genre_taxonomy_changed(*scopes: str) -> None:
 
         broadcast_invalidation("library", "home", "curation", *scopes)
     except Exception:
-        pass
+        logger.warning(
+            "Genre taxonomy invalidation broadcast failed for scopes %s",
+            scopes,
+            exc_info=True,
+        )
 
 
 def _normalize_taxonomy_slug(value: str | None) -> str:
@@ -315,10 +355,236 @@ def list_unmapped_genres(request: Request, limit: int = Query(24, ge=1, le=200))
     return get_unmapped_genres(limit=limit)
 
 
+@router.get(
+    "/taxonomy/raw-tags",
+    response_model=GenreRawTagsResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="List assigned raw genre tags and their taxonomy state",
+)
+def raw_genre_tags(
+    request: Request,
+    q: str = Query("", max_length=128),
+    status: str | None = Query(
+        None, pattern="^(mapped|unmapped|hybrid|facet|ignored)$"
+    ),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    _require_auth(request)
+    rows = list_genre_raw_tags(query=q, status=status, limit=limit + 1, offset=offset)
+    return {
+        "items": rows[:limit],
+        "next_offset": offset + limit if len(rows) > limit else None,
+    }
+
+
+@router.get(
+    "/taxonomy/facets",
+    response_model=GenreFacetInventoryResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="List facet values assigned to artists and hybrid tags",
+)
+def facet_inventory(
+    request: Request,
+    q: str = Query("", max_length=128),
+    dimension: GenreFacetDimension | None = None,
+    include_entities: bool = True,
+    provenance: GenreFacetProvenanceFilter | None = None,
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    require_permission(request, "library.view")
+    rows = list_facet_inventory(
+        query=q,
+        dimension=dimension,
+        include_entities=include_entities,
+        provenance=provenance,
+        limit=limit + 1,
+        offset=offset,
+    )
+    return {
+        "dimensions": sorted(
+            GENRE_FACET_DIMENSIONS
+            if include_entities
+            else GENRE_FACET_DIMENSIONS - {"scene", "label"}
+        ),
+        "items": rows[:limit],
+        "total_count": int(rows[0]["total_count"]) if rows else 0,
+        "next_offset": offset + limit if len(rows) > limit else None,
+    }
+
+
+def _facet_duplicate_suggestions(values: list[dict]) -> list[dict]:
+    def comparison_text(slug: str) -> str:
+        decade = re.fullmatch(r"(?:19)?(\d{2})s", slug)
+        if decade:
+            return f"19{decade.group(1)}s"
+        noise = {"label", "music", "record", "records", "the"}
+        words = [word for word in slug.split("-") if word not in noise]
+        return " ".join(words) or slug.replace("-", " ")
+
+    by_dimension: dict[str, list[dict]] = {}
+    for value in values:
+        by_dimension.setdefault(str(value["dimension"]), []).append(value)
+
+    suggestions = []
+    for dimension, items in by_dimension.items():
+        for index, left in enumerate(items):
+            left_slug = str(left["slug"])
+            left_text = comparison_text(left_slug)
+            left_numbers = set(re.findall(r"\d+", left_text))
+            for right in items[index + 1 :]:
+                right_slug = str(right["slug"])
+                right_text = comparison_text(right_slug)
+                right_numbers = set(re.findall(r"\d+", right_text))
+                if left_numbers and right_numbers and left_numbers != right_numbers:
+                    continue
+                score = SequenceMatcher(None, left_text, right_text).ratio()
+                if score >= 0.78:
+                    suggestions.append(
+                        {
+                            "dimension": dimension,
+                            "left": left,
+                            "right": right,
+                            "similarity": round(score, 3),
+                        }
+                    )
+    suggestions.sort(
+        key=lambda item: (
+            -item["similarity"],
+            item["dimension"],
+            item["left"]["slug"],
+            item["right"]["slug"],
+        )
+    )
+    return suggestions[:100]
+
+
+@router.get(
+    "/taxonomy/facet-duplicates",
+    response_model=GenreFacetDuplicateSuggestionsResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Suggest similar artist facet values for curator review",
+)
+def facet_duplicate_suggestions(
+    request: Request,
+    dimension: GenreFacetDimension | None = None,
+):
+    require_permission(request, "library.view")
+    # Merges rewrite curated rows only; a value the catalog alone carries
+    # cannot be merged, so it is not offered.
+    values = list_facet_inventory(
+        query="", dimension=dimension, limit=5000, offset=0, include_catalog=False
+    )
+    return {"items": _facet_duplicate_suggestions(values)}
+
+
+@router.post(
+    "/taxonomy/facets/merge",
+    response_model=GenreFacetMergeResponse,
+    responses=merge_responses(
+        _GENRE_ADMIN_RESPONSES,
+        {409: error_response("The selected facet values cannot be merged.")},
+    ),
+    summary="Merge a facet value into a canonical value",
+)
+def merge_facet_values(request: Request, body: GenreFacetMergeRequest):
+    _require_genre_curator(request)
+    try:
+        result = merge_artist_facet_values(
+            body.dimension,
+            body.source_slug,
+            body.target_slug,
+            active_by_dimension=allowed(load_policy()),
+        )
+    except FacetValueMergeConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(status_code=404, detail="Facet value not found")
+    # Artist pages and browse surfaces render the merged facet values.
+    _broadcast_genre_taxonomy_changed(
+        "browse:artists",
+        f"facet:{body.dimension}:{body.source_slug}",
+        f"facet:{body.dimension}:{body.target_slug}",
+    )
+    return {
+        "ok": True,
+        "dimension": body.dimension,
+        "source": {**result["source"], "dimension": body.dimension},
+        "target": {**result["target"], "dimension": body.dimension},
+        "registry_warning": _registry_warning(body.dimension, body.source_slug),
+    }
+
+
+def _registry_warning(dimension: str, source_slug: str) -> str | None:
+    """Say so when the merged spelling is still published by the catalog."""
+    if dimension not in ("scene", "label"):
+        return None
+    version = registry_current_version()
+    if version is None:
+        return None
+    if registry_entry(dimension, source_slug, catalog_version=version) is None:
+        return None
+    return f"The catalog keeps publishing {source_slug}; Crate only translates it."
+
+
+def _facet_source_page(rows: list[dict], limit: int, offset: int) -> dict:
+    return {
+        "items": [
+            {**row, "revision": genre_facet_revision(row["facets"])}
+            for row in rows[:limit]
+        ],
+        "next_offset": offset + limit if len(rows) > limit else None,
+    }
+
+
+@router.get(
+    "/taxonomy/facet-sources",
+    response_model=GenreFacetSourcesResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="Find artists and hybrid tags that contribute facets",
+)
+def facet_sources(
+    request: Request,
+    q: str = Query("", max_length=128),
+    kind: GenreFacetSourceKind | None = None,
+    slug: str | None = Query(None, max_length=128),
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    require_permission(request, "library.view")
+    rows = list_facet_sources(
+        query=q, kind=kind, slug=slug, limit=limit + 1, offset=offset
+    )
+    return _facet_source_page(rows, limit, offset)
+
+
+@router.get(
+    "/taxonomy/facets/{dimension}/{slug}/sources",
+    response_model=GenreFacetSourcesResponse,
+    responses=AUTH_ERROR_RESPONSES,
+    summary="List the artists and hybrid tags that contribute a facet",
+)
+def facet_assignments(
+    request: Request,
+    dimension: GenreFacetDimension,
+    slug: str,
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    require_permission(request, "library.view")
+    rows = list_facet_sources(
+        dimension=dimension, facet_slug=slug, limit=limit + 1, offset=offset
+    )
+    return _facet_source_page(rows, limit, offset)
+
+
 @router.put(
     "/taxonomy/raw-tags/{slug}/classification",
     response_model=GenreTaxonomyRawTagClassificationUpdateResponse,
-    responses=_GENRE_ADMIN_RESPONSES,
+    responses=_GENRE_FACET_WRITE_RESPONSES,
     summary="Classify an unmapped library genre tag and assign facet values",
 )
 def update_raw_tag_classification(
@@ -330,12 +596,20 @@ def update_raw_tag_classification(
     raw_slug = _normalize_taxonomy_slug(slug)
     if not raw_slug:
         raise HTTPException(status_code=400, detail="Slug is required")
+    if body.classification in {"facet", "hybrid"} and not body.facets:
+        raise HTTPException(
+            status_code=422,
+            detail="Facet and hybrid classifications require at least one facet",
+        )
     try:
         result = save_raw_genre_classification(
             raw_slug,
             body.classification,
             [facet.model_dump() for facet in body.facets],
+            expected_revision=body.expected_revision,
         )
+    except FacetAssignmentConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     if result is None:
@@ -479,7 +753,7 @@ def _build_taxonomy_tree() -> dict:
             "fusion_of_slugs": meta.get("fusion_of", []),
             "fusion_genre_slugs": fusion_genres,
             "alias_names": meta.get("aliases", []),
-            "facets": meta.get("facets", []),
+            "raw_tags": meta.get("raw_tags", []),
             "artist_count": c["artist_count"],
             "album_count": c["album_count"],
             "track_count": c["track_count"],
@@ -541,35 +815,6 @@ def update_taxonomy_node(
     return {"ok": True, "slug": canonical_slug}
 
 
-@router.put(
-    "/taxonomy/{slug}/facets",
-    response_model=GenreTaxonomyFacetsUpdateResponse,
-    responses=_GENRE_ADMIN_RESPONSES,
-    summary="Replace the non-hierarchical facet assignments for a taxonomy genre",
-)
-def update_taxonomy_facets(
-    request: Request,
-    slug: str,
-    body: GenreTaxonomyFacetsUpdateRequest,
-):
-    _require_genre_curator(request)
-    canonical_slug = _normalize_taxonomy_slug(slug)
-    if not canonical_slug:
-        raise HTTPException(status_code=400, detail="Slug is required")
-    if not get_genre_taxonomy_node_id(canonical_slug):
-        raise HTTPException(status_code=404, detail="Genre not found in taxonomy")
-    try:
-        facets = replace_genre_taxonomy_facets(
-            canonical_slug,
-            [facet.model_dump() for facet in body.facets],
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    invalidate_runtime_taxonomy_cache(broadcast=True)
-    _broadcast_genre_taxonomy_changed(f"genre:{canonical_slug}")
-    return {"ok": True, "slug": canonical_slug, "facets": facets}
-
-
 @router.post(
     "/taxonomy/{slug}/cover",
     response_model=GenreTaxonomyCoverUpdateResponse,
@@ -628,6 +873,37 @@ def delete_taxonomy_node(request: Request, slug: str):
 
 
 @router.post(
+    "/taxonomy/{slug}/merge",
+    response_model=GenreTaxonomyMergeResponse,
+    responses=merge_responses(
+        _GENRE_ADMIN_RESPONSES,
+        {409: error_response("The selected taxonomy genres cannot be merged.")},
+    ),
+    summary="Merge a local taxonomy genre into an existing canonical genre",
+)
+def merge_taxonomy_genre(request: Request, slug: str, body: GenreTaxonomyMergeRequest):
+    _require_genre_curator(request)
+    source_slug = _normalize_taxonomy_slug(slug)
+    target_slug = _normalize_taxonomy_slug(body.target_slug)
+    if not source_slug or not target_slug:
+        raise HTTPException(
+            status_code=400, detail="Source and destination are required"
+        )
+    try:
+        result = merge_genre_taxonomy_nodes(source_slug, target_slug)
+    except GenreTaxonomyMergeConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(
+            status_code=404, detail="Source or destination genre not found"
+        )
+    _broadcast_genre_taxonomy_changed(
+        "global_catalog", f"genre:{source_slug}", f"genre:{target_slug}"
+    )
+    return result
+
+
+@router.post(
     "/taxonomy/{slug}/proposal",
     status_code=202,
     response_model=TaskEnqueueResponse,
@@ -643,6 +919,7 @@ def delete_taxonomy_node(request: Request, slug: str):
 def infer_taxonomy_node_proposal(
     request: Request,
     slug: str,
+    facet_intent: bool = False,
 ):
     """Queue the proposal on the ai queue; the task result holds it.
 
@@ -676,6 +953,9 @@ def infer_taxonomy_node_proposal(
         "actor_user_id": actor.get("id"),
         "ai_acceptance": acceptance,
     }
+    if facet_intent:
+        dedup_key += ":facet"
+        params["facet_intent"] = True
     return queue_ai_task("propose_genre_taxonomy_node", params, dedup_key=dedup_key)
 
 
@@ -701,6 +981,7 @@ def apply_taxonomy_node_proposal(
         "alias_existing",
         "delete_marginal",
         "classify_facet",
+        "classify_hybrid",
         "needs_review",
     }:
         raise HTTPException(status_code=400, detail="Unsupported proposal action")
@@ -747,21 +1028,50 @@ def apply_taxonomy_node_proposal(
     skipped_aliases: list[str] = []
     relation_results: list[dict] = []
 
-    if action in {"alias_existing", "delete_marginal"}:
+    if action in {"alias_existing", "delete_marginal", "classify_hybrid"}:
         target_slug = _normalize_taxonomy_slug(body.recommended_target_slug)
         if not target_slug:
             raise HTTPException(status_code=400, detail="Target slug is required")
         if not get_genre_taxonomy_node_id(target_slug):
             raise HTTPException(status_code=404, detail="Target genre not found")
+        if action == "classify_hybrid":
+            if body.source_kind != "raw_genre":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only raw genre tags can be classified as hybrid",
+                )
+            if not body.facets:
+                raise HTTPException(
+                    status_code=422,
+                    detail="A hybrid proposal must include at least one facet",
+                )
 
-        for alias in _proposal_alias_candidates(raw_slug, body):
-            if assign_genre_alias_value(alias, target_slug):
-                applied_aliases.append(alias)
-            else:
-                skipped_aliases.append(alias)
-
-        if applied_aliases:
-            clear_raw_genre_classification(raw_slug)
+        classification = None
+        facets = []
+        if action == "classify_hybrid":
+            try:
+                result = apply_hybrid_tag_mapping(
+                    raw_slug,
+                    target_slug,
+                    _proposal_alias_candidates(raw_slug, body),
+                    [facet.model_dump() for facet in body.facets],
+                )
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+            if result is None:
+                raise HTTPException(status_code=404, detail="Raw genre tag not found")
+            classification = result["classification"]
+            facets = result["facets"]
+            applied_aliases = result["applied_aliases"]
+            skipped_aliases = result["skipped_aliases"]
+        else:
+            for alias in _proposal_alias_candidates(raw_slug, body):
+                if assign_genre_alias_value(alias, target_slug):
+                    applied_aliases.append(alias)
+                else:
+                    skipped_aliases.append(alias)
+            if applied_aliases:
+                clear_raw_genre_classification(raw_slug)
 
         invalidate_runtime_taxonomy_cache(broadcast=True)
         _broadcast_genre_taxonomy_changed(f"genre:{raw_slug}", f"genre:{target_slug}")
@@ -770,6 +1080,8 @@ def apply_taxonomy_node_proposal(
             "slug": raw_slug,
             "action": action,
             "target_slug": target_slug,
+            "classification": classification,
+            "facets": facets,
             "applied_aliases": applied_aliases,
             "skipped_aliases": skipped_aliases,
             "relation_results": [],

@@ -321,6 +321,53 @@
       "cooldown_seconds": 1800
     },
     {
+      "id": "brain-down",
+      "subsystem": "catalog",
+      "tool": "prometheus_query",
+      "arguments": {
+        "query": "brain-up-min"
+      },
+      "source_path": [],
+      "enabled": false,
+      "kind": "low",
+      "field": ["value"],
+      "threshold": 0,
+      "clear_threshold": 1,
+      "cooldown_seconds": 1800
+    },
+    {
+      "id": "brain-catalog-stale",
+      "subsystem": "catalog",
+      "tool": "prometheus_query",
+      "arguments": {
+        "query": "brain-catalog-age-max"
+      },
+      "source_path": [],
+      "enabled": false,
+      "kind": "high",
+      "field": ["value"],
+      "threshold": 3888000,
+      "clear_threshold": 3628800,
+      "critical": 6480000,
+      "cooldown_seconds": 86400
+    },
+    {
+      "id": "brain-client-errors",
+      "subsystem": "catalog",
+      "tool": "prometheus_query",
+      "arguments": {
+        "query": "brain-client-error-ratio-max"
+      },
+      "source_path": [],
+      "enabled": false,
+      "kind": "high",
+      "field": ["value"],
+      "threshold": 0.2,
+      "clear_threshold": 0.1,
+      "critical": 0.5,
+      "cooldown_seconds": 1800
+    },
+    {
       "id": "monitoring-status",
       "subsystem": "observability",
       "tool": "get_stack_status",

@@ -67,6 +67,21 @@ def _now(monkeypatch, text: str) -> datetime:
     return now
 
 
+def _stamp_run(run_id, at: datetime) -> None:
+    from sqlalchemy import text
+
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE backup_runs SET started_at = :at, finished_at = :at "
+                "WHERE id = :id"
+            ),
+            {"at": at, "id": run_id},
+        )
+
+
 def _destination(name: str, *, tested: bool = True, enabled: bool = True) -> str:
     row = create_destination(kind="local", name=name, config={"path": name.lower()})
     if tested:
@@ -221,7 +236,9 @@ def test_a_policy_dump_chains_the_copies_of_its_due_tiers(
         "offsite", destination_id=bucket, details={"tags": ["monthly"]}
     )
     finish_backup_run(run, status="succeeded")
-    _now(monkeypatch, "2026-11-10T03:30")
+    now = _now(monkeypatch, "2026-11-10T03:30")
+    # Date that copy inside the simulated month; the repository stamps now().
+    _stamp_run(run, now.replace(day=1, hour=4))
 
     result = backups._handle_backup_dump("t1", {"policy_id": policy["id"]}, {})
 

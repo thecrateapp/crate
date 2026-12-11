@@ -51,6 +51,17 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
     "analyze_artist_hero_candidate": TaskTypeInfo(
         "Artist Hero Candidate Analysis", "artwork"
     ),
+    "infer_artist_facets": TaskTypeInfo("Artist Facet Proposal", "analysis"),
+    "generate_entity_description": TaskTypeInfo(
+        "Scene or Label Description Draft", "enrichment"
+    ),
+    "infer_entity_artist": TaskTypeInfo(
+        "Artist Scene and Label Proposal", "enrichment"
+    ),
+    "sweep_entity_artists": TaskTypeInfo(
+        "Artist Entity Enrichment Sweep", "enrichment"
+    ),
+    "import_entity_seed": TaskTypeInfo("Scene and Label Vocabulary Import", "library"),
     "generate_playlist_description": TaskTypeInfo(
         "Playlist Description Draft", "playlists"
     ),
@@ -171,6 +182,9 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
         "Full Global Catalog Reconciliation", "federation"
     ),
     "enrich_artist": TaskTypeInfo("Artist Enrichment", "enrichment"),
+    "sync_catalog_artist_facets": TaskTypeInfo("Catalog Artist Facets", "enrichment"),
+    "refresh_catalog_facets": TaskTypeInfo("Catalog Facets Refresh", "enrichment"),
+    "sync_catalog_registry": TaskTypeInfo("Catalog Registry Sync", "enrichment"),
     "enrich_artists": TaskTypeInfo("Artist Enrichment", "enrichment"),
     "sync_lyrics": TaskTypeInfo("Lyrics Sync", "enrichment"),
     "reset_enrichment": TaskTypeInfo("Reset Enrichment", "enrichment"),

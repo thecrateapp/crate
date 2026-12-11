@@ -204,3 +204,39 @@ def test_offsets_collect_the_decks_starts():
         },
     }
     assert compare_runs.offsets(measures, ["p01", "p02"]) == [17.4, 0.0]
+
+
+def test_camelot_compatibility_is_same_neighbour_or_relative():
+    for other in ("8A", "7A", "9A", "8B"):
+        assert select_pairs.camelot_compatible("8A", other), other
+    assert select_pairs.camelot_compatible("12A", "1A")
+    for other in ("10A", "9B", None, ""):
+        assert not select_pairs.camelot_compatible("8A", other), other
+
+
+def _demo_edge(uid_out, uid_in, confidence=0.5, camelot=("8A", "8A"), **extra):
+    edge = _edge(uid_out, uid_in, mode="beatmatch", reason=None, **extra)
+    edge["outgoingCamelot"], edge["incomingCamelot"] = camelot
+    edge["plans"]["smart-mix-v3"]["confidence"] = confidence
+    return edge
+
+
+def test_best_puts_a_clean_beatmatch_pair_above_a_clashing_one():
+    clashing = _demo_edge("a", "b", confidence=0.9, camelot=("8A", "3B"))
+    clean = _demo_edge("c", "d", confidence=0.6)
+    adaptive = _edge("e", "f", outgoingCamelot="8A", incomingCamelot="8A")
+    chosen = select_pairs.best([adaptive, clashing, clean], 3)
+    assert [e["outgoing"] for e in chosen] == ["c", "a", "e"]
+    assert [e["id"] for e in chosen] == ["d01", "d02", "d03"]
+    assert chosen[0]["category"] == "demo"
+    assert chosen[0]["renderStartMs"] == pytest.approx(80_000 - select_pairs.LEAD_IN_MS)
+
+
+def test_best_ranks_by_plan_score_and_never_repeats_a_track():
+    edges = [
+        _demo_edge("a", "b", confidence=0.6),
+        _demo_edge("b", "c", confidence=0.8),
+        _demo_edge("d", "e", confidence=0.7),
+    ]
+    chosen = select_pairs.best(edges, 8)
+    assert [(e["outgoing"], e["incoming"]) for e in chosen] == [("b", "c"), ("d", "e")]

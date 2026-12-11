@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from crate.db.tx import transaction_scope
 
@@ -236,6 +237,46 @@ def merge_artist_into_artist(
             {"source_artist": source_artist_name},
         )
         session.execute(
+            text("""
+                INSERT INTO library_artist_facets
+                    (artist_id, dimension, slug, name, confidence, rationale,
+                     provenance, provenance_model, updated_at)
+                SELECT target.id, facet.dimension, facet.slug, facet.name,
+                       facet.confidence, facet.rationale, facet.provenance,
+                       facet.provenance_model, NOW()
+                FROM library_artist_facets facet
+                JOIN library_artists source ON source.id = facet.artist_id
+                JOIN library_artists target ON target.name = :target_artist
+                WHERE source.name = :source_artist
+                ON CONFLICT (artist_id, dimension, slug) DO UPDATE
+                SET confidence = CASE
+                        WHEN library_artist_facets.confidence = 'high'
+                          OR EXCLUDED.confidence = 'high' THEN 'high'
+                        WHEN library_artist_facets.confidence = 'medium'
+                          OR EXCLUDED.confidence = 'medium' THEN 'medium'
+                        ELSE 'low'
+                    END,
+                    rationale = COALESCE(
+                        NULLIF(library_artist_facets.rationale, ''), EXCLUDED.rationale
+                    ),
+                    provenance = CASE
+                        WHEN library_artist_facets.provenance = 'legacy'
+                        THEN EXCLUDED.provenance
+                        ELSE library_artist_facets.provenance
+                    END,
+                    provenance_model = COALESCE(
+                        library_artist_facets.provenance_model,
+                        EXCLUDED.provenance_model
+                    ),
+                    updated_at = NOW()
+            """),
+            {
+                "source_artist": source_artist_name,
+                "target_artist": target_artist_name,
+            },
+        )
+        _merge_catalog_facets(session, source_artist_name, target_artist_name)
+        session.execute(
             text("DELETE FROM library_artists WHERE name = :source_artist"),
             {"source_artist": source_artist_name},
         )
@@ -249,6 +290,129 @@ def merge_artist_into_artist(
             ),
             {"target_artist": target_artist_name},
         )
+
+
+def _merge_catalog_facets(
+    session: Session, source_artist_name: str, target_artist_name: str
+) -> None:
+    """Move the source artist's catalog facet rows to the target before it is deleted.
+
+    Run after the curated facets have moved. The target keeps every row it
+    already has (``ON CONFLICT DO NOTHING``): catalog values, rejections, its
+    lookup state and its batch changes. A source catalog row is not moved when
+    the target has that value curated or rejected, and afterwards a target
+    catalog row is dropped when the merge made that value curated or rejected
+    (as ``reject`` does), so the assignments view never shows a value twice or
+    one a person rejected. Moved rows keep their ``active`` flag, confidence,
+    version and owning batch, so undo still recognises them. Batch changes have
+    no foreign key: whatever does not move is deleted, never left orphaned.
+    """
+    ids = (
+        session.execute(
+            text("""
+                SELECT
+                    (SELECT id FROM library_artists WHERE name = :source_artist)
+                        AS source_id,
+                    (SELECT id FROM library_artists WHERE name = :target_artist)
+                        AS target_id
+            """),
+            {"source_artist": source_artist_name, "target_artist": target_artist_name},
+        )
+        .mappings()
+        .one()
+    )
+    source_id, target_id = ids["source_id"], ids["target_id"]
+    if source_id is None or target_id is None or source_id == target_id:
+        return
+    params = {"source_id": source_id, "target_id": target_id}
+    session.execute(
+        text("""
+            INSERT INTO library_artist_catalog_rejections
+                (artist_id, dimension, slug, rejected_at)
+            SELECT :target_id, dimension, slug, rejected_at
+            FROM library_artist_catalog_rejections
+            WHERE artist_id = :source_id
+            ON CONFLICT (artist_id, dimension, slug) DO NOTHING
+        """),
+        params,
+    )
+    session.execute(
+        text("""
+            INSERT INTO library_artist_catalog_facets
+                (artist_id, dimension, slug, name, confidence, sources, role,
+                 label_mbid, active, catalog_version, batch_id, updated_at)
+            SELECT :target_id, facet.dimension, facet.slug, facet.name,
+                   facet.confidence, facet.sources, facet.role, facet.label_mbid,
+                   facet.active, facet.catalog_version, facet.batch_id,
+                   facet.updated_at
+            FROM library_artist_catalog_facets facet
+            WHERE facet.artist_id = :source_id
+              AND NOT EXISTS (
+                  SELECT 1 FROM library_artist_facets curated
+                  WHERE curated.artist_id = :target_id
+                    AND curated.dimension = facet.dimension
+                    AND curated.slug = facet.slug
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM library_artist_catalog_rejections rejection
+                  WHERE rejection.artist_id = :target_id
+                    AND rejection.dimension = facet.dimension
+                    AND rejection.slug = facet.slug
+              )
+            ON CONFLICT (artist_id, dimension, slug) DO NOTHING
+        """),
+        params,
+    )
+    session.execute(
+        text("""
+            DELETE FROM library_artist_catalog_facets facet
+            WHERE facet.artist_id = :target_id
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM library_artist_facets curated
+                      WHERE curated.artist_id = :target_id
+                        AND curated.dimension = facet.dimension
+                        AND curated.slug = facet.slug
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM library_artist_catalog_rejections rejection
+                      WHERE rejection.artist_id = :target_id
+                        AND rejection.dimension = facet.dimension
+                        AND rejection.slug = facet.slug
+                  )
+              )
+        """),
+        params,
+    )
+    session.execute(
+        text("""
+            INSERT INTO library_artist_catalog_state
+                (artist_id, status, name_match, catalog_version, checked_at,
+                 error_code)
+            SELECT :target_id, status, name_match, catalog_version, checked_at,
+                   error_code
+            FROM library_artist_catalog_state
+            WHERE artist_id = :source_id
+            ON CONFLICT (artist_id) DO NOTHING
+        """),
+        params,
+    )
+    session.execute(
+        text("""
+            INSERT INTO catalog_facet_batch_changes
+                (batch_id, artist_id, dimension, slug, action, before, after)
+            SELECT batch_id, :target_id, dimension, slug, action, before, after
+            FROM catalog_facet_batch_changes
+            WHERE artist_id = :source_id
+            ON CONFLICT (batch_id, artist_id, dimension, slug) DO NOTHING
+        """),
+        params,
+    )
+    # The other catalog tables cascade when the source artist is deleted.
+    session.execute(
+        text("DELETE FROM catalog_facet_batch_changes WHERE artist_id = :source_id"),
+        params,
+    )
 
 
 def find_canonical_artist_by_folder(folder_name: str) -> dict | None:

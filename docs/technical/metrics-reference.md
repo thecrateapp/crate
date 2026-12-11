@@ -37,7 +37,7 @@ bytes and ratios. **Prometheus** is the exported family name, without the
 not exported is still in System Health or the PostgreSQL history. See
 [Observability](observability.md) for what each surface shows.
 
-The catalogue defines 849 metrics; 84 are exported to Prometheus.
+The catalogue defines 855 metrics; 90 are exported to Prometheus.
 
 ## Metrics by family
 
@@ -109,6 +109,19 @@ Which serving mode answered a catalog search.
 | Metric | Type | Unit | Labels | Prometheus | Shown in |
 | --- | --- | --- | --- | --- | --- |
 | `catalog.search.serving_mode` | counter | 1 | `mode` | `crate_catalog_search_serving_mode` | PostgreSQL history only |
+
+### Crate Brain
+
+Crate's own use of the crate-brain catalog service: its requests to the two sweep endpoints with their outcome and duration, the artists each sweep moved by lookup state, the artists held per state, the age of the catalog swept and when the last sweep ended. The service's own metrics (crate_brain_*) are scraped from its listener, not recorded here.
+
+| Metric | Type | Unit | Labels | Prometheus | Shown in |
+| --- | --- | --- | --- | --- | --- |
+| `catalog_brain.artists` | gauge | 1 | `state` | `crate_catalog_brain_artists` | Grafana: Crate Brain |
+| `catalog_brain.catalog.age` | gauge | seconds | none | `crate_catalog_brain_catalog_age_seconds` | PostgreSQL history only |
+| `catalog_brain.last_sweep.timestamp` | gauge | seconds | none | `crate_catalog_brain_last_sweep_timestamp_seconds` | PostgreSQL history only |
+| `catalog_brain.request.duration` | histogram | seconds | `endpoint` | `crate_catalog_brain_request_duration_seconds` | PostgreSQL history only |
+| `catalog_brain.requests` | counter | 1 | `endpoint`, `outcome` | `crate_catalog_brain_requests` | Grafana: Crate Brain |
+| `catalog_brain.sweep.artists` | counter | 1 | `state` | `crate_catalog_brain_sweep_artists` | PostgreSQL history only |
 
 ### Crate MCP
 
@@ -374,7 +387,7 @@ Queue depth and running tasks, wait and duration per queue and task type, and re
 
 ## Recording rules
 
-Prometheus evaluates 32 recording rules from
+Prometheus evaluates 43 recording rules from
 `deploy/observability/recording-rules.yml`. Ratios and percentiles come with
 the sample they were computed from, and no rule turns missing data into zero.
 
@@ -412,6 +425,17 @@ the sample they were computed from, and no rule turns missing data into zero.
 | `crate:backup_last_success_age_seconds:last2m` | crate-app-backups | `crate_backup_last_success_timestamp_seconds` |
 | `crate:backup_bytes:last2m` | crate-app-backups | `crate_backup_bytes` |
 | `crate:backup_run_duration_seconds:last2m` | crate-app-backups | `crate_backup_run_duration_seconds` |
+| `crate:brain_up:last2m` | crate-brain | `crate_brain_catalog_available` |
+| `crate:brain_catalog_age_seconds:last5m` | crate-brain | `crate_brain_catalog_version_timestamp_seconds` |
+| `crate:brain_catalog_entities:last5m` | crate-brain | `crate_brain_catalog_entities` |
+| `crate:brain_requests:rate5m` | crate-brain | `crate_brain_http_requests_total` |
+| `crate:brain_request_duration_seconds:p95_5m` | crate-brain | `crate_brain_http_request_duration_seconds_bucket`, `crate_brain_http_request_duration_seconds_count` |
+| `crate:brain_lookups_not_found:ratio15m` | crate-brain | `crate_brain_lookups_total` |
+| `crate:brain_batch_mismatches:ratio15m` | crate-brain | `crate_brain_batch_items_sum`, `crate_brain_batch_mismatches_total` |
+| `crate:brain_activation_failed:last5m` | crate-brain | `crate_brain_activation_state` |
+| `crate:catalog_brain_requests:increase15m` | crate-brain | `crate_catalog_brain_requests_total` |
+| `crate:catalog_brain_client_errors:ratio15m` | crate-brain | `crate_catalog_brain_requests_total` |
+| `crate:catalog_brain_artists:last5m` | crate-brain | `crate_catalog_brain_artists` |
 
 ## Grafana dashboards
 
@@ -420,6 +444,7 @@ Provisioned in the **Crate infrastructure** folder from
 
 | Dashboard | File | Panels |
 | --- | --- | --- |
+| Crate application · Crate Brain | `app-brain.json` | Availability, Catalog age, Last activation, Catalog coverage, Artists by lookup state, Requests, Request p95 duration, Not found, Name or title mismatches, Crate client requests, Crate client error ratio |
 | Crate application · Overview | `app-overview.json` | Collectors up, API requests, API error ratio, API p95 latency, API sample, Requests by client, Stream p95 latency, Concurrent streams |
 | Crate application · Playback | `app-playback.json` | Startup p95, Starts observed, Stalls per start, Stall p95, Stalls and recoveries, Transcode failure ratio, Transcodes, Stream requests |
 | Crate application · Telemetry health | `app-telemetry.json` | Collectors up, Scrape age, Samples per scrape, Sample limit reached, Scrape duration, Rule evaluation |

@@ -149,6 +149,26 @@ IMAGE_SPECS: dict[str, ImageSpec] = {
             "app/shared/web/scramble.ts",
         ),
     ),
+    # decks.cratemusic.app, the same way: exactly what app/decks/Dockerfile copies.
+    "decks-site": ImageSpec(
+        repository="crate-decks-site",
+        environment="CRATE_DECKS_SITE_IMAGE",
+        services=("crate-decks-site",),
+        patterns=(
+            "app/decks/**",
+            "app/web/src/styles/**",
+            "app/web/src/scripts/motion/**",
+            "app/web/src/components/showcase/**",
+            "app/web/src/components/nav/**",
+            "app/web/src/scripts/gallery/**",
+            "app/web/src/scripts/hero/**",
+            "app/web/src/scripts/field/**",
+            "app/web/public/backdrop/**",
+            "app/web/public/data/**",
+            "app/web/public/fonts/**",
+            "app/shared/web/scramble.ts",
+        ),
+    ),
 }
 
 # Agent images are optional manifest entries outside the provenance-bound fleet.

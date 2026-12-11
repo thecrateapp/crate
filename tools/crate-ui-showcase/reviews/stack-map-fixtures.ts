@@ -117,6 +117,20 @@ const application = [
     0.1,
     140,
   ],
+  [
+    "crate-brain",
+    "crate-brain",
+    "Precomputed music catalog: artist, album and track facets.",
+    0.3,
+    96,
+  ],
+  [
+    "crate-brain-activator",
+    "crate-brain-activator",
+    "Verifies and activates published catalogs, with rollback.",
+    0,
+    24,
+  ],
 ] as const;
 
 const observability = [

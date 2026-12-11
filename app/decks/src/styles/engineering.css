@@ -1,0 +1,28 @@
+/* A page that explains how a feature is built: one column of text, figures and code. */
+.note {
+  position: relative;
+  z-index: 5;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 18vh clamp(16px, 4vw, 32px) 4vh;
+}
+.note h1 { margin: 14px 0 22px; font-size: clamp(36px, 5.6vw, 72px); }
+.note .lede { margin: 0; color: var(--fg-2); font-size: clamp(18px, 2vw, 22px); line-height: 1.55; }
+.note h2 { margin: 72px 0 16px; font-family: var(--display); font-size: clamp(24px, 3vw, 32px); letter-spacing: -0.02em; }
+.note h3 { margin: 32px 0 8px; font-family: var(--display); font-size: 19px; }
+.note p, .note li { color: var(--fg-2); font-size: 16px; line-height: 1.68; }
+.note p { margin: 0 0 16px; }
+.note .lede + p { margin-top: 16px; }
+.note a { color: var(--cyan-hi); }
+.note code { font-family: var(--mono); font-size: 0.88em; color: var(--fg); overflow-wrap: anywhere; }
+.note ul, .note ol { margin: 0 0 16px; padding-left: 20px; }
+.note figure { margin: 28px 0; }
+.note figcaption { margin-top: 10px; color: var(--fg-3); font-size: 13px; line-height: 1.5; }
+.note .excerpt figcaption { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.note .excerpt pre { margin: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; overflow-x: auto; }
+.note .excerpt pre code { color: inherit; overflow-wrap: normal; font-size: inherit; }
+.note .table { overflow-x: auto; margin: 20px 0; }
+.note table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.note th, .note td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; color: var(--fg-2); }
+.note th { color: var(--fg); font-weight: 500; }
+.note .capture img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }

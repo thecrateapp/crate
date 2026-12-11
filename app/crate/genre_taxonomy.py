@@ -679,6 +679,7 @@ def _empty_runtime_graph() -> dict:
         "nodes_by_slug": {},
         "aliases_to_slug": {},
         "alias_terms_by_slug": {},
+        "raw_tags_by_slug": {},
         "parents_by_slug": {},
         "children_by_slug": {},
         "related_by_slug": {},
@@ -755,6 +756,10 @@ def _clone_runtime_graph(base: dict) -> dict:
         "aliases_to_slug": dict(base["aliases_to_slug"]),
         "alias_terms_by_slug": {
             slug: set(terms) for slug, terms in base["alias_terms_by_slug"].items()
+        },
+        "raw_tags_by_slug": {
+            slug: [dict(tag) for tag in tags]
+            for slug, tags in base["raw_tags_by_slug"].items()
         },
         "parents_by_slug": {
             slug: set(values) for slug, values in base["parents_by_slug"].items()
@@ -904,7 +909,6 @@ def _get_runtime_taxonomy_graph() -> dict:
                 r"\s+", " ", (row.get("description") or "").strip().lower()
             ),
             "top_level": bool(row.get("is_top_level")),
-            "facets": row.get("facets") or [],
         }
         _register_alias(graph, slug, slug.replace("-", " "))
         _register_alias(graph, slug, row.get("name") or slug.replace("-", " "))
@@ -925,6 +929,15 @@ def _get_runtime_taxonomy_graph() -> dict:
             continue
         _register_alias(graph, canonical_slug, row.get("alias_name") or "")
         _register_alias(graph, canonical_slug, row.get("alias_slug") or "")
+        if row.get("classification") == "hybrid":
+            graph["raw_tags_by_slug"].setdefault(canonical_slug, []).append(
+                {
+                    "slug": row.get("alias_slug") or "",
+                    "name": row.get("alias_name") or "",
+                    "classification": "hybrid",
+                    "facets": row.get("facets") or [],
+                }
+            )
 
     for row in edge_rows:
         source_slug = (row.get("source_slug") or "").strip().lower()
@@ -945,8 +958,8 @@ def get_genre_catalog() -> dict[str, dict]:
             "name": meta["name"],
             "description": meta["description"],
             "aliases": sorted(graph["alias_terms_by_slug"].get(slug, set())),
+            "raw_tags": graph["raw_tags_by_slug"].get(slug, []),
             "top_level": meta["top_level"],
-            "facets": meta.get("facets", []),
             "parents": sorted(graph["parents_by_slug"].get(slug, set())),
             "related": sorted(graph["related_by_slug"].get(slug, set())),
             "influenced_by": sorted(graph["influenced_by_by_slug"].get(slug, set())),

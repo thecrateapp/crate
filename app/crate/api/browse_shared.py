@@ -1,3 +1,4 @@
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import mutagen
@@ -12,6 +13,8 @@ from crate.api._deps import (
 from crate.audio import get_audio_files, read_tags
 from crate.db.repositories.library import get_library_album
 from crate.db.repositories.library_stats_reads import has_library_catalog_data
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
+from crate.genre_taxonomy import slugify_genre
 
 import re as _re
 
@@ -82,6 +85,129 @@ def build_genre_profile(
             }
         )
     return result
+
+
+def _hybrid_for_tag(
+    slug: str,
+    catalog: dict[str, dict],
+    resolve_slug: Callable[[str], str | None],
+) -> tuple[str, dict, dict] | None:
+    canonical_slug = resolve_slug(slug) or slug
+    node = catalog.get(canonical_slug, {})
+    for raw_tag in node.get("raw_tags") or []:
+        if raw_tag.get("slug") == slug:
+            return canonical_slug, node, raw_tag
+    return None
+
+
+def build_artist_genre_profile(
+    genre_rows: list[dict],
+    catalog: dict[str, dict],
+    resolve_slug: Callable[[str], str | None],
+    *,
+    artist_tags: list[str],
+    limit: int,
+) -> list[dict]:
+    """Project hybrid tags to their canonical genre while keeping the raw rows intact."""
+    indexed_slugs = {row.get("slug") for row in genre_rows}
+    rows_by_slug: dict[str, dict] = {}
+
+    def add_row(row: dict, hybrid: tuple[str, dict, dict] | None) -> None:
+        if hybrid:
+            slug, node, _ = hybrid
+            row = {**row, "slug": slug, "name": node["name"]}
+        else:
+            source_slug = row.get("slug")
+            canonical_slug = resolve_slug(source_slug) if source_slug else None
+            canonical_node = catalog.get(canonical_slug or "")
+            if canonical_slug and canonical_node and canonical_slug != source_slug:
+                row = {
+                    **row,
+                    "slug": canonical_slug,
+                    "name": canonical_node.get("name") or row["name"],
+                }
+        key = row.get("slug") or slugify_genre(row["name"])
+        previous = rows_by_slug.get(key)
+        if previous is None:
+            rows_by_slug[key] = row
+            return
+        strongest = max((previous, row), key=lambda item: item.get("weight") or 0)
+        is_manual = previous.get("source") == "manual" or row.get("source") == "manual"
+        rows_by_slug[key] = {
+            **strongest,
+            "name": catalog.get(key, {}).get("name") or strongest["name"],
+            "source": "manual" if is_manual else strongest.get("source"),
+        }
+
+    for row in genre_rows:
+        slug = row.get("slug") or ""
+        add_row(row, _hybrid_for_tag(slug, catalog, resolve_slug) if slug else None)
+
+    # Enrichment metadata can arrive before the corresponding index row.
+    for position, name in enumerate(artist_tags):
+        slug = slugify_genre(name)
+        if not slug or slug in indexed_slugs:
+            continue
+        hybrid = _hybrid_for_tag(slug, catalog, resolve_slug)
+        if hybrid:
+            add_row(
+                {
+                    "name": name,
+                    "slug": slug,
+                    "source": "enrichment",
+                    "weight": max(0.1, 1.0 - position * 0.12),
+                },
+                hybrid,
+            )
+            indexed_slugs.add(slug)
+
+    rows = sorted(
+        rows_by_slug.values(), key=lambda row: row.get("weight") or 0, reverse=True
+    )
+    return build_genre_profile(rows, limit=limit)
+
+
+def build_genre_facet_profile(
+    catalog: dict[str, dict],
+    resolve_slug: Callable[[str], str | None],
+    *,
+    artist_tags: Iterable[str],
+    artist_facets: Iterable[dict] = (),
+) -> list[dict]:
+    """Combine approved artist facets with decompositions of the artist's original tags."""
+
+    candidates = []
+    for slug in dict.fromkeys(map(slugify_genre, artist_tags)):
+        hybrid = _hybrid_for_tag(slug, catalog, resolve_slug) if slug else None
+        if hybrid:
+            candidates.extend(hybrid[2].get("facets") or [])
+
+    candidates.extend(artist_facets)
+
+    facets: dict[tuple[str, str], dict] = {}
+    for facet in candidates:
+        dimension = str(facet.get("dimension") or "").strip().lower()
+        facet_slug = str(facet.get("slug") or "").strip().lower()
+        name = str(facet.get("name") or "").strip()
+        if dimension and facet_slug and name:
+            facets.setdefault(
+                (dimension, facet_slug),
+                {"dimension": dimension, "slug": facet_slug, "name": name},
+            )
+    # Display priority, not alphabet: the hero shows only the first few facets,
+    # and an approved scene used to sort last of all and fall off the end.
+    priority = {
+        dimension: position
+        for position, dimension in enumerate(ARTIST_FACET_DIMENSIONS)
+    }
+    return sorted(
+        facets.values(),
+        key=lambda item: (
+            priority.get(item["dimension"], len(priority)),
+            item["dimension"],
+            item["name"].casefold(),
+        ),
+    )
 
 
 def has_library_data() -> bool:

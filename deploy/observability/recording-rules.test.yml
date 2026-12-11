@@ -119,3 +119,140 @@ tests:
       - expr: crate:backup_last_success_age_seconds:last2m
         eval_time: 10m
         exp_samples: []
+
+  - name: crate-brain reads as up, age, rates and ratios until its collector is lost
+    interval: 30s
+    input_series:
+      - series: 'up{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200"}'
+        values: "1x10 0x10"
+      - series: 'crate_brain_catalog_version_timestamp_seconds{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200"}'
+        values: "60x10 _x10"
+      - series: 'crate_brain_catalog_entities{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="artists"}'
+        values: "1200x10 _x10"
+      - series: 'crate_brain_http_requests_total{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",route="/v1/artists/{artist_id}",method="GET",status_class="2xx"}'
+        values: "0+30x20"
+      - series: 'crate_brain_lookups_total{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="id",outcome="found"}'
+        values: "0+8x20"
+      - series: 'crate_brain_lookups_total{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="id",outcome="not_found"}'
+        values: "0+2x20"
+      - series: 'crate_brain_batch_items_sum{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="artist"}'
+        values: "0+10x20"
+      - series: 'crate_brain_batch_mismatches_total{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="artist",field="name"}'
+        values: "0+1x20"
+      - series: 'crate_brain_activation_state{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",state="rolled_back"}'
+        values: "1x20"
+      - series: 'crate_catalog_brain_requests_total{job="crate-app",service="crate-worker",instance="10.0.0.3:9200",endpoint="health",outcome="ok"}'
+        values: "0+9x20"
+      - series: 'crate_catalog_brain_requests_total{job="crate-app",service="crate-worker",instance="10.0.0.3:9200",endpoint="health",outcome="timeout"}'
+        values: "0+1x20"
+      - series: 'crate_catalog_brain_artists{job="crate-app",service="crate-worker",instance="10.0.0.3:9200",state="found"}'
+        values: "40x10 _x10"
+    promql_expr_test:
+      - expr: crate:brain_up:last2m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_up:last2m{}'
+            value: 1
+      - expr: crate:brain_up:last2m
+        eval_time: 8m
+        exp_samples:
+          - labels: 'crate:brain_up:last2m{}'
+            value: 0
+      - expr: crate:brain_catalog_age_seconds:last5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_catalog_age_seconds:last5m{}'
+            value: 240
+      - expr: crate:brain_catalog_entities:last5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_catalog_entities:last5m{kind="artists"}'
+            value: 1200
+      - expr: crate:brain_requests:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_requests:rate5m{route="/v1/artists/{artist_id}",status_class="2xx"}'
+            value: 1
+      - expr: crate:brain_lookups_not_found:ratio15m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_lookups_not_found:ratio15m{kind="id"}'
+            value: 0.2
+      - expr: crate:brain_batch_mismatches:ratio15m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_batch_mismatches:ratio15m{kind="artist"}'
+            value: 0.1
+      - expr: crate:brain_activation_failed:last5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_activation_failed:last5m{}'
+            value: 1
+      - expr: crate:catalog_brain_client_errors:ratio15m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:catalog_brain_client_errors:ratio15m{endpoint="health"}'
+            value: 0.1
+      - expr: crate:catalog_brain_artists:last5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:catalog_brain_artists:last5m{state="found"}'
+            value: 40
+      - expr: crate:brain_catalog_age_seconds:last5m
+        eval_time: 12m
+        exp_samples: []
+      - expr: crate:brain_catalog_entities:last5m
+        eval_time: 12m
+        exp_samples: []
+      - expr: crate:catalog_brain_artists:last5m
+        eval_time: 12m
+        exp_samples: []
+
+  - name: crate-brain answering but without a readable catalog reads as down
+    interval: 30s
+    input_series:
+      - series: 'up{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200"}'
+        values: "1x20"
+      - series: 'crate_brain_catalog_available{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200"}'
+        values: "1x5 0x15"
+    promql_expr_test:
+      - expr: crate:brain_up:last2m
+        eval_time: 2m
+        exp_samples:
+          - labels: 'crate:brain_up:last2m{}'
+            value: 1
+      - expr: crate:brain_up:last2m
+        eval_time: 8m
+        exp_samples:
+          - labels: 'crate:brain_up:last2m{}'
+            value: 0
+
+  - name: crate-brain with no data, a healthy activation and idle traffic stays empty or zero
+    interval: 30s
+    input_series:
+      - series: 'crate_brain_activation_state{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",state="active"}'
+        values: "1x20"
+      - series: 'crate_brain_lookups_total{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="id",outcome="found"}'
+        values: "10x20"
+      - series: 'crate_brain_lookups_total{job="crate-brain",service="crate-brain",instance="10.0.0.9:9200",kind="id",outcome="not_found"}'
+        values: "2x20"
+      - series: 'crate_catalog_brain_requests_total{job="crate-app",service="crate-worker",instance="10.0.0.3:9200",endpoint="health",outcome="ok"}'
+        values: "5x20"
+    promql_expr_test:
+      - expr: crate:brain_activation_failed:last5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'crate:brain_activation_failed:last5m{}'
+            value: 0
+      - expr: crate:brain_lookups_not_found:ratio15m
+        eval_time: 5m
+        exp_samples: []
+      - expr: crate:catalog_brain_client_errors:ratio15m
+        eval_time: 5m
+        exp_samples: []
+      - expr: crate:brain_up:last2m
+        eval_time: 5m
+        exp_samples: []
+      - expr: crate:brain_request_duration_seconds:p95_5m
+        eval_time: 5m
+        exp_samples: []

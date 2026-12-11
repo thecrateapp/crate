@@ -51,6 +51,7 @@ var ObservabilityFiles = []string{
 	"grafana/dashboards/app-overview.json",
 	"grafana/dashboards/app-playback.json",
 	"grafana/dashboards/app-workers.json",
+	"grafana/dashboards/app-brain.json",
 	"grafana/dashboards/app-telemetry.json",
 	"compose.projector-prometheus.yaml",
 	"compose.traefik-metrics.yaml",

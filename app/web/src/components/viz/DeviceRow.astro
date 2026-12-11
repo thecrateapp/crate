@@ -1,0 +1,139 @@
+---
+import DeviceFrame, { type DeviceKind } from "./DeviceFrame.astro";
+
+export interface DeviceRowItem {
+  kind: DeviceKind;
+  label: string;
+  sub?: string;
+  /** Makes the whole device a link, for rows that double as navigation. */
+  href?: string;
+}
+
+interface Props {
+  items: DeviceRowItem[];
+  label: string;
+  title: string;
+  text: string;
+  aside?: string;
+}
+
+const { items, label, title, text, aside } = Astro.props;
+---
+
+<figure class="devices" data-reveal data-playing aria-label={label}>
+  <header class="viz-bar" data-enter>
+    <p class="viz-label"><b>{title}</b> {text}</p>
+    {aside && <p class="viz-label">{aside}</p>}
+  </header>
+  <ul class="device-row">
+    {
+      items.map((item, index) => {
+        const Tag = item.href ? "a" : "div";
+        return (
+          <li style={`--i:${index}`} class={`device-${item.kind}`}>
+            <Tag class="device" href={item.href}>
+              <span class="frame-box">
+                <DeviceFrame kind={item.kind} />
+              </span>
+              <span class="viz-label">
+                <b>{item.label}</b>
+                {item.sub && <span>{item.sub}</span>}
+              </span>
+            </Tag>
+          </li>
+        );
+      })
+    }
+  </ul>
+</figure>
+
+<style>
+  .devices {
+    margin: 0;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+  }
+
+  .device-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 28px;
+    margin: 7vh 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .device-row li {
+    min-width: 0;
+  }
+
+  .device {
+    display: grid;
+    justify-items: center;
+    gap: 22px;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  a.device {
+    transition: transform 0.55s var(--spring-snappy);
+  }
+
+  a.device:hover {
+    transform: translateY(-4px);
+  }
+
+  a.device:focus-visible {
+    outline: 2px solid var(--cyan-hi);
+    outline-offset: 10px;
+    border-radius: 6px;
+  }
+
+  .frame-box {
+    display: block;
+    height: clamp(120px, 15vw, 196px);
+  }
+
+  .device-cast .frame-box {
+    height: clamp(108px, 13.5vw, 176px);
+  }
+
+  .device .viz-label {
+    display: grid;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .device .viz-label b {
+    margin: 0;
+    font-weight: 400;
+    color: var(--fg);
+  }
+
+  @media (max-width: 760px) {
+    .device-row {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 36px 16px;
+    }
+    .device-row li {
+      grid-column: span 2;
+    }
+    .device-row .device-desktop,
+    .device-row .device-cast,
+    .device-row .device-terminal {
+      grid-column: span 3;
+    }
+    .frame-box {
+      height: 110px;
+    }
+    .device-cast .frame-box {
+      height: 96px;
+    }
+    .device .viz-label span {
+      display: none;
+    }
+  }
+</style>

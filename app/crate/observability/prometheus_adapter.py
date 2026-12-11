@@ -40,6 +40,7 @@ SCRAPE_JOBS = {
     "redis-cache": "crate-redis-exporter",
     "redis-durable": "crate-redis-durable-exporter",
     "traefik": "traefik",
+    "crate-brain": "crate-brain",
 }
 APP_JOB = "crate-app"
 DURATION_UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}

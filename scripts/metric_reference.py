@@ -54,6 +54,11 @@ FAMILIES = (
         "Which serving mode answered a catalog search.",
     ),
     (
+        "catalog_brain.",
+        "Crate Brain",
+        "Crate's own use of the crate-brain catalog service: its requests to the two sweep endpoints with their outcome and duration, the artists each sweep moved by lookup state, the artists held per state, the age of the catalog swept and when the last sweep ended. The service's own metrics (crate_brain_*) are scraped from its listener, not recorded here.",
+    ),
+    (
         "db.",
         "Database queries",
         "Statements each process sends to PostgreSQL, counted in memory and exported only to Prometheus, where the scrape adds the Compose service. The Stack map draws them as pulses into PostgreSQL.",

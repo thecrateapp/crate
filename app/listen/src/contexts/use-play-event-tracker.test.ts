@@ -495,3 +495,102 @@ describe("usePlayEventTracker — native-owned queues (Android Auto D4)", () => 
     });
   });
 });
+
+describe("usePlayEventTracker — Cast", () => {
+  function setupCast(nativeOwned = false) {
+    const casting = { current: false };
+    const snapshotRef = { current: { currentTime: 0, duration: 180 } };
+    const { result } = renderHook(() =>
+      usePlayEventTracker(
+        () => snapshotRef.current,
+        () => nativeOwned,
+        () => casting.current,
+      ),
+    );
+    return { result, casting, snapshotRef };
+  }
+
+  function listen(
+    result: ReturnType<typeof setupCast>["result"],
+    from: number,
+    to: number,
+  ) {
+    for (let t = from; t <= to; t++) {
+      act(() => result.current.recordProgress(t));
+    }
+  }
+
+  it("ends the local play when a Cast session starts", () => {
+    const { result, casting } = setupCast();
+    act(() => result.current.startSession(TRACK_A, SRC));
+    listen(result, 1, 40);
+    casting.current = true;
+    act(() => result.current.syncCastPlayback());
+
+    expect(mockPost).toHaveBeenCalledOnce();
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({
+      title: "A",
+      played_seconds: 40,
+      was_completed: false,
+      was_skipped: false,
+    });
+  });
+
+  it("hands over on the next step when the session change came late", () => {
+    const { result, casting } = setupCast();
+    act(() => result.current.startSession(TRACK_A, SRC));
+    listen(result, 1, 20);
+    casting.current = true;
+    // A last local tick after the receiver took over.
+    act(() => result.current.recordProgress(21));
+
+    expect(mockPost).toHaveBeenCalledOnce();
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ played_seconds: 20 });
+  });
+
+  it("never posts what the receiver plays, completed or skipped", () => {
+    const { result, casting } = setupCast();
+    casting.current = true;
+    act(() => result.current.startSession(TRACK_A, SRC));
+    listen(result, 1, 30);
+    act(() => result.current.rotateSession("completed", TRACK_A, TRACK_B, SRC));
+    act(() => result.current.flushCurrentPlayEvent("completed", TRACK_B));
+    act(() => result.current.ensureSession(TRACK_A, SRC));
+    act(() => result.current.flushCurrentPlayEvent("skipped", TRACK_A));
+
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("opens a fresh local play once the Cast session ends", () => {
+    const { result, casting, snapshotRef } = setupCast();
+    casting.current = true;
+    act(() => result.current.startSession(TRACK_A, SRC));
+    listen(result, 1, 30);
+    casting.current = false;
+    act(() => result.current.syncCastPlayback());
+    expect(mockPost).not.toHaveBeenCalled();
+
+    // Local playback resumes the receiver's track where it was.
+    snapshotRef.current = { currentTime: 95, duration: 180 };
+    act(() => result.current.ensureSession(TRACK_B, SRC));
+    listen(result, 96, 105);
+    act(() => result.current.flushCurrentPlayEvent("skipped", TRACK_B));
+
+    expect(mockPost).toHaveBeenCalledOnce();
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({
+      title: "B",
+      played_seconds: 10,
+      was_skipped: true,
+    });
+  });
+
+  it("leaves a native-owned local play to native at the handoff", () => {
+    const { result, casting } = setupCast(true);
+    act(() => result.current.startSession(TRACK_A, null));
+    listen(result, 1, 40);
+    casting.current = true;
+    act(() => result.current.syncCastPlayback());
+
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+});

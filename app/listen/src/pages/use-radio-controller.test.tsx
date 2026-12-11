@@ -53,6 +53,9 @@ async function elapse(milliseconds: number) {
   });
 }
 
+const isSeedSource = (url: string) =>
+  url === "/api/genres" || url === "/api/facets/artists";
+
 const seed: SearchResult = {
   type: "genre",
   value: "hardcore",
@@ -77,6 +80,7 @@ describe("useRadioController seed search", () => {
     });
     mocks.api.mockImplementation(async (url) => {
       if (url === "/api/genres") return [];
+      if (url === "/api/facets/artists") return [];
       if (url.startsWith("/api/catalog/search?")) {
         return artistResults("High Vis");
       }
@@ -102,7 +106,7 @@ describe("useRadioController seed search", () => {
     expect(mocks.api).not.toHaveBeenCalled();
   });
 
-  it("waits 300 ms after the last change and requests genres only for the final search", async () => {
+  it("waits 300 ms after the last change and requests genres and facets only for the final search", async () => {
     const { result } = renderHook(() => useRadioController());
 
     act(() => result.current.onQueryChange("hi"));
@@ -118,6 +122,7 @@ describe("useRadioController seed search", () => {
 
     expect(mocks.api.mock.calls.map(([url]) => url).sort()).toEqual([
       "/api/catalog/search?q=high%20vis&limit=5",
+      "/api/facets/artists",
       "/api/genres",
     ]);
     expect(
@@ -153,7 +158,7 @@ describe("useRadioController seed search", () => {
   it("ignores an in-flight response after the query is cleared", async () => {
     const pending = deferred<RadioSearchResponse>();
     mocks.api.mockImplementation(async (url) =>
-      url === "/api/genres" ? [] : pending.promise,
+      isSeedSource(url) ? [] : pending.promise,
     );
     const { result } = renderHook(() => useRadioController());
     act(() => result.current.onQueryChange("high"));
@@ -166,14 +171,14 @@ describe("useRadioController seed search", () => {
     expect(result.current.query).toBe("");
     expect(result.current.results).toEqual([]);
     expect(result.current.searching).toBe(false);
-    expect(mocks.api).toHaveBeenCalledTimes(2);
+    expect(mocks.api).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the newer search pending when an older response arrives", async () => {
     const older = deferred<RadioSearchResponse>();
     const newer = deferred<RadioSearchResponse>();
     mocks.api.mockImplementation(async (url) => {
-      if (url === "/api/genres") return [];
+      if (isSeedSource(url)) return [];
       return url.includes("q=high&") ? older.promise : newer.promise;
     });
     const { result } = renderHook(() => useRadioController());
@@ -197,12 +202,15 @@ describe("useRadioController seed search", () => {
     expect(
       mocks.api.mock.calls.filter(([url]) => url === "/api/genres"),
     ).toHaveLength(2);
+    expect(
+      mocks.api.mock.calls.filter(([url]) => url === "/api/facets/artists"),
+    ).toHaveLength(2);
   });
 
   it("does not let an older failure clear a newer result", async () => {
     const older = deferred<RadioSearchResponse>();
     mocks.api.mockImplementation(async (url) => {
-      if (url === "/api/genres") return [];
+      if (isSeedSource(url)) return [];
       return url.includes("q=high&")
         ? older.promise
         : artistResults("Converge");
@@ -233,12 +241,56 @@ describe("useRadioController seed search", () => {
     expect(mocks.notifyError).not.toHaveBeenCalled();
     expect(result.current.searchError).toBe(true);
     mocks.api.mockImplementation(async (url) =>
-      url === "/api/genres" ? [] : artistResults("Recovered"),
+      isSeedSource(url) ? [] : artistResults("Recovered"),
     );
     act(() => result.current.retrySearch());
     await elapse(300);
     expect(result.current.searchError).toBe(false);
     expect(result.current.results[0]?.label).toBe("Recovered");
+  });
+
+  it("offers matching artist facets as seeds next to catalog results", async () => {
+    mocks.api.mockImplementation(async (url) => {
+      if (url === "/api/genres") return [];
+      if (url === "/api/facets/artists") {
+        return [
+          { dimension: "scene", slug: "dc-hardcore", name: "DC Hardcore" },
+          { dimension: "label", slug: "dischord", name: "Dischord" },
+        ];
+      }
+      return artistResults("Hardcore Band");
+    });
+    const { result } = renderHook(() => useRadioController());
+    act(() => result.current.onQueryChange("hardcore"));
+
+    await elapse(300);
+
+    expect(result.current.results).toEqual([
+      expect.objectContaining({
+        type: "facet",
+        value: "scene:dc-hardcore",
+        label: "scene: DC Hardcore",
+      }),
+      expect.objectContaining({ type: "artist", label: "Hardcore Band" }),
+    ]);
+  });
+
+  it("keeps catalog results when the facet read fails", async () => {
+    mocks.api.mockImplementation(async (url) => {
+      if (url === "/api/genres") return [];
+      if (url === "/api/facets/artists") throw new Error("Not found");
+      return artistResults("High Vis");
+    });
+    const { result } = renderHook(() => useRadioController());
+    act(() => result.current.onQueryChange("high"));
+
+    await elapse(300);
+
+    expect(result.current.searchError).toBe(false);
+    expect(result.current.searching).toBe(false);
+    expect(result.current.results).toEqual([
+      expect.objectContaining({ type: "artist", label: "High Vis" }),
+    ]);
   });
 
   it("cancels a pending search when the hook unmounts", async () => {
@@ -275,7 +327,7 @@ describe("useRadioController seed search", () => {
   it("does not reopen results when an in-flight response arrives after seed selection", async () => {
     const pending = deferred<RadioSearchResponse>();
     mocks.api.mockImplementation(async (url) =>
-      url === "/api/genres" ? [] : pending.promise,
+      isSeedSource(url) ? [] : pending.promise,
     );
     const { result } = renderHook(() => useRadioController());
     act(() => result.current.onQueryChange("high"));

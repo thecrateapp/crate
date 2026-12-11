@@ -64,9 +64,9 @@ select_running_operator_overlay() {
   exit 1
 }
 select_running_operator_overlay
-PROJECT_SERVICES=(crate-api crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site)
+PROJECT_SERVICES=(crate-api crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site crate-decks-site)
 HEALTHY_SERVICES=(crate-redis crate-postgres crate-api crate-cast-receiver)
-RUNNING_SERVICES=(crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site)
+RUNNING_SERVICES=(crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker crate-ui crate-listen crate-cast-receiver crate-site crate-docs crate-ryoku-site crate-decks-site)
 QUIESCE_SERVICES=(crate-api crate-readplane crate-worker crate-fast-worker crate-projector crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-media-worker)
 RELEASE_ENV_KEYS=(
   CRATE_RELEASE_SHA
@@ -82,6 +82,7 @@ RELEASE_ENV_KEYS=(
   CRATE_SITE_IMAGE
   CRATE_DOCS_IMAGE
   CRATE_RYOKU_SITE_IMAGE
+  CRATE_DECKS_SITE_IMAGE
 )
 SENTRY_RELEASE_ENV_KEYS=(
   CRATE_API_SENTRY_RELEASE
@@ -113,6 +114,7 @@ declare -A SERVICE_IMAGE_REPOS=(
   [crate-site]="${IMAGE_PREFIX}/crate-site"
   [crate-docs]="${IMAGE_PREFIX}/crate-docs"
   [crate-ryoku-site]="${IMAGE_PREFIX}/crate-ryoku-site"
+  [crate-decks-site]="${IMAGE_PREFIX}/crate-decks-site"
 )
 declare -A RELEASE_ENV_REPOS=(
   [CRATE_API_IMAGE]="${IMAGE_PREFIX}/crate-api"
@@ -127,6 +129,7 @@ declare -A RELEASE_ENV_REPOS=(
   [CRATE_SITE_IMAGE]="${IMAGE_PREFIX}/crate-site"
   [CRATE_DOCS_IMAGE]="${IMAGE_PREFIX}/crate-docs"
   [CRATE_RYOKU_SITE_IMAGE]="${IMAGE_PREFIX}/crate-ryoku-site"
+  [CRATE_DECKS_SITE_IMAGE]="${IMAGE_PREFIX}/crate-decks-site"
 )
 declare -A RELEASE_ENV_SERVICES=(
   [CRATE_API_IMAGE]="crate-docker-proxy crate-api"
@@ -141,6 +144,7 @@ declare -A RELEASE_ENV_SERVICES=(
   [CRATE_SITE_IMAGE]="crate-site"
   [CRATE_DOCS_IMAGE]="crate-docs"
   [CRATE_RYOKU_SITE_IMAGE]="crate-ryoku-site"
+  [CRATE_DECKS_SITE_IMAGE]="crate-decks-site"
 )
 
 log() {
@@ -627,6 +631,8 @@ cmd_preflight() {
     "${cache_dir}/download-cache"
   chown -R "${puid:-1000}:${pgid:-1000}" "$cache_dir" 2>/dev/null || true
 
+  prepare_brain_directories
+
   mkdir -p "$BACKUP_ROOT"
   dc config -q
   assert_compose_redis_auth
@@ -963,10 +969,57 @@ cmd_pull() {
   done
 }
 
+brain_profile_is_on() {
+  [[ ",$(env_value COMPOSE_PROFILES)," == *",brain,"* ]]
+}
+
+# The catalog directories must exist, owned by the right accounts, before docker
+# can create them as root: the activator moves files from incoming/ and writes
+# status/, and crate-brain writes its miss log under state/. Only where the brain
+# profile is on.
+prepare_brain_directories() {
+  local data_dir catalog_dir puid pgid uid gid
+  brain_profile_is_on || return 0
+  data_dir="$(env_value DATA_DIR)"
+  data_dir="${data_dir:-./data}"
+  catalog_dir="$(env_value CRATE_BRAIN_CATALOG_DIR)"
+  catalog_dir="${catalog_dir:-${data_dir}/crate-brain/catalog}"
+  puid="$(env_value PUID)"
+  pgid="$(env_value PGID)"
+  puid="${puid:-1000}"
+  pgid="${pgid:-1000}"
+  uid="$(env_value CRATE_BRAIN_UID)"
+  gid="$(env_value CRATE_BRAIN_GID)"
+  uid="${uid:-$puid}"
+  gid="${gid:-$pgid}"
+  mkdir -p "${catalog_dir}/incoming" "${catalog_dir}/status" "${data_dir}/crate-brain/state"
+  chown -R "${uid}:${gid}" "$catalog_dir" 2>/dev/null || true
+  chown -R "${puid}:${pgid}" "${data_dir}/crate-brain/state" 2>/dev/null || true
+}
+
+# crate-brain is not a release image: compose pins it by digest, so a new pin
+# arrives with the compose file. Where the brain profile is on in .env the
+# services are started (or recreated); elsewhere they are followed only if they
+# already run. A failure here never fails the deploy.
+refresh_running_brain() {
+  local services=() service
+  for service in crate-brain crate-brain-activator; do
+    if brain_profile_is_on \
+      || [[ -n "$(dc --profile brain ps -q --status running "$service" 2>/dev/null)" ]]; then
+      services+=("$service")
+    fi
+  done
+  (( ${#services[@]} > 0 )) || return 0
+  log "Recreating the running catalog service on its pinned image: ${services[*]}"
+  dc --profile brain up -d --no-build --no-deps "${services[@]}" \
+    || log "Catalog service recreation failed; the deployed release is unaffected"
+}
+
 cmd_up() {
   local changed_services="$BACKUP_DIR/changed_services"
   local services=()
 
+  refresh_running_brain
   if [[ -f "$changed_services" ]]; then
     mapfile -t services < "$changed_services"
   fi

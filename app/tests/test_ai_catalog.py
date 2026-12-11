@@ -26,6 +26,7 @@ IDS = {
     "shows.extract.ocr_text",
     "artwork.hero.analyze",
     "artists.bio.research",
+    "artists.facets.infer",
     "genres.description.generate",
     "genres.taxonomy.propose",
     "genres.eq.propose",
@@ -35,6 +36,8 @@ IDS = {
     "ops.error.triage",
     "ops.error.investigate",
     "smart_mix.transition.refine",
+    "scenes.description.generate",
+    "labels.description.generate",
 }
 
 

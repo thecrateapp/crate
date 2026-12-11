@@ -1,0 +1,13 @@
+dist/
+dist-test/
+.astro/
+node_modules/
+test-results/
+playwright-report/
+# Synced from app/web/public by scripts/sync-web-assets.mjs.
+public/fonts/
+public/backdrop/
+public/data/
+# Demo audio and screenshots live outside git (uploaded with
+# make decks-media-sync); local copies are served from public/ by astro.
+public/media/

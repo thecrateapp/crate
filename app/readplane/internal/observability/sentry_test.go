@@ -1,9 +1,11 @@
 package observability
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/getsentry/sentry-go"
 )
@@ -448,3 +450,88 @@ func TestObservabilityPackageMatchesImportPath(t *testing.T) {
 		t.Fatalf("observabilityPackage = %q, but this package is %q", observabilityPackage, got)
 	}
 }
+
+func TestTracesSamplerNeverTracesStreams(t *testing.T) {
+	sampler := newTracesSampler(1)
+	streams := []string{
+		"GET /api/cache/events",
+		"GET /api/events",
+		"GET /api/events/task/5f2c",
+		"GET /api/admin/ops-stream",
+		"GET /api/me/home/discovery-stream",
+		"GET /api/acquisition/new-releases/stream",
+		"GET /api/tracks/42/stream",
+		"GET /api/stream/Artist/Album/01.flac",
+		"GET /api/federation/remote/streams/ticket-1",
+		"GET /api/federation/remote/streams/",
+	}
+	for _, name := range streams {
+		ctx := sentry.SamplingContext{Span: &sentry.Span{Name: name}}
+		if got := sampler(ctx); got != 0 {
+			t.Errorf("sampler(%q) = %v, want 0", name, got)
+		}
+	}
+}
+
+func TestTracesSamplerKeepsTheConfiguredRateForOrdinaryRoutes(t *testing.T) {
+	sampler := newTracesSampler(0.1)
+	for _, name := range []string{
+		"GET /api/albums/7",
+		"GET /api/me/home",
+		"GET /api/artists/3/events",
+		"POST /api/events-calendar",
+		"",
+	} {
+		ctx := sentry.SamplingContext{Span: &sentry.Span{Name: name}}
+		if got := sampler(ctx); got != 0.1 {
+			t.Errorf("sampler(%q) = %v, want 0.1", name, got)
+		}
+	}
+}
+
+func TestTracesSamplerFollowsASampledParentForOrdinaryRoutes(t *testing.T) {
+	sampler := newTracesSampler(0.1)
+	parent := &sentry.Span{Sampled: sentry.SampledTrue}
+	ctx := sentry.SamplingContext{Span: &sentry.Span{Name: "GET /api/albums/7"}, Parent: parent}
+	if got := sampler(ctx); got != 1 {
+		t.Errorf("sampled parent: got %v, want 1", got)
+	}
+
+	// A stream is never traced, not even when the caller already sampled it.
+	ctx = sentry.SamplingContext{Span: &sentry.Span{Name: "GET /api/cache/events"}, Parent: parent}
+	if got := sampler(ctx); got != 0 {
+		t.Errorf("sampled parent on a stream: got %v, want 0", got)
+	}
+}
+
+func TestTracesSamplerSeesTheTransactionNameAtSamplingTime(t *testing.T) {
+	transport := &countingTransport{}
+	client, err := sentry.NewClient(sentry.ClientOptions{
+		Dsn:           "https://public@example.ingest.sentry.io/1",
+		EnableTracing: true,
+		TracesSampler: newTracesSampler(1),
+		Transport:     transport,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := sentry.NewHub(client, sentry.NewScope())
+	ctx := sentry.SetHubOnContext(context.Background(), hub)
+
+	stream := sentry.StartTransaction(ctx, "GET /api/cache/events")
+	ordinary := sentry.StartTransaction(ctx, "GET /api/albums/7")
+	if stream.Sampled == sentry.SampledTrue {
+		t.Error("the stream transaction was sampled")
+	}
+	if ordinary.Sampled != sentry.SampledTrue {
+		t.Error("the ordinary transaction was not sampled")
+	}
+}
+
+type countingTransport struct{}
+
+func (*countingTransport) Configure(sentry.ClientOptions)        {}
+func (*countingTransport) SendEvent(*sentry.Event)               {}
+func (*countingTransport) Flush(time.Duration) bool              { return true }
+func (*countingTransport) FlushWithContext(context.Context) bool { return true }
+func (*countingTransport) Close()                                {}

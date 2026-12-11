@@ -29,7 +29,7 @@ NC     := \033[0m
 # ===========================================================================
 
 DC_DEV := $(DC) -f docker-compose.dev.yaml -f docker-compose.readplane.dev.yaml
-DEV_CONTAINERS := crate-dev-api crate-dev-readplane crate-dev-worker crate-dev-fast-worker crate-dev-projector crate-dev-maintenance-worker crate-dev-analysis-worker crate-dev-playback-worker crate-dev-media-worker crate-dev-cast-receiver crate-dev-postgres crate-dev-redis crate-dev-redis-durable crate-dev-slskd crate-dev-caddy crate-dev-readplane-proxy
+DEV_CONTAINERS := crate-dev-api crate-dev-readplane crate-dev-worker crate-dev-fast-worker crate-dev-projector crate-dev-maintenance-worker crate-dev-analysis-worker crate-dev-playback-worker crate-dev-media-worker crate-dev-cast-receiver crate-dev-postgres crate-dev-redis crate-dev-redis-durable crate-dev-slskd crate-dev-caddy crate-dev-readplane-proxy crate-dev-crate-brain
 
 .PHONY: visual-baselines
 visual-baselines: ## Record Playwright visual baselines in the CI image via Docker (SUITE=admin|listen|all)
@@ -92,6 +92,15 @@ dev-back: ## Start only the backend (Postgres + Redis + API + Worker + Readplane
 	@echo "$(GREEN)Backend is up$(NC)"
 	@echo "  API: http://localhost:8585"
 	@echo "  Readplane: http://localhost:8686"
+
+.PHONY: dev-brain-image
+dev-brain-image: ## Build the local crate-brain image for the `brain` profile (CRATE_BRAIN_SRC=<crate-brain checkout>)
+	@if [ -z "$(CRATE_BRAIN_SRC)" ]; then \
+		echo "$(RED)Set CRATE_BRAIN_SRC to a crate-brain checkout: make dev-brain-image CRATE_BRAIN_SRC=<path>$(NC)"; \
+		exit 1; \
+	fi
+	@docker build -t crate-brain:local "$(CRATE_BRAIN_SRC)"
+	@echo "$(GREEN)crate-brain:local built (local only, never pushed)$(NC)"
 
 .PHONY: dev-admin
 dev-admin: ## Start only the Admin UI dev server (:5173)
@@ -1005,6 +1014,13 @@ ryoku-media-sync: ## Upload ryoku.cratemusic.app media: shots/ screenshots, clip
 	@$(SSH) "mkdir -p $(SERVER_PATH)/media/ryoku"
 	rsync -av --chmod=D755,F644 "$(patsubst %/,%,$(SRC))/" $(SERVER_USER)@$(SERVER_HOST):$(SERVER_PATH)/media/ryoku/
 
+.PHONY: decks-media-sync
+decks-media-sync: ## Upload decks.cratemusic.app media: demos/ audio and shots/ captures (SRC=<dir>); never deletes server files
+	@test -n "$(strip $(SRC))" || { echo "$(RED)SRC=<dir with demos/ and shots/> is required$(NC)"; exit 1; }
+	@test -d "$(SRC)" || { echo "$(RED)$(SRC) is not a directory$(NC)"; exit 1; }
+	@$(SSH) "mkdir -p $(SERVER_PATH)/media/decks"
+	rsync -av --chmod=D755,F644 "$(patsubst %/,%,$(SRC))/" $(SERVER_USER)@$(SERVER_HOST):$(SERVER_PATH)/media/decks/
+
 .PHONY: deploy-build
 deploy-build: ## Deploy by building on the server (GHCR fallback)
 	@echo "$(YELLOW)Syncing files...$(NC)"
@@ -1025,7 +1041,7 @@ deploy-build: ## Deploy by building on the server (GHCR fallback)
 	@echo "$(YELLOW)Building services on the server...$(NC)"
 	@# Build every buildable service in the canonical project stack,
 	@# including the project overlay that defines crate-site + crate-docs.
-	@$(SSH) "cd $(SERVER_PATH) && $(REMOTE_DC) build"
+	@$(SSH) "cd $(SERVER_PATH) && DECKS_BUILD_STAMP=$$(date +%s) $(REMOTE_DC) build"
 	@echo "$(YELLOW)Pulling external images...$(NC)"
 	@$(SSH) "cd $(SERVER_PATH) && $(REMOTE_DC) pull --ignore-buildable"
 	@echo "$(YELLOW)Restarting services...$(NC)"
@@ -1329,6 +1345,13 @@ tauri-build-macos-testers: ## Build ARM + Intel macOS .app ZIPs for manual teste
 	@codesign --verify --deep --strict --verbose=2 "$(TAURI_MACOS_INTEL_APP)"
 	@ditto -c -k --keepParent "$(TAURI_MACOS_ARM_APP)" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-arm64-$(TAURI_RELEASE_VERSION).app.zip"
 	@ditto -c -k --keepParent "$(TAURI_MACOS_INTEL_APP)" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-intel-$(TAURI_RELEASE_VERSION).app.zip"
+	@for entry in "arm64 $(TAURI_MACOS_ARM_APP)" "intel $(TAURI_MACOS_INTEL_APP)"; do \
+		set -- $$entry; \
+		if [ -f "$$2.tar.gz.sig" ]; then \
+			cp "$$2.tar.gz" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-$$1-$(TAURI_RELEASE_VERSION).app.tar.gz"; \
+			cp "$$2.tar.gz.sig" "$(TAURI_MACOS_OUTPUT_DIR)/Crate-macos-$$1-$(TAURI_RELEASE_VERSION).app.tar.gz.sig"; \
+		fi; \
+	done
 	@echo "$(GREEN)macOS tester ZIPs ready:$(NC)"
 	@ls -lh "$(TAURI_MACOS_OUTPUT_DIR)"
 

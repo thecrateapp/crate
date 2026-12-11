@@ -1,0 +1,346 @@
+/* Admin AI action review: three candidate treatments (A rim, B backplate,
+   C edge strip). Review-only CSS scoped to `.ai-review .ai-fx`; nothing here
+   ships to production until Diego picks a direction. Every hue derives from
+   Crate tokens: cyan accent, its high tone, a mint mixed from the success
+   token and a near-white ice. No info blue, no violet, no warning yellow. */
+
+@property --ai-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.ai-review {
+  --ai-cyan: var(--accent-action);
+  --ai-cyan-hi: var(--accent-action-hi);
+  --ai-mint: color-mix(
+    in oklab,
+    var(--accent-action) 38%,
+    var(--state-success)
+  );
+  --ai-ice: color-mix(
+    in oklab,
+    var(--accent-action-hi) 18%,
+    var(--text-primary)
+  );
+  --ai-deep: color-mix(
+    in oklab,
+    var(--accent-action) 62%,
+    var(--surface-canvas)
+  );
+  --ai-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ai-fx {
+  display: inline-flex;
+  border-radius: var(--radius-md, 0.375rem);
+}
+
+.ai-fx [data-slot="button"] {
+  position: relative;
+  isolation: isolate;
+}
+
+/* The glyph and the text label stay white on every state; only the signal changes. */
+.ai-fx [data-slot="button"],
+.ai-fx [data-slot="button"]:hover {
+  color: var(--text-primary);
+}
+
+/* Inferring keeps the glyph at full strength; the signal carries progress. */
+.ai-fx [data-slot="button"][aria-busy="true"] {
+  opacity: 1;
+}
+
+/* ───────────── A · Spectrum rim ─────────────
+   A 1 px conic ring on the button's own edge. Slow drift at rest, brighter
+   on hover/focus, fast sweep while inferring, still and grey when disabled. */
+
+.ai-fx[data-candidate="a"] [data-slot="button"][data-variant="default"] {
+  border-color: transparent;
+}
+
+.ai-fx[data-candidate="a"] [data-slot="button"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--ai-angle),
+    var(--ai-deep) 0deg,
+    var(--ai-cyan) 60deg,
+    var(--ai-mint) 120deg,
+    var(--ai-ice) 170deg,
+    var(--ai-cyan-hi) 215deg,
+    var(--ai-cyan) 270deg,
+    var(--ai-deep) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  opacity: 0.7;
+  animation: ai-rim-spin 9s linear infinite;
+  transition: opacity 200ms var(--ai-ease);
+}
+
+.ai-fx[data-candidate="a"][data-force="hover"] [data-slot="button"]::before,
+.ai-fx[data-candidate="a"] [data-slot="button"]:hover::before,
+.ai-fx[data-candidate="a"] [data-slot="button"]:focus-visible::before {
+  opacity: 1;
+}
+
+.ai-fx[data-candidate="a"] [data-slot="button"][aria-busy="true"] {
+  background-color: color-mix(in srgb, var(--accent-action) 7%, transparent);
+}
+
+.ai-fx[data-candidate="a"] [data-slot="button"][aria-busy="true"]::before {
+  opacity: 1;
+  animation-duration: 1.4s;
+}
+
+@keyframes ai-rim-spin {
+  to {
+    --ai-angle: 360deg;
+  }
+}
+
+/* ───────────── B · Glyph backplate ─────────────
+   A quiet cyan-to-mint plate with an inset hairline sits inside the button.
+   It is static at rest; a single sheen sweeps across only while inferring. */
+
+.ai-fx[data-candidate="b"] [data-slot="button"] {
+  overflow: hidden;
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ai-cyan) 22%, transparent) 0%,
+    color-mix(in srgb, var(--ai-mint) 16%, transparent) 60%,
+    color-mix(in srgb, var(--ai-ice) 10%, transparent) 100%
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--ai-cyan) 30%, transparent);
+  transition:
+    box-shadow 200ms var(--ai-ease),
+    background-color 200ms var(--ai-ease);
+}
+
+.ai-fx[data-candidate="b"] [data-slot="button"][data-variant="default"] {
+  border-color: transparent;
+}
+
+/* Static multicolour hairline: cyan top-left, mint, ice bottom-right. */
+.ai-fx[data-candidate="b"] [data-slot="button"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    var(--ai-cyan) 0%,
+    var(--ai-mint) 55%,
+    var(--ai-ice) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  opacity: 0.55;
+  transition: opacity 200ms var(--ai-ease);
+}
+
+.ai-fx[data-candidate="b"][data-force="hover"] [data-slot="button"],
+.ai-fx[data-candidate="b"] [data-slot="button"]:hover,
+.ai-fx[data-candidate="b"] [data-slot="button"]:focus-visible {
+  background-color: color-mix(in srgb, var(--ai-cyan) 8%, transparent);
+}
+
+.ai-fx[data-candidate="b"][data-force="hover"] [data-slot="button"]::before,
+.ai-fx[data-candidate="b"] [data-slot="button"]:hover::before,
+.ai-fx[data-candidate="b"] [data-slot="button"]:focus-visible::before,
+.ai-fx[data-candidate="b"] [data-slot="button"][aria-busy="true"]::before {
+  opacity: 1;
+}
+
+.ai-fx[data-candidate="b"] [data-slot="button"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+      105deg,
+      transparent 30%,
+      color-mix(in srgb, var(--ai-mint) 34%, transparent) 42%,
+      color-mix(in srgb, var(--ai-ice) 46%, transparent) 50%,
+      color-mix(in srgb, var(--ai-cyan-hi) 30%, transparent) 58%,
+      transparent 70%
+    )
+    0 0 / 250% 100% no-repeat;
+  background-position: 120% 0;
+}
+
+.ai-fx[data-candidate="b"] [data-slot="button"][aria-busy="true"]::after {
+  opacity: 1;
+  animation: ai-plate-sheen 1.6s var(--ai-ease) infinite;
+}
+
+@keyframes ai-plate-sheen {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+
+/* ───────────── C · Edge spectrum strip ─────────────
+   A 2 px multicolour strip on the button's lower edge. Short and static at
+   rest, full width on hover/focus, flowing along the edge while inferring. */
+
+.ai-fx[data-candidate="c"] [data-slot="button"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 36%;
+  height: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+  translate: -50% 0;
+  background: linear-gradient(
+      90deg,
+      var(--ai-cyan),
+      var(--ai-mint),
+      var(--ai-ice),
+      var(--ai-cyan-hi),
+      var(--ai-cyan)
+    )
+    0 0 / 100% 100%;
+  transition:
+    width 240ms var(--ai-ease),
+    opacity 200ms var(--ai-ease);
+}
+
+.ai-fx[data-candidate="c"] [data-slot="button"][data-variant="default"]::after {
+  bottom: -1px;
+  left: 50%;
+  width: 40%;
+}
+
+.ai-fx[data-candidate="c"][data-force="hover"] [data-slot="button"]::after,
+.ai-fx[data-candidate="c"] [data-slot="button"]:hover::after,
+.ai-fx[data-candidate="c"] [data-slot="button"]:focus-visible::after,
+.ai-fx[data-candidate="c"] [data-slot="button"][aria-busy="true"]::after {
+  width: calc(100% - 12px);
+}
+
+.ai-fx[data-candidate="c"]
+  [data-slot="button"][data-variant="default"][aria-busy="true"]::after,
+.ai-fx[data-candidate="c"][data-force="hover"]
+  [data-slot="button"][data-variant="default"]::after,
+.ai-fx[data-candidate="c"]
+  [data-slot="button"][data-variant="default"]:hover::after,
+.ai-fx[data-candidate="c"]
+  [data-slot="button"][data-variant="default"]:focus-visible::after {
+  width: calc(100% - 16px);
+}
+
+.ai-fx[data-candidate="c"] [data-slot="button"][aria-busy="true"]::after {
+  background-size: 200% 100%;
+  animation: ai-strip-flow 1.2s linear infinite;
+}
+
+@keyframes ai-strip-flow {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ───────────── Disabled: no motion, desaturated signal ───────────── */
+
+.ai-fx [data-slot="button"]:disabled:not([aria-busy="true"])::before,
+.ai-fx [data-slot="button"]:disabled:not([aria-busy="true"])::after {
+  animation: none;
+  filter: grayscale(1);
+}
+
+.ai-fx[data-candidate="b"]
+  [data-slot="button"]:disabled:not([aria-busy="true"]) {
+  filter: grayscale(1);
+}
+
+/* ───────────── Reduced motion: system, Crate preference or review toggle ─────────────
+   The signal stays visible and static; inferring is shown by intensity alone. */
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-review .ai-fx [data-slot="button"]::before,
+  .ai-review .ai-fx [data-slot="button"]::after {
+    animation: none !important;
+    transition: none;
+  }
+  .ai-review
+    .ai-fx[data-candidate="b"]
+    [data-slot="button"][aria-busy="true"]::after {
+    background-position: 50% 0;
+  }
+}
+
+:root[data-crate-motion="reduced"]
+  .ai-review
+  .ai-fx
+  [data-slot="button"]::before,
+:root[data-crate-motion="reduced"]
+  .ai-review
+  .ai-fx
+  [data-slot="button"]::after,
+.ai-review[data-crate-motion="reduced"] .ai-fx [data-slot="button"]::before,
+.ai-review[data-crate-motion="reduced"] .ai-fx [data-slot="button"]::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-crate-motion="reduced"]
+  .ai-review
+  .ai-fx[data-candidate="b"]
+  [data-slot="button"][aria-busy="true"]::after,
+.ai-review[data-crate-motion="reduced"]
+  .ai-fx[data-candidate="b"]
+  [data-slot="button"][aria-busy="true"]::after {
+  background-position: 50% 0;
+}
+
+/* ───────────── D1 / D2 · Crate orb ─────────────
+   The orb canvas paints itself (AdminAiActionCrateOrb.tsx). D2 uses it as the
+   glyph at rest, so a still frame sits slightly dimmer and brightens on
+   hover/focus. Disabled orbs lose their colour like the other candidates. */
+
+.ai-fx[data-candidate="d2"] canvas[data-orb-motion="static"] {
+  opacity: 0.82;
+  transition:
+    opacity 200ms var(--ai-ease),
+    filter 200ms var(--ai-ease);
+}
+
+.ai-fx[data-candidate="d2"][data-force="hover"] canvas,
+.ai-fx[data-candidate="d2"] [data-slot="button"]:hover canvas,
+.ai-fx[data-candidate="d2"] [data-slot="button"]:focus-visible canvas {
+  opacity: 1;
+  filter: brightness(1.25);
+}
+
+.ai-fx [data-slot="button"]:disabled:not([aria-busy="true"]) canvas {
+  filter: grayscale(1);
+}

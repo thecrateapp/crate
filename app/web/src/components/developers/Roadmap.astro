@@ -8,10 +8,20 @@ interface Props {
 }
 
 const { locale = "en" } = Astro.props;
-const items = (["jams", "decks"] as const).map((key) => ({
-  title: t(`working.${key}.title` as MessageKey, locale),
-  body: t(`working.${key}.body` as MessageKey, locale),
-  facts: t(`working.${key}.facts` as MessageKey, locale).split(" · "),
+const DECKS_RELEASES = "https://decks.cratemusic.app/releases";
+
+const items = (
+  [
+    { key: "jams", status: "in-development" },
+    { key: "decks", status: "beta", href: DECKS_RELEASES },
+  ] as const
+).map((item) => ({
+  status: item.status,
+  href: "href" in item ? item.href : undefined,
+  title: t(`working.${item.key}.title` as MessageKey, locale),
+  body: t(`working.${item.key}.body` as MessageKey, locale),
+  facts: t(`working.${item.key}.facts` as MessageKey, locale).split(" · "),
+  link: "href" in item ? t(`working.${item.key}.link` as MessageKey, locale) : undefined,
 }));
 ---
 
@@ -26,7 +36,7 @@ const items = (["jams", "decks"] as const).map((key) => ({
         <li style={`--i:${index}`}>
           <p class="card-head">
             <span class="n">{String(index + 1).padStart(2, "0")}</span>
-            <StatusBadge locale={locale} />
+            <StatusBadge kind={item.status} locale={locale} />
           </p>
           <h4>{item.title}</h4>
           <p class="body">{item.body}</p>
@@ -35,12 +45,20 @@ const items = (["jams", "decks"] as const).map((key) => ({
               <li>{fact}</li>
             ))}
           </ul>
-          <p class="progress viz-label">
-            <i aria-hidden="true">
-              <b />
-            </i>
-            {t("working.progress", locale)}
-          </p>
+          {
+            item.href ? (
+              <a class="u-link" href={item.href}>
+                {item.link}
+              </a>
+            ) : (
+              <p class="progress viz-label">
+                <i aria-hidden="true">
+                  <b />
+                </i>
+                {t("working.progress", locale)}
+              </p>
+            )
+          }
         </li>
       ))
     }

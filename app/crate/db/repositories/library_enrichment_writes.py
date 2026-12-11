@@ -160,6 +160,11 @@ def update_artist_metadata(
         return _impl(s)
 
 
+def _is_blank(value: Any) -> bool:
+    """True for an empty string, list or dict; numbers and booleans are never blank."""
+    return isinstance(value, (str, list, dict)) and not value
+
+
 def update_artist_enrichment(
     name: str, data: dict, *, session: Session | None = None
 ) -> None:
@@ -210,8 +215,14 @@ def update_artist_enrichment(
         }
         for attr, value in field_map.items():
             locked_field = field_lock_map.get(attr)
-            if value is not None and locked_field not in locked_fields:
-                setattr(artist, attr, value)
+            if value is None or locked_field in locked_fields:
+                continue
+            existing = getattr(artist, attr, None)
+            if _is_blank(value) and existing is not None and not _is_blank(existing):
+                # A source that answered without this field (or failed and fell
+                # back to defaults) must not erase what an earlier run stored.
+                continue
+            setattr(artist, attr, value)
         artist.enriched_at = datetime.now(timezone.utc)
 
     with optional_scope(session) as s:

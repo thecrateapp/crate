@@ -87,3 +87,29 @@ def test_ai_queue_task_registered():
     assert config.time_limit_seconds == 120
     assert "smart_mix_refine_transition" in TASK_HANDLERS
     assert "smart_mix_refine_transition" in model_calling_task_types()
+
+
+def test_artist_facet_inference_stays_out_of_enrichment():
+    from crate.task_registry import TASK_TYPES
+
+    assert TASK_POOL_CONFIG["infer_artist_facets"].queue == "ai"
+    assert TASK_TYPES["infer_artist_facets"].category == "analysis"
+
+
+def test_actor_config_and_routing_cover_new_tasks():
+    from crate.task_registry import TASK_TYPES
+    from crate.worker import TASK_HANDLERS
+
+    for task_type in (
+        "sync_catalog_artist_facets",
+        "refresh_catalog_facets",
+        "sync_catalog_registry",
+    ):
+        config = TASK_POOL_CONFIG[task_type]
+        # Deferrable batch work against the catalog service; never an AI lane.
+        assert config.queue == "maintenance"
+        # A sweep is not retried on its own: failed blocks stay pending for the
+        # next refresh instead.
+        assert config.max_retries == 0
+        assert task_type in TASK_HANDLERS
+        assert TASK_TYPES[task_type].category == "enrichment"

@@ -23,7 +23,11 @@ beforeEach(() => {
 
 describe("AIButton", () => {
   it("renders children", () => {
-    render(<AIButton actionId="genres.eq.propose">Generate</AIButton>);
+    render(
+      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference">
+        Generate
+      </AIButton>,
+    );
     expect(useActionLLMStatusMock).toHaveBeenCalledWith("genres.eq.propose");
     expect(
       screen.getByRole("button", { name: /Generate/i }),
@@ -50,7 +54,9 @@ describe("AIButton", () => {
     useActionLLMStatusMock.mockReturnValue(status);
 
     const { container } = render(
-      <AIButton actionId="genres.eq.propose">Generate</AIButton>,
+      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference">
+        Generate
+      </AIButton>,
     );
 
     expect(container).toBeEmptyDOMElement();
@@ -59,7 +65,9 @@ describe("AIButton", () => {
   it("uses the shared primary recipe and 44px size without a decorative wrapper", () => {
     const { container } = render(
       <>
-        <AIButton actionId="genres.eq.propose">Research with AI</AIButton>
+        <AIButton actionId="genres.eq.propose" kind="taxonomy-inference">
+          Research with AI
+        </AIButton>
         <Button size="lg">Canonical action</Button>
       </>,
     );
@@ -74,31 +82,34 @@ describe("AIButton", () => {
     expect(container.children).toHaveLength(2);
   });
 
-  it("shows spinner when loading", () => {
+  it("replaces the robot with the composing orb while loading, at full opacity", () => {
     render(
-      <AIButton actionId="genres.eq.propose" loading>
-        Generate
+      <AIButton
+        actionId="playlists.description.generate"
+        kind="playlist-description"
+        loading
+      >
+        Generate description with AI
       </AIButton>,
     );
-    expect(screen.getByRole("button").querySelector("svg")).toHaveClass(
-      "animate-spin",
-    );
-    expect(screen.getByRole("button")).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByRole("button").querySelector("svg")).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
-    expect(screen.getByRole("button").querySelector("svg")).toHaveAttribute(
-      "data-slot",
-      "button-spinner",
-    );
-    expect(screen.getByRole("button").querySelectorAll("svg")).toHaveLength(1);
-    expect(document.querySelector('[data-admin-ux="ai-bot"]')).toBeNull();
+    const button = screen.getByRole("button", {
+      name: "Generate description with AI",
+    });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toBeDisabled();
+    expect(button.style.opacity).toBe("1");
+    const orb = button.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(orb?.tagName).toBe("CANVAS");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "composing");
+    // The button text names the work; the orb stays out of the accessible name.
+    expect(orb).toHaveAttribute("aria-hidden", "true");
+    expect(button.querySelector('[data-admin-ux="ai-bot"]')).toBeNull();
+    expect(button.querySelector('[data-slot="button-spinner"]')).toBeNull();
   });
 
   it("is disabled when loading", () => {
     render(
-      <AIButton actionId="genres.eq.propose" loading>
+      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference" loading>
         Generate
       </AIButton>,
     );
@@ -107,7 +118,7 @@ describe("AIButton", () => {
 
   it("is disabled when disabled prop is true", () => {
     render(
-      <AIButton actionId="genres.eq.propose" disabled>
+      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference" disabled>
         Generate
       </AIButton>,
     );
@@ -117,7 +128,11 @@ describe("AIButton", () => {
   it("calls onClick when clicked", async () => {
     const handleClick = vi.fn();
     render(
-      <AIButton actionId="genres.eq.propose" onClick={handleClick}>
+      <AIButton
+        actionId="genres.eq.propose"
+        kind="taxonomy-inference"
+        onClick={handleClick}
+      >
         Generate
       </AIButton>,
     );
@@ -129,7 +144,11 @@ describe("AIButton", () => {
     const user = userEvent.setup();
     const onClick = vi.fn();
     const { rerender } = render(
-      <AIButton actionId="playlists.description.generate" onClick={onClick}>
+      <AIButton
+        actionId="playlists.description.generate"
+        kind="playlist-description"
+        onClick={onClick}
+      >
         Generate description with AI
       </AIButton>,
     );
@@ -143,6 +162,7 @@ describe("AIButton", () => {
     rerender(
       <AIButton
         actionId="playlists.description.generate"
+        kind="playlist-description"
         onClick={onClick}
         loading
       >
@@ -156,7 +176,11 @@ describe("AIButton", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
 
     rerender(
-      <AIButton actionId="playlists.description.generate" onClick={onClick}>
+      <AIButton
+        actionId="playlists.description.generate"
+        kind="playlist-description"
+        onClick={onClick}
+      >
         Generate description with AI
       </AIButton>,
     );
@@ -172,6 +196,7 @@ describe("AIButton", () => {
     render(
       <AIButton
         actionId="playlists.description.generate"
+        kind="playlist-description"
         type="submit"
         className="w-full"
         aria-describedby="generation-help"

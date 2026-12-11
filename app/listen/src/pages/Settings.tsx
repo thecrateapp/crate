@@ -15,6 +15,7 @@ import { ShowsLocationSection } from "@/components/settings/ShowsLocationSection
 import { SleepTimerSection } from "@/components/settings/SleepTimerSection";
 import { ServersSection } from "@/components/settings/ServersSection";
 import { InterfacePreferencesSection } from "@/components/settings/InterfacePreferencesSection";
+import { UpdatesSection } from "@/components/settings/UpdatesSection";
 
 export function Settings() {
   const { i18n } = useTranslation();
@@ -31,6 +32,7 @@ export function Settings() {
             <InterfacePreferencesSection ruled={false} />
             <LanguageSection i18n={i18n} />
             <ShowsLocationSection />
+            <UpdatesSection />
           </>
         ),
         playback: (

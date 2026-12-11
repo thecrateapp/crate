@@ -24,6 +24,10 @@ services:
     networks: [crate, app-metrics]
     environment:
       CRATE_METRICS_ADDR: 0.0.0.0:9200
+  # The image serves /metrics on 9200 already; it only joins the private network.
+  # The base file keeps its brain profile, so nothing starts without it.
+  crate-brain:
+    networks: [crate, app-metrics]
 
 networks:
   app-metrics:

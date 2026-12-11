@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from fastapi import Response
 from fastapi.responses import JSONResponse
 
@@ -819,3 +820,227 @@ def test_upcoming_show_items_carry_their_show_id(test_app, monkeypatch):
     [show] = [item for item in response.json()["items"] if item["type"] == "show"]
     assert show["show_id"] == 41
     assert show["venue"] == "Sala Norte"
+
+
+@pytest.mark.parametrize(
+    ("artist_tags", "has_hybrid"),
+    [
+        (["rap", "rap-alias", "noise-rock"], False),
+        ([" RAP / 1960s ", "rap-1960s", "noise-rock"], True),
+    ],
+)
+def test_build_genre_facet_profile_matches_original_hybrid_slug(
+    artist_tags, has_hybrid
+):
+    from crate.api.browse_shared import build_genre_facet_profile
+
+    catalog = {
+        "rap": {
+            "facets": [{"dimension": "origin", "slug": "france", "name": "France"}],
+            "raw_tags": [
+                {
+                    "slug": "rap-1990s",
+                    "facets": [{"dimension": "era", "slug": "1990s", "name": "1990s"}],
+                },
+                {
+                    "slug": "rap-1960s",
+                    "facets": [
+                        {"dimension": "era", "slug": "1960s", "name": "1960s"},
+                        {"dimension": "origin", "slug": "france", "name": "France"},
+                    ],
+                },
+            ],
+        },
+        "noise-rock": {
+            "facets": [{"dimension": "origin", "slug": "france", "name": "France"}]
+        },
+    }
+
+    aliases = {"rap-alias": "rap", "rap-1960s": "rap", "rap-1990s": "rap"}
+    expected = []
+    if has_hybrid:
+        expected = [
+            {"dimension": "era", "slug": "1960s", "name": "1960s"},
+            {"dimension": "origin", "slug": "france", "name": "France"},
+        ]
+    expected.append({"dimension": "label", "slug": "dischord", "name": "Dischord"})
+    assert (
+        build_genre_facet_profile(
+            catalog,
+            aliases.get,
+            artist_tags=artist_tags,
+            artist_facets=[
+                {"dimension": "label", "slug": "dischord", "name": "Dischord"}
+            ],
+        )
+        == expected
+    )
+
+
+def test_build_genre_facet_profile_lists_the_scene_before_hybrid_facets():
+    """The artist hero shows only the first facets, so a scene must not sort last."""
+    from crate.api.browse_shared import build_genre_facet_profile
+
+    catalog = {
+        "punk": {
+            "facets": [],
+            "raw_tags": [
+                {
+                    "slug": "punk-1990s",
+                    "facets": [
+                        {"dimension": "era", "slug": "1990s", "name": "1990s"},
+                        {"dimension": "era", "slug": "2000s", "name": "2000s"},
+                        {"dimension": "era", "slug": "2010s", "name": "2010s"},
+                        {"dimension": "label", "slug": "epitaph", "name": "Epitaph"},
+                        {"dimension": "label", "slug": "reprise", "name": "Reprise"},
+                        {"dimension": "origin", "slug": "usa", "name": "USA"},
+                    ],
+                }
+            ],
+        }
+    }
+    scene = {"dimension": "scene", "slug": "east-bay-punk", "name": "east bay punk"}
+
+    profile = build_genre_facet_profile(
+        catalog,
+        {"punk-1990s": "punk"}.get,
+        artist_tags=["punk-1990s"],
+        artist_facets=[scene],
+    )
+
+    assert len(profile) == 7
+    assert profile[0] == scene
+    # ARTIST_FACET_DIMENSIONS is the display priority: scene, era, origin, label.
+    assert [item["dimension"] for item in profile] == [
+        "scene",
+        "era",
+        "era",
+        "era",
+        "origin",
+        "label",
+        "label",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tag_source", "tags_json", "has_hybrid"),
+    [
+        ("enrichment", [], True),
+        ("manual", [], False),
+        (None, '["80s Hardcore"]', True),
+        (None, [], False),
+    ],
+)
+def test_artist_detail_keeps_hybrid_facets_independent_of_genre_pill_limit(
+    monkeypatch, tag_source, tags_json, has_hybrid
+):
+    from crate.api import browse_artist
+
+    genre_rows = [
+        {"name": "Hardcore punk", "slug": "hardcore-punk", "weight": 1.0},
+        *[
+            {"name": f"Genre {i}", "slug": f"genre-{i}", "weight": 0.5}
+            for i in range(7)
+        ],
+    ]
+    if tag_source:
+        genre_rows.append(
+            {
+                "name": "80s Hardcore",
+                "slug": "80s-hardcore",
+                "weight": 0.1,
+                "source": tag_source,
+            }
+        )
+    era = {"dimension": "era", "slug": "1980s", "name": "1980s"}
+    monkeypatch.setattr(browse_artist, "_require_auth", lambda _: {"id": 1})
+    monkeypatch.setattr(browse_artist, "has_library_data", lambda: True)
+    monkeypatch.setattr(
+        browse_artist,
+        "get_library_artist",
+        lambda name: {
+            "name": name,
+            "track_count": 0,
+            "total_size": 0,
+            "tags_json": tags_json,
+        },
+    )
+    monkeypatch.setattr(browse_artist, "get_library_albums", lambda _: [])
+    monkeypatch.setattr(
+        browse_artist,
+        "get_artist_genre_page_data",
+        lambda _name, _artist_id: {
+            "top_genres": [row["name"] for row in genre_rows],
+            "genre_rows": genre_rows,
+            "facets": [],
+        },
+    )
+    monkeypatch.setattr(browse_artist, "get_upcoming_releases_for_artist", lambda _: [])
+    monkeypatch.setattr(
+        browse_artist, "get_open_issue_counts_for_artists", lambda _: {}
+    )
+    monkeypatch.setattr(
+        browse_artist,
+        "get_genre_catalog",
+        lambda: {
+            "hardcore-punk": {
+                "name": "hardcore punk",
+                "raw_tags": [{"slug": "80s-hardcore", "facets": [era]}],
+            }
+        },
+    )
+    monkeypatch.setattr(
+        browse_artist, "resolve_genre_slug", {"80s-hardcore": "hardcore-punk"}.get
+    )
+
+    detail = browse_artist.api_artist(SimpleNamespace(), "Example Artist")
+
+    assert len(detail["genre_profile"]) == 8
+    assert all(genre["slug"] != "80s-hardcore" for genre in detail["genre_profile"])
+    assert (
+        sum(genre["slug"] == "hardcore-punk" for genre in detail["genre_profile"]) == 1
+    )
+    assert detail["facet_profile"] == ([era] if has_hybrid else [])
+    if tag_source:
+        assert "80s Hardcore" in detail["genres"]
+    if tags_json:
+        assert detail["tags_json"] == ["80s Hardcore"]
+
+
+@pytest.fixture
+def artist_detail_with_entities(pg_db, monkeypatch):
+    from crate.api import browse_artist
+    from crate.db.repositories.artist_facets import replace_artist_facets
+    from crate.db.repositories.entities import assign_artist, create_entity
+    from crate.db.tx import transaction_scope
+
+    from tests.test_entities_migration import insert_artist
+
+    with transaction_scope() as session:
+        artist = insert_artist(session, "example-artist")
+    create_entity(
+        "scene", {"name": "Canterbury Scene", "kind": "collective"}, source="seed"
+    )
+    create_entity("label", {"name": "Fixture Records"}, source="seed")
+    assign_artist("scene", artist, "canterbury-scene", source="manual")
+    assign_artist("label", artist, "fixture-records", source="seed", role="original")
+    replace_artist_facets(artist, [{"type": "era", "value": "1990s"}])
+
+    monkeypatch.setattr(browse_artist, "_require_auth", lambda _: {"id": 1})
+    monkeypatch.setattr(browse_artist, "has_library_data", lambda: True)
+    monkeypatch.setattr(browse_artist, "get_genre_catalog", dict)
+    return browse_artist.api_artist(SimpleNamespace(), "example-artist")
+
+
+def test_artist_page_lists_scene_and_label_entities(artist_detail_with_entities):
+    detail = artist_detail_with_entities
+    assert [row["slug"] for row in detail["scenes"]] == ["canterbury-scene"]
+    assert [(row["slug"], row["role"]) for row in detail["labels"]] == [
+        ("fixture-records", "original")
+    ]
+
+
+def test_hero_facet_profile_still_lists_scene_first(artist_detail_with_entities):
+    facets = artist_detail_with_entities["facet_profile"]
+    assert [row["dimension"] for row in facets] == ["scene", "era", "label"]
+    assert facets[0]["slug"] == artist_detail_with_entities["scenes"][0]["slug"]

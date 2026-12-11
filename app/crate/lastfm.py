@@ -1,6 +1,7 @@
 import os
 import re
 import logging
+import time
 from urllib.parse import quote
 
 import requests
@@ -10,6 +11,7 @@ import musicbrainzngs
 from crate.db.cache_musicbrainz import get_mb_cache, set_mb_cache
 from crate.db.cache_store import get_cache, set_cache
 from crate.artist_bio import normalize_artist_bio
+from crate.observability.sentry import capture_provider_access_error
 from crate.slugs import slugify
 
 LASTFM_BASE = "http://ws.audioscrobbler.com/2.0/"
@@ -19,6 +21,52 @@ LASTFM_PLACEHOLDER_HASH = "2a96cbd8b46e442fc41c2b86b821562f"
 # artists in this library only have a wiki in Spanish.
 BIO_FALLBACK_LANGS = ("es",)
 log = logging.getLogger(__name__)
+
+
+# Last.fm error codes that mean the key itself is refused (10 invalid key, 26
+# suspended key, 33 key owner needs an active Pro subscription), as opposed to a
+# transient failure for one artist.
+_ACCESS_ERROR_CODES = frozenset({10, 26, 33})
+_ACCESS_ALERT_INTERVAL_SECONDS = 600
+_access_alerted_at: dict[int, float] = {}
+
+
+def _report_access_error(resp: requests.Response) -> None:
+    """Make a refused API key visible instead of a silent empty lookup.
+
+    Every call site treats a failed lookup as "no data", so a rejected key used
+    to look like artists without a Last.fm page. Alert at most once per interval
+    and error code so a bulk enrichment does not flood logs or Sentry.
+    """
+    status = getattr(resp, "status_code", None)
+    if not isinstance(status, int) or status < 400:
+        return
+    code: int | None = None
+    message = ""
+    try:
+        body = resp.json()
+        if isinstance(body, dict):
+            raw_code = body.get("error")
+            code = raw_code if isinstance(raw_code, int) else None
+            message = str(body.get("message") or "")
+    except Exception:
+        pass
+    if code not in _ACCESS_ERROR_CODES and status not in (401, 403):
+        return
+
+    key = code if code is not None else status
+    now = time.monotonic()
+    last = _access_alerted_at.get(key)
+    if last is not None and now - last < _ACCESS_ALERT_INTERVAL_SECONDS:
+        return
+    _access_alerted_at[key] = now
+    log.error(
+        "Last.fm refused the API key (HTTP %s, error %s): %s",
+        status,
+        code,
+        message or "no message",
+    )
+    capture_provider_access_error("lastfm", str(key), message or f"HTTP {status}")
 
 
 def _artist_match_key(value: str | None) -> str:
@@ -54,6 +102,7 @@ def get_artist_info(artist_name: str) -> dict | None:
             },
             timeout=10,
         )
+        _report_access_error(resp)
         resp.raise_for_status()
         data = resp.json()
     except Exception:
@@ -116,6 +165,7 @@ def fetch_localized_bio(
                 },
                 timeout=10,
             )
+            _report_access_error(resp)
             resp.raise_for_status()
             artist = resp.json().get("artist") or {}
         except Exception:
@@ -177,6 +227,7 @@ def get_top_tracks(artist_name: str, limit: int = 20) -> list[dict] | None:
             },
             timeout=10,
         )
+        _report_access_error(resp)
         resp.raise_for_status()
         data = resp.json()
 
@@ -216,6 +267,7 @@ def _get_similar_artists(artist_name: str, limit: int = 30) -> list[dict]:
             },
             timeout=10,
         )
+        _report_access_error(resp)
         if resp.status_code != 200:
             return []
         data = resp.json()
@@ -475,6 +527,7 @@ def _lastfm_external_artist_image_url(
             },
             timeout=timeout,
         )
+        _report_access_error(response)
         response.raise_for_status()
         artist = response.json().get("artist") or {}
         image_url = _lastfm_image_url(artist.get("image"))

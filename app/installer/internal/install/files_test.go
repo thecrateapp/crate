@@ -12,6 +12,56 @@ import (
 	"github.com/thecrateapp/crate/app/installer/internal/envfile"
 )
 
+func TestApplyPreparesTheCatalogDirectoriesOnlyWithTheBrainProfile(t *testing.T) {
+	m := loadManifest(t)
+	for _, tc := range []struct {
+		name     string
+		profiles []string
+		want     bool
+	}{
+		{"brain on", []string{"soulseek", "brain"}, true},
+		{"brain off", []string{"soulseek"}, false},
+		{"profiles kept as they were", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := Defaults(dir)
+			cfg.Profiles = tc.profiles
+
+			if err := Apply(m, cfg, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			root := filepath.Join(cfg.DataDir, "crate-brain")
+			for _, sub := range []string{"catalog/incoming", "catalog/status", "state"} {
+				_, err := os.Stat(filepath.Join(root, sub))
+				if (err == nil) != tc.want {
+					t.Errorf("%s exists = %v, want %v", sub, err == nil, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestApplyPreparesACustomCatalogDirectory(t *testing.T) {
+	m := loadManifest(t)
+	dir := t.TempDir()
+	cfg := Defaults(dir)
+	cfg.Profiles = []string{"brain"}
+	custom := filepath.Join(t.TempDir(), "catalog")
+	cfg.Integrations = map[string]string{"CRATE_BRAIN_CATALOG_DIR": custom}
+
+	if err := Apply(m, cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sub := range []string{"incoming", "status"} {
+		if _, err := os.Stat(filepath.Join(custom, sub)); err != nil {
+			t.Errorf("%s: %v", sub, err)
+		}
+	}
+}
+
 func TestApplyWritesAWorkingInstallation(t *testing.T) {
 	m := loadManifest(t)
 	dir := t.TempDir()

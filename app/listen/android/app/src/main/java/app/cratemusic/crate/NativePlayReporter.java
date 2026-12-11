@@ -45,8 +45,13 @@ import java.util.UUID;
  * <p>The open play is saved with each checkpoint, so a process death loses at
  * most one checkpoint interval: the next start reports it as interrupted.
  * Finished plays go to {@link NativePlayOutbox} through the {@link Sink}.
+ *
+ * <p>While a Cast session is connected the receiver plays, not this player:
+ * {@link CastPlayReporter} reports those plays, and this reporter ends the
+ * local play when the session starts and opens none until it ends
+ * ({@link #setRemotePlayback}).
  */
-final class NativePlayReporter {
+final class NativePlayReporter implements NativePlayReporting.Reporter {
     private static final String TAG = "CrateNativePlays";
     static final double MIN_PLAY_SECONDS = 2.0;
     static final double DELTA_CAP_SECONDS = 5.0;
@@ -69,7 +74,7 @@ final class NativePlayReporter {
     }
 
     /** What the reporter reads from the service. */
-    interface Host {
+    interface Host extends NativePlayReporting.Account {
         // The track at index of the current queue when its revision is
         // revision, else null.
         @Nullable
@@ -85,8 +90,10 @@ final class NativePlayReporter {
 
         // The server of the usable device profile, or null without one.
         @Nullable
+        @Override
         String serverId();
 
+        @Override
         long nowWallMs();
     }
 
@@ -95,7 +102,8 @@ final class NativePlayReporter {
         void report(String serverId, JSONObject playEvent);
     }
 
-    private static final class Session {
+    // A play under way; CastPlayReporter keeps its receiver plays in one too.
+    static final class Session {
         String clientEventId;
         @Nullable
         String serverId;
@@ -112,6 +120,9 @@ final class NativePlayReporter {
         double lastKnownSeconds;
         double listenedSeconds;
         boolean car;
+        // Overrides the car/phone device type (a Cast receiver play).
+        @Nullable
+        String deviceType;
     }
 
     private final Host host;
@@ -121,6 +132,8 @@ final class NativePlayReporter {
     @Nullable
     private Session session;
     private long userSkipAtMs = -1L;
+    // A Cast session is connected: the receiver plays, not this player.
+    private boolean remotePlayback = false;
 
     NativePlayReporter(Host host, Sink sink, @Nullable File openPlayFile) {
         this.host = host;
@@ -136,7 +149,8 @@ final class NativePlayReporter {
      * A play the previous process left open (it died mid-track): reported as
      * interrupted with what its last checkpoint counted.
      */
-    synchronized void recoverOpenPlay() {
+    @Override
+    public synchronized void recoverOpenPlay() {
         if (openPlayFile == null || !openPlayFile.exists()) return;
         Session recovered = readSession(openPlayFile);
         if (recovered != null) dispatch(recovered, Reason.INTERRUPTED, recovered.updatedAtMs);
@@ -144,7 +158,8 @@ final class NativePlayReporter {
     }
 
     /** The service is going away: the open play ends here. */
-    synchronized void finish() {
+    @Override
+    public synchronized void finish() {
         Session current = session;
         session = null;
         if (current != null) dispatch(current, Reason.INTERRUPTED, host.nowWallMs());
@@ -152,7 +167,8 @@ final class NativePlayReporter {
     }
 
     /** Signed out on the phone: the open play is not reported. */
-    synchronized void discard() {
+    @Override
+    public synchronized void discard() {
         session = null;
         deleteOpenPlay();
     }
@@ -165,6 +181,19 @@ final class NativePlayReporter {
      */
     synchronized void markUserSkip() {
         userSkipAtMs = host.nowWallMs();
+    }
+
+    /**
+     * A Cast session connected (true) or ended (false). Connecting ends the
+     * play under way here, as interrupted: the receiver's plays are
+     * {@link CastPlayReporter}'s. No play opens while it lasts; once it ends,
+     * the next playing event opens one again.
+     */
+    synchronized void setRemotePlayback(boolean active) {
+        if (remotePlayback == active) return;
+        remotePlayback = active;
+        userSkipAtMs = -1L;
+        if (active) end(Reason.INTERRUPTED);
     }
 
     /** A seek: the position moves without counting as listened. */
@@ -184,7 +213,7 @@ final class NativePlayReporter {
             // request): the play stops here.
             end(Reason.INTERRUPTED);
         }
-        if (!isNativeOwned(revision)) {
+        if (!isNativeOwned(revision) || remotePlayback) {
             if ("trackChanged".equals(eventName)) userSkipAtMs = -1L;
             return;
         }
@@ -324,11 +353,22 @@ final class NativePlayReporter {
     }
 
     private void dispatch(Session finished, Reason reason, long endedAtMs) {
+        dispatch(host, sink, finished, reason, endedAtMs);
+    }
+
+    // Queues a finished play through sink, unless it is too short to count.
+    static void dispatch(
+        NativePlayReporting.Account account,
+        Sink sink,
+        Session finished,
+        Reason reason,
+        long endedAtMs
+    ) {
         JSONObject event = buildPlayEvent(finished, reason, endedAtMs);
         if (event == null) return;
         // The listener the play started under; a profile cleared mid-track
         // (a refused token) still knows its server.
-        String serverId = finished.serverId != null ? finished.serverId : host.serverId();
+        String serverId = finished.serverId != null ? finished.serverId : account.serverId();
         if (serverId == null || serverId.isEmpty()) {
             Log.w(TAG, "Play event without a device profile; not reported");
             return;
@@ -343,7 +383,7 @@ final class NativePlayReporter {
     // The payload JS posts (dispatchPlayEvent in use-play-event-tracker.ts),
     // or null when the play is too short to count.
     @Nullable
-    private static JSONObject buildPlayEvent(Session finished, Reason reason, long endedAtMs) {
+    static JSONObject buildPlayEvent(Session finished, Reason reason, long endedAtMs) {
         double played = Math.max(0.0, finished.listenedSeconds);
         if (played < MIN_PLAY_SECONDS && reason != Reason.COMPLETED) return null;
         double duration = finished.durationSeconds;
@@ -373,7 +413,7 @@ final class NativePlayReporter {
             event.put("context_artist", finished.artist);
             event.put("context_album", nullIfEmpty(finished.album));
             event.put("context_playlist_id", JSONObject.NULL);
-            event.put("device_type", finished.car ? DEVICE_TYPE_CAR : DEVICE_TYPE_PHONE);
+            event.put("device_type", deviceType(finished));
             event.put("app_platform", APP_PLATFORM);
             event.put("playback_session", JSONObject.NULL);
         } catch (JSONException error) {
@@ -382,9 +422,22 @@ final class NativePlayReporter {
         return event;
     }
 
+    static String deviceType(Session play) {
+        if (play.deviceType != null && !play.deviceType.isEmpty()) return play.deviceType;
+        return play.car ? DEVICE_TYPE_CAR : DEVICE_TYPE_PHONE;
+    }
+
     private void saveOpenPlay() {
         Session current = session;
         if (openPlayFile == null || current == null) return;
+        JSONObject raw = sessionJson(current);
+        if (raw == null) return;
+        NativePlayOutbox.writeAtomically(openPlayFile, raw.toString());
+    }
+
+    // The open play as saved on disk, or null when it cannot be written.
+    @Nullable
+    static JSONObject sessionJson(Session current) {
         JSONObject raw = new JSONObject();
         try {
             raw.put("clientEventId", current.clientEventId);
@@ -402,42 +455,57 @@ final class NativePlayReporter {
             raw.put("lastKnownSeconds", current.lastKnownSeconds);
             raw.put("listenedSeconds", current.listenedSeconds);
             raw.put("car", current.car);
+            if (current.deviceType != null) raw.put("deviceType", current.deviceType);
         } catch (JSONException error) {
-            return;
+            return null;
         }
-        NativePlayOutbox.writeAtomically(openPlayFile, raw.toString());
+        return raw;
     }
 
     @Nullable
     private static Session readSession(File file) {
+        JSONObject raw = readJson(file);
+        Session restored = raw == null ? null : sessionFromJson(raw);
+        return restored != null && isNativeOwned(restored.revision) ? restored : null;
+    }
+
+    // A saved file's JSON object, or null when it is missing or unreadable.
+    @Nullable
+    static JSONObject readJson(File file) {
         try (InputStream input = new FileInputStream(file)) {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             byte[] chunk = new byte[4096];
             int read;
             while ((read = input.read(chunk)) != -1) buffer.write(chunk, 0, read);
-            JSONObject raw = new JSONObject(buffer.toString(StandardCharsets.UTF_8.name()));
-            Session restored = new Session();
-            restored.clientEventId = raw.optString("clientEventId", "");
-            restored.revision = raw.optString("revision", "");
-            restored.serverId = raw.isNull("serverId") ? null : raw.optString("serverId", "");
-            if (restored.clientEventId.isEmpty() || !isNativeOwned(restored.revision)) return null;
-            restored.index = raw.optInt("index", -1);
-            restored.trackId = raw.optString("trackId", "");
-            restored.entityUid = raw.optString("entityUid", "");
-            restored.title = raw.optString("title", "");
-            restored.artist = raw.optString("artist", "");
-            restored.album = raw.optString("album", "");
-            restored.startedAtMs = raw.optLong("startedAtMs", 0L);
-            restored.updatedAtMs = Math.max(restored.startedAtMs, raw.optLong("updatedAtMs", 0L));
-            restored.durationSeconds = raw.optDouble("durationSeconds", 0.0);
-            restored.lastKnownSeconds = raw.optDouble("lastKnownSeconds", 0.0);
-            restored.listenedSeconds = raw.optDouble("listenedSeconds", 0.0);
-            restored.car = raw.optBoolean("car", false);
-            if (restored.startedAtMs <= 0L) return null;
-            return restored;
+            return new JSONObject(buffer.toString(StandardCharsets.UTF_8.name()));
         } catch (IOException | JSONException error) {
             return null;
         }
+    }
+
+    // The play sessionJson saved, or null when it is not a usable one.
+    @Nullable
+    static Session sessionFromJson(JSONObject raw) {
+        Session restored = new Session();
+        restored.clientEventId = raw.optString("clientEventId", "");
+        restored.revision = raw.optString("revision", "");
+        restored.serverId = raw.isNull("serverId") ? null : raw.optString("serverId", "");
+        if (restored.clientEventId.isEmpty()) return null;
+        restored.index = raw.optInt("index", -1);
+        restored.trackId = raw.optString("trackId", "");
+        restored.entityUid = raw.optString("entityUid", "");
+        restored.title = raw.optString("title", "");
+        restored.artist = raw.optString("artist", "");
+        restored.album = raw.optString("album", "");
+        restored.startedAtMs = raw.optLong("startedAtMs", 0L);
+        restored.updatedAtMs = Math.max(restored.startedAtMs, raw.optLong("updatedAtMs", 0L));
+        restored.durationSeconds = raw.optDouble("durationSeconds", 0.0);
+        restored.lastKnownSeconds = raw.optDouble("lastKnownSeconds", 0.0);
+        restored.listenedSeconds = raw.optDouble("listenedSeconds", 0.0);
+        restored.car = raw.optBoolean("car", false);
+        restored.deviceType = raw.has("deviceType") ? raw.optString("deviceType", "") : null;
+        if (restored.startedAtMs <= 0L) return null;
+        return restored;
     }
 
     private void deleteOpenPlay() {

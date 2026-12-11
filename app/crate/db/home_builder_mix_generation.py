@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
+
+from sqlalchemy import text
 
 from crate.db.home_builder_discovery import (
     _fallback_recent_interest_tracks,
@@ -16,14 +19,20 @@ from crate.db.home_builder_shared import (
     _merge_track_rows,
     _select_home_mix_tracks,
 )
+from crate.db.queries.artist_facets import get_artist_facets_by_names
 from crate.db.releases import get_new_releases
+from crate.db.tx import read_scope
 from crate.genre_taxonomy import (
     expand_genre_terms_with_aliases,
     get_genre_display_name,
     get_related_genre_terms,
 )
+from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 
 _COLD_START_DISCOVERY_GENRES = ["rock", "punk", "metal", "alternative", "electronic"]
+
+
+log = logging.getLogger(__name__)
 
 
 def _coerce_float(value) -> float | None:
@@ -132,6 +141,8 @@ def _track_genre_terms(row: dict) -> set[str]:
 
 
 def _global_rows_for_mix(mix_id: str, global_track_rows: list[dict]) -> list[dict]:
+    if mix_id.startswith("facet-"):
+        return []
     if not global_track_rows or not mix_id.startswith("genre-"):
         return global_track_rows
     direct_terms = _direct_genre_terms_for_mix(mix_id)
@@ -180,6 +191,103 @@ def _daily_rotate_rows(rows: list[dict], user_id: int) -> list[dict]:
     return rows[offset:] + rows[:offset]
 
 
+def _facet_mix_seeds(
+    interest_artists_lower: list[str], *, limit: int = 3
+) -> list[dict]:
+    profiles = get_artist_facets_by_names(interest_artists_lower[:40])
+    counts: dict[tuple[str, str], dict] = {}
+    for facets in profiles.values():
+        for facet in facets:
+            if facet["dimension"] not in ARTIST_FACET_DIMENSIONS:
+                continue
+            key = (str(facet["dimension"]), str(facet["slug"]))
+            item = counts.setdefault(
+                key,
+                {
+                    "dimension": key[0],
+                    "slug": key[1],
+                    "name": facet["name"],
+                    "artist_count": 0,
+                },
+            )
+            item["artist_count"] += 1
+    dimension_order = {
+        dimension: index for index, dimension in enumerate(ARTIST_FACET_DIMENSIONS)
+    }
+    return sorted(
+        counts.values(),
+        key=lambda item: (
+            dimension_order.get(item["dimension"], 9),
+            -item["artist_count"],
+            str(item["name"]).casefold(),
+        ),
+    )[:limit]
+
+
+def _query_facet_mix_tracks(
+    user_id: int, dimension: str, slug: str, limit: int
+) -> list[dict]:
+    if dimension not in ARTIST_FACET_DIMENSIONS:
+        return []
+    with read_scope() as session:
+        rows = (
+            session.execute(
+                text("""
+                WITH candidate_rows AS (
+                SELECT t.id AS track_id, t.entity_uid::text AS track_entity_uid,
+                       t.path AS track_path, t.title, t.artist,
+                       artist.id AS artist_id, artist.entity_uid::text AS artist_entity_uid,
+                       artist.slug AS artist_slug, album.name AS album,
+                       album.id AS album_id, album.entity_uid::text AS album_entity_uid,
+                       album.slug AS album_slug, t.duration, t.format, t.bitrate,
+                       t.sample_rate, t.bit_depth, t.bpm, t.audio_key, t.audio_scale,
+                       t.energy, t.danceability, t.valence, t.bliss_vector,
+                       COALESCE(t.lastfm_playcount, 0) AS popularity,
+                       COALESCE(stats.play_count, 0) AS user_play_count,
+                       (liked.track_id IS NOT NULL) AS is_liked,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY artist.id
+                           ORDER BY COALESCE(t.lastfm_playcount, 0) DESC, t.id
+                       ) AS artist_track_rank
+                FROM artist_facet_assignments facet
+                JOIN library_artists artist ON artist.id = facet.artist_id
+                JOIN library_tracks t ON LOWER(t.artist) = LOWER(artist.name)
+                JOIN library_albums album ON album.id = t.album_id
+                LEFT JOIN user_track_stats stats
+                  ON stats.user_id = :user_id AND stats.stat_window = '90d'
+                 AND stats.track_id = t.id
+                LEFT JOIN user_liked_tracks liked
+                  ON liked.user_id = :user_id AND liked.track_id = t.id
+                WHERE facet.dimension = :dimension
+                  AND facet.slug = COALESCE((
+                      SELECT canonical.slug
+                      FROM genre_taxonomy_facet_aliases alias
+                      JOIN genre_taxonomy_facet_values canonical
+                        ON canonical.id = alias.facet_id
+                      WHERE alias.dimension = :dimension
+                        AND alias.alias_slug = :slug
+                      LIMIT 1
+                  ), :slug)
+                  AND (t.entity_uid IS NOT NULL OR t.storage_id IS NOT NULL)
+                )
+                SELECT * FROM candidate_rows
+                WHERE artist_track_rank <= 12
+                ORDER BY popularity DESC, track_id
+                LIMIT :limit
+            """),
+                {
+                    "user_id": user_id,
+                    "dimension": dimension,
+                    "slug": slug,
+                    "limit": limit,
+                },
+            )
+            .mappings()
+            .all()
+        )
+    return [dict(row) for row in rows]
+
+
 def _build_mix_rows(
     user_id: int,
     *,
@@ -188,6 +296,7 @@ def _build_mix_rows(
     mix_id: str,
     limit: int,
     recent_releases: list[dict] | None = None,
+    facet_seeds: list[dict] | None = None,
 ) -> tuple[str, str, list[dict]]:
     if mix_id == "daily-discovery":
         seed_genres = _discovery_seed_genres(top_genres_lower)
@@ -269,6 +378,7 @@ def _build_mix_rows(
                 days=180,
             )
         )
+
         releases_by_album_id = build_new_arrivals_release_index(
             releases,
             today=datetime.now(timezone.utc).date(),
@@ -294,6 +404,32 @@ def _build_mix_rows(
                 max_per_album=2,
                 mix_id=mix_id,
                 profile_id="home_new_arrivals_v1",
+                user_id=user_id,
+            ),
+        )
+
+    if mix_id.startswith("facet-"):
+        _, dimension, slug = mix_id.split("-", 2)
+        seeds = {
+            f"{item['dimension']}:{item['slug']}": item for item in (facet_seeds or [])
+        }
+        facet = seeds.get(f"{dimension}:{slug}")
+        if not facet:
+            return ("", "", [])
+        rows = _query_facet_mix_tracks(user_id, dimension, slug, max(limit * 6, 160))
+        if not rows:
+            return ("", "", [])
+        facet_name = str(facet["name"])
+        return (
+            f"{facet_name} mix",
+            f"Artists connected by the {dimension} facet {facet_name}.",
+            _select_home_mix_tracks(
+                _prepare_mix_candidate_rows(_daily_rotate_rows(rows, user_id)),
+                limit=limit,
+                max_per_artist=1 if limit <= 8 else 2,
+                max_per_album=1 if limit <= 8 else 2,
+                mix_id=mix_id,
+                profile_id="home_facet_mix_v1",
                 user_id=user_id,
             ),
         )
@@ -362,7 +498,49 @@ def _profile_id_for_mix(mix_id: str) -> str:
         return "home_new_arrivals_v1"
     if mix_id.startswith("genre-"):
         return "home_genre_mix_v1"
+    if mix_id.startswith("facet-"):
+        return "home_facet_mix_v1"
     return "home_daily_discovery_v1"
+
+
+def _custom_mix_content(
+    user_id: int,
+    mix_id: str,
+    *,
+    interest_artists_lower: list[str],
+    top_genres_lower: list[str],
+    summary_track_limit: int,
+    recent_releases: list[dict] | None,
+    facet_seeds: list[dict],
+    precomputed_mixes: dict[str, tuple[str, str, list[dict]]] | None,
+    global_track_rows: list[dict] | None,
+) -> tuple[str, str, list[dict]]:
+    precomputed = (precomputed_mixes or {}).get(mix_id)
+    if precomputed is not None:
+        name, description, rows = precomputed
+    else:
+        name, description, rows = _build_mix_rows(
+            user_id,
+            interest_artists_lower=interest_artists_lower,
+            top_genres_lower=top_genres_lower,
+            mix_id=mix_id,
+            limit=summary_track_limit,
+            recent_releases=recent_releases,
+            facet_seeds=facet_seeds,
+        )
+    extra_rows = _global_rows_for_mix(mix_id, global_track_rows or [])
+    if extra_rows:
+        rows = _merge_track_rows(rows, extra_rows)
+        rows = _select_home_mix_tracks(
+            _prepare_mix_candidate_rows(_daily_rotate_rows(rows, user_id)),
+            limit=summary_track_limit,
+            max_per_artist=2,
+            max_per_album=2,
+            mix_id=mix_id,
+            profile_id=_profile_id_for_mix(mix_id),
+            user_id=user_id,
+        )
+    return name, description, rows
 
 
 def _build_custom_mix_summaries(
@@ -378,6 +556,19 @@ def _build_custom_mix_summaries(
     global_track_rows: list[dict] | None = None,
 ) -> list[dict]:
     custom_mix_ids = ["daily-discovery", "my-new-arrivals"]
+    try:
+        facet_seeds = _facet_mix_seeds(interest_artists_lower)
+    except Exception:
+        log.exception(
+            "Home facet mix seeds failed for user %s; building without facet mixes",
+            user_id,
+        )
+        facet_seeds = []
+    custom_mix_ids.extend(
+        f"facet-{item['dimension']}-{item['slug']}"
+        for item in facet_seeds
+        if item.get("dimension") and item.get("slug")
+    )
     custom_mix_ids.extend(
         [
             f"genre-{item['slug']}"
@@ -387,30 +578,24 @@ def _build_custom_mix_summaries(
     )
     mixes: list[dict] = []
     for mix_id in dict.fromkeys(custom_mix_ids):
-        precomputed = (precomputed_mixes or {}).get(mix_id)
-        if precomputed is not None:
-            name, description, rows = precomputed
-        else:
-            name, description, rows = _build_mix_rows(
+        # One broken mix must not take the whole Home surface down with it.
+        try:
+            name, description, rows = _custom_mix_content(
                 user_id,
+                mix_id,
                 interest_artists_lower=interest_artists_lower,
                 top_genres_lower=top_genres_lower,
-                mix_id=mix_id,
-                limit=summary_track_limit,
+                summary_track_limit=summary_track_limit,
                 recent_releases=recent_releases,
+                facet_seeds=facet_seeds,
+                precomputed_mixes=precomputed_mixes,
+                global_track_rows=global_track_rows,
             )
-        extra_rows = _global_rows_for_mix(mix_id, global_track_rows or [])
-        if extra_rows:
-            rows = _merge_track_rows(rows, extra_rows)
-            rows = _select_home_mix_tracks(
-                _prepare_mix_candidate_rows(_daily_rotate_rows(rows, user_id)),
-                limit=summary_track_limit,
-                max_per_artist=2,
-                max_per_album=2,
-                mix_id=mix_id,
-                profile_id=_profile_id_for_mix(mix_id),
-                user_id=user_id,
+        except Exception:
+            log.exception(
+                "Home mix %s failed for user %s; skipping it", mix_id, user_id
             )
+            continue
         if not name or not rows:
             continue
         mixes.append(
@@ -431,6 +616,7 @@ def _build_custom_mix_summaries(
 
 
 __all__ = [
+    "_facet_mix_seeds",
     "_daily_rotate_rows",
     "_build_custom_mix_summaries",
     "_build_mix_rows",

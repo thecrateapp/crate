@@ -123,6 +123,30 @@ class GenreSummaryResponse(IdentityFieldsMixin):
     eq_preset_resolved: dict[str, Any] | None = None
 
 
+class GenreRawTagFacetResponse(BaseModel):
+    dimension: str
+    slug: str
+    name: str
+
+
+class GenreRawTagResponse(BaseModel):
+    id: int
+    name: str
+    slug: str
+    artist_count: int = 0
+    album_count: int = 0
+    classification: Literal["genre", "facet", "hybrid", "ignore"]
+    status: Literal["mapped", "unmapped", "hybrid", "facet", "ignored"]
+    canonical_slug: str | None = None
+    canonical_name: str | None = None
+    facets: list[GenreRawTagFacetResponse] = Field(default_factory=list)
+
+
+class GenreRawTagsResponse(BaseModel):
+    items: list[GenreRawTagResponse] = Field(default_factory=list)
+    next_offset: int | None = None
+
+
 class GenreDetailResponse(GenreSummaryResponse):
     artists: list[GenreArtistRef] = Field(default_factory=list)
     albums: list[GenreAlbumRef] = Field(default_factory=list)
@@ -192,6 +216,7 @@ class GenreTaxonomyInvalidStatusResponse(BaseModel):
 GenreFacetDimension = Literal[
     "era",
     "instrumentation",
+    "label",
     "language",
     "mood",
     "origin",
@@ -213,25 +238,95 @@ class GenreTaxonomyFacetInput(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 
 
-class GenreTaxonomyFacetsUpdateRequest(BaseModel):
-    facets: list[GenreTaxonomyFacetInput] = Field(max_length=32)
+class GenreFacetInventoryItem(GenreTaxonomyFacetValue):
+    artist_count: int
+    hybrid_count: int
+    aliases: list[dict[str, str]] = Field(default_factory=list)
 
 
-class GenreTaxonomyFacetsUpdateResponse(BaseModel):
-    ok: bool = True
+class GenreFacetInventoryResponse(BaseModel):
+    dimensions: list[GenreFacetDimension]
+    items: list[GenreFacetInventoryItem]
+    total_count: int = 0
+    next_offset: int | None = None
+
+
+class GenreFacetAssignmentProvenance(GenreTaxonomyFacetValue):
+    provenance: Literal[
+        "legacy", "manual", "ai_inference", "hybrid_tag", "hybrid_mapping", "catalog"
+    ]
+    provenance_model: str | None = None
+    confidence: str | None = None
+    rationale: str | None = None
+    source_reference: str | None = None
+
+
+class GenreFacetDuplicatePair(BaseModel):
+    dimension: GenreFacetDimension
+    left: GenreFacetInventoryItem
+    right: GenreFacetInventoryItem
+    similarity: float
+
+
+class GenreFacetDuplicateSuggestionsResponse(BaseModel):
+    items: list[GenreFacetDuplicatePair]
+
+
+class GenreFacetMergeRequest(BaseModel):
+    dimension: GenreFacetDimension
+    source_slug: str = Field(min_length=1, max_length=128)
+    target_slug: str = Field(min_length=1, max_length=128)
+
+
+class GenreFacetMergeResponse(BaseModel):
+    ok: bool
+    dimension: str
+    source: GenreTaxonomyFacetValue
+    target: GenreTaxonomyFacetValue
+    # Set when the merged spelling is a scene or label the catalog still
+    # publishes: Crate only translates it, the catalog does not change.
+    registry_warning: str | None = None
+
+
+GenreFacetSourceKind = Literal["artist", "hybrid"]
+# Inventory filter groups: curated (legacy, manual, AI), hybrid tags, catalog.
+GenreFacetProvenanceFilter = Literal["curated", "hybrid", "catalog"]
+
+
+class GenreFacetSourceResponse(BaseModel):
+    kind: GenreFacetSourceKind
     slug: str
-    facets: list[GenreTaxonomyFacetValue] = Field(default_factory=list)
+    name: str
+    artist_id: int | None = None
+    artist_slug: str | None = None
+    canonical_slug: str | None = None
+    canonical_name: str | None = None
+    facets: list[GenreFacetAssignmentProvenance]
+    revision: str
+
+
+class GenreFacetSourcesResponse(BaseModel):
+    items: list[GenreFacetSourceResponse]
+    next_offset: int | None = None
 
 
 class GenreTaxonomyRawTagClassificationUpdateRequest(BaseModel):
     classification: Literal["genre", "facet", "hybrid", "ignore"]
     facets: list[GenreTaxonomyFacetInput] = Field(default_factory=list, max_length=32)
+    expected_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class GenreTaxonomyRawTagClassificationUpdateResponse(BaseModel):
     ok: bool = True
     slug: str
     classification: Literal["genre", "facet", "hybrid", "ignore"]
+    facets: list[GenreTaxonomyFacetValue] = Field(default_factory=list)
+
+
+class GenreTaxonomyHybridRawTagResponse(BaseModel):
+    slug: str
+    name: str
+    classification: Literal["hybrid"] = "hybrid"
     facets: list[GenreTaxonomyFacetValue] = Field(default_factory=list)
 
 
@@ -253,6 +348,7 @@ class GenreTaxonomyTreeNodeResponse(IdentityFieldsMixin):
     fusion_of_slugs: list[str] = Field(default_factory=list)
     fusion_genre_slugs: list[str] = Field(default_factory=list)
     alias_names: list[str] = Field(default_factory=list)
+    raw_tags: list[GenreTaxonomyHybridRawTagResponse] = Field(default_factory=list)
     artist_count: int = 0
     album_count: int = 0
     track_count: int = 0
@@ -264,7 +360,6 @@ class GenreTaxonomyTreeNodeResponse(IdentityFieldsMixin):
     eq_gains: list[float] | None = None
     eq_preset_source: str | None = None
     eq_preset_inherited_from: str | None = None
-    facets: list[GenreTaxonomyFacetValue] = Field(default_factory=list)
 
 
 class GenreTaxonomyCoreResponse(BaseModel):
@@ -290,6 +385,16 @@ class GenreTaxonomyNodeUpdateRequest(BaseModel):
 class GenreTaxonomyNodeUpdateResponse(BaseModel):
     ok: bool = True
     slug: str
+
+
+class GenreTaxonomyMergeRequest(BaseModel):
+    target_slug: str = Field(min_length=1, max_length=120)
+
+
+class GenreTaxonomyMergeResponse(BaseModel):
+    ok: bool = True
+    source_slug: str
+    target_slug: str
 
 
 class GenreTaxonomyCoverUpdateResponse(BaseModel):

@@ -15,8 +15,17 @@ export interface StackMapActivityRole {
   )[];
 }
 
+/** One stored reading about a service, shown in its inspector. */
+export interface StackMapFact {
+  label: string;
+  value: string;
+  tone: "neutral" | "warning";
+}
+
 export interface StackMapService {
   id: string;
+  /** What Crate stored about the service; only some services carry it. */
+  facts?: StackMapFact[];
   stackId: string;
   label: string;
   description: string;
@@ -33,6 +42,15 @@ export interface StackMapConnection {
   source: string;
   target: string;
   kind: "request" | "data" | "queue" | "telemetry";
+}
+
+/** An optional service the operator has not turned on: it has no node and no
+ * edges, and never counts as failing. */
+export interface StackMapNotEnabled {
+  service: string;
+  stackId: string;
+  label: string;
+  description: string;
 }
 
 export interface StackMapSnapshot {
@@ -52,6 +70,7 @@ export interface StackMapSnapshot {
     hubId?: string;
   }[];
   services: StackMapService[];
+  notEnabled?: StackMapNotEnabled[];
   connections: StackMapConnection[];
   availability: "available" | "stale" | "unavailable";
   observedAt: string | null;

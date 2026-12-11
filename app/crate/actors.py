@@ -96,6 +96,12 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     # Loads one candidate (a fanart download stops within 30s + one 12s read), then one
     # artwork.hero.analyze call (≤ 90s).
     "analyze_artist_hero_candidate": TaskPoolConfig("ai", 0, 180, 0),
+    # Manually requested artist facet proposal, independent of enrichment.
+    "generate_entity_description": TaskPoolConfig("ai", 0, 180, 0),
+    "infer_entity_artist": TaskPoolConfig("ai_bulk", 2, 180, 0),
+    "sweep_entity_artists": TaskPoolConfig("default", 1, 180, 0),
+    "import_entity_seed": TaskPoolConfig("default", 1, 300, 0),
+    "infer_artist_facets": TaskPoolConfig("ai", 0, 180, 0),
     # Error inbox: one ops.error.triage call (≤ 90s) plus the 30s call margin; queued
     # by the sync or a backlog.
     "triage_error_issue": TaskPoolConfig("ai", 1, 150, 0),
@@ -164,6 +170,13 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     "federation_fetch_peer_summaries": TaskPoolConfig("maintenance", 2, 300, 0),
     "global_catalog_reconcile_incremental": TaskPoolConfig("maintenance", 2, 7200, 0),
     "global_catalog_reconcile_full": TaskPoolConfig("maintenance", 3, 14400, 0),
+    # One catalog sweep: blocks of 200 artists, each call at most 15s by default.
+    # No retries: failed blocks stay pending/error and the refresh retries them.
+    "sync_catalog_artist_facets": TaskPoolConfig("maintenance", 2, 3600, 0),
+    "refresh_catalog_facets": TaskPoolConfig("maintenance", 2, 3600, 0),
+    # Mirrors the featured labels and scenes: a few hundred small reads. Not
+    # retried: the next refresh or the admin's "Sync now" runs it again.
+    "sync_catalog_registry": TaskPoolConfig("maintenance", 2, 1800, 0),
     "reset_enrichment": TaskPoolConfig("fast", 1, 120, 0),
     "refresh_user_listening_stats": TaskPoolConfig("fast", 1, 300, 0),
     "refresh_dirty_listening_stats": TaskPoolConfig("fast", 1, 120, 0),

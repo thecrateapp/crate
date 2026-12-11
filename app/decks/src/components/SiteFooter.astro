@@ -1,0 +1,62 @@
+---
+import { DEMOS } from "../data/demos";
+
+// Every artist heard in a demo or seen on the captured decks, once each.
+const artists = [...new Set(DEMOS.flatMap((demo) => demo.credits.split(", ")))];
+---
+
+<footer id="footer" class="footer">
+  <div class="row">
+    <span class="brand">Decks</span>
+    <nav class="links" aria-label="Footer">
+      <a class="u-link" href="https://cratemusic.app">Crate</a>
+      <a class="u-link" href="https://cratemusic.app/listen">Listen</a>
+      <a class="u-link" href="https://cratemusic.app/blog">Blog</a>
+      <a class="u-link" href="https://github.com/thecrateapp/crate-decks">GitHub</a>
+    </nav>
+  </div>
+  <p class="credits">
+    Decks is a fork of Mixxx, copyright the Mixxx Development Team, under the GNU GPL, version 2 or
+    later. Icons from Solar by 480 Design (CC BY 4.0). Bricolage Grotesque, Roboto and JetBrains
+    Mono under the SIL Open Font License. Music in the demos and captures: {artists.join(", ")}.
+  </p>
+</footer>
+
+<style>
+  /* cratemusic.app's footer: a hairline, the name on the left, the links on the right. */
+  .footer {
+    display: grid;
+    gap: 22px;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 40px clamp(20px, 6vw, 96px) 56px;
+    border-top: 1px solid var(--line);
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px 30px;
+  }
+
+  .brand {
+    color: var(--fg-2);
+    font-size: 13px;
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 30px;
+  }
+
+  .credits {
+    margin: 0;
+    max-width: 72ch;
+    color: var(--fg-3);
+    font-size: 13px;
+    line-height: 1.55;
+  }
+</style>

@@ -57,11 +57,13 @@ optional Prometheus stack that runs as its own Compose project,
 | What did the host, a container or PostgreSQL do? | Grafana, Crate infrastructure | Prometheus, 90 days or 10 GB                               |
 | How did the application behave last month?       | Grafana, Crate application    | Application metrics in Prometheus, 90 days or 10 GB        |
 | Is a library item broken?                        | Admin, Library Health         | Health checks and repairs, not metrics                     |
+| Is the catalog service up, current and answering? | Grafana, Crate Brain          | Catalog service metrics and Crate's own client metrics     |
+| What did the last catalog sweep find?            | Admin, Stack (crate-brain)    | Lookup state stored per artist, not metrics                |
 
 System Health marks each figure as live, persisted, partial or stale, and never
 shows a missing value as zero.
 
-Grafana provisions six dashboards in the **Crate infrastructure** folder. Two
+Grafana provisions seven dashboards in the **Crate infrastructure** folder. Two
 cover the infrastructure:
 
 - **Host and containers:** scrape success and sample age, host CPU, memory,
@@ -71,7 +73,7 @@ cover the infrastructure:
   transaction rate, mean time of the top 20 statements and block reads; Redis
   memory, connections, command rate, evictions and rejected connections.
 
-Four cover the application, from the exported metrics and the recording rules
+Five cover the application, from the exported metrics and the recording rules
 (see [Application metrics](#application-metrics)):
 
 - **Overview:** collectors up, API requests, error ratio, p95 latency and sample,
@@ -81,6 +83,9 @@ Four cover the application, from the exported metrics and the recording rules
 - **Workers and projector:** queue depth, running tasks, task and queue wait p95,
   task failure ratio, tasks by outcome, resource deferrals, collection from the
   projector and workers, media packages.
+- **Crate Brain:** availability, catalog age and last activation of the catalog
+  service, its coverage, requests, p95, not found and mismatches, and Crate's own
+  requests and error ratio against it. See [Crate Brain](crate-brain.md).
 - **Telemetry health:** collectors up, scrape age, samples per scrape, sample
   limit, scrape duration and rule evaluation.
 

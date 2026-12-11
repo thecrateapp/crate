@@ -1,5 +1,6 @@
 import type { PlaySource, RepeatMode, Track } from "@/contexts/player-types";
 import { api, apiFetch } from "@/lib/api";
+import { getAppVersion, loadAppVersion } from "@/lib/app-version";
 import { isCrateConnectEnabled } from "@/lib/crate-connect";
 import {
   getListenAppPlatform,
@@ -14,6 +15,7 @@ export interface ConnectDevicePayload {
   device_label: string;
   device_type: string;
   app_platform: string;
+  app_version?: string;
   capabilities: ReturnType<typeof getListenDeviceCapabilities>;
 }
 
@@ -190,6 +192,7 @@ export function getCurrentConnectDevice(): ConnectDevicePayload {
     device_label: getListenDeviceLabel(),
     device_type: getListenDeviceType(),
     app_platform: getListenAppPlatform(),
+    app_version: getAppVersion() ?? undefined,
     capabilities: enabled
       ? capabilities
       : {
@@ -267,10 +270,12 @@ export function buildPlaybackStatePayload({
 }
 
 export async function registerCurrentConnectDevice(): Promise<void> {
+  await loadAppVersion();
   await api("/api/me/devices/current", "PUT", getCurrentConnectDevice());
 }
 
 export async function markCurrentConnectDevicePresent(): Promise<void> {
+  await loadAppVersion();
   await api(
     "/api/me/devices/current/presence",
     "POST",

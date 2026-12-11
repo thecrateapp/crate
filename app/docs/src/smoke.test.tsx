@@ -313,6 +313,7 @@ describe("docs app", () => {
       "Manifesto",
       "Listen",
       "Admin",
+      "Decks",
       "Architecture",
       "Developers",
       "Install",
@@ -444,5 +445,68 @@ describe("docs app", () => {
     render(<App />);
 
     await waitFor(() => expect(scrolled).toEqual(["architecture"]));
+  });
+});
+
+// The Decks section of the documentation wears Decks' brand
+describe("the brand of each section", () => {
+  beforeEach(() => {
+    document.head.innerHTML =
+      '<link rel="icon" type="image/svg+xml" href="/icons/logo.svg">' +
+      '<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">';
+    document.title = "Crate Docs";
+  });
+
+  const brand = () => {
+    const header = screen.getAllByRole("banner")[0]!;
+    const link = header.querySelector<HTMLAnchorElement>("a.brand")!;
+    return {
+      name: link.textContent,
+      href: link.getAttribute("href"),
+      mark: link.querySelector("img")!.getAttribute("src"),
+    };
+  };
+  const favicons = () =>
+    [...document.head.querySelectorAll('link[rel="icon"]')].map((link) =>
+      link.getAttribute("href"),
+    );
+
+  it.each(["/decks", "/decks/user-manual"])("is Decks' on %s", (path) => {
+    window.history.pushState(null, "", path);
+    render(<App />);
+    expect(brand()).toEqual({
+      name: "Decks",
+      href: "https://decks.cratemusic.app",
+      mark: "/icons/decks-logo.svg",
+    });
+    expect(favicons()).toEqual([
+      "/icons/decks-favicon.svg",
+      "/icons/decks-favicon-32.png",
+    ]);
+    expect(document.title).toBe("Decks Docs");
+  });
+
+  it("is Crate's elsewhere, and comes back to it from Decks", () => {
+    window.history.pushState(null, "", "/decks/user-manual");
+    render(<App />);
+    const index = screen.getByRole("navigation", { name: "Documentation" });
+    fireEvent.click(
+      within(index).getByRole("link", { name: "Development setup" }),
+    );
+    expect(brand()).toEqual({
+      name: "Crate",
+      href: "https://cratemusic.app",
+      mark: "/icons/logo.svg",
+    });
+    expect(favicons()).toEqual(["/icons/logo.svg", "/icons/favicon-32.png"]);
+    expect(document.title).toBe("Crate Docs");
+  });
+
+  it("links Decks from the bar, as cratemusic.app's does", () => {
+    render(<App />);
+    const bar = screen.getByRole("navigation", { name: "Primary" });
+    expect(
+      within(bar).getByRole("link", { name: "Decks" }).getAttribute("href"),
+    ).toBe("https://decks.cratemusic.app");
   });
 });

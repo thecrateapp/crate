@@ -1,0 +1,642 @@
+---
+// One small animated scene per platform on the Apps page. Each draws the device with the shared
+// wireframe and plays the one thing that is specific to installing there. Everything is CSS: the
+// base styles are the resting state (what reduced-motion users see), and the loops run only while
+// the figure is on screen (`.is-playing`, set by initViz) and motion is allowed.
+import DeviceFrame from "../viz/DeviceFrame.astro";
+
+export type SceneId = "android" | "ios" | "macos" | "windows" | "linux";
+
+interface Props {
+  id: SceneId;
+}
+
+const { id } = Astro.props;
+
+const captions: Record<SceneId, [string, string]> = {
+  android: ["Updates", "installed from Settings"],
+  ios: ["Renews", "in the background, every few days"],
+  macos: ["First open", "choose Open Anyway once"],
+  windows: ["First run", "More info, then Run anyway"],
+  linux: ["Run it", "mark it executable, then start it"],
+};
+
+// One string per terminal line, with no whitespace between the glyph spans: SVG paints any
+// whitespace between tspans as a visible gap. Real spaces become NBSP so they never collapse.
+const typed = (text: string, offset: number) =>
+  `<tspan class="prompt">$&#160;</tspan>` +
+  [...text]
+    .map((char, index) => `<tspan class="ch" style="--c:${offset + index}">${char === " " ? "&#160;" : char}</tspan>`)
+    .join("");
+const lineOne = typed("chmod +x Crate.AppImage", 0);
+const lineTwo = typed("./Crate.AppImage", 30);
+---
+
+<figure class={`scene scene-${id}`} data-reveal data-playing>
+  <div class="stage">
+    {
+      id === "android" && (
+        <span class="box phone">
+          <DeviceFrame kind="android">
+            <g class="toast">
+              <rect class="toast-bg" x="8" y="24" width="80" height="26" rx="6" />
+              <circle class="toast-dot" cx="20" cy="37" r="3.5" />
+              <rect class="toast-t" x="30" y="31" width="38" height="4" rx="2" />
+              <rect class="toast-track" x="30" y="40" width="50" height="3" rx="1.5" />
+              <rect class="toast-fill" x="30" y="40" width="50" height="3" rx="1.5" />
+            </g>
+          </DeviceFrame>
+        </span>
+      )
+    }
+    {
+      id === "ios" && (
+        <>
+          <span class="box phone">
+            <DeviceFrame kind="iphone" />
+          </span>
+          <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+            <defs>
+              <mask id="days-left">
+                <circle
+                  class="drain"
+                  cx="50"
+                  cy="50"
+                  r="38"
+                  fill="none"
+                  stroke="#fff"
+                  stroke-width="14"
+                  pathLength="7"
+                  stroke-dasharray="7 7"
+                  transform="rotate(-90 50 50)"
+                />
+              </mask>
+            </defs>
+            <circle class="ring-base" cx="50" cy="50" r="38" fill="none" stroke-width="5" />
+            <g mask="url(#days-left)">
+              <circle
+                class="days"
+                cx="50"
+                cy="50"
+                r="38"
+                fill="none"
+                stroke-width="5"
+                pathLength="7"
+                stroke-dasharray="0.84 0.16"
+                transform="rotate(-90 50 50)"
+              />
+            </g>
+            <circle class="core" cx="50" cy="50" r="5" />
+          </svg>
+        </>
+      )
+    }
+    {
+      (id === "macos" || id === "windows") && (
+        <span class="box desk">
+          <DeviceFrame kind="desktop">
+            {id === "macos" ? (
+              <g class="dlg">
+                <rect class="dlg-box" x="66" y="40" width="128" height="76" rx="7" />
+                <circle class="dlg-ic" cx="84" cy="58" r="6" />
+                <rect class="dlg-t" x="98" y="54" width="70" height="5" rx="2" />
+                <rect class="dlg-t2" x="98" y="64" width="82" height="4" rx="2" />
+                <rect class="dlg-t2" x="84" y="76" width="96" height="4" rx="2" />
+                <rect class="dlg-ghost" x="74" y="94" width="46" height="14" rx="4" />
+                <rect class="dlg-btn" x="128" y="94" width="56" height="14" rx="4" />
+              </g>
+            ) : (
+              <>
+                <g class="dlg w1">
+                  <rect class="dlg-box" x="60" y="36" width="140" height="84" rx="7" />
+                  <circle class="dlg-ic" cx="78" cy="55" r="6" />
+                  <rect class="dlg-t" x="92" y="51" width="84" height="5" rx="2" />
+                  <rect class="dlg-t2" x="92" y="61" width="92" height="4" rx="2" />
+                  <rect class="dlg-t2" x="78" y="73" width="108" height="4" rx="2" />
+                  <rect class="dlg-link" x="78" y="97" width="40" height="4" rx="2" />
+                  <rect class="dlg-ghost" x="146" y="93" width="44" height="14" rx="4" />
+                </g>
+                <g class="dlg w2">
+                  <rect class="dlg-box" x="60" y="36" width="140" height="84" rx="7" />
+                  <circle class="dlg-ic" cx="78" cy="55" r="6" />
+                  <rect class="dlg-t" x="92" y="51" width="84" height="5" rx="2" />
+                  <rect class="dlg-t2" x="92" y="61" width="70" height="4" rx="2" />
+                  <rect class="dlg-t2" x="78" y="73" width="96" height="4" rx="2" />
+                  <rect class="dlg-ghost" x="74" y="98" width="52" height="14" rx="4" />
+                  <rect class="dlg-btn" x="132" y="98" width="58" height="14" rx="4" />
+                </g>
+              </>
+            )}
+            <path class="cursor" d="M0 0 L0 13 L3.6 9.8 L6.3 15.5 L8.6 14.4 L6 8.9 L10.8 8.6 Z" />
+          </DeviceFrame>
+        </span>
+      )
+    }
+    {
+      id === "linux" && (
+        <span class="box desk">
+          <DeviceFrame kind="terminal">
+            <text class="line" x="16" y="58" set:html={lineOne} />
+            <text class="line" x="16" y="82" set:html={lineTwo} />
+            <g class="win">
+              <rect class="win-box" x="150" y="98" width="92" height="52" rx="5" />
+              <rect class="win-art" x="158" y="106" width="26" height="26" rx="3" />
+              <rect class="win-t" x="192" y="110" width="40" height="4" rx="2" />
+              <rect class="win-t2" x="192" y="119" width="28" height="3" rx="1.5" />
+              <rect class="win-t2" x="158" y="140" width="76" height="2" rx="1" />
+            </g>
+          </DeviceFrame>
+        </span>
+      )
+    }
+  </div>
+  <figcaption class="viz-label"><b>{captions[id][0]}</b> {captions[id][1]}</figcaption>
+</figure>
+
+<style>
+  .scene {
+    display: grid;
+    gap: 26px;
+    justify-items: center;
+    margin: 0;
+  }
+
+  .stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(28px, 5vw, 64px);
+    width: 100%;
+  }
+
+  .box {
+    display: block;
+  }
+
+  .phone {
+    height: clamp(260px, 36vh, 380px);
+  }
+
+  .desk {
+    height: clamp(190px, 24vw, 300px);
+  }
+
+  figcaption {
+    text-align: center;
+  }
+
+  .ring {
+    width: clamp(120px, 15vw, 190px);
+    height: auto;
+    overflow: visible;
+  }
+
+  .ring-base {
+    stroke: rgba(241, 245, 249, 0.12);
+  }
+
+  .days {
+    stroke: var(--cyan-hi);
+  }
+
+  .core {
+    fill: var(--cyan-hi);
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* Resting state: what reduced motion shows. Dialogs and cursors stay hidden, the app is
+     visible, the Linux window is open. */
+  .toast,
+  .dlg,
+  .cursor {
+    opacity: 0;
+  }
+
+  .toast-bg,
+  .dlg-box,
+  .win-box {
+    fill: rgba(9, 16, 22, 0.92);
+    stroke: rgba(103, 232, 249, 0.5);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .toast-dot,
+  .dlg-ic {
+    fill: none;
+    stroke: var(--cyan-hi);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .toast-t,
+  .dlg-t,
+  .win-t {
+    fill: rgba(241, 245, 249, 0.75);
+  }
+
+  .toast-track,
+  .dlg-t2,
+  .win-t2,
+  .dlg-ghost {
+    fill: rgba(241, 245, 249, 0.2);
+  }
+
+  .toast-fill,
+  .dlg-btn {
+    fill: rgba(103, 232, 249, 0.55);
+  }
+
+  .dlg-link {
+    fill: var(--cyan-hi);
+    opacity: 0.6;
+  }
+
+  .toast-fill {
+    fill: var(--cyan-hi);
+    transform-box: fill-box;
+    transform-origin: left;
+  }
+
+  .win {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .win-art {
+    fill: rgba(6, 182, 212, 0.2);
+    stroke: rgba(103, 232, 249, 0.5);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .cursor {
+    fill: #f1f5f9;
+    stroke: rgba(6, 10, 14, 0.9);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    transform-origin: 0 0;
+  }
+
+  .line {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    fill: rgba(241, 245, 249, 0.82);
+  }
+
+  .line :global(.prompt) {
+    fill: var(--cyan-hi);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :global(.is-playing) .toast {
+      animation: toast 9s var(--ease-out) infinite;
+    }
+    :global(.is-playing) .toast-fill {
+      animation: toast-fill 9s linear infinite;
+    }
+    :global(.is-playing).scene-android :global(.art),
+    :global(.is-playing).scene-ios :global(.art) {
+      animation: art-flash 9s ease-in-out infinite;
+    }
+
+    :global(.is-playing) .drain {
+      animation: drain 9s linear infinite;
+    }
+    :global(.is-playing) .core {
+      animation: core 9s var(--ease-out) infinite;
+    }
+
+    :global(.is-playing).scene-macos .dlg {
+      animation: dlg-mac 9s infinite;
+    }
+    :global(.is-playing).scene-macos .dlg-btn {
+      animation: btn-hot 9s ease-in-out infinite;
+    }
+    :global(.is-playing).scene-macos .cursor {
+      animation: cursor-mac 9s var(--ease-in-out) infinite;
+    }
+    :global(.is-playing).scene-macos :global(.ui) {
+      animation: ui-dim 9s ease-in-out infinite;
+    }
+
+    :global(.is-playing).scene-windows .w1 {
+      animation: dlg-w1 10s infinite;
+    }
+    :global(.is-playing).scene-windows .w2 {
+      animation: dlg-w2 10s infinite;
+    }
+    :global(.is-playing).scene-windows .dlg-link {
+      animation: link-hot 10s ease-in-out infinite;
+    }
+    :global(.is-playing).scene-windows .w2 .dlg-btn {
+      animation: btn-hot-w 10s ease-in-out infinite;
+    }
+    :global(.is-playing).scene-windows .cursor {
+      animation: cursor-win 10s var(--ease-in-out) infinite;
+    }
+    :global(.is-playing).scene-windows :global(.ui) {
+      animation: ui-dim-w 10s ease-in-out infinite;
+    }
+
+    :global(.is-playing).scene-linux .line :global(.ch) {
+      animation: ch 10s linear infinite;
+      animation-delay: calc(var(--c) * 55ms);
+    }
+    :global(.is-playing).scene-linux .win {
+      animation: win-pop 10s var(--ease-out) infinite;
+    }
+  }
+
+  @keyframes toast {
+    0%,
+    8% {
+      opacity: 0;
+      transform: translateY(-14px);
+    }
+    14%,
+    66% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    74%,
+    100% {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes toast-fill {
+    0%,
+    14% {
+      transform: scaleX(0);
+    }
+    62%,
+    100% {
+      transform: scaleX(1);
+    }
+  }
+
+  @keyframes art-flash {
+    0%,
+    68%,
+    84%,
+    100% {
+      fill: rgba(6, 182, 212, 0.16);
+    }
+    74% {
+      fill: rgba(6, 182, 212, 0.5);
+    }
+  }
+
+  @keyframes drain {
+    0% {
+      stroke-dasharray: 7 7;
+      animation-timing-function: steps(7, end);
+    }
+    74% {
+      stroke-dasharray: 0 7;
+    }
+    78%,
+    100% {
+      stroke-dasharray: 7 7;
+    }
+  }
+
+  @keyframes core {
+    0%,
+    74%,
+    100% {
+      transform: scale(1);
+      opacity: 0.8;
+    }
+    80% {
+      transform: scale(2.4);
+      opacity: 1;
+    }
+    90% {
+      transform: scale(1);
+      opacity: 0.8;
+    }
+  }
+
+  @keyframes dlg-mac {
+    0%,
+    8% {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    14%,
+    56% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    62%,
+    100% {
+      opacity: 0;
+      transform: scale(1.04);
+    }
+  }
+
+  @keyframes cursor-mac {
+    0%,
+    18% {
+      opacity: 0;
+      transform: translate(150px, 138px);
+    }
+    24% {
+      opacity: 1;
+      transform: translate(150px, 138px);
+    }
+    40%,
+    52% {
+      opacity: 1;
+      transform: translate(158px, 104px);
+    }
+    58%,
+    100% {
+      opacity: 0;
+      transform: translate(158px, 104px);
+    }
+  }
+
+  @keyframes btn-hot {
+    0%,
+    42% {
+      fill: rgba(103, 232, 249, 0.55);
+    }
+    48%,
+    56% {
+      fill: rgba(103, 232, 249, 1);
+    }
+    100% {
+      fill: rgba(103, 232, 249, 0.55);
+    }
+  }
+
+  @keyframes ui-dim {
+    0%,
+    8% {
+      opacity: 1;
+    }
+    14%,
+    56% {
+      opacity: 0.25;
+    }
+    64%,
+    100% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes dlg-w1 {
+    0%,
+    8% {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    14%,
+    38% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    42%,
+    100% {
+      opacity: 0;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes dlg-w2 {
+    0%,
+    38% {
+      opacity: 0;
+      transform: scale(1);
+    }
+    44%,
+    64% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    70%,
+    100% {
+      opacity: 0;
+      transform: scale(1.04);
+    }
+  }
+
+  @keyframes link-hot {
+    0%,
+    26% {
+      opacity: 0.6;
+    }
+    32%,
+    38% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0.6;
+    }
+  }
+
+  @keyframes btn-hot-w {
+    0%,
+    54% {
+      fill: rgba(103, 232, 249, 0.55);
+    }
+    58%,
+    64% {
+      fill: rgba(103, 232, 249, 1);
+    }
+    100% {
+      fill: rgba(103, 232, 249, 0.55);
+    }
+  }
+
+  @keyframes cursor-win {
+    0%,
+    16% {
+      opacity: 0;
+      transform: translate(176px, 140px);
+    }
+    22% {
+      opacity: 1;
+      transform: translate(176px, 140px);
+    }
+    32%,
+    38% {
+      opacity: 1;
+      transform: translate(92px, 98px);
+    }
+    54%,
+    62% {
+      opacity: 1;
+      transform: translate(150px, 104px);
+    }
+    68%,
+    100% {
+      opacity: 0;
+      transform: translate(150px, 104px);
+    }
+  }
+
+  @keyframes ui-dim-w {
+    0%,
+    8% {
+      opacity: 1;
+    }
+    14%,
+    64% {
+      opacity: 0.25;
+    }
+    72%,
+    100% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ch {
+    0% {
+      opacity: 0;
+    }
+    0.5%,
+    80% {
+      opacity: 1;
+    }
+    86%,
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes win-pop {
+    0%,
+    28% {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+    34%,
+    80% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    86%,
+    100% {
+      opacity: 0;
+      transform: scale(1);
+    }
+  }
+
+  @media (max-width: 760px) {
+    .phone {
+      height: 260px;
+    }
+    .desk {
+      height: 200px;
+    }
+    .ring {
+      width: 110px;
+    }
+  }
+</style>

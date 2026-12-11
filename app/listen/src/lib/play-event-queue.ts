@@ -26,6 +26,32 @@ const RETRY_MAX_MS = 60000;
 // Keeps the periodic flush from resending an event whose first POST is
 // still in flight.
 const FIRST_SEND_GRACE_MS = 30000;
+// A request that hangs after sleep or a network change would otherwise hold
+// flushInFlight, and with it every later flush, until the OS gives up.
+const REQUEST_TIMEOUT_MS = 15000;
+
+function isRetryableClientError(status: number): boolean {
+  return status === 408 || status === 425 || status === 429;
+}
+
+function isUnrecoverableStatus(status: number): boolean {
+  return (
+    status >= 400 &&
+    status < 500 &&
+    status !== 401 &&
+    !isRetryableClientError(status)
+  );
+}
+
+function postEvent(endpoint: string, payload: unknown): Promise<Response> {
+  return apiFetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+}
 
 interface QueuedEvent {
   id: string;
@@ -158,10 +184,12 @@ export async function flushQueue(): Promise<{
     let dropped = 0;
     const remaining: QueuedEvent[] = [];
 
+    let stopSending = false;
     for (const event of queue) {
       const dueAt = Date.parse(event.nextRetryAt);
-      if (!Number.isNaN(dueAt) && dueAt > now) {
-        // Not yet due.
+      if (stopSending || (!Number.isNaN(dueAt) && dueAt > now)) {
+        // Not yet due, or a retryable failure just stopped this flush: the
+        // rest would fail the same way, so leave them for the next one.
         remaining.push(event);
         continue;
       }
@@ -169,12 +197,7 @@ export async function flushQueue(): Promise<{
       try {
         // Replay order is part of the queue contract; requests are retried in order.
         // react-doctor-disable-next-line async-await-in-loop
-        const response = await apiFetch(event.endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify(event.payload),
-        });
+        const response = await postEvent(event.endpoint, event.payload);
         if (response && (response.ok || response.status === 204)) {
           sent += 1;
           continue;
@@ -189,12 +212,13 @@ export async function flushQueue(): Promise<{
           continue;
         }
         // Other 4xx — malformed payload / missing resource → unrecoverable.
-        if (response && response.status >= 400 && response.status < 500) {
+        if (response && isUnrecoverableStatus(response.status)) {
           dropped += 1;
           continue;
         }
         throw new Error(`HTTP ${response?.status ?? "unknown"}`);
       } catch {
+        stopSending = true;
         const attempts = event.attempts + 1;
         if (attempts >= MAX_ATTEMPTS) {
           dropped += 1;
@@ -254,29 +278,21 @@ export async function postWithRetry(
 ): Promise<void> {
   const id = enqueueEvent(endpoint, payload, FIRST_SEND_GRACE_MS);
   try {
-    const response = await apiFetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(payload),
-    });
+    const response = await postEvent(endpoint, payload);
     if (response.ok || response.status === 204) {
       removeQueuedEvent(id);
       return;
     }
 
-    // 4xx non-401 → request is shaped wrong / resource invalid; don't retry.
-    if (
-      response.status >= 400 &&
-      response.status < 500 &&
-      response.status !== 401
-    ) {
+    // 4xx other than 401/408/425/429 → request is shaped wrong / resource
+    // invalid; don't retry.
+    if (isUnrecoverableStatus(response.status)) {
       removeQueuedEvent(id);
       console.warn(`[${endpoint}] rejected ${response.status}`, payload);
       return;
     }
 
-    // 401 (token expired) + 5xx → retry on the next flush.
+    // 401 (token expired), 408/425/429 and 5xx → retry on the next flush.
     makeQueuedEventDue(id);
   } catch (err) {
     // Network error, timeout, etc.

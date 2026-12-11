@@ -1,0 +1,195 @@
+---
+// How Smart Mix is built in Decks. Every statement follows the code at the
+// pinned commit (data/pin.json) or the report it names.
+import DownloadCall from "../components/DownloadCall.astro";
+import Excerpt from "../components/engineering/Excerpt.astro";
+import Files from "../components/engineering/Files.astro";
+import SmartMixPath from "../components/engineering/SmartMixPath.astro";
+import TransitionCurves from "../components/engineering/TransitionCurves.astro";
+import { shotById } from "../data/shots";
+import pin from "../data/pin.json";
+import Site from "../layouts/Site.astro";
+import "../styles/engineering.css";
+
+const at = (path: string) => `https://github.com/${pin.repo}/blob/${pin.commit}/${path}`;
+const capture = shotById("plan");
+const REPORT = "docs/plans/2026-11-19-decks-g4-g4b-report.md";
+const FILES: [string, string][] = [
+  ["src/crate/smartmix/planclient.h", "asking the server for plans, and their cache"],
+  ["src/crate/smartmix/transitionplan.h", "the plan, its limits and the choice among candidates"],
+  ["src/crate/smartmix/planvalidator.h", "the checks a plan changed on this computer must pass"],
+  ["src/crate/smartmix/smartmixdirector.cpp", "the director"],
+  ["src/crate/smartmix/curves.cpp", "gains, staging, bass swap and tempo restore"],
+  ["src/crate/smartmix/controlautomation.cpp", "writing a control without fighting the DJ"],
+  ["src/crate/smartmix/autodjsmartmixadapter.cpp", "Auto DJ's Crate Smart Mix mode"],
+  ["src/crate/smartmix/livemix.cpp", "the transition as the decks show it"],
+];
+---
+
+<Site title="Smart Mix, from plan to speakers · Decks" description="How Decks asks Crate for a transition plan, checks it and plays it on its own engine, and what was measured.">
+  <article class="note">
+    <p class="eyebrow"><b>Decks</b> engineering</p>
+    <h1 class="display">Smart Mix in the decks.</h1>
+    <p class="lede">
+      The Crate server decides how one track should become the next. Decks has to play that decision on a DJ engine,
+      in real time, with a person's hands on the same controls.
+    </p>
+
+    <h2>From plan to speakers</h2>
+    <p>
+      Planning and playing are separate programs. The planner runs on the Crate server, which has the analysis of the
+      whole library. Decks asks it about pairs of tracks, called edges, through{" "}
+      <code>POST /api/playback/transition-plans</code>, with a context built from what the server announces: whether it
+      may beatmatch, swap basses or blend long, and which planner version to use. A request carries up to 32 edges.
+      The answers are kept in memory, the 256 most recently used, and a request that fails for a passing reason is
+      retried once.
+    </p>
+    <SmartMixPath />
+    <p>
+      The same director plays a plan in two places: the Crate Smart Mix mode of Auto DJ, and the assistant, which
+      prepares a transition and waits for you to start it while you mix by hand. The request and the answer are
+      described in the <a href="https://docs.cratemusic.app/reference/crate-decks">contract between Crate and Decks</a>.
+    </p>
+
+    <h2>What a plan says</h2>
+    <p>
+      A plan is small. It names how the tracks overlap, the shape of the crossfade, whether the basses are swapped,
+      and where each track is at the start. Times are in milliseconds: cues in each track's own audio, durations in
+      output time, which runs at the outgoing track's tempo.
+    </p>
+    <Excerpt id="plan-shape" />
+    <p>
+      When the planner could not beatmatch a pair, the plan says why (a missing profile, low confidence, unstable or
+      incompatible tempo, among others) and is still complete and playable.
+    </p>
+    <p>
+      Before anything moves, the plan is checked against the two tracks actually loaded and against the limits the
+      server resolved for that edge. If the server's pick does not fit, Decks plays the first entry of its candidate
+      menu that does; if none does, it leaves the transition to Auto DJ. Without limits from the server, a transition
+      is at most 12 s unless it is a long blend, a long blend at most 48 s, and a beatmatch moves the incoming tempo
+      at most 6 %. A plan refined on this computer, for instance from stem measurements, has to prove it still keeps
+      the server's limits, or it is not taken.
+    </p>
+
+    <h2>The director</h2>
+    <p>
+      <code>SmartMixDirector</code> runs on the main thread from a 60 Hz precise timer, never on the audio thread. It
+      does not touch audio: it writes the same deck and mixer controls a controller would, at most once per control per
+      tick. A transition moves through armed, preparing and running, and ends completed, cancelled or fallen back.
+    </p>
+    <ul>
+      <li>Armed, it waits up to 3 s for the plan. Without one it gives up and says so.</li>
+      <li>
+        From 8 s before the start it prepares the incoming deck: parked at the plan's start, quantize and sync lock
+        off, neutral EQ, and for a beatmatch the plan's tempo ratio applied to the outgoing deck's tempo.
+      </li>
+      <li>
+        At the start it uses the outgoing deck's beat clock if the next beat falls within 15 ms of the cue.
+      </li>
+      <li>
+        Running, progress follows the wall clock at the outgoing deck's tempo. A plan cued too late for its length is started earlier, so that it ends 50 ms before the track does; a late start is shortened to fit, and nothing plays if less than a second is left.
+      </li>
+    </ul>
+    <h3>Starting on the plan, whatever the buffer</h3>
+    <p>
+      The incoming deck begins at the next audio callback, and by then the outgoing deck is rarely exactly on the cue.
+      Early measurements found starts off by a median of 14 ms at the default 1024-frame buffer. The director now reads where the engine is going to
+      play the outgoing deck from, and moves the incoming one by the same amount, early or late.
+    </p>
+    <Excerpt id="start-on-the-plan" />
+
+    <h2>The curves</h2>
+    <p>
+      Gains are an equal-power crossfade, the same shapes Crate's Android player uses, so both play a plan alike. A
+      long blend bends the crossfade: it eases to the middle over the first 30 %, holds both tracks at full blend, and
+      eases out over the last 30 %. While the two decks sit on opposite sides of the crossfader and you leave it alone, the director places it where your crossfader curve gives that balance and uses each deck's pregain for the level the curve misses; otherwise the pregains carry the fade, or only the plan's gains if the crossfader is yours.
+    </p>
+    <TransitionCurves />
+    <p>
+      Only a beatmatch can carry a bass handoff, and Decks asks for one when the server offers it and, in Auto DJ, the default mixing equalizer is on. The basses then do not cross for the whole transition. They swap within an eighth of it, along half a cosine, centred where the plan puts the handoff: the incoming deck starts with its lows 24 dB down and the outgoing one ends there.
+    </p>
+    <Excerpt id="bass-swap" />
+    <p>
+      The plan's gains only ever turn a track down. The outgoing deck reaches its gain by the middle of the
+      transition; the incoming deck starts at its own and is back to unity by the end. With ReplayGain on and data for both tracks, the incoming deck takes only what ReplayGain has not already done (this is Decks only). After a beatmatch it returns to its own tempo over 4 s, unless you moved it or sync lock was on.
+    </p>
+
+    <h2>Your hands win</h2>
+    <p>
+      Every control the director drives remembers the last value it wrote. If the control holds anything else, someone
+      moved it, and the director stops writing to that control for the rest of the transition. The others carry on.
+    </p>
+    <Excerpt id="never-over-the-dj" />
+    <p>
+      Bigger interventions end the transition: a deck that stops or loads another track, an incoming deck someone else
+      starts, or an outgoing deck that jumps back more than 250 ms. The director then restores the EQs, pregains, stem volumes, quantize and sync lock it had changed, and the tempo if the transition never started; the rest stays as it is.
+    </p>
+
+    <h2>Auto DJ's handover</h2>
+    <p>
+      Auto DJ normally hands the transition to the director 30 s before its own fade would begin. Smart Mix plans can
+      start long before that. When a plan is cached for the pair, the lead is computed from it: the distance from the
+      plan's start to Auto DJ's fade, plus the 8 s of preparation and 2 s of margin, between 30 and 300 s.
+    </p>
+
+    <h2>On the decks</h2>
+    <p>
+      While a transition is coming or running, a model without widgets reads it ten times a second and lays out its
+      moments on both tracks. The decks show it as a line that says what comes next and counts down, marks on the
+      waveforms for the start, the entry, the bass swap and the exit, a dotted span under each overview, and a phrase
+      rule that counts bars in blocks of 16. These displays arrive with the release after 1.0.0-beta.
+    </p>
+    <figure class="capture">
+      <img src={capture.src} alt={capture.alt} width="2560" height="1440" loading="lazy" />
+      <figcaption>The Smart Mix view for a 32 s long blend, planned by Crate and not yet started.</figcaption>
+    </figure>
+
+    <h2>What was measured</h2>
+    <p>
+      On 19 November 2026 ten pairs of tracks were rendered through Decks' real engine, Auto DJ and director, and the
+      same plans through a renderer that plays them as Crate's Android player does. The figures are those after the
+      three fixes that first run led to, from the{" "}
+      <a href={at(REPORT)}>report</a>, sections 12.2 and 12.3.
+    </p>
+    <div class="table">
+      <table>
+        <thead>
+          <tr><th>Measure</th><th>Result</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Incoming deck within 1 ms of the plan at the start</td><td>19 of 20 runs at 1024 and at 2048 frames, 20 of 20 at 256. The exception, 3.2 ms, is a cue too close to the start of its track.</td></tr>
+          <tr><td>Starts later than planned under Auto DJ</td><td>None in the 20 runs. Before the fix, 1.6 to 130 s late on six of them.</td></tr>
+          <tr><td>Against the Android renderer, same plan, ReplayGain off (not the app's default)</td><td>Loudness step and bass overlap alike on 10 of 10 pairs, loudness dip on 9, voice over voice on 8; beat clashes better on 3 and worse on 2.</td></tr>
+          <tr><td>Against the Android renderer, ReplayGain on (the app's default)</td><td>Even: better on 4 pairs, worse on 4, alike on 2. ReplayGain levels whole tracks, so it moves the loudness step either way.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>What this does not show</h2>
+    <ul>
+      <li>
+        No device. The harness runs on the engine's own clock: no sound card jitter and no stalls of the main thread
+        beyond the modelled timers.
+      </li>
+      <li>
+        Android is a renderer here, and its start is sample-accurate. If a phone drifts, its figures are optimistic.
+      </li>
+      <li>Ten pairs. Only large effects stand out, and most comparisons are not significant either way.</li>
+      <li>Only Auto DJ was rendered, not the assistant.</li>
+      <li>The development server had Decks' beatmatch and bass swap switched on; four of the ten pairs beatmatched with a bass swap, two of them as long blends.</li>
+      <li>Keylock's own delay is in the audio but not in the start offsets, and keylock is on by default.</li>
+      <li>Smart Mix is only offered by a server that has it switched on, which Crate does not do by default.</li>
+      <li>No listening. These are proxies; whether a mix sounds right is still for an ear to say.</li>
+      <li>
+        Auto DJ's own fade as a fallback was never rendered, the figures predate stems and the displays above, and
+        none of it has been tried on a DJ's hardware setup.
+      </li>
+      <li>Stem actions during a transition exist and are off by default.</li>
+    </ul>
+
+    <h2>The files</h2>
+    <Files files={FILES} />
+    <p><a href="https://docs.cratemusic.app/decks/mixing">Using it, in the manual</a></p>
+  </article>
+  <DownloadCall />
+</Site>

@@ -96,6 +96,58 @@ def load_settings(service: str) -> SentrySettings:
     )
 
 
+# Streaming responses stay open for as long as the client listens, so their
+# transaction duration measures how long someone kept a tab open, not server
+# latency. They also produce one oversized transaction each (a span per frame),
+# which Sentry drops (too_large:transaction), and they bury real slow requests
+# under multi-hour entries. They are never traced.
+_STREAMING_PATHS = frozenset(
+    {"/api/events", "/api/cache/events", "/api/me/connect/events"}
+)
+_STREAMING_PATH_PREFIXES = (
+    "/api/events/task/",
+    "/api/stream/",
+    "/api/federation/remote/streams/",
+)
+_STREAMING_PATH_SUFFIXES = ("-stream", "/stream")
+
+
+def is_streaming_path(path: str) -> bool:
+    """Return whether an API path serves a long-lived stream (SSE or bytes)."""
+    path = path or ""
+    normalized = path.rstrip("/")
+    return (
+        path.startswith(_STREAMING_PATH_PREFIXES)
+        or normalized in _STREAMING_PATHS
+        or normalized.endswith(_STREAMING_PATH_SUFFIXES)
+    )
+
+
+def _is_event_stream_request(scope: dict[str, Any]) -> bool:
+    for name, value in scope.get("headers") or ():
+        if bytes(name).lower() == b"accept":
+            return b"text/event-stream" in bytes(value).lower()
+    return False
+
+
+def build_traces_sampler(sample_rate: float):
+    """Sample transactions at ``sample_rate`` but never trace streaming requests."""
+
+    def traces_sampler(sampling_context: dict[str, Any]) -> float:
+        scope = sampling_context.get("asgi_scope") or {}
+        if scope and (
+            is_streaming_path(str(scope.get("path") or ""))
+            or _is_event_stream_request(scope)
+        ):
+            return 0.0
+        parent_sampled = sampling_context.get("parent_sampled")
+        if parent_sampled is not None:
+            return 1.0 if parent_sampled else 0.0
+        return sample_rate
+
+    return traces_sampler
+
+
 def init_sentry(service: str, *, entry_point: bool = True) -> bool:
     """Initialize Sentry once for a process and attach the service tag.
 
@@ -117,7 +169,7 @@ def init_sentry(service: str, *, entry_point: bool = True) -> bool:
             "environment": settings.environment,
             "send_default_pii": False,
             "include_local_variables": False,
-            "traces_sample_rate": settings.traces_sample_rate,
+            "traces_sampler": build_traces_sampler(settings.traces_sample_rate),
             "profiles_sample_rate": settings.profiles_sample_rate,
             "before_send": filter_sentry_event,
             "before_breadcrumb": scrub_sentry_breadcrumb,
@@ -274,6 +326,20 @@ def capture_background_exception(error: BaseException, operation: str) -> None:
         scope.set_tag("error_type", error_type)
         _mark_current_span_failed()
         sentry_sdk.capture_exception(error)
+
+
+def capture_provider_access_error(provider: str, code: str, message: str) -> None:
+    """Capture a provider rejecting our credentials, grouped per provider and code."""
+    if not sentry_sdk.is_initialized():
+        return
+
+    with sentry_sdk.push_scope() as scope:
+        scope.fingerprint = ["provider-access-error", provider, code]
+        scope.set_tag("provider", provider)
+        scope.set_tag("provider_error_code", code)
+        sentry_sdk.capture_message(
+            f"{provider} rejected the API key: {message}", "error"
+        )
 
 
 def _mark_current_span_failed() -> None:

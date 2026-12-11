@@ -1,0 +1,20 @@
+---
+// A piece of Decks' source at the pinned commit, with the link to its lines.
+import { Code } from "astro:components";
+import data from "../../data/excerpts.json";
+import pin from "../../data/pin.json";
+
+interface Props {
+  id: keyof typeof data.excerpts;
+}
+
+const excerpt = data.excerpts[Astro.props.id];
+const href = `https://github.com/${pin.repo}/blob/${data.commit}/${excerpt.path}#L${excerpt.start}-L${excerpt.end}`;
+---
+
+<figure class="excerpt" data-excerpt>
+  <figcaption>
+    <a href={href}>{excerpt.path}, lines {excerpt.start} to {excerpt.end}</a>
+  </figcaption>
+  <Code code={excerpt.text} lang="cpp" theme="github-dark-dimmed" />
+</figure>

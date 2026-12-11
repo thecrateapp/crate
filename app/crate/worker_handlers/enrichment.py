@@ -1561,6 +1561,65 @@ def _process_new_content_audio_fingerprints(
         result["steps"]["audio_fingerprints"] = "failed"
 
 
+def _process_new_content_catalog_facets(
+    task_id: str, result: dict, artist_name: str
+) -> None:
+    """Queue a catalog facet sync for the artist; never asks the catalog inline.
+
+    Runs after artist enrichment, which may have learned the MBID.
+    """
+    step = "failed"
+    try:
+        artist_row = get_library_artist(artist_name)
+        if not artist_row or not artist_row.get("id"):
+            step = "no_artist"
+            return
+        if not artist_row.get("mbid"):
+            step = "no_mbid"
+            return
+        from crate.worker_handlers import catalog_facets
+
+        if not catalog_facets.catalog_configured():
+            step = "not_configured"
+            return
+        child_task_id = catalog_facets.queue_artist_sync(int(artist_row["id"]))
+        step = "queued" if child_task_id else "deduplicated"
+        if child_task_id:
+            emit_task_event(
+                task_id,
+                "info",
+                {
+                    "message": "Queued catalog facet sync",
+                    "child_task_id": child_task_id,
+                },
+            )
+    except Exception:
+        log.debug(
+            "Failed to queue the catalog facet sync for %s", artist_name, exc_info=True
+        )
+        step = "failed"
+    finally:
+        result["steps"]["catalog_facets"] = step
+
+
+def _process_new_content_entities(result: dict, artist_name: str) -> None:
+    from crate.worker_handlers.entities import process_new_artist_entities
+
+    try:
+        artist = get_library_artist(artist_name)
+        step = (
+            process_new_artist_entities(artist["id"])
+            if artist and artist.get("id")
+            else "no_artist"
+        )
+    except Exception:
+        log.warning(
+            "Failed to queue entity inference for %s", artist_name, exc_info=True
+        )
+        step = "failed"
+    result["steps"]["entities"] = step
+
+
 def _process_new_content_update_artist_hash(artist_dir: Path, artist_name: str) -> None:
     if not artist_dir.is_dir():
         return
@@ -1653,6 +1712,9 @@ def _process_new_content_inner(
     _process_new_content_enrich_artist(
         task_id, result, artist_name, config, p, force=bool(force)
     )
+    _process_new_content_catalog_facets(task_id, result, artist_name)
+    if not artist_row or params.get("new_artist") is True:
+        _process_new_content_entities(result, artist_name)
     albums = _process_new_content_album_genres(
         task_id, result, artist_name, album_folder, p
     )
@@ -2002,6 +2064,9 @@ def _handle_refresh_probable_setlist(task_id: str, params: dict, config: dict) -
         artist_name,
         force=bool(params.get("force", False)),
     )
+    if result.get("status") == "deferred":
+        # Nothing changed, so there is nothing for clients to refetch.
+        return result
     broadcast_invalidation("upcoming", f"artist:{build_artist_slug(artist_name)}")
     return result
 

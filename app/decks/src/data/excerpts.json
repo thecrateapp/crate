@@ -1,0 +1,71 @@
+{
+ "commit": "f96885237096a2c75e8cc034a4f6c736bff668b2",
+ "excerpts": {
+  "plan-shape": {
+   "path": "src/crate/smartmix/transitionplan.h",
+   "start": 97,
+   "end": 114,
+   "text": "enum class Mode {\n    /// The incoming track starts as the outgoing one ends, without overlap.\n    Gapless,\n    /// A crossfade without tempo change.\n    Adaptive,\n    /// A crossfade with the incoming tempo matched and its beats aligned.\n    Beatmatch,\n};\nenum class Curve {\n    EqualPower,\n    /// The long beatmatched blend.\n    DjBlend,\n};\nenum class BassHandoff {\n    None,\n    /// The basses swap at `handoffProgress`.\n    Balanced,\n};"
+  },
+  "start-on-the-plan": {
+   "path": "src/crate/smartmix/smartmixdirector.cpp",
+   "start": 763,
+   "end": 778,
+   "text": "// The incoming deck starts at the next audio callback, which plays the\n// outgoing deck from its engine position: off the cue by this much, in\n// output time, early or late (G4 finding 2)\nconst double offsetMs = (outgoingMs - m_startAtMs) / rate;\nconst double lateMs = std::max(0.0, offsetMs);\ndouble incomingStartMs = static_cast<double>(m_plan->startIncomingCueMs());\nif (std::abs(offsetMs) > kStartAlignToleranceMs) {\n    // Start where the incoming deck would be, so the beats stay aligned\n    // (spike review): ahead on a late start (a long outro, a seek\n    // forward), back on an early one\n    const double incomingRate = m_plan->isBeatmatch()\n            ? m_plan->incomingTempoRatio * rate\n            : std::max(incoming.rate->get(), 0.0);\n    incomingStartMs = std::max(0.0, incomingStartMs + offsetMs * incomingRate);\n    incoming.pendingSeekMs = incomingStartMs;\n}"
+  },
+  "bass-swap": {
+   "path": "src/crate/smartmix/curves.cpp",
+   "start": 105,
+   "end": 116,
+   "text": "double swapProgress(double progress, double centreProgress) {\n    const double center = std::clamp(\n            centreProgress, kBassSwapFraction / 2.0, 1.0 - kBassSwapFraction / 2.0);\n    const double position = (progress - (center - kBassSwapFraction / 2.0)) / kBassSwapFraction;\n    if (position >= 1.0) {\n        return 1.0;\n    }\n    if (position > 0.0) {\n        return 0.5 - 0.5 * std::cos(std::numbers::pi * position);\n    }\n    return 0.0;\n}"
+  },
+  "never-over-the-dj": {
+   "path": "src/crate/smartmix/controlautomation.cpp",
+   "start": 18,
+   "end": 39,
+   "text": "bool ControlAutomation::commit() {\n    if (!m_pending) {\n        return false;\n    }\n    const double target = *m_pending;\n    m_pending.reset();\n    // Never write over a change made since the last write.\n    if (checkOverride() || !isValid()) {\n        return false;\n    }\n    const double current = m_proxy.get();\n    if (std::abs(current - target) <= kTolerance) {\n        // Already there; from now on this value is the director's.\n        m_lastWritten = current;\n        return false;\n    }\n    m_proxy.set(target);\n    // What the control kept, should it round or clamp the value.\n    m_lastWritten = m_proxy.get();\n    ++m_writeCount;\n    return true;\n}"
+  },
+  "page-etags": {
+   "path": "src/crate/library/cratelibrarysync.cpp",
+   "start": 263,
+   "end": 271,
+   "text": "// The page the last sync got with this same cursor, if any.\nconst qsizetype index = pJob->pages.size();\nconst QList<PageState>& stored = pJob->container.pages;\nconst bool conditional = pJob->conditional && !pJob->container.fetchedAt.isEmpty() &&\n        index < stored.size() && stored[index].cursor == pJob->cursor &&\n        !stored[index].etag.isEmpty();\nif (conditional) {\n    options.headers.append({QByteArrayLiteral(\"If-None-Match\"), stored[index].etag.toUtf8()});\n}"
+  },
+  "range-merge": {
+   "path": "src/crate/cache/rangemap.cpp",
+   "start": 27,
+   "end": 47,
+   "text": "void RangeMap::add(qint64 start, qint64 end) {\n    start = std::max<qint64>(0, start);\n    if (end <= start) {\n        return;\n    }\n    // The first range that ends at or after `start`: it touches or follows\n    // the new one\n    auto first = std::lower_bound(m_ranges.begin(),\n            m_ranges.end(),\n            start,\n            [](const ByteRange& range, qint64 position) { return range.end < position; });\n    auto last = first;\n    while (last != m_ranges.end() && last->start <= end) {\n        start = std::min(start, last->start);\n        end = std::max(end, last->end);\n        ++last;\n    }\n    const auto index = std::distance(m_ranges.begin(), first);\n    m_ranges.erase(first, last);\n    m_ranges.insert(index, ByteRange{start, end});\n}"
+  },
+  "eviction": {
+   "path": "src/crate/cache/audiocache.cpp",
+   "start": 1838,
+   "end": 1849,
+   "text": "std::stable_sort(candidates.begin(),\n        candidates.end(),\n        [](const Candidate& a, const Candidate& b) {\n            return a.lastUsedAtMs < b.lastUsedAtMs;\n        });\nfor (const Candidate& candidate : candidates) {\n    if (!overLimit() && !shortOfSpace()) {\n        break;\n    }\n    evict(candidate.key);\n    freedBytes += candidate.bytes;\n}"
+  },
+  "sidecar-matches": {
+   "path": "src/crate/stems/stemsidecar.cpp",
+   "start": 493,
+   "end": 504,
+   "text": "const int sampleRate = static_cast<int>(pSource->getSignalInfo().getSampleRate());\nconst SINT frames = pSource->frameIndexRange().length();\nif (sampleRate != info->sampleRate || frames != info->frames) {\n    pSource->close();\n    return fail(pReason,\n            QStringLiteral(\"The file decodes to %1 frames at %2 Hz, the \"\n                           \"sidecar has %3 at %4 Hz\")\n                    .arg(QString::number(frames),\n                            QString::number(sampleRate),\n                            QString::number(info->frames),\n                            QString::number(info->sampleRate)));\n}"
+  },
+  "refine-for": {
+   "path": "src/crate/smartmix/autodjsmartmixadapter.cpp",
+   "start": 501,
+   "end": 513,
+   "text": "    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(fromGroup) &&\n            m_options.deckPlaysStems(toGroup);\n    // No option the director could no longer start on time\n    const auto earliestStartMs = static_cast<qint64>(std::llround(deckPositionMs(fromGroup) +\n            SmartMixDirector::kMinRefinementLeadMs * deckRate(fromGroup)));\n    return m_options.pStemEvidence->refine(server,\n            pOutgoing,\n            deckDurationMs(fromGroup),\n            pIncoming,\n            deckDurationMs(toGroup),\n            stems,\n            earliestStartMs);\n}"
+  },
+  "feature-hook": {
+   "path": "src/library/library.cpp",
+   "start": 92,
+   "end": 95,
+   "text": "    if (m_pConfig->getValue(ConfigKey(kConfigGroup, \"ShowCrateServer\"), true)) {\n        addFeature(new crate::library::CrateServerFeature(this, m_pConfig));\n    }\n#endif"
+  },
+  "brand-translate": {
+   "path": "src/crate/brand/brandtranslator.cpp",
+   "start": 53,
+   "end": 60,
+   "text": "QString translation;\nif (!m_mixxx.isEmpty()) {\n    translation = m_mixxx.translate(context, sourceText, disambiguation, n);\n}\nif (!mentionsMixxx(sourceText) &&\n        !translation.contains(QLatin1String(\"mixxx\"), Qt::CaseInsensitive)) {\n    return QString();\n}"
+  }
+ }
+}

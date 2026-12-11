@@ -159,7 +159,7 @@ impl MprisRoot {
     }
 
     fn quit(&self) {
-        self.app.exit(0);
+        crate::graceful_exit::request_exit(&self.app);
     }
 
     #[zbus(property)]

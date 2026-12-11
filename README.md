@@ -93,6 +93,9 @@ extends its catalog, playback and imports.
 - **Tidal / Soulseek** — acquisition through `tiddl` / `slskd`, quality filtering,
   queue management and retries.
 - **Uploads** — audio files and ZIP archives with contributor attribution.
+- **Crate Brain** (optional) — a separate precomputed catalog service that answers
+  artist facets in milliseconds; it shows in Stack, Grafana and Admin, and Crate runs
+  without it. See [Crate Brain](docs/technical/crate-brain.md).
 
 Imports pass through indexing, enrichment, analysis and artwork processing.
 

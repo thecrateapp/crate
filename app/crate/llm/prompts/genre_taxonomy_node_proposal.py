@@ -11,6 +11,7 @@ ProposalAction = Literal[
     "alias_existing",
     "delete_marginal",
     "classify_facet",
+    "classify_hybrid",
     "needs_review",
 ]
 GenreFacetDimension = Literal[
@@ -38,6 +39,17 @@ class GenreTaxonomyFacetSuggestion(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 
 
+class RawTagFacetProposal(BaseModel):
+    recommended_action: Literal[
+        "classify_facet", "classify_hybrid", "alias_existing", "needs_review"
+    ]
+    recommended_target_slug: str | None = Field(default=None, max_length=120)
+    facets: list[GenreTaxonomyFacetSuggestion] = Field(
+        default_factory=list, max_length=4
+    )
+    reasoning: str = Field(default="", max_length=240)
+
+
 class GenreTaxonomyNodeProposalResponse(BaseModel):
     recommended_action: ProposalAction = Field(
         default="needs_review",
@@ -45,15 +57,17 @@ class GenreTaxonomyNodeProposalResponse(BaseModel):
             "Recommended editorial action for this genre/tag. Use create_node for "
             "strong standalone genres, alias_existing for tags that should map to "
             "an existing node, delete_marginal for noisy one-off tags already "
-            "covered by stronger genres, and needs_review when uncertain."
+            "covered by stronger genres, classify_facet for non-genre descriptors, "
+            "classify_hybrid for combined genre and facet tags, and needs_review "
+            "when uncertain."
         ),
     )
     recommended_target_slug: str | None = Field(
         default=None,
         max_length=120,
         description=(
-            "Existing target slug for alias_existing/delete_marginal decisions. "
-            "Must be one of the allowed target slugs."
+            "Existing target slug for alias_existing/delete_marginal/classify_hybrid "
+            "decisions. Must be one of the allowed target slugs."
         ),
     )
     description: str = Field(
@@ -94,6 +108,38 @@ Keep each gain within -12 to +12 dB, use small intentional adjustments, and expl
 No markdown, no hype, no jokes."""
 
 
+def generate_raw_tag_facet_proposal(
+    *,
+    name: str,
+    candidate_slugs: list[str],
+    ai_call: dict | None = None,
+) -> RawTagFacetProposal:
+    from crate.llm import ask_structured
+
+    return ask_structured(
+        RawTagFacetProposal,
+        f"Raw library tag: {name[:120]!r}\nAllowed genre slugs: {', '.join(candidate_slugs)}",
+        system=(
+            "Classify one music library tag for curator review. "
+            "For a descriptor use classify_facet and return its dimension and value. "
+            "A tag consisting only of 'instrumental' means vocals: Instrumental, "
+            "even if a candidate genre contains that word. "
+            "Instrumentation describes instruments played. Vocals describes vocal style or absence. "
+            "A bare decade such as '80s' means era: 1980s. "
+            "Use origin for explicit geography and language for sung language. "
+            "For a genre plus descriptor use classify_hybrid, e.g. 80s hardcore → "
+            "hardcore-punk and era: 1980s, only if that slug is allowed. "
+            "For an equivalent spelling of an allowed genre use alias_existing. "
+            "Use needs_review for ambiguous tags and unknown genres. "
+            "Copy target slugs exactly from the list. A substring is not a match. "
+            "Give a brief reason."
+        ),
+        action_id="genres.taxonomy.propose",
+        private_response=True,
+        **(ai_call or {}),
+    )
+
+
 def build_genre_taxonomy_node_proposal_prompt(
     *,
     genre_name: str,
@@ -116,12 +162,13 @@ def build_genre_taxonomy_node_proposal_prompt(
         f"Source kind: {source_kind}.",
         "Return a full replacement suggestion for each relation type you are confident about.",
         "Relation types: parent, related, influenced_by, fusion_of.",
-        "Set recommended_action to one of: create_node, alias_existing, delete_marginal, classify_facet, needs_review.",
+        "Set recommended_action to one of: create_node, alias_existing, delete_marginal, classify_facet, classify_hybrid, needs_review.",
     ]
     if source_kind != "raw_genre":
         parts.append(
-            "This is an existing taxonomy node. Never use classify_facet; its "
-            "facets are edited separately from the raw-tag classification flow."
+            "This is an existing taxonomy node. Never use classify_facet or "
+            "classify_hybrid; its facets are edited separately from the raw-tag "
+            "classification flow."
         )
     if source_kind == "raw_genre":
         parts.append(
@@ -134,6 +181,13 @@ def build_genre_taxonomy_node_proposal_prompt(
             "instrumentation, language, mood, origin, rhythm, scene, sound, or vocal "
             "character. For this action return one or more facets as dimension/name "
             "pairs; do not return aliases, relations, a genre description, or EQ gains."
+        )
+        parts.append(
+            "Use classify_hybrid when the tag combines a musical genre with one or "
+            "more non-genre descriptors, such as 'French rap' or '90s metalcore'. "
+            "Return the existing genre in recommended_target_slug and every facet as "
+            "a dimension/name pair. Do not use it when the whole tag is a distinct "
+            "genre that deserves its own node or alias."
         )
         parts.append(
             "Prefer alias_existing when the tag is a spelling variant, overly broad, "
@@ -152,8 +206,9 @@ def build_genre_taxonomy_node_proposal_prompt(
         )
         parts.append(
             "For create_node proposals, include the genre description, aliases, "
-            "genre relations, and exactly ten EQ gains. For classify_facet, omit "
-            "those genre-only fields and leave EQ gains empty. Alias and marginal "
+            "genre relations, and exactly ten EQ gains. For classify_facet and "
+            "classify_hybrid, omit those genre-only fields and leave EQ gains empty. "
+            "Alias and marginal "
             "tag decisions do not need EQ gains."
         )
     parts.append(

@@ -3,14 +3,13 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from crate.api.schemas.common import TrackMediaFieldsMixin
-
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from crate.api.schemas.common import (
     IdentityFieldsMixin,
     OkResponse,
     TaskEnqueueResponse,
+    TrackMediaFieldsMixin,
 )
 from crate.api.schemas.decks import DecksProfileQuality
 from crate.api.schemas.radio import RadioTrack
@@ -114,10 +113,17 @@ class SearchTrackResultResponse(TrackRefResponse):
     )
 
 
+class SearchEntityResultResponse(BaseModel):
+    slug: str
+    name: str
+
+
 class SearchResponse(BaseModel):
     artists: list[SearchArtistResultResponse] = Field(default_factory=list)
     albums: list[SearchAlbumResultResponse] = Field(default_factory=list)
     tracks: list[SearchTrackResultResponse] = Field(default_factory=list)
+    scenes: list[SearchEntityResultResponse] | None = None
+    labels: list[SearchEntityResultResponse] | None = None
     federation: FederationSearchStatusResponse | None = None
 
 

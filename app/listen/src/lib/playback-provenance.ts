@@ -37,6 +37,46 @@ export function getPlaybackSession(track: Track): string | null {
   );
 }
 
+// Same window the API applies to a session at the moment the play started.
+const PLAYBACK_SESSION_LEEWAY_MS = 5 * 60 * 1000;
+
+function playbackSessionCovers(token: string, atMs: number): boolean {
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return true;
+    const claims = JSON.parse(
+      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+    ) as { iat?: unknown; exp?: unknown };
+    if (typeof claims.iat !== "number" || typeof claims.exp !== "number") {
+      return true;
+    }
+    return (
+      claims.iat * 1000 - PLAYBACK_SESSION_LEEWAY_MS <= atMs &&
+      atMs <= claims.exp * 1000 + PLAYBACK_SESSION_LEEWAY_MS
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The session to report with a play that started at `startedAt`. The API
+ * rejects (400) a session that was not valid then, which would drop the whole
+ * play. For a local track the session adds nothing the API does not already
+ * assume, so an expired one is left out; a remote track keeps it because it
+ * carries the origin.
+ */
+export function getReportablePlaybackSession(
+  track: Track,
+  startedAt: string,
+): string | null {
+  const session = getPlaybackSession(track);
+  if (!session || track.origin === "remote") return session;
+  const startedAtMs = Date.parse(startedAt);
+  if (Number.isNaN(startedAtMs)) return session;
+  return playbackSessionCovers(session, startedAtMs) ? session : null;
+}
+
 function isPlaybackPolicy(
   value: unknown,
 ): value is PlaybackDeliveryProvenance["requestedPolicy"] {

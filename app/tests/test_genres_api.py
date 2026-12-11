@@ -50,6 +50,18 @@ class TestGenresListAPI:
         assert resp.status_code == 401
 
 
+def test_merge_taxonomy_genres_requires_curation_permission(test_app):
+    with (
+        patch("crate.api.auth.AuthMiddleware.resolve_user", _regular_user),
+        patch("crate.api.genres.merge_genre_taxonomy_nodes") as merge,
+    ):
+        response = test_app.post(
+            "/api/genres/taxonomy/synth-pop/merge", json={"target_slug": "synthpop"}
+        )
+    assert response.status_code == 403
+    merge.assert_not_called()
+
+
 class TestUnmappedGenresAPI:
     def test_list_unmapped_genres_returns_list(self, test_app):
         unmapped = [{"id": 1, "name": "rock", "slug": "rock"}]
@@ -582,7 +594,9 @@ class TestGenreTaxonomyAPI:
             )
 
         assert result == proposal
-        build_proposal.assert_called_once_with(proposal["slug"], ai_call=ANY)
+        build_proposal.assert_called_once_with(
+            proposal["slug"], ai_call=ANY, facet_intent=False
+        )
 
     def test_apply_taxonomy_proposal_maps_raw_genre_as_alias(self, test_app):
         with (
@@ -620,6 +634,56 @@ class TestGenreTaxonomyAPI:
         clear_classification.assert_called_once_with("crank-wave")
         invalidate.assert_called_once_with(broadcast=True)
         broadcast.assert_called_once_with("genre:crank-wave", "genre:post-punk")
+
+    def test_apply_taxonomy_proposal_splits_raw_tag_into_genre_and_facets(
+        self, test_app
+    ):
+        normalized_facets = [
+            {"dimension": "origin", "slug": "france", "name": "France"}
+        ]
+        with (
+            patch("crate.api.genres.get_genre_taxonomy_node_id", return_value=12),
+            patch(
+                "crate.api.genres.apply_hybrid_tag_mapping",
+                return_value={
+                    "slug": "french-rap",
+                    "classification": "hybrid",
+                    "facets": normalized_facets,
+                    "applied_aliases": ["french-rap"],
+                    "skipped_aliases": [],
+                },
+            ) as apply_mapping,
+            patch(
+                "crate.api.genres.clear_raw_genre_classification"
+            ) as clear_classification,
+            patch("crate.api.genres._broadcast_genre_taxonomy_changed") as broadcast,
+        ):
+            resp = test_app.post(
+                "/api/genres/taxonomy/french-rap/proposal/apply",
+                json={
+                    "source_kind": "raw_genre",
+                    "recommended_action": "classify_hybrid",
+                    "recommended_target_slug": "rap",
+                    "name": "french rap",
+                    "facets": [{"dimension": "origin", "name": "France"}],
+                },
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["action"] == "classify_hybrid"
+        assert data["target_slug"] == "rap"
+        assert data["classification"] == "hybrid"
+        assert data["facets"] == normalized_facets
+        assert data["applied_aliases"] == ["french-rap"]
+        apply_mapping.assert_called_once()
+        args = apply_mapping.call_args.args
+        assert args[0] == "french-rap"
+        assert args[1] == "rap"
+        assert "french-rap" in args[2]
+        assert args[3] == [{"dimension": "origin", "name": "France"}]
+        clear_classification.assert_not_called()
+        broadcast.assert_called_once_with("genre:french-rap", "genre:rap")
 
     def test_apply_taxonomy_proposal_classifies_raw_tag_as_facet(self, test_app):
         normalized_facets = [
@@ -677,30 +741,15 @@ class TestGenreTaxonomyAPI:
         assert resp.status_code == 422
         save.assert_not_called()
 
-    def test_manual_raw_tag_facet_classification_can_start_without_values(
-        self, test_app
-    ):
-        with (
-            patch(
-                "crate.api.genres.save_raw_genre_classification",
-                return_value={
-                    "slug": "instrumental",
-                    "classification": "facet",
-                    "facets": [],
-                },
-            ) as save_classification,
-            patch("crate.api.genres._broadcast_genre_taxonomy_changed") as broadcast,
-        ):
+    def test_manual_raw_tag_facet_classification_requires_a_value(self, test_app):
+        with patch("crate.api.genres.save_raw_genre_classification") as save:
             resp = test_app.put(
                 "/api/genres/taxonomy/raw-tags/instrumental/classification",
                 json={"classification": "facet", "facets": []},
             )
 
-        assert resp.status_code == 200
-        assert resp.json()["classification"] == "facet"
-        assert resp.json()["facets"] == []
-        save_classification.assert_called_once_with("instrumental", "facet", [])
-        broadcast.assert_called_once_with("genre-tag:instrumental")
+        assert resp.status_code == 422
+        save.assert_not_called()
 
     def test_apply_taxonomy_proposal_creates_node_and_relations(self, test_app):
         with (

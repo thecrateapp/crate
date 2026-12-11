@@ -168,7 +168,14 @@ def test_crate_migration_follows_the_current_main_head() -> None:
     assert scripts.get_revision("174").down_revision == "173"
     assert scripts.get_revision("175").down_revision == "174"
     assert scripts.get_revision("176").down_revision == "175"
-    assert scripts.get_heads() == ["176"]
+    assert scripts.get_revision("177").down_revision == "176"
+    assert scripts.get_revision("178").down_revision == "177"
+    assert scripts.get_revision("179").down_revision == "178"
+    assert scripts.get_revision("180").down_revision == "179"
+    assert scripts.get_revision("181").down_revision == "180"
+    assert scripts.get_revision("182").down_revision == "181"
+    assert scripts.get_revision("183").down_revision == "182"
+    assert scripts.get_heads() == ["183"]
 
 
 def test_metric_minute_migration_uses_immutable_schema_definition(monkeypatch):

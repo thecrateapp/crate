@@ -172,5 +172,197 @@ def test_raw_tag_facet_classification_is_persisted_and_removed_from_genre_lists(
             {"slug": slug, "name": f"Facet Raw Tag {token}", "node_id": node_id},
         )
     with pytest.raises(ValueError, match="Mapped raw genres"):
-        update_raw_genre_classification(slug, "facet")
+        update_raw_genre_classification(
+            slug, "facet", [{"dimension": "vocals", "name": "Instrumental"}]
+        )
     clear_raw_genre_classification(slug)
+
+
+def test_raw_tag_hybrid_preserves_genre_alias_assignments_and_facets(pg_db):
+    from uuid import uuid4
+
+    from crate.db.jobs.genre_taxonomy import assign_genre_alias_value
+    from crate.db.queries.genres_library_catalog import get_unmapped_genres
+    from crate.db.repositories.genres_taxonomy_nodes import upsert_genre_taxonomy_node
+    from crate.db.repositories.genres_taxonomy_raw_tags import (
+        update_raw_genre_classification,
+    )
+    from crate.db.tx import read_scope, transaction_scope
+    from crate.genre_taxonomy import get_genre_catalog, resolve_genre_slug
+
+    token = uuid4().hex[:10]
+    slug = f"french-rap-{token}"
+    canonical_slug = f"rap-{token}"
+    artist_name = f"Hybrid Raw Tag Artist {token}"
+    pg_db.upsert_artist({"name": artist_name})
+    with transaction_scope() as session:
+        genre_id = session.execute(
+            text("INSERT INTO genres (name, slug) VALUES (:name, :slug) RETURNING id"),
+            {"name": f"French rap {token}", "slug": slug},
+        ).scalar_one()
+        session.execute(
+            text(
+                "INSERT INTO artist_genres (artist_name, genre_id, source) "
+                "VALUES (:artist, :genre_id, 'test')"
+            ),
+            {"artist": artist_name, "genre_id": genre_id},
+        )
+
+    with pytest.raises(ValueError, match="require at least one facet"):
+        update_raw_genre_classification(slug, "facet")
+
+    upsert_genre_taxonomy_node(canonical_slug, name=f"Rap {token}")
+    assert assign_genre_alias_value(slug, canonical_slug)
+    result = update_raw_genre_classification(
+        slug,
+        "hybrid",
+        [{"dimension": "origin", "name": "France"}],
+    )
+
+    assert result == {
+        "slug": slug,
+        "classification": "hybrid",
+        "facets": [{"dimension": "origin", "slug": "france", "name": "France"}],
+    }
+    assert resolve_genre_slug(slug) == canonical_slug
+    assert all(row["slug"] != slug for row in get_unmapped_genres(limit=2000))
+    raw_tags = get_genre_catalog()[canonical_slug]["raw_tags"]
+    assert raw_tags == [
+        {
+            "slug": slug,
+            "name": slug,
+            "classification": "hybrid",
+            "facets": result["facets"],
+        }
+    ]
+    with read_scope() as session:
+        assert (
+            session.execute(
+                text(
+                    "SELECT COUNT(*) FROM artist_genres "
+                    "WHERE artist_name = :artist AND genre_id = :genre_id"
+                ),
+                {"artist": artist_name, "genre_id": genre_id},
+            ).scalar_one()
+            == 1
+        )
+
+
+def test_facet_inventory_and_assignment_revisions(pg_db, test_app):
+    from crate.db.jobs.genre_taxonomy import assign_genre_alias_value
+    from crate.db.repositories.artist_facets import replace_artist_facets
+    from crate.db.repositories.genres_assignments import get_or_create_genre
+    from crate.db.repositories.genres_taxonomy_facets import (
+        replace_genre_taxonomy_facets,
+    )
+    from crate.db.repositories.genres_taxonomy_nodes import upsert_genre_taxonomy_node
+    from crate.db.repositories.genres_taxonomy_raw_tags import (
+        update_raw_genre_classification,
+    )
+    from crate.db.tx import transaction_scope
+
+    genre = "facet-inventory-genre"
+    hybrid = "facet-inventory-hybrid"
+    facet_only = "facet-inventory-facet-only"
+    value = {"dimension": "origin", "name": "Facet Inventory Scene"}
+    upsert_genre_taxonomy_node(genre, name="Facet Inventory Genre")
+    get_or_create_genre(hybrid)
+    get_or_create_genre(facet_only)
+    assert assign_genre_alias_value(hybrid, genre)
+    with transaction_scope() as session:
+        artist_id = session.execute(
+            text(
+                "INSERT INTO library_artists (name, slug) VALUES (:name, :slug) RETURNING id"
+            ),
+            {"name": "Facet Inventory Artist", "slug": "facet-inventory-artist"},
+        ).scalar_one()
+        consumer_id = session.execute(
+            text(
+                "INSERT INTO library_artists (name, slug) VALUES (:name, :slug) RETURNING id"
+            ),
+            {"name": "Hybrid Facet Consumer", "slug": "hybrid-facet-consumer"},
+        ).scalar_one()
+        raw_hybrid_id = session.execute(
+            text("SELECT id FROM genres WHERE slug = :slug"), {"slug": hybrid}
+        ).scalar_one()
+        session.execute(
+            text(
+                "INSERT INTO artist_genres (artist_name, genre_id) VALUES (:name, :genre_id)"
+            ),
+            {"name": "Hybrid Facet Consumer", "genre_id": raw_hybrid_id},
+        )
+        replace_artist_facets(
+            artist_id,
+            [
+                {
+                    "type": "origin",
+                    "value": value["name"],
+                    "confidence": "high",
+                    "rationale": "test fixture",
+                },
+                {
+                    "type": "era",
+                    "value": "SST Records",
+                    "confidence": "high",
+                    "rationale": "test fixture",
+                },
+            ],
+            session=session,
+        )
+    replace_genre_taxonomy_facets(genre, [value])
+    update_raw_genre_classification(
+        hybrid, "hybrid", [{**value, "name": value["name"].lower()}]
+    )
+    update_raw_genre_classification(facet_only, "facet", [value])
+
+    inventory = "/api/genres/taxonomy/facets"
+    response = test_app.get(
+        inventory, params={"dimension": "origin", "q": "facet inventory"}
+    )
+    assert response.status_code == 200
+    assert response.json()["items"] == [
+        {
+            **value,
+            "name": "facet inventory scene",
+            "slug": "facet-inventory-scene",
+            "artist_count": 2,
+            "hybrid_count": 1,
+            "aliases": [],
+        }
+    ]
+
+    assignments = f"{inventory}/origin/facet-inventory-scene/sources"
+    assignment_items = test_app.get(assignments).json()["items"]
+    artists = {
+        item["name"]: item for item in assignment_items if item["kind"] == "artist"
+    }
+    assert set(artists) == {"Facet Inventory Artist", "Hybrid Facet Consumer"}
+    assert artists["Facet Inventory Artist"]["artist_id"] == artist_id
+    assert artists["Hybrid Facet Consumer"]["artist_id"] == consumer_id
+    hybrid_source = next(item for item in assignment_items if item["kind"] == "hybrid")
+    assert hybrid_source["slug"] == hybrid
+    assert hybrid_source["canonical_slug"] == genre
+
+    sources = "/api/genres/taxonomy/facet-sources"
+    matches = test_app.get(sources, params={"q": "facet-inventory"}).json()["items"]
+    assert {source["slug"] for source in matches} == {
+        "facet-inventory-artist",
+        hybrid,
+    }
+    assert (
+        test_app.put(
+            f"/api/genres/taxonomy/{genre}/facets", json={"facets": []}
+        ).status_code
+        == 404
+    )
+    path = f"/api/genres/taxonomy/raw-tags/{hybrid}/classification"
+    payload = {
+        "classification": "hybrid",
+        "facets": [{"dimension": "era", "name": "1980s"}],
+        "expected_revision": hybrid_source["revision"],
+    }
+    assert test_app.put(path, json=payload).status_code == 200
+    assert test_app.put(path, json=payload).status_code == 409
+    assert [source["kind"] for source in test_app.get(assignments).json()["items"]] == [
+        "artist"
+    ]

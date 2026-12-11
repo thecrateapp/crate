@@ -1,0 +1,69 @@
+---
+// Drawn from the same formulas as the engine's side of the plan (lib/curves.ts).
+import { BASS_CUT_DB, bassCutDb, djBlend, equalPower } from "../../lib/curves";
+
+const W = 560;
+const H = 120;
+const X = 56;
+const path = (value: (p: number) => number, top: number) =>
+  Array.from({ length: 121 }, (_, i) => {
+    const p = i / 120;
+    return `${i ? "L" : "M"}${(X + p * W).toFixed(1)} ${(top + H - value(p) * H).toFixed(1)}`;
+  }).join(" ");
+const gain = (role: "outgoing" | "incoming") => (p: number) => equalPower(djBlend(p))[role];
+const low = (role: "outgoing" | "incoming") => (p: number) => 1 - bassCutDb(role, p, 0.5) / BASS_CUT_DB;
+---
+
+<figure class="figure">
+  <svg viewBox="0 0 640 320" role="img" aria-label="A long blend: the crossfade eases to an even balance over the first 30 percent, holds, and eases out over the last 30 percent, while the basses swap over an eighth of the transition around its middle.">
+    <text x="0" y="14" class="label">Crossfade gain, long blend (plan's gains left out)</text>
+    <path d={path(gain("outgoing"), 28)} class="out" />
+    <path d={path(gain("incoming"), 28)} class="in" />
+    <text x="0" y="40" class="axis">1</text>
+    <text x="0" y="148" class="axis">0</text>
+    <text x="0" y="178" class="label">Low EQ, bass swap at the middle</text>
+    <path d={path(low("outgoing"), 188)} class="out" />
+    <path d={path(low("incoming"), 188)} class="in" />
+    <text x="0" y="200" class="axis">0 dB</text>
+    <text x="0" y="308" class="axis">-24</text>
+    {[0, 0.3, 0.7, 1].map((p) => <line x1={X + p * W} x2={X + p * W} y1="24" y2="312" class="grid" />)}
+  </svg>
+  <figcaption>Solid: the incoming deck. Dashed: the outgoing one. The upright lines mark 0, 30, 70 and 100 % of the transition.</figcaption>
+</figure>
+
+<style>
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .out,
+  .in {
+    fill: none;
+    stroke-width: 2;
+  }
+
+  .in {
+    stroke: var(--cyan-hi);
+  }
+
+  .out {
+    stroke: var(--fg-2);
+    stroke-dasharray: 7 5;
+  }
+
+  .grid {
+    stroke: var(--line);
+  }
+
+  .label {
+    fill: var(--fg);
+    font: 600 14px var(--sans);
+  }
+
+  .axis {
+    fill: var(--fg-3);
+    font: 11px var(--mono);
+  }
+</style>

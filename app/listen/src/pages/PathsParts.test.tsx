@@ -15,6 +15,8 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
 });
+const isSeedSource = (url: string) =>
+  url === "/api/genres" || url === "/api/facets/artists";
 const elapse = async () =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(300);
@@ -22,7 +24,7 @@ const elapse = async () =>
 describe("path endpoint search", () => {
   it("waits300ms and selects the real identity with its cover", async () => {
     vi.mocked(api).mockImplementation(async (url) =>
-      url === "/api/genres"
+      isSeedSource(url)
         ? []
         : { artists: [{ id: 7, name: "Coast", entity_uid: "artist-uid" }] },
     );
@@ -53,7 +55,7 @@ describe("path endpoint search", () => {
       resolve = done;
     });
     vi.mocked(api).mockImplementation(async (url) =>
-      url === "/api/genres" ? [] : response,
+      isSeedSource(url) ? [] : response,
     );
     renderWithListenProviders(
       <EndpointPanel side="origin" selected={null} onSelect={vi.fn()} />,
@@ -81,11 +83,45 @@ describe("path endpoint search", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(screen.queryByTestId("empty-state")).toBeNull();
     vi.mocked(api).mockImplementation(async (url) =>
-      url === "/api/genres" ? [] : { artists: [], albums: [], tracks: [] },
+      isSeedSource(url) ? [] : { artists: [], albums: [], tracks: [] },
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await elapse();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByTestId("empty-state")).toBeInTheDocument();
+  });
+  it("offers artist facets and keeps catalog results when facets fail", async () => {
+    vi.mocked(api).mockImplementation(async (url) => {
+      if (url === "/api/genres") return [];
+      if (url === "/api/facets/artists")
+        return [{ dimension: "origin", slug: "coast", name: "Coast" }];
+      return { artists: [{ id: 7, name: "Coast Band" }] };
+    });
+    const select = vi.fn();
+    renderWithListenProviders(
+      <EndpointPanel side="origin" selected={null} onSelect={select} />,
+    );
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "coast" },
+    });
+    await elapse();
+    fireEvent.click(screen.getByRole("button", { name: "origin: Coast" }));
+    expect(select).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "facet", value: "origin:coast" }),
+    );
+
+    vi.mocked(api).mockImplementation(async (url) => {
+      if (url === "/api/genres") return [];
+      if (url === "/api/facets/artists") throw new Error("Not found");
+      return { artists: [{ id: 7, name: "Coast Band" }] };
+    });
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "coast" },
+    });
+    await elapse();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Coast Band" }),
+    ).toBeInTheDocument();
   });
 });

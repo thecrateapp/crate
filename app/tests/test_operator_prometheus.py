@@ -360,6 +360,32 @@ def test_example_ships_prometheus_rules_disabled_until_after_shadow():
         Rule(**item)
 
 
+def test_brain_rules_ship_disabled_and_read_recorded_brain_series():
+    rules = json.loads(
+        (ROOT / "deploy/operator/config.operator.example.json").read_text()
+    )["rules"]
+    brain = {rule["id"]: rule for rule in rules if rule["subsystem"] == "catalog"}
+
+    assert set(brain) == {"brain-down", "brain-catalog-stale", "brain-client-errors"}
+    assert all(rule.get("enabled") is False for rule in brain.values())
+    queries = {rule["arguments"]["query"] for rule in brain.values()}
+    assert queries == {
+        "brain-up-min",
+        "brain-catalog-age-max",
+        "brain-client-error-ratio-max",
+    }
+    assert queries <= set(QUERIES)
+    assert QUERIES["brain-up-min"].selector == "crate:brain_up:last2m"
+    assert QUERIES["brain-catalog-age-max"].selector == (
+        "crate:brain_catalog_age_seconds:last5m"
+    )
+    ratio = QUERIES["brain-client-error-ratio-max"]
+    assert ratio.selector == "crate:catalog_brain_client_errors:ratio15m"
+    assert ratio.sample == "crate:catalog_brain_requests:increase15m"
+    assert brain["brain-catalog-stale"]["threshold"] == 45 * 86400
+    assert brain["brain-catalog-stale"]["critical"] == 75 * 86400
+
+
 def test_summary_rules_ship_disabled_and_read_the_mcp_summary_tools():
     rules = json.loads(
         (ROOT / "deploy/operator/config.operator.example.json").read_text()

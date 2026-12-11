@@ -1,0 +1,12 @@
+@import "../../app/ui/src/index.css";
+@source "./review-admin-ai-action-demo.tsx";
+@source "../crate-ui-showcase/reviews/AdminAiActionReview.tsx";
+@source "../../app/ui/src";
+
+html {
+  color-scheme: dark;
+  background: var(--surface-canvas);
+}
+body {
+  margin: 0;
+}

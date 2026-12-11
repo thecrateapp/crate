@@ -609,9 +609,16 @@ Prometheus discovers the application services by DNS on `app-metrics` (job
 `crate_*` families. `recording-rules.yml` turns them into rates, 95th
 percentiles and ratios with a sample count next to each one. A ratio or
 quantile without traffic stays empty; a zero only appears when there was traffic
-and nothing failed. Grafana provisions four dashboards from them: Overview,
-Playback, Workers and projector, and Telemetry health. Radio and Music Paths
-panels arrive with their metrics.
+and nothing failed. Grafana provisions five dashboards from them: Overview,
+Playback, Workers and projector, Crate Brain, and Telemetry health. Radio and
+Music Paths panels arrive with their metrics.
+
+The `crate-brain` rule group reads the catalog service's own `crate_brain_*`
+families, a closed copy of its contract in
+`app/crate/observability/external_families.py`, plus Crate's `crate_catalog_brain_*`
+client series. The service exposes them on a separate listener, off by default;
+this overlay has no scrape job for it yet, so those panels read "No data" until it
+does (see `docs/technical/crate-brain.md`).
 
 `scripts/observability-check.sh` runs `promtool check config`, `check rules` and
 the rule unit tests in `recording-rules.test.yml` (counter reset, no data, idle

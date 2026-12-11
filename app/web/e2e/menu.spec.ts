@@ -22,6 +22,7 @@ test.describe("mobile menu", () => {
     for (const name of [
       "Listen",
       "Admin",
+      "Decks",
       "Architecture",
       "Developers",
       "Install",
@@ -93,3 +94,32 @@ test("the menu toggle stays hidden on desktop", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Menu" })).toBeHidden();
   await expect(page.locator(".nav .links")).toBeVisible();
 });
+
+// The bar carries every page: it must hold them, or fold into its menu
+for (const width of [761, 900, 1024, 1100, 1280, 1440]) {
+  test(`the bar fits at ${width} px and leads to Decks`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/install");
+    const links = page.locator(".nav .links");
+    if (await links.isVisible()) {
+      await expect(
+        links.getByRole("link", { name: "Decks", exact: true }),
+      ).toHaveAttribute("href", "https://decks.cratemusic.app");
+      const boxes = await links
+        .locator("a")
+        .evaluateAll((all) =>
+          all.map((a) => a.getBoundingClientRect().toJSON()),
+        );
+      // on one row, with a side gutter and clear of the brand
+      const brand = await page.locator(".nav .brand").boundingBox();
+      for (const box of boxes)
+        expect(box.right).toBeLessThanOrEqual(width - 20);
+      expect(boxes[0]!.left).toBeGreaterThanOrEqual(
+        brand!.x + brand!.width + 12,
+      );
+      expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
+    } else {
+      await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
+    }
+  });
+}

@@ -356,7 +356,7 @@ test.describe("3D view", () => {
           return { name: element.getAttribute("aria-label"), width, height };
         }),
       );
-    expect(boxes).toHaveLength(23);
+    expect(boxes).toHaveLength(25);
     for (const box of boxes) {
       expect(box.width, `${box.name} target width`).toBeGreaterThanOrEqual(44);
       expect(box.height, `${box.name} target height`).toBeGreaterThanOrEqual(

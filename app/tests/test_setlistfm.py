@@ -420,3 +420,48 @@ def test_setlist_rate_limit_is_an_expected_provider_rate_limit(monkeypatch):
     assert error.provider == "setlistfm"
     assert error.retry_after_seconds == 120.0
     assert str(error) == "Setlist.fm rate limit exceeded"
+
+
+def test_a_429_puts_setlistfm_in_cooldown_for_every_caller(monkeypatch):
+    import pytest
+
+    from crate.provider_rate_limits import provider_cooldown_remaining
+    from crate.setlistfm import SetlistProviderRateLimited, search_artist
+
+    class RateLimitedResponse:
+        status_code = 429
+        headers = {"Retry-After": "120"}
+
+    monkeypatch.setenv("SETLISTFM_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "crate.provider_rate_limits.wait_for_provider_slot", lambda *_args: 0.0
+    )
+    monkeypatch.setattr(
+        "crate.setlistfm.requests.get", lambda *_args, **_kwargs: RateLimitedResponse()
+    )
+
+    with pytest.raises(SetlistProviderRateLimited):
+        search_artist("The Example")
+
+    assert provider_cooldown_remaining("setlistfm") == pytest.approx(120, abs=2)
+
+
+def test_setlistfm_is_not_called_while_it_is_in_cooldown(monkeypatch):
+    import pytest
+
+    from crate.provider_rate_limits import set_provider_cooldown
+    from crate.setlistfm import SetlistProviderRateLimited, search_artist
+
+    calls: list[str] = []
+    monkeypatch.setenv("SETLISTFM_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "crate.setlistfm.requests.get",
+        lambda *args, **_kwargs: calls.append(args[0]),
+    )
+    set_provider_cooldown("setlistfm", 90)
+
+    with pytest.raises(SetlistProviderRateLimited) as raised:
+        search_artist("The Example")
+
+    assert calls == []
+    assert raised.value.retry_after_seconds == pytest.approx(90, abs=2)

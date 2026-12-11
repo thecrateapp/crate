@@ -53,6 +53,8 @@ def test_raw_genre_taxonomy_node_prompt_includes_local_evidence_and_merge_guidan
     assert "Use delete_marginal when the tag looks noisy or marginal" in prompt
     assert "Only use create_node when the tag represents a meaningful musical" in prompt
     assert "Use classify_facet for non-genre descriptors" in prompt
+    assert "Use classify_hybrid when the tag combines a musical genre" in prompt
+    assert "'French rap' or '90s metalcore'" in prompt
     assert "dimension/name pairs" in prompt
     assert "leave EQ gains empty" in prompt
 

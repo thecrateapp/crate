@@ -148,8 +148,18 @@ def _api_get(endpoint: str, params: dict | None = None) -> dict | None:
         log.debug("Setlist.fm API key is not configured")
         return None
     try:
-        from crate.provider_rate_limits import wait_for_provider_slot
+        from crate.provider_rate_limits import (
+            provider_cooldown_remaining,
+            set_provider_cooldown,
+            wait_for_provider_slot,
+        )
 
+        # A 429 puts the whole provider in cooldown for every process, so a
+        # burst of queued refreshes does not keep hammering a provider that
+        # already told us to back off.
+        cooldown = provider_cooldown_remaining("setlistfm")
+        if cooldown > 0:
+            raise SetlistProviderRateLimited(cooldown)
         wait_for_provider_slot("setlistfm", 1.0)
         resp = requests.get(
             f"{SETLISTFM_BASE}/{endpoint}",
@@ -163,6 +173,7 @@ def _api_get(endpoint: str, params: dict | None = None) -> dict | None:
                 retry_after_seconds = float(retry_after or 60)
             except (TypeError, ValueError):
                 retry_after_seconds = 60.0
+            set_provider_cooldown("setlistfm", retry_after_seconds)
             raise SetlistProviderRateLimited(retry_after_seconds)
         if resp.status_code >= 500:
             raise SetlistProviderUnavailable(
@@ -511,6 +522,13 @@ def queue_probable_setlist_refreshes(
         find_active_task_by_type_params,
     )
 
+    from crate.provider_rate_limits import provider_cooldown_remaining
+
+    if provider_cooldown_remaining("setlistfm") > 0:
+        # Nothing is marked pending: the next request after the cooldown can
+        # queue the refresh again instead of waiting out a stale marker.
+        return []
+
     queued: list[str] = []
     seen: set[str] = set()
     for raw_name in artist_names:
@@ -580,7 +598,19 @@ def queue_outdated_show_setlist_refreshes(artist_names: list[str]) -> list[str]:
 def refresh_probable_setlist(artist_name: str, *, force: bool = False) -> dict:
     """Refresh one probable setlist from a worker-owned provider call."""
     normalized_name = _normalized_artist_name(artist_name)
-    songs = get_probable_setlist(normalized_name, force=force)
+    try:
+        songs = get_probable_setlist(normalized_name, force=force)
+    except SetlistProviderRateLimited as exc:
+        # The provider asked us to back off. That is neither a failure nor a
+        # "no setlist exists" answer, so clear the pending marker and let a
+        # later request queue the refresh again once the cooldown has passed.
+        delete_cache(_probable_status_key(normalized_name))
+        return {
+            "status": "deferred",
+            "artist_name": normalized_name,
+            "songs": 0,
+            "retry_after_seconds": float(exc.retry_after_seconds or 0.0),
+        }
     if songs:
         set_cache(
             _probable_status_key(normalized_name),

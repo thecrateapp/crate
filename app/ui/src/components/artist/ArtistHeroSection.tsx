@@ -7,19 +7,27 @@ import {
   GenrePillRow,
   type GenreProfileItem,
 } from "@/components/genres/GenrePill";
+import {
+  FacetPillRow,
+  type GenreFacetProfileItem,
+} from "@crate/ui/domain/genres/FacetPill";
 import { PageHero } from "@crate/ui/domain/hero";
 import { ArtistHeroFrame } from "@crate/ui/domain/ArtistHeroFrame";
+import { ArtistFacetInferenceAction } from "./ArtistFacetInferenceAction";
 import { ActionButton, ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import {
   AlignLeft,
   Archive,
   AudioLines,
+  Disc3,
   Link as LinkIcon,
   ListMusic,
+  MapPin,
   Pencil,
   RefreshCw,
   Shield,
+  Sparkles,
   Toolbox,
   Tag,
   Trash2,
@@ -57,6 +65,7 @@ interface ArtistHeroSectionProps {
   upcomingShow?: ArtistShowEvent;
   popularityScore: number;
   genreProfile?: GenreProfileItem[];
+  facetProfile?: GenreFacetProfileItem[];
   tags: string[];
   enriching: boolean;
   isAdmin: boolean;
@@ -82,6 +91,12 @@ interface ArtistHeroSectionProps {
   onEnrich: () => void;
   onAnalyze: () => void;
   onEditMetadata?: () => void;
+  onEditScenes?: () => void;
+  onEditLabels?: () => void;
+  /** Set only while an entity proposal from an earlier inference is waiting for review. */
+  onReviewEntities?: () => void;
+  onInferFacets?: () => void;
+  inferringFacets?: boolean;
   onRepair: () => void;
   onDiagnose?: () => void;
   diagnosing?: boolean;
@@ -112,6 +127,7 @@ export function ArtistHeroSection({
   upcomingShow,
   popularityScore,
   genreProfile,
+  facetProfile,
   tags,
   enriching,
   isAdmin,
@@ -137,6 +153,11 @@ export function ArtistHeroSection({
   onEnrich,
   onAnalyze,
   onEditMetadata,
+  onEditScenes,
+  onEditLabels,
+  onReviewEntities,
+  onInferFacets,
+  inferringFacets = false,
   onRepair,
   onDiagnose,
   diagnosing = false,
@@ -183,6 +204,31 @@ export function ArtistHeroSection({
       {canEditMetadata && onEditMetadata ? (
         <ActionButton label="Edit" onClick={onEditMetadata}>
           <Pencil data-admin-ux="artist-edit" aria-hidden="true" />
+        </ActionButton>
+      ) : null}
+      {canEditMetadata && onEditScenes ? (
+        <ActionButton label="Edit scenes" onClick={onEditScenes}>
+          <MapPin data-admin-ux="artist-edit-scenes" aria-hidden="true" />
+        </ActionButton>
+      ) : null}
+      {canEditMetadata && onEditLabels ? (
+        <ActionButton label="Edit labels" onClick={onEditLabels}>
+          <Disc3 data-admin-ux="artist-edit-labels" aria-hidden="true" />
+        </ActionButton>
+      ) : null}
+      {canEditMetadata && onInferFacets ? (
+        <ArtistFacetInferenceAction
+          onClick={onInferFacets}
+          loading={inferringFacets}
+        />
+      ) : null}
+      {canEditMetadata && onReviewEntities ? (
+        <ActionButton
+          label="Review entity suggestions"
+          onClick={onReviewEntities}
+          disabled={inferringFacets}
+        >
+          <Sparkles data-admin-ux="artist-review-entities" aria-hidden="true" />
         </ActionButton>
       ) : null}
       {canCreateCorePlaylist && onCreateCorePlaylist ? (
@@ -396,6 +442,11 @@ export function ArtistHeroSection({
             {tags.slice(0, 8).map((tag) => (
               <InfoBadge key={tag}>{tag.toLowerCase()}</InfoBadge>
             ))}
+          </div>
+        ) : null}
+        {facetProfile && facetProfile.length > 0 ? (
+          <div className="mt-1.5">
+            <FacetPillRow items={facetProfile} max={6} />
           </div>
         ) : null}
       </PageHero>

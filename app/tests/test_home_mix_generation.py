@@ -267,3 +267,97 @@ def test_genre_mix_summary_respects_one_track_per_artist(monkeypatch):
         "Direct Artist A",
         "Direct Artist B",
     ]
+
+
+def test_facet_mix_uses_a_registered_tracklist_profile(monkeypatch):
+    monkeypatch.setattr(
+        mix_generation,
+        "_query_facet_mix_tracks",
+        lambda _user_id, _dimension, _slug, _limit: [
+            _row(1, artist="French Artist A", album_id=10),
+            _row(2, artist="French Artist B", album_id=20),
+        ],
+    )
+
+    name, description, tracks = mix_generation._build_mix_rows(
+        7,
+        interest_artists_lower=[],
+        top_genres_lower=[],
+        mix_id="facet-origin-france",
+        limit=2,
+        facet_seeds=[{"dimension": "origin", "slug": "france", "name": "France"}],
+    )
+
+    assert name == "France mix"
+    assert description == "Artists connected by the origin facet France."
+    # The Home mix rotates its rows by day, so the order is not part of the contract.
+    assert sorted(row["track_id"] for row in tracks) == [1, 2]
+
+
+def _stub_summary_reads(monkeypatch, *, seeds=lambda _names: []):
+    monkeypatch.setattr(mix_generation, "_facet_mix_seeds", seeds)
+    monkeypatch.setattr(mix_generation, "_global_rows_for_mix", lambda _id, _rows: [])
+
+
+def _summaries():
+    return mix_generation._build_custom_mix_summaries(
+        7,
+        mix_seed_genres=[{"slug": "punk"}],
+        interest_artists_lower=[],
+        top_genres_lower=[],
+        mix_count=8,
+    )
+
+
+def test_a_failing_mix_is_skipped_and_logged(monkeypatch, caplog):
+    _stub_summary_reads(monkeypatch)
+
+    def build(_user_id, *, mix_id, **_kwargs):
+        if mix_id == "daily-discovery":
+            raise KeyError("missing_profile")
+        return (mix_id, "description", [_row(1, artist="Artist", album_id=10)])
+
+    monkeypatch.setattr(mix_generation, "_build_mix_rows", build)
+
+    assert [mix["id"] for mix in _summaries()] == ["my-new-arrivals", "genre-punk"]
+    assert "Home mix daily-discovery failed for user 7" in caplog.text
+
+
+def test_home_mixes_survive_a_failing_facet_seed_read(monkeypatch, caplog):
+    def seeds(_names):
+        raise RuntimeError("view unavailable")
+
+    _stub_summary_reads(monkeypatch, seeds=seeds)
+    monkeypatch.setattr(
+        mix_generation,
+        "_build_mix_rows",
+        lambda _user_id, *, mix_id, **_kwargs: (
+            mix_id,
+            "description",
+            [_row(1, artist="Artist", album_id=10)],
+        ),
+    )
+
+    assert [mix["id"] for mix in _summaries()] == [
+        "daily-discovery",
+        "my-new-arrivals",
+        "genre-punk",
+    ]
+    assert "building without facet mixes" in caplog.text
+
+
+def test_a_failing_new_arrivals_mix_is_left_out(monkeypatch, caplog):
+    from crate.db import home_personalized_discovery as discovery
+
+    def build(*_args, **_kwargs):
+        raise RuntimeError("releases unavailable")
+
+    monkeypatch.setattr(discovery, "_build_mix_rows", build)
+
+    assert (
+        discovery._precomputed_new_arrivals_mix(
+            7, interest_artists_lower=[], top_genres_lower=[], recent_releases=[]
+        )
+        == {}
+    )
+    assert "Home new arrivals mix failed for user 7" in caplog.text

@@ -530,6 +530,13 @@ public class CastQueueRefillTest {
         assertEquals("track-7", window.getString("trackId"));
         assertEquals(3, window.getInt("queueIndex"));
         assertEquals("r9", window.getString("revision"));
+        assertFalse(window.has("entityUid"));
+        assertEquals(
+            "entity-7",
+            CastQueueRefill.windowCustomData("track-7", 3, "r9", "entity-7")
+                .getJSONObject(CastQueueRefill.WINDOW_KEY)
+                .getString("entityUid")
+        );
 
         CastQueueWindowPlanner.ReceiverItem item = CastQueueRefill.windowItem(5, customData);
         assertEquals(5, item.itemId);

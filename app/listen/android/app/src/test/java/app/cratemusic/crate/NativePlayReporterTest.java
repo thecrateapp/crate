@@ -386,4 +386,58 @@ public class NativePlayReporterTest {
         assertTrue(reported.isEmpty());
         assertFalse(openPlay.exists());
     }
+
+    @Test
+    public void aCastSessionEndsTheLocalPlayAndOpensNoneUntilItEnds() throws Exception {
+        trackChanged(0, "playlist");
+        play(0, 0, 20);
+        host.now = T0 + 21_000L;
+        reporter.setRemotePlayback(true);
+
+        JSONObject local = only();
+        assertEquals(20.0, local.getDouble("played_seconds"), 0.001);
+        assertFalse(local.getBoolean("was_completed"));
+        assertFalse(local.getBoolean("was_skipped"));
+        assertFalse(openPlay.exists());
+
+        // The paused local player moving with the receiver opens nothing.
+        trackChanged(1, "seek");
+        play(1, 22, 60);
+        reporter.onEvent("queueEnded", payload(CAR_QUEUE, 1, 60_000L, false));
+        assertEquals(1, reported.size());
+        assertFalse(openPlay.exists());
+
+        // Back on the phone, the next playing event opens a play again.
+        reporter.setRemotePlayback(false);
+        play(1, 61, 70);
+        trackChanged(2, "auto");
+        assertEquals(2, reported.size());
+        JSONObject after = reported.get(1).event;
+        assertEquals("u2", after.getString("track_entity_uid"));
+        assertEquals(9.0, after.getDouble("played_seconds"), 0.001);
+        assertEquals("android", after.getString("device_type"));
+    }
+
+    @Test
+    public void savedPlaysKeepTheirDeviceType() throws Exception {
+        NativePlayReporter.Session play = new NativePlayReporter.Session();
+        play.clientEventId = "id";
+        play.revision = "";
+        play.trackId = "g1";
+        play.entityUid = "u1";
+        play.title = "First";
+        play.artist = "Band";
+        play.album = "Record";
+        play.startedAtMs = T0;
+        play.updatedAtMs = T0;
+        play.deviceType = "cast";
+
+        NativePlayReporter.Session restored =
+            NativePlayReporter.sessionFromJson(NativePlayReporter.sessionJson(play));
+
+        assertEquals("cast", NativePlayReporter.deviceType(restored));
+        play.deviceType = null;
+        play.car = true;
+        assertEquals("car", NativePlayReporter.deviceType(play));
+    }
 }

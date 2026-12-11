@@ -1,0 +1,21 @@
+---
+// The files a page speaks of, linked at the pinned commit.
+import pin from "../../data/pin.json";
+
+interface Props {
+  files: [path: string, what: string][];
+}
+---
+
+<p class="at">Code, excerpts and counts are at commit <code>{pin.commit.slice(0, 10)}</code>, which comes after the 1.0.0-beta release.</p>
+<ul>
+  {
+    Astro.props.files.map(([path, what]) => (
+      <li>
+        <a href={`https://github.com/${pin.repo}/blob/${pin.commit}/${path}`}>
+          <code>{path}</code>
+        </a>: {what}
+      </li>
+    ))
+  }
+</ul>
