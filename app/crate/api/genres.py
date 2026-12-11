@@ -33,6 +33,7 @@ from crate.api.schemas.genres import (
     GenreSummaryResponse,
     GenreTaxonomyAliasesUpdateRequest,
     GenreTaxonomyAliasesUpdateResponse,
+    GenreTaxonomyCoverRemoveResponse,
     GenreTaxonomyCoverUpdateResponse,
     GenreTaxonomyMergeRequest,
     GenreTaxonomyMergeResponse,
@@ -855,6 +856,32 @@ async def upload_taxonomy_cover(
 
 
 @router.delete(
+    "/taxonomy/{slug}/cover",
+    response_model=GenreTaxonomyCoverRemoveResponse,
+    responses=_GENRE_ADMIN_RESPONSES,
+    summary="Remove the curated cover image of a taxonomy genre",
+)
+def remove_taxonomy_cover(request: Request, slug: str):
+    _require_genre_curator(request)
+    canonical_slug = _normalize_taxonomy_slug(slug)
+    if not canonical_slug:
+        raise HTTPException(status_code=400, detail="Slug is required")
+    if not get_genre_taxonomy_node_id(canonical_slug):
+        raise HTTPException(status_code=404, detail="Genre not found in taxonomy")
+
+    cover_path = get_genre_taxonomy_cover_path(canonical_slug)
+    update_genre_taxonomy_node_metadata(canonical_slug, cover_path="")
+    absolute = genre_cover_abspath(cover_path)
+    if absolute is not None:
+        try:
+            absolute.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove genre cover file %s", absolute)
+    _broadcast_genre_taxonomy_changed(f"genre:{canonical_slug}")
+    return {"ok": True, "slug": canonical_slug}
+
+
+@router.delete(
     "/taxonomy/{slug}",
     response_model=GenreDeleteResponse,
     responses=_GENRE_ADMIN_RESPONSES,
@@ -1249,6 +1276,8 @@ def genre_cover(
     if not canonical_slug:
         return Response(status_code=404)
     cover_path = get_genre_taxonomy_cover_path(canonical_slug)
+    if not cover_path:
+        return Response(status_code=404)
     absolute = genre_cover_abspath(cover_path)
     return deliver_artwork(
         ArtworkAsset("genre-cover", canonical_slug),

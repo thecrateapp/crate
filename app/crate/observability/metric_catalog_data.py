@@ -13,6 +13,8 @@ LABEL_VALUES = {
         "artist-hero",
         "external-artist",
         "genre-cover",
+        "scene-cover",
+        "label-cover",
         "release-cover",
         "playlist-cover",
     ),

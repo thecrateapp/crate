@@ -3,8 +3,8 @@ import Cropper from "react-easy-crop";
 import type { Area } from "react-easy-crop";
 import { Button } from "@crate/ui/shadcn/button";
 import { toast } from "sonner";
-import { Camera } from "@crate/ui/icons";
-import { ActionButton } from "@crate/ui/primitives/ActionGroup";
+import { Camera, Trash2 } from "@crate/ui/icons";
+import { ActionButton, ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import {
   AppModal,
   ModalBody,
@@ -21,6 +21,9 @@ interface ImageCropUploadProps {
   onUploaded?: () => void;
   className?: string;
   label?: string;
+  /** When set, a remove action sits next to the upload action. */
+  onRemove?: () => Promise<void>;
+  removeLabel?: string;
 }
 
 export function ImageCropUpload({
@@ -29,9 +32,12 @@ export function ImageCropUpload({
   onUploaded,
   className,
   label,
+  onRemove,
+  removeLabel = "Remove image",
 }: ImageCropUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -90,6 +96,21 @@ export function ImageCropUpload({
     }
   }
 
+  async function handleRemove() {
+    if (!onRemove) return;
+    setRemoving(true);
+    try {
+      await onRemove();
+      toast.success("Image removed");
+    } catch (e) {
+      toast.error(
+        `Remove failed: ${e instanceof Error ? e.message : "Unknown"}`,
+      );
+    } finally {
+      setRemoving(false);
+    }
+  }
+
   function cancel() {
     setImageSrc(null);
     croppedAreaRef.current = null;
@@ -97,6 +118,21 @@ export function ImageCropUpload({
     setZoom(1);
     if (inputRef.current) inputRef.current.value = "";
   }
+
+  const uploadAction = (
+    <ActionButton
+      label={label ?? "Upload image"}
+      loading={uploading}
+      disabled={removing}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        inputRef.current?.click();
+      }}
+    >
+      <Camera data-admin-ux="crop-upload" aria-hidden="true" />
+    </ActionButton>
+  );
 
   return (
     <>
@@ -117,17 +153,26 @@ export function ImageCropUpload({
           "absolute bottom-1 right-1 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover/cover:opacity-100 pointer-fine:group-focus-within/cover:opacity-100"
         }
       >
-        <ActionButton
-          label={label ?? "Upload image"}
-          loading={uploading}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            inputRef.current?.click();
-          }}
-        >
-          <Camera data-admin-ux="crop-upload" aria-hidden="true" />
-        </ActionButton>
+        {onRemove ? (
+          <ActionGroup label="Image actions">
+            {uploadAction}
+            <ActionButton
+              label={removeLabel}
+              tooltip={removeLabel}
+              loading={removing}
+              disabled={uploading}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                void handleRemove();
+              }}
+            >
+              <Trash2 data-admin-ux="crop-remove" aria-hidden="true" />
+            </ActionButton>
+          </ActionGroup>
+        ) : (
+          uploadAction
+        )}
       </span>
 
       <AppModal
