@@ -5,7 +5,7 @@ section: federation
 audience: [developer]
 status: canonical
 order: 210
-verified: 2026-11-29
+verified: 2026-12-11
 sources:
   [
     app/crate/api/federation.py,
@@ -145,6 +145,14 @@ closed (detail and playback are refused, as before).
 - **Hidden-peer set.** The set of revoked or expired peers is memoised for 5 s
   per process. A transition clears the memo in the worker, in the API processes
   and in the projector, so a transition is not delayed by the memo.
+- **Set changes made by reconciliation.** A lease-invalid peer joins the set
+  with its first live source and leaves it with its last. The reconcile and
+  prune batches that change the set clear the memo and announce
+  `global_catalog`, like a transition. There is a window when such a peer
+  gains its first live federated sources (a reconcile with
+  `honour_lease=False`): until the memo refreshes, its new content can be
+  listed. The Go read plane refreshes within 5 s; Python processes refresh
+  when the broadcast arrives.
 - **Transitions.** Three crossings count: revoked, restored (including a
   renewal after a plain expiry) and expired. Revoked and restored are detected
   by the lease renewal. An expiry has no request to carry it, so a sweep
