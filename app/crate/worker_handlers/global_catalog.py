@@ -219,10 +219,12 @@ def _handle_reconcile_full(task_id: str, params: dict, config: dict) -> dict:
                 run_id=run_id,
             )
         if phase == "remote_prune":
+            hidden_before = _hidden_peers_now()
             batch = prune_remote_catalog_sources_batch(
                 batch_size=batch_size,
                 cursor=int(cursor) if cursor is not None else None,
             )
+            _announce_hidden_peer_changes(hidden_before)
             return _continue_full_reconciliation(
                 task_id,
                 params,

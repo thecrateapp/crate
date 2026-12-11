@@ -69,6 +69,62 @@ def test_incremental_batch_announces_a_hidden_set_change(
     assert clears == ([True] if announced else [])
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "announced"),
+    [
+        (frozenset({"p"}), frozenset(), True),
+        (frozenset({"p"}), frozenset({"p"}), False),
+    ],
+    ids=["prune-empties-the-set", "prune-leaves-the-set"],
+)
+def test_remote_prune_announces_a_hidden_set_change(
+    monkeypatch, before, after, announced
+):
+    """Pruning tombstones federated sources, so it can drop a peer from the
+    hidden set; the change must be announced like a reconcile's."""
+    from crate.worker_handlers import global_catalog
+
+    _stub_full_run_tracking(monkeypatch, global_catalog)
+    reads = iter([before, after])
+    clears = []
+    invalidations = []
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", lambda: next(reads))
+    monkeypatch.setattr(
+        global_catalog, "clear_hidden_peer_cache", lambda: clears.append(True)
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: invalidations.append(scopes),
+    )
+    monkeypatch.setattr(
+        global_catalog,
+        "get_catalog_state",
+        lambda: {
+            "status": "backfilling",
+            "bootstrap_cursor_json": {
+                "phase": "remote_prune",
+                "cursor": None,
+                "run_id": "run-1",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        global_catalog, "transition_catalog_state", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        global_catalog,
+        "prune_remote_catalog_sources_batch",
+        lambda *, batch_size, cursor: {"completed": False, "next_cursor": 7},
+    )
+    monkeypatch.setattr(global_catalog, "create_task", lambda *_a, **_k: "next")
+
+    result = global_catalog._handle_reconcile_full("task-prune", {}, {})
+
+    assert result["phase"] == "remote_prune"
+    assert invalidations == ([("global_catalog",)] if announced else [])
+    assert clears == ([True] if announced else [])
+
+
 def test_hidden_peer_check_never_fails_the_batch(monkeypatch):
     from crate.worker_handlers import RUN_AGAIN_AFTER_KEY, global_catalog
 
