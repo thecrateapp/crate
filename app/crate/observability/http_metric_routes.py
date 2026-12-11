@@ -877,6 +877,7 @@ HTTP_ROUTES = frozenset(
         "/api/tracks/:param/eq",
         "/api/tracks/:param/eq-features",
         "/api/tracks/:param/eq-preset",
+        "/api/tracks/:param/eq-preset/album",
         "/api/tracks/:param/eq-preset/instance",
         "/api/tracks/:param/eq/curves",
         "/api/tracks/:param/genre",

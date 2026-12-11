@@ -5,6 +5,7 @@ import type {
 export const EQ_SCENARIOS = [
   "smart",
   "smart-genre",
+  "album",
   "manual",
   "adaptive",
   "genre",
@@ -39,6 +40,13 @@ export const TRACK_CURVES: EqCurve[] = [
     genre: null,
   },
 ];
+export const ALBUM_CURVE: EqCurve = {
+  source: "user_album_preset",
+  gains: [4, 3, 1, -1, -2, -2, 0, 2, 3, 2],
+  label: "Your album preset",
+  reasoning: "Your saved album curve.",
+  genre: null,
+};
 export function effectiveCurve(curve: EqCurve): EffectiveEq {
   return {
     ...curve,

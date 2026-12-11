@@ -3935,10 +3935,6 @@
     "sourceHash": "sha256:e44fb586d976910ecb0c555bc613a017233155716bfe05b7bd2542a62194b082",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
-  "player.equalizer.clearTrackPreset": {
-    "sourceHash": "sha256:87fbdc0344173288c51ad68a68af870b1d176186dcdfa6e30b714a7abe7c508e",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
-  },
   "player.equalizer.close": {
     "sourceHash": "sha256:91a3607ccef343ab769f01216978c85f166bdc45e61eb619dc1ea83a8a380838",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
@@ -4083,13 +4079,45 @@
     "sourceHash": "sha256:b713c117b1de32c2b1e914f9034dff7bbd63c284c228fffbd966a9812493b44f",
     "reviewedAt": "2026-10-15T10:34:36.199Z"
   },
+  "player.equalizer.replace.albumDescription": {
+    "sourceHash": "sha256:db1096b3361c7a6923ea852477782ddd1a1bbf133be650799b98541bdc5afc9f",
+    "reviewedAt": "2026-12-11T12:28:47.329Z"
+  },
+  "player.equalizer.replace.confirm": {
+    "sourceHash": "sha256:97493d42d658f109eba8f02aec4b7224fdad7b55a3f7578a99fefbff996e0800",
+    "reviewedAt": "2026-12-11T12:28:47.329Z"
+  },
+  "player.equalizer.replace.delete": {
+    "sourceHash": "sha256:8c7408679dca266f6f78e42363d75d3e63f8653eb79b9052fec98bd1c3f80817",
+    "reviewedAt": "2026-12-11T12:28:47.329Z"
+  },
+  "player.equalizer.replace.title": {
+    "sourceHash": "sha256:95f5bf4f23578354240893d87cf5d11e71a696ea6e1c678a2c72243c511a66c1",
+    "reviewedAt": "2026-12-11T12:28:47.329Z"
+  },
+  "player.equalizer.replace.trackDescription": {
+    "sourceHash": "sha256:401884dcf5c76e46f71298e89724b6841e70f70a51d1a39a7fbc1dd83b3ca4ca",
+    "reviewedAt": "2026-12-11T12:28:47.329Z"
+  },
   "player.equalizer.reset": {
     "sourceHash": "sha256:2e4da0718dc07a9c07a8024ccd6195bff782fb369df676ccc8bcbe2b8a60d260",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "player.equalizer.saveForAlbum": {
+    "sourceHash": "sha256:e252aea5aab4f9563d110e43e2c98c4d0b5e0968ad1916a81be3acab36e5be07",
+    "reviewedAt": "2026-12-11T12:01:15.149Z"
+  },
+  "player.equalizer.saveForAlbumShort": {
+    "sourceHash": "sha256:67893c9434c3bb4af20354589fe73d93b554fb9d37c2304355d67000dd7f908c",
+    "reviewedAt": "2026-12-11T12:49:08.878Z"
+  },
   "player.equalizer.saveForTrack": {
     "sourceHash": "sha256:3dfb5332013a73bb1ad57e05ef23556f21d9c9b5017351fb880705a5a903b04e",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
+  },
+  "player.equalizer.saveForTrackShort": {
+    "sourceHash": "sha256:48d032c22177de43ba4f2417af66beaf370640a089e4f8de39bfbcd7d22b6a00",
+    "reviewedAt": "2026-12-11T12:49:08.878Z"
   },
   "player.equalizer.smart.label": {
     "sourceHash": "sha256:26344fcfacd6bf83c465283fd0e172601b16bc42d722b1c6edb132688e2e39f0",
@@ -4127,9 +4155,29 @@
     "sourceHash": "sha256:3c6c1447d739e6f1b2243eff1cf85731fd2b337587e7bf5356a4349526a6534d",
     "reviewedAt": "2026-10-15T10:34:36.199Z"
   },
+  "player.equalizer.sources.userAlbum": {
+    "sourceHash": "sha256:b6290005f9add5d004091755ea57bf5bab203bc7f5f08d52a118c2e910a2988c",
+    "reviewedAt": "2026-12-11T12:01:15.149Z"
+  },
   "player.equalizer.sources.userTrack": {
     "sourceHash": "sha256:9b43a01cf2cee2c820eb296f265726073af892e4066359f9e471450d1c89102a",
     "reviewedAt": "2026-10-15T10:34:36.199Z"
+  },
+  "player.equalizer.toasts.albumCleared": {
+    "sourceHash": "sha256:54b56a2e6b32dfdb721aba1d6f81e4042b7866bda3b0ac182b0b3fc36468a483",
+    "reviewedAt": "2026-12-11T12:01:15.149Z"
+  },
+  "player.equalizer.toasts.albumClearFailed": {
+    "sourceHash": "sha256:5daf02f39893e9a1ffd20fda3b926b86d12a7f439874b07b80b438eb903e707d",
+    "reviewedAt": "2026-12-11T12:01:15.149Z"
+  },
+  "player.equalizer.toasts.albumSaved": {
+    "sourceHash": "sha256:3aac761d4c2e58be88d292590040016ea9d0c50c4832619c5711d7f678ec8853",
+    "reviewedAt": "2026-12-11T12:01:15.149Z"
+  },
+  "player.equalizer.toasts.albumSavedTrackWins": {
+    "sourceHash": "sha256:e39a698221e1b7264f735f16048bbc3559e8a279fb46987e5c565676901f31c7",
+    "reviewedAt": "2026-12-11T12:01:15.149Z"
   },
   "player.equalizer.toasts.cannotSave": {
     "sourceHash": "sha256:4ffc920f5ffb3ea82e075c7c98a2dd1bce8a479c67963998a1a8a95442b0f8fc",

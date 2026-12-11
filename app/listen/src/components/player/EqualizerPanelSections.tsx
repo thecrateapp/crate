@@ -1,6 +1,6 @@
 import { FilterChip } from "@crate/ui/primitives/FilterChip";
 import { useEffect, useRef, useState } from "react";
-import { CRATE_ICON_SIZE, RotateCcw, Save, Trash2, X } from "@crate/ui/icons";
+import { CRATE_ICON_SIZE, RotateCcw, Save, X } from "@crate/ui/icons";
 import type { TFunction } from "i18next";
 
 import type { EqualizerPanelState } from "./equalizer-panel-state";
@@ -18,6 +18,7 @@ import { IconButton } from "@crate/ui/primitives/IconButton";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Readout } from "@crate/ui/primitives/Readout";
 import { Button } from "@crate/ui/shadcn/button";
+import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { EqualizerCurveReadout } from "./EqualizerCurveReadout";
 
 type EqualizerState = EqualizerPanelState;
@@ -108,48 +109,63 @@ function EqualizerModeChips({ eq, t }: { eq: EqualizerState; t: TFunction }) {
   );
 }
 
-function EqualizerTrackPresetActions({
-  eq,
-  hasUserTrackPreset,
-  manualControlsEnabled,
-  onClear,
+type PresetLevel = "track" | "album";
+
+function EqualizerSaveButton({
+  label,
+  shortLabel,
+  disabled,
   onSave,
-  saving,
+}: {
+  label: string;
+  /** Visible on narrow screens; the button keeps the full name. */
+  shortLabel: string;
+  disabled: boolean;
+  onSave: () => void;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      shape="pill"
+      size="sm"
+      disabled={disabled}
+      aria-label={label}
+      onClick={onSave}
+    >
+      <Save size={CRATE_ICON_SIZE.micro} />
+      <span className="sm:hidden">{shortLabel}</span>
+      <span className="hidden sm:inline">{label}</span>
+    </Button>
+  );
+}
+
+function EqualizerPresetActions({
+  eq,
+  manualControlsEnabled,
+  saveDisabled,
+  onSave,
   t,
 }: {
   eq: EqualizerState;
-  hasUserTrackPreset: boolean;
   manualControlsEnabled: boolean;
-  onClear: () => void;
-  onSave: () => void;
-  saving: boolean;
+  saveDisabled: boolean;
+  onSave: (level: PresetLevel) => void;
   t: TFunction;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {hasUserTrackPreset ? (
-        <Button
-          variant="danger-soft"
-          shape="pill"
-          size="sm"
-          disabled={saving}
-          onClick={onClear}
-        >
-          <Trash2 size={CRATE_ICON_SIZE.micro} />
-          {t("player.equalizer.clearTrackPreset")}
-        </Button>
-      ) : (
-        <Button
-          variant="ghost"
-          shape="pill"
-          size="sm"
-          disabled={!eq.enabled || saving}
-          onClick={onSave}
-        >
-          <Save size={CRATE_ICON_SIZE.micro} />
-          {t("player.equalizer.saveForTrack")}
-        </Button>
-      )}
+      <EqualizerSaveButton
+        label={t("player.equalizer.saveForTrack")}
+        shortLabel={t("player.equalizer.saveForTrackShort")}
+        disabled={saveDisabled}
+        onSave={() => onSave("track")}
+      />
+      <EqualizerSaveButton
+        label={t("player.equalizer.saveForAlbum")}
+        shortLabel={t("player.equalizer.saveForAlbumShort")}
+        disabled={saveDisabled}
+        onSave={() => onSave("album")}
+      />
       <Button
         variant="ghost"
         shape="pill"
@@ -169,23 +185,44 @@ export function EqualizerPanelView({
   onClose,
   onClear,
   onSave,
+  onClearAlbum,
+  onSaveAlbum,
   saving,
   t,
   curves,
   curvesStatus = "idle",
+  trackKey,
 }: {
   curves?: EqCurve[] | null;
   curvesStatus?: EqDataStatus;
+  /** Identifies the playing track, so a pending question never outlives it. */
+  trackKey?: string;
   eq: EqualizerState;
   onClose?: () => void;
   onClear: () => void;
   onSave: () => void;
+  onClearAlbum: () => void;
+  onSaveAlbum: () => void;
   saving: boolean;
   t: TFunction;
 }) {
   const motionAllowed = useMotionAllowed();
   const manualControlsEnabled = eq.enabled;
-  const hasUserTrackPreset = eq.effectiveEq?.source === "user_track_preset";
+  const [asking, setAsking] = useState<{
+    level: PresetLevel;
+    trackKey?: string;
+  } | null>(null);
+  if (asking && asking.trackKey !== trackKey) setAsking(null);
+  const requestSave = (level: PresetLevel) => {
+    const source = `user_${level}_preset`;
+    // A preset can be shadowed by another one, so also ask the curve inventory.
+    const alreadySaved =
+      eq.effectiveEq?.source === source ||
+      !!curves?.some((curve) => curve.source === source);
+    if (alreadySaved) setAsking({ level, trackKey });
+    else if (level === "track") onSave();
+    else onSaveAlbum();
+  };
   const mode = equalizerModeLabel(eq, t);
   const [announcement, setAnnouncement] = useState(mode);
   const previewing = useRef(false);
@@ -251,11 +288,7 @@ export function EqualizerPanelView({
       />
       <FormField kind="group" label={t("player.equalizer.presetPicker")}>
         {(control) => (
-          <div
-            {...control}
-            role="group"
-            className="flex flex-wrap gap-2"
-          >
+          <div {...control} role="group" className="flex flex-wrap gap-2">
             {EQ_PRESET_LABEL_ENTRIES.map(([name, key]) => (
               <FilterChip
                 key={name}
@@ -275,16 +308,37 @@ export function EqualizerPanelView({
         )}
       </FormField>
       <div className="flex items-center justify-end">
-        <EqualizerTrackPresetActions
+        <EqualizerPresetActions
           eq={eq}
-          hasUserTrackPreset={hasUserTrackPreset}
           manualControlsEnabled={manualControlsEnabled}
-          onClear={onClear}
-          onSave={onSave}
-          saving={saving}
+          saveDisabled={!eq.enabled || saving || curvesStatus === "loading"}
+          onSave={requestSave}
           t={t}
         />
       </div>
+      <ConfirmDialog
+        open={asking !== null}
+        onOpenChange={(open) => {
+          if (!open) setAsking(null);
+        }}
+        title={t("player.equalizer.replace.title")}
+        description={
+          asking?.level === "album"
+            ? t("player.equalizer.replace.albumDescription")
+            : t("player.equalizer.replace.trackDescription")
+        }
+        confirmLabel={t("player.equalizer.replace.confirm")}
+        cancelLabel={t("common.cancel")}
+        closeLabel={t("common.close")}
+        backdropLabel={t("common.closeDialog")}
+        initialFocus="cancel"
+        secondaryAction={{
+          label: t("player.equalizer.replace.delete"),
+          onSelect: () =>
+            asking?.level === "album" ? onClearAlbum() : onClear(),
+        }}
+        onConfirm={() => (asking?.level === "album" ? onSaveAlbum() : onSave())}
+      />
     </div>
   );
 }

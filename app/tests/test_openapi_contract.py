@@ -89,6 +89,20 @@ def test_openapi_marks_radio_routes_as_authenticated_and_typed(test_app):
     ].endswith("/ApiErrorResponse")
 
 
+def test_openapi_documents_the_user_album_eq_preset_routes(test_app):
+    data = test_app.get("/openapi.json").json()
+    paths = data["paths"]["/api/tracks/{track_id}/eq-preset/album"]
+    track_paths = data["paths"]["/api/tracks/{track_id}/eq-preset"]
+
+    for method in ("put", "delete"):
+        operation = paths[method]
+        assert operation["tags"] == track_paths[method]["tags"]
+        assert operation.get("security")
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith("/EqualizerPresetMutationResponse")
+
+
 def test_openapi_marks_genre_routes_as_authenticated_and_typed(test_app):
     data = test_app.get("/openapi.json").json()
     detail_operation = data["paths"]["/api/genres/{slug}"]["get"]

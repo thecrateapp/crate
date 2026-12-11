@@ -33,6 +33,7 @@ import {
   responsiveImageSrcSet,
   recordAssetInvalidationScope,
   trackDownloadApiPath,
+  trackAlbumEqPresetApiPath,
   trackEffectiveEqApiPath,
   trackEqFeaturesApiPath,
   trackEqPresetApiPath,
@@ -52,6 +53,13 @@ describe("library route asset helpers", () => {
           __crateResolveApiAssetUrl?: (path: string) => string;
         }
     ).__crateResolveApiAssetUrl;
+  });
+
+  it("builds the album EQ preset path only for library tracks", () => {
+    expect(trackAlbumEqPresetApiPath({ libraryTrackId: 10 })).toBe(
+      "/api/tracks/10/eq-preset/album",
+    );
+    expect(trackAlbumEqPresetApiPath({})).toBe("");
   });
 
   it("appends query options before the auth token for album covers", () => {

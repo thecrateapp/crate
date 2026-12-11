@@ -25,9 +25,9 @@ def get_track_eq_curve_context(
                 WHERE t.id = :track_id
             ), presets AS (
                 SELECT p.* FROM equalizer_presets p, context c WHERE
-                    (p.scope = 'user' AND p.target_type = 'track'
-                        AND p.target_entity_uid = CAST(c.track_entity_uid AS UUID)
-                        AND p.user_id = :user_id)
+                    (p.scope = 'user' AND p.user_id = :user_id AND (
+                        (p.target_type = 'track' AND p.target_entity_uid = CAST(c.track_entity_uid AS UUID))
+                        OR (p.target_type = 'album' AND p.target_entity_uid = CAST(c.album_entity_uid AS UUID))))
                     OR (p.scope = 'instance' AND p.user_id IS NULL AND (
                         (p.target_type = 'track' AND p.target_entity_uid = CAST(c.track_entity_uid AS UUID))
                         OR (p.target_type = 'album' AND p.target_entity_uid = CAST(c.album_entity_uid AS UUID))))
