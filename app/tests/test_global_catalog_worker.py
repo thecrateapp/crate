@@ -9,6 +9,77 @@ def _stub_incremental_task_authority(monkeypatch):
         global_catalog, "is_cancelled", lambda _task: False, raising=False
     )
     monkeypatch.setattr(global_catalog, "get_task", lambda _task: None, raising=False)
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", lambda: frozenset())
+
+
+def _backlog_batch(limit):
+    return {
+        "claimed": limit,
+        "completed": limit,
+        "failed": 0,
+        "remaining": 2000,
+        "ready_remaining": 1500,
+    }
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "announced"),
+    [
+        (frozenset(), frozenset({"p"}), True),
+        (frozenset({"q"}), frozenset({"q", "p"}), True),
+        (frozenset({"p"}), frozenset({"p"}), False),
+        (frozenset({"p"}), frozenset(), False),
+    ],
+    ids=["first-live-source", "second-peer", "unchanged", "last-source-gone"],
+)
+def test_incremental_batch_announces_a_peer_it_newly_hides(
+    monkeypatch, before, after, announced
+):
+    """A lease-invalid peer whose first live source lands in a batch is hidden
+    from then on: every process must drop its memo and cached listings."""
+    from crate.worker_handlers import global_catalog
+
+    reads = iter([before, after])
+    clears = []
+    invalidations = []
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", lambda: next(reads))
+    monkeypatch.setattr(
+        global_catalog, "clear_hidden_peer_cache", lambda: clears.append(True)
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: invalidations.append(scopes),
+    )
+    monkeypatch.setattr(
+        global_catalog, "reconcile_dirty_catalog_sources", _backlog_batch
+    )
+    monkeypatch.setattr(global_catalog, "emit_progress", lambda *_a, **_k: None)
+
+    global_catalog._handle_reconcile_incremental("task-hide", {}, {})
+
+    assert invalidations == ([("global_catalog",)] if announced else [])
+    assert clears == ([True] if announced else [])
+
+
+def test_hidden_peer_check_never_fails_the_batch(monkeypatch):
+    from crate.worker_handlers import RUN_AGAIN_AFTER_KEY, global_catalog
+
+    def _boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", _boom)
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *_scopes: pytest.fail("nothing is known to be newly hidden"),
+    )
+    monkeypatch.setattr(
+        global_catalog, "reconcile_dirty_catalog_sources", _backlog_batch
+    )
+    monkeypatch.setattr(global_catalog, "emit_progress", lambda *_a, **_k: None)
+
+    result = global_catalog._handle_reconcile_incremental("task-hide", {}, {})
+
+    assert RUN_AGAIN_AFTER_KEY in result
 
 
 def test_incremental_worker_continues_ready_backlog_without_waiting_for_scheduler(

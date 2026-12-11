@@ -12,14 +12,19 @@ import (
 // hiddenPeersTTL mirrors crate.db.queries.federation_visibility.HIDDEN_PEERS_TTL_S.
 const hiddenPeersTTL = 5 * time.Second
 
-// hiddenPeersSQL selects peers whose metadata lease is revoked or expired.
+// hiddenPeersSQL selects peers whose metadata lease is revoked or expired and
+// that still have a live federated source: a peer with nothing live to hide
+// changes no keep-predicate result, so listings keep their unfiltered SQL.
 // Peers without a cursor row are never hidden. Keep in sync with
-// crate.federation.leases.lease_valid_sql.
+// crate.db.queries.federation_visibility.HIDDEN_PEERS_SQL (a Python test
+// compares the two) and crate.federation.leases.lease_valid_sql.
 const hiddenPeersSQL = `
 	SELECT node_uid::text AS node_uid
 	FROM federation_catalog_cursors c
-	WHERE NOT (c.lease_revoked_at IS NULL
-	           AND (c.lease_expires_at IS NULL OR c.lease_expires_at > NOW()))
+	WHERE NOT (c.lease_revoked_at IS NULL AND (c.lease_expires_at IS NULL OR c.lease_expires_at > NOW()))
+	AND EXISTS (SELECT 1 FROM global_catalog_sources live
+	            WHERE live.node_uid = c.node_uid AND live.source_kind = 'federated'
+	            AND live.source_deleted_at IS NULL AND NOT live.source_stale)
 `
 
 // hiddenPeerCache memoises the hidden-peer set for hiddenPeersTTL. The zero

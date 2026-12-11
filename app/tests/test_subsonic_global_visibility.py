@@ -159,7 +159,12 @@ def test_hidden_set_is_bound_only_when_something_is_hidden(pg_db, monkeypatch):
         subsonic_global.list_global_albums("newest", size=5, offset=0)
         subsonic_global.get_global_tracks_by_genre("x", size=5, offset=0)
         subsonic_global.search_global_catalog(TERM, include_track_total=True)
-        return [s for s in seen if "global_catalog_" in s[0]]
+        # The hidden-peer lookup itself reads federation_catalog_cursors.
+        return [
+            s
+            for s in seen
+            if "global_catalog_" in s[0] and "federation_catalog_cursors" not in s[0]
+        ]
 
     from crate.db.queries.federation_visibility import clear_hidden_peer_cache
 

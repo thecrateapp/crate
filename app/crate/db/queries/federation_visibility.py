@@ -38,10 +38,38 @@ def clear_hidden_peer_cache() -> None:
     _cache = None
 
 
-def hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
-    """Peers with a revoked or expired lease, memoised for ``HIDDEN_PEERS_TTL_S``.
+# A peer is hidden when its lease is invalid and it still has a live source:
+# with none, the keep predicate gives the same answer whether or not the peer
+# is listed, so it stays out and listings keep their unfiltered SQL. The
+# existence check is an empty-range probe of idx_global_sources_live_node.
+# The read plane keeps a copy (internal/catalog/global_visibility.go).
+HIDDEN_PEERS_SQL = (
+    "SELECT node_uid::text FROM federation_catalog_cursors c "
+    f"WHERE NOT {lease_valid_sql('c')} "
+    "AND EXISTS (SELECT 1 FROM global_catalog_sources live "
+    "WHERE live.node_uid = c.node_uid AND live.source_kind = 'federated' "
+    "AND live.source_deleted_at IS NULL AND NOT live.source_stale)"
+)
 
-    Peers without a cursor row are never hidden.
+
+def load_hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
+    """The hidden peers as of now, bypassing (and not filling) the memo."""
+
+    def _impl(current: Session) -> frozenset[str]:
+        return frozenset(current.execute(text(HIDDEN_PEERS_SQL)).scalars())
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
+def hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
+    """Peers with a revoked or expired lease and at least one live source.
+
+    Memoised for ``HIDDEN_PEERS_TTL_S``. Peers without a cursor row are never
+    hidden. Lease transitions clear the memo; so does a reconcile batch that
+    gives a lease-invalid peer its first live source (worker_handlers).
     """
     global _cache
     cached = _cache
@@ -49,19 +77,7 @@ def hidden_peer_uids(*, session: Session | None = None) -> frozenset[str]:
         return cached[1]
 
     generation = _generation
-    sql = text(
-        "SELECT node_uid::text FROM federation_catalog_cursors c "
-        f"WHERE NOT {lease_valid_sql('c')}"
-    )
-
-    def _impl(current: Session) -> frozenset[str]:
-        return frozenset(current.execute(sql).scalars())
-
-    if session is not None:
-        peers = _impl(session)
-    else:
-        with read_scope() as current:
-            peers = _impl(current)
+    peers = load_hidden_peer_uids(session=session)
     if generation == _generation:
         _cache = (_monotonic() + HIDDEN_PEERS_TTL_S, peers)
     return peers
@@ -161,10 +177,12 @@ def visibility_params(hidden: frozenset[str]) -> dict:
 
 
 __all__ = [
+    "HIDDEN_PEERS_SQL",
     "HIDDEN_PEERS_TTL_S",
     "clear_hidden_peer_cache",
     "entity_visibility_sql",
     "hidden_peer_uids",
+    "load_hidden_peer_uids",
     "hidden_source_skip_sql",
     "remote_visibility_sql",
     "visibility_params",

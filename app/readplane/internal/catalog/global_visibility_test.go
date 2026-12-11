@@ -148,6 +148,26 @@ func TestHiddenPeersSQLMatchesLeaseValidity(t *testing.T) {
 	assert.Contains(t, hiddenPeersSQL, "c.lease_expires_at IS NULL OR c.lease_expires_at > NOW()")
 }
 
+func TestHiddenPeersSQLRequiresALiveFederatedSource(t *testing.T) {
+	// A peer with nothing live to hide must stay out of the set, so listings
+	// keep their unfiltered SQL. Mirrors federation_visibility.HIDDEN_PEERS_SQL.
+	sql := strings.Join(strings.Fields(hiddenPeersSQL), " ")
+	tests := []struct {
+		name string
+		want string
+	}{
+		{name: "an existence check on the peer's sources", want: "AND EXISTS (SELECT 1 FROM global_catalog_sources live WHERE live.node_uid = c.node_uid"},
+		{name: "federated sources only", want: "live.source_kind = 'federated'"},
+		{name: "tombstoned sources do not count", want: "live.source_deleted_at IS NULL"},
+		{name: "stale sources do not count", want: "NOT live.source_stale"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Contains(t, sql, tt.want)
+		})
+	}
+}
+
 func TestGlobalSearchDocumentsUsesValidLikeEscape(t *testing.T) {
 	sql, _ := globalSearchDocumentsStatement(nil, "q", "%q%", "%q%", 10)
 

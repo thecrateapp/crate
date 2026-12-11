@@ -79,11 +79,103 @@ def test_hidden_peers_are_revoked_or_expired_only(pg_db):
     _cursor(null_exp)
     _cursor(revoked, "lease_revoked_at = NOW()")
     _cursor(expired, "lease_expires_at = NOW() - INTERVAL '1 hour'")
+    for node in (valid, null_exp, revoked, expired, no_cursor):
+        _artist(has_local=False, sources=[("federated", node)])
     clear_hidden_peer_cache()
     hidden = hidden_peer_uids()
     assert isinstance(hidden, frozenset)
     assert {revoked, expired} <= hidden
     assert not ({valid, null_exp, no_cursor} & hidden)
+
+
+def _set_source_state(node_uid: str, assignment: str) -> None:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE global_catalog_sources SET {assignment} "
+                "WHERE node_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": node_uid},
+        )
+
+
+@pg
+def test_peer_without_live_sources_is_not_hidden(pg_db):
+    """An invalid lease with nothing live to hide keeps the TRUE fast path."""
+    from crate.db.queries.federation_visibility import (
+        clear_hidden_peer_cache,
+        hidden_peer_uids,
+    )
+
+    empty, tombstoned, stale = (str(uuid.uuid4()) for _ in range(3))
+    for node in (empty, tombstoned, stale):
+        _cursor(node, "lease_expires_at = NOW() - INTERVAL '2 days'")
+    _artist(has_local=False, sources=[("federated", tombstoned)])
+    _artist(has_local=False, sources=[("federated", stale)])
+    _set_source_state(tombstoned, "source_deleted_at = NOW(), source_stale = TRUE")
+    _set_source_state(stale, "source_stale = TRUE")
+    clear_hidden_peer_cache()
+    assert hidden_peer_uids() == frozenset()
+
+
+@pg
+def test_hidden_set_follows_live_sources_of_an_invalid_lease(pg_db):
+    """Gaining a live source hides the peer; losing the last one un-hides it."""
+    from crate.db.queries.federation_visibility import (
+        clear_hidden_peer_cache,
+        hidden_peer_uids,
+        load_hidden_peer_uids,
+    )
+
+    peer = str(uuid.uuid4())
+    _cursor(peer, "lease_revoked_at = NOW()")
+    clear_hidden_peer_cache()
+    assert hidden_peer_uids() == frozenset()
+
+    _artist(has_local=False, sources=[("federated", peer)])
+    # The unmemoised read sees the gain at once; the memo after a clear.
+    assert load_hidden_peer_uids() == frozenset({peer})
+    clear_hidden_peer_cache()
+    assert hidden_peer_uids() == frozenset({peer})
+
+    _set_source_state(peer, "source_deleted_at = NOW(), source_stale = TRUE")
+    assert load_hidden_peer_uids() == frozenset()
+    clear_hidden_peer_cache()
+    assert hidden_peer_uids() == frozenset()
+
+
+def test_hidden_peer_query_requires_a_live_federated_source():
+    """The guard matches the keep predicate's notion of a live source."""
+    from crate.db.queries.federation_visibility import HIDDEN_PEERS_SQL
+
+    sql = " ".join(HIDDEN_PEERS_SQL.split())
+    assert "EXISTS (SELECT 1 FROM global_catalog_sources live" in sql
+    assert "live.node_uid = c.node_uid" in sql
+    assert "live.source_kind = 'federated'" in sql
+    assert "live.source_deleted_at IS NULL" in sql
+    assert "NOT live.source_stale" in sql
+
+
+def test_read_plane_hidden_peer_query_matches_python():
+    """The Go read plane keeps its own copy; both must select the same peers."""
+    import re
+    from pathlib import Path
+
+    from crate.db.queries.federation_visibility import HIDDEN_PEERS_SQL
+
+    go_source = (
+        Path(__file__).resolve().parents[1]
+        / "readplane/internal/catalog/global_visibility.go"
+    ).read_text()
+    match = re.search(r"const hiddenPeersSQL = `([^`]*)`", go_source)
+    assert match is not None
+
+    def _normal(sql: str) -> str:
+        return " ".join(sql.replace("AS node_uid", "").split())
+
+    assert _normal(match.group(1)) == _normal(HIDDEN_PEERS_SQL)
 
 
 def test_fragment_is_true_when_nothing_hidden():
