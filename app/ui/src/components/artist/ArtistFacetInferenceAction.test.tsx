@@ -74,6 +74,17 @@ it("keeps the tag glyph at rest and runs the searching orb while inferring", asy
   expect(running.querySelector(".animate-spin")).toBeNull();
 });
 
+it("infers from the catalog even when the AI action is unavailable", async () => {
+  llm.status = { available: false, model_id: "gemini-3.8-flash" };
+  const onClick = vi.fn();
+  render(<ArtistFacetInferenceAction onClick={onClick} />);
+  const action = screen.getByRole("button", { name: "Infer facets" });
+  expect(action).toBeEnabled();
+  await userEvent.click(action);
+  expect(onClick).toHaveBeenCalledOnce();
+  expect(llm.actions).not.toContain("artists.facets.infer");
+});
+
 it("waits with the 64 px orb, then shows the proposal for review", () => {
   const onApprove = vi.fn();
   const { rerender } = render(
@@ -97,7 +108,7 @@ it("waits with the 64 px orb, then shows the proposal for review", () => {
   expect(orb).toHaveStyle({ width: "64px", height: "64px" });
   expect(
     within(dialog).getByText(
-      "Asking the catalog first, then the model if needed. This can take up to 3 minutes.",
+      "Reading the catalog. The model runs only if you refine.",
     ),
   ).toBeVisible();
   // The footer action closes the wait; the model keeps working.
@@ -318,6 +329,41 @@ describe("catalog review", () => {
     // A refined proposal already holds the AI's answer for those dimensions.
     renderReview(refinedProposal);
     expect(screen.queryByRole("button", { name: "Refine with AI" })).toBeNull();
+  });
+
+  it("offers Ask AI for every dimension when the catalog had no answer", async () => {
+    const noAnswer: ArtistFacetProposalResult = {
+      facets: [],
+      model: null,
+      refine: null,
+      catalog: {
+        available: false,
+        version: null,
+        values: [],
+        covered: [],
+        missing: [],
+      },
+    };
+    const { props, unmount } = renderReview(noAnswer);
+    expect(
+      screen.getByText("The catalog had no answer for this artist."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Refine with AI" }),
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Ask AI" }));
+    expect(props.onRefine).toHaveBeenCalledOnce();
+    expect(props.onRefine).toHaveBeenCalledWith([
+      "origin",
+      "era",
+      "scene",
+      "label",
+    ]);
+    unmount();
+
+    llm.status = { available: false, model_id: "gemini-3.8-flash" };
+    renderReview(noAnswer);
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
   });
 
   it("does not call the AI before the user asks", async () => {

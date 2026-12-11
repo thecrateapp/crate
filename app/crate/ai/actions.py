@@ -99,7 +99,7 @@ ACTIONS: dict[str, AIAction] = {
             "library.metadata.write",
             "/browse",
             90,
-            4096,
+            8192,
             "Propose reviewable scene, era, origin and iconic label facets for an artist.",
         ),
         _action(

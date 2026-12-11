@@ -86,7 +86,8 @@ def test_artist_facet_inference_queues_a_manual_analysis_task(monkeypatch):
     assert queued["task_type"] == "infer_artist_facets"
     assert queued["params"]["actor_user_id"] == 42
     assert queued["dedup_key"] == "artist-facet-inference:artist-uid"
-    assert queued["params"]["ai_acceptance"]["action_id"] == "artists.facets.infer"
+    # A plain inference reads the catalog only, so it carries no AI acceptance.
+    assert "ai_acceptance" not in queued["params"]
 
 
 def test_artist_facet_inference_shares_active_task(monkeypatch):

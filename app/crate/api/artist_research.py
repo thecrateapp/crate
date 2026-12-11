@@ -156,9 +156,10 @@ def _queue_facet_inference(
         "artist_entity_uid": artist.get("entity_uid"),
         "artist_name": artist.get("name"),
         "actor_user_id": actor.get("id"),
-        "ai_acceptance": accept_action("artists.facets.infer"),
     }
     if refine:
+        # Only a refinement calls the model, so only it needs the acceptance.
+        params["ai_acceptance"] = accept_action("artists.facets.infer")
         dimensions = [dimension for dimension in DIMENSION_ORDER if dimension in refine]
         params["refine"] = dimensions
         # A refinement is not the plain inference that may be running.

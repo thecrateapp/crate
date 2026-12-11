@@ -161,7 +161,7 @@ function isLowCatalog(facet: ArtistFacetProposal): boolean {
 
 export function catalogCoverageLine(catalog: ArtistFacetCatalogBlock): string {
   if (!catalog.available)
-    return "The catalog had no answer for this artist; these values come from AI.";
+    return "The catalog had no answer for this artist.";
   const covered = catalog.covered.length
     ? catalog.covered.join(", ")
     : "no dimension";

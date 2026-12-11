@@ -81,7 +81,8 @@ counts as unset):
   enrichment and "Infer facets" (the `ai` queue); `crate-maintenance-worker`
   runs the sweeps and refreshes. Unset (and no `catalog_brain_url` setting), the feature
   is off: nothing is scheduled, enrichment skips the catalog step, "Infer facets"
-  asks only the AI model as before, and Crate works as it did.
+  returns no catalog values (the review offers "Ask AI" for every dimension),
+  and Crate works as it did.
 - `CRATE_BRAIN_TOKEN`: the optional bearer token, only on `crate-worker` and
   `crate-maintenance-worker` (the API only calls `/v1/health`). It is a secret,
   never kept in the repository. The compose files pass it from the
@@ -143,7 +144,10 @@ bearer token to the URL saved on the page, as with the other integrations an
 admin configures. Whoever can save that URL can therefore direct the token;
 that is the reason it needs `settings.manage`.
 
-`Infer facets` on an artist page shows proposals next to existing values.
+`Infer facets` on an artist page reads the catalog only and never calls the model;
+it shows the catalog's values next to the existing ones. The review's
+"Refine with AI" button (or "Ask AI", when the catalog had no answer) is the only
+thing that calls the model, for the dimensions the catalog leaves open.
 Approval preserves the provenance of the existing values you keep and updates
 the entity memberships and stored facets in the review. An omitted medium or
 high-confidence catalog value is recorded as rejected. An omitted

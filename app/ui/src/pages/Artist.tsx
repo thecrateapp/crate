@@ -1494,10 +1494,10 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
   });
 
   /**
-   * Queue an inference and wait for its proposal. Without `refine` the
-   * catalog is asked first and the AI only when the catalog has no answer;
-   * with `refine` the AI proposes values for those dimensions, and the
-   * refined result (catalog values included) replaces the reviewed one.
+   * Queue an inference and wait for its proposal. Without `refine` only the
+   * catalog is read, never the AI; with `refine` the AI proposes values for
+   * those dimensions, and the refined result (catalog values included)
+   * replaces the reviewed one.
    */
   async function inferArtistFacets(refine?: ArtistFacetDimension[]) {
     if (facetInferenceLoading) return;

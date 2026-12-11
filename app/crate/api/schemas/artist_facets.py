@@ -17,10 +17,10 @@ class ArtistFacetInferRequest(BaseModel):
         min_length=1,
         max_length=4,
         description=(
-            "Dimensions to refine with AI. Without it the catalog is asked first "
-            "and the model reviews entity membership against the vocabulary. "
-            "When specified, the model considers only the requested dimensions "
-            "that the catalog cannot supply directly."
+            "Dimensions to refine with AI. Without it only the catalog is read "
+            "and the model is never called. When specified, the model considers "
+            "only the requested dimensions, with the catalog's values as data, "
+            "and its entity picks are checked against the vocabulary."
         ),
     )
 

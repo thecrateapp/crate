@@ -221,6 +221,30 @@ def validate_entity_candidates(
     return kept, unsupported
 
 
+def _prompt_vocabulary(
+    vocabulary: Mapping[str, Sequence[Mapping[str, Any]]],
+    dimensions: Collection[str] | None,
+) -> dict[str, list[dict[str, Any]]]:
+    """The entity names the model may pick from, for the requested dimensions.
+
+    Slug, name and aliases are all validation and matching need; the rest of an
+    entity row (place, genre, years) would only bloat the prompt, and a
+    dimension the request does not ask for is left out entirely.
+    """
+    scoped: dict[str, list[dict[str, Any]]] = {}
+    for dimension in ENTITY_FACET_DIMENSIONS:
+        if dimensions is not None and dimension not in dimensions:
+            continue
+        rows = []
+        for entry in vocabulary.get(f"{dimension}s", ()):
+            row = {"slug": entry["slug"], "name": entry["name"]}
+            if entry.get("aliases"):
+                row["aliases"] = list(entry["aliases"])
+            rows.append(row)
+        scoped[f"{dimension}s"] = rows
+    return scoped
+
+
 def infer_artist_facets(
     *,
     artist: dict,
@@ -255,6 +279,8 @@ def infer_artist_facets(
             "this artist, with their confidence; use them as evidence and do not "
             "repeat them. "
         )
+    if vocabulary is not None:
+        vocabulary = _prompt_vocabulary(vocabulary, dimensions)
     proposal = ask_structured(
         ArtistFacetProposal,
         instructions
@@ -264,7 +290,7 @@ def infer_artist_facets(
             genres=genres,
             tags=tags,
             catalog_values=catalog_values,
-            vocabulary=vocabulary,
+            vocabulary=vocabulary or None,
             artist_entities=artist_entities,
         ),
         system=SYSTEM_PROMPT,

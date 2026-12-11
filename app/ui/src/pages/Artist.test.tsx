@@ -598,7 +598,7 @@ describe("facet inference wait", () => {
     expect(orb).toHaveStyle({ width: "64px" });
     expect(
       screen.getByText(
-        "Asking the catalog first, then the model if needed. This can take up to 3 minutes.",
+        "Reading the catalog. The model runs only if you refine.",
       ),
     ).toBeVisible();
     expect(heroInferring()).toBe(true);
