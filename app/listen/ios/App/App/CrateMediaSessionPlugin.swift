@@ -28,9 +28,15 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     private var interruptionState = CrateMediaSessionInterruptionState()
     private var activationState = CrateMediaSessionActivationState()
 
+    var isAudioSessionActive: Bool { activationState.isActive }
+    var isAudioSessionInterrupted: Bool { activationState.isInterrupted }
+
     override func load() {
         super.load()
-        configureRemoteCommands()
+        performOnMain {
+            self.configureAudioSessionCategory()
+            self.configureRemoteCommands()
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleRouteChanged),
@@ -57,14 +63,18 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func update(_ call: CAPPluginCall) {
-        configureAudioSession()
+        performOnMain { self.applyUpdate(call) }
+    }
+
+    private func applyUpdate(_ call: CAPPluginCall) {
+        let isPlaying = call.getBool("isPlaying", false)
+        activateAudioSessionIfNeeded(isPlaying: isPlaying)
         disableIntervalCommands()
 
         let title = call.getString("title", "Crate")
         let artist = call.getString("artist", "")
         let album = call.getString("album", "")
         let artwork = call.getString("artwork", "")
-        let isPlaying = call.getBool("isPlaying", false)
         lastKnownIsPlaying = isPlaying
         let duration = max(0, call.getDouble("duration", 0))
         let position = max(0, min(call.getDouble("position", 0), duration > 0 ? duration : call.getDouble("position", 0)))
@@ -96,17 +106,17 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func getOutputCapabilities(_ call: CAPPluginCall) {
-        call.resolve([
+        performOnMain { call.resolve([
             "platform": "ios",
             "canShowSystemOutputSwitcher": false,
             "canPresentRoutePicker": true,
             "canReportCurrentRoute": true,
             "routePickerKind": "ios-route-picker"
-        ])
+        ]) }
     }
 
     @objc func getCurrentRoute(_ call: CAPPluginCall) {
-        call.resolve(["route": currentRoutePayload()])
+        performOnMain { call.resolve(["route": self.currentRoutePayload()]) }
     }
 
     @objc func presentRoutePicker(_ call: CAPPluginCall) {
@@ -119,7 +129,6 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
 
-            self.configureAudioSession()
             self.dismissRoutePickerOverlay()
 
             let overlay = UIView(frame: hostView.bounds)
@@ -177,29 +186,47 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func stop(_ call: CAPPluginCall) {
-        artworkState.stop()
-        lastKnownIsPlaying = false
-        interruptionState.stop()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        deactivateAudioSession()
-        call.resolve()
+        performOnMain {
+            self.artworkState.stop()
+            self.lastKnownIsPlaying = false
+            self.interruptionState.stop()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            self.deactivateAudioSession()
+            call.resolve()
+        }
     }
 
     @objc func cancelPendingResume(_ call: CAPPluginCall) {
-        interruptionState.pause()
-        lastKnownIsPlaying = false
-        call.resolve()
+        performOnMain {
+            self.interruptionState.pause()
+            self.lastKnownIsPlaying = false
+            call.resolve()
+        }
     }
 
-    private func configureAudioSession() {
-        guard activationState.activate() else { return }
+    private func configureAudioSessionCategory() {
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetoothA2DP])
-            try session.setActive(true)
+            try AVAudioSession.sharedInstance().setCategory(
+                .playback,
+                mode: .default,
+                options: [.allowAirPlay, .allowBluetoothA2DP]
+            )
         } catch {
-            _ = activationState.deactivate()
-            NSLog("CrateMediaSessionPlugin failed to configure AVAudioSession: \(error.localizedDescription)")
+            NSLog("CrateMediaSessionPlugin failed to set the AVAudioSession category: \(error.localizedDescription)")
+        }
+    }
+
+    private func activateAudioSessionIfNeeded(isPlaying: Bool) {
+        guard activationState.activate(forPlayback: isPlaying) else { return }
+        setAudioSessionActive()
+    }
+
+    private func setAudioSessionActive() {
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            activationState.activationFailed()
+            NSLog("CrateMediaSessionPlugin failed to activate AVAudioSession: \(error.localizedDescription)")
         }
     }
 
@@ -211,7 +238,7 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                 options: .notifyOthersOnDeactivation
             )
         } catch {
-            _ = activationState.activate()
+            activationState.deactivationFailed()
             NSLog("CrateMediaSessionPlugin failed to deactivate AVAudioSession: \(error.localizedDescription)")
         }
     }
@@ -273,22 +300,29 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc private func handleRouteChanged() {
-        dismissRoutePickerOverlay()
-        notifyListeners(
-            "routeChanged",
-            data: ["route": currentRoutePayload()],
-            retainUntilConsumed: true
-        )
+        performOnMain {
+            self.dismissRoutePickerOverlay()
+            self.notifyListeners(
+                "routeChanged",
+                data: ["route": self.currentRoutePayload()],
+                retainUntilConsumed: true
+            )
+        }
     }
 
     @objc private func handleAudioSessionInterruption(_ notification: Notification) {
+        let userInfo = notification.userInfo
+        performOnMain { self.applyInterruption(userInfo) }
+    }
+
+    private func applyInterruption(_ userInfo: [AnyHashable: Any]?) {
         // A phone call, Siri, or another app grabbing the audio session
         // stops our output without any route change and without ever
         // calling back into JS — without this, the lock screen (and JS's
         // own isPlaying state, which drives it) is left showing "playing"
         // indefinitely after the interruption ends.
         guard
-            let info = notification.userInfo,
+            let info = userInfo,
             let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
             let type = AVAudioSession.InterruptionType(rawValue: typeValue)
         else { return }
@@ -307,8 +341,12 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsValue).contains(.shouldResume)
             if interruptionState.end(systemAllowsResume: shouldResume) {
-                configureAudioSession()
+                if activationState.resumeAfterInterruption() {
+                    setAudioSessionActive()
+                }
                 sendControl("play", source: "audio-interruption-resume")
+            } else {
+                activationState.interruptionEnded()
             }
         @unknown default:
             break

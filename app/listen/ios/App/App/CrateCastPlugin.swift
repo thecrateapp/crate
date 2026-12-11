@@ -3,9 +3,8 @@ import Foundation
 import GoogleCast
 import UIKit
 
-/// Capacitor runs plugin methods on its serial "bridge" queue, while the Cast SDK
-/// must be used from the main thread. Every entry point hops to main first, so the
-/// plugin state and every GCK call live on one thread.
+/// The Cast SDK must be used from the main thread. Every entry point hops to main first
+/// (`performOnMain`), so the plugin state and every GCK call live on one thread.
 @objc(CrateCastPlugin)
 class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
     private static let protocolNamespace = "urn:x-cast:app.cratemusic.crate.v1"
@@ -75,7 +74,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
 
     override func load() {
         super.load()
-        onMain {
+        performOnMain {
             let sessionManager = GCKCastContext.sharedInstance().sessionManager
             sessionManager.add(self)
             self.bindSession(sessionManager.currentCastSession)
@@ -93,7 +92,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func getCapabilities(_ call: CAPPluginCall) {
-        onMain {
+        performOnMain {
             let context = GCKCastContext.sharedInstance()
             let session = context.sessionManager.currentCastSession
             let active = session != nil
@@ -117,7 +116,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func requestSession(_ call: CAPPluginCall) {
-        onMain {
+        performOnMain {
             if let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession {
                 self.loadMedia(call, session: session)
                 return
@@ -155,7 +154,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func setVolume(_ call: CAPPluginCall) {
         let volume = Float(max(0, min(1, call.getDouble("volume", 1))))
-        onMain {
+        performOnMain {
             guard let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession else {
                 call.resolve(Self.result(false, "No active Cast media session."))
                 return
@@ -289,7 +288,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func endSession(_ call: CAPPluginCall) {
         let stopCasting = call.getBool("stopCasting", true)
-        onMain {
+        performOnMain {
             let sessionManager = GCKCastContext.sharedInstance().sessionManager
             guard sessionManager.currentCastSession != nil else {
                 call.resolve(Self.result(true, nil))
@@ -331,20 +330,12 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - Threading
 
-    private func onMain(_ body: @escaping () -> Void) {
-        if Thread.isMainThread {
-            body()
-        } else {
-            DispatchQueue.main.async(execute: body)
-        }
-    }
-
     private func resolveOnMain(_ call: CAPPluginCall, _ payload: [String: Any]) {
-        onMain { call.resolve(payload) }
+        performOnMain { call.resolve(payload) }
     }
 
     private func withClient(_ call: CAPPluginCall, _ body: @escaping (GCKRemoteMediaClient) -> Void) {
-        onMain {
+        performOnMain {
             let session = GCKCastContext.sharedInstance().sessionManager.currentCastSession
             guard let client = session?.remoteMediaClient else {
                 call.resolve(Self.result(false, "No active Cast media session."))

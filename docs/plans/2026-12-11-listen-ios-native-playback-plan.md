@@ -131,12 +131,16 @@ máquinas de estado que reutiliza el motor.
 
 - `CrateMediaSessionPlugin`: confinar todo el estado a main, incluido `handleRouteChanged`
   (`:275-282`) y los handlers de interrupción.
-- Configurar la categoría una vez (en `load()`). Activar la sesión solo al pasar a reproducir y
-  nunca con una interrupción en curso (`:60`, `:194-204`), extrayendo esa regla a una máquina de
-  estado pura (`AudioSessionActivationState`) que reutilizará `AudioSessionCoordinator`.
-- **Tests (XCTest):** `MediaSessionInterruptionState` y `AudioSessionActivationState` cubren:
-  interrupción iniciada → `update()` no activa; interrupción terminada con `shouldResume` → un solo
-  `play`. Notificaciones inyectadas, sin depender de `AVAudioSession` real.
+- Configurar la categoría una vez (en `load()`). Activar la sesión solo cuando JS informa de que
+  está reproduciendo y nunca con una interrupción en curso (`:60`, `:194-204`). La regla vive en la
+  máquina de estado pura `CrateMediaSessionActivationState`, que ya existía y reutilizará
+  `AudioSessionCoordinator`. Como iOS no siempre envía `.ended`, tras una interrupción la sesión
+  vuelve a activarse cuando JS ha pausado y el usuario reanuda. El selector de salida deja de
+  activar la sesión.
+- **Tests (XCTest):** la máquina de estado cubre: un `update` reproduciendo tardío durante la
+  interrupción no activa; la reanudación del usuario sin `.ended` sí; `shouldResume` activa una
+  vez. El plugin, cargado en el host, recibe llamadas desde una cola de fondo y notificaciones de
+  interrupción y de ruta desde otro hilo, y responde en main. Verificado por mutación.
 - Pasan a la fase 3 (`NowPlayingController`, `AudioSessionCoordinator`): `.longFormAudio`,
   `mediaServicesWereReset`, `togglePlayPauseCommand`, rate 0 en buffering, tipo de medio y
   posición en la cola, pausa al desconectar auriculares y selector de salida con textos traducidos.
