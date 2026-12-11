@@ -170,8 +170,9 @@ máquinas de estado que reutiliza el motor.
 - `verifyAssets` (nativo y fallback de `Filesystem`) solo informa. JS borra el fichero con
   `Filesystem.deleteFile` después de quitar sus entradas del índice dentro de la actualización
   atómica, y solo si ningún otro alias apunta a esa ruta; así una re-descarga concurrente nunca se
-  borra. No hace falta un método nativo de purga. JS no tenía limpieza de huérfanos y Android no
-  borraba los inválidos, así que este cambio también evita que se acumulen en Android.
+  No hace falta un método nativo de purga. Corrección: Android sí borra dentro de la
+  verificación (`OfflineAssetVerifier.java:28-29`); se deja igual por ahora (borrar dos veces es
+  inocuo) y se alinea con el contrato de solo informar en la fase 2, cuando haya JUnit.
 - La comprobación de contención resuelve symlinks (`OfflineAssetIntegrity.isContained`) y la
   comparten la verificación, `excludeFromBackup` y la carátula offline.
 - `CrateSocialSharePlugin`: todo en main. Meta exige desde enero de 2023 un Facebook App ID en
@@ -185,6 +186,13 @@ máquinas de estado que reutiliza el motor.
 `xcodebuild test` y build de simulador verdes en CI; Vitest de Listen afectado verde; revisión
 independiente del diff. Filas D-01 y D-02 añadidas a pendientes (D-03 y D-04 pasan a la fase 3).
 
+Cerrada el 2026-12-12: 55 XCTest en simulador iPhone 13 iOS 18.2, build Release de simulador,
+Vitest de Listen (4.564) y desktop (95), typecheck y lint verdes. La revisión independiente no
+encontró defectos altos; se corrigieron sus dos medios (salida de la interrupción cuando ya estaba
+pausado o sin `.ended`; `endSession` deja de observar la sesión antes de resolver) y dos bajos
+(`getCapabilities` publica el estado actual de Cast; rechazo de rutas con `..`). Pendiente: la
+alineación de Android citada arriba y el App ID de Meta. **Requisito de la fase 2:** este Mac no
+tiene JDK ni Android SDK; hay que instalarlos para ejecutar JUnit.
 ---
 
 ## Fase 1: spike del deck

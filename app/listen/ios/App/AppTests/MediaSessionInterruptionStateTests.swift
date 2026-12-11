@@ -59,7 +59,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     func testUpdatesDuringAnInterruptionDoNotActivate() {
         var activation = CrateMediaSessionActivationState()
         _ = activation.activate(forPlayback: true)
-        activation.interrupted()
+        activation.interrupted(wasPlaying: true)
 
         XCTAssertFalse(activation.activate(forPlayback: true), "a late playing update")
         XCTAssertFalse(activation.activate(forPlayback: false), "JS handled the pause")
@@ -71,7 +71,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     func testAUserResumeAfterJsPausedActivatesWithoutEnded() {
         var activation = CrateMediaSessionActivationState()
         _ = activation.activate(forPlayback: true)
-        activation.interrupted()
+        activation.interrupted(wasPlaying: true)
         _ = activation.activate(forPlayback: false)
 
         XCTAssertTrue(activation.activate(forPlayback: true))
@@ -81,7 +81,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     func testTheSystemResumeActivatesAndClearsTheInterruption() {
         var activation = CrateMediaSessionActivationState()
         _ = activation.activate(forPlayback: true)
-        activation.interrupted()
+        activation.interrupted(wasPlaying: true)
 
         XCTAssertTrue(activation.resumeAfterInterruption())
         XCTAssertFalse(activation.isInterrupted)
@@ -91,8 +91,25 @@ final class MediaSessionActivationStateTests: XCTestCase {
     func testAnEndWithoutResumeWaitsForTheUser() {
         var activation = CrateMediaSessionActivationState()
         _ = activation.activate(forPlayback: true)
-        activation.interrupted()
+        activation.interrupted(wasPlaying: true)
         activation.interruptionEnded()
+
+        XCTAssertTrue(activation.activate(forPlayback: true))
+    }
+
+    func testInterruptedWhilePausedLetsTheUserResumeWithoutEnded() {
+        var activation = CrateMediaSessionActivationState()
+        activation.interrupted(wasPlaying: false)
+
+        XCTAssertTrue(activation.activate(forPlayback: true))
+        XCTAssertFalse(activation.isInterrupted)
+    }
+
+    func testAnExplicitPauseDuringTheInterruptionLetsTheUserResume() {
+        var activation = CrateMediaSessionActivationState()
+        _ = activation.activate(forPlayback: true)
+        activation.interrupted(wasPlaying: true)
+        activation.pausedByApp()
 
         XCTAssertTrue(activation.activate(forPlayback: true))
     }

@@ -112,6 +112,11 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.addSessionMetadata(to: &payload, from: session)
             }
             call.resolve(payload)
+            // `playbackState` is not retained, so a listener attached after the session was
+            // bound gets the current state here.
+            if session != nil {
+                self.publishPlaybackState()
+            }
         }
     }
 
@@ -298,7 +303,9 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(Self.result(false, "Could not end Cast session."))
                 return
             }
-            // `sessionManager(_:didEnd:withError:)` unbinds and emits `sessionChanged`.
+            // Stop observing now so no `playbackState` claims an active session while the
+            // SDK ends it; `sessionManager(_:didEnd:withError:)` emits `sessionChanged`.
+            self.unbindSession()
             call.resolve(Self.result(true, nil))
         }
     }

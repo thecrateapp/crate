@@ -80,9 +80,18 @@ struct CrateMediaSessionActivationState {
         return true
     }
 
-    mutating func interrupted() {
+    /// When playback was already paused, no pause update will follow, so the next
+    /// "playing" update is already a user resume.
+    mutating func interrupted(wasPlaying: Bool) {
         isActive = false
-        interruption = .began
+        interruption = wasPlaying ? .began : .pausedDuringInterruption
+    }
+
+    /// JS paused or stopped explicitly (lock screen, stop, cancelled resume).
+    mutating func pausedByApp() {
+        if interruption == .began {
+            interruption = .pausedDuringInterruption
+        }
     }
 
     /// Activation failed: the session is not ours.

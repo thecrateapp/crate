@@ -190,6 +190,7 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             self.artworkState.stop()
             self.lastKnownIsPlaying = false
             self.interruptionState.stop()
+            self.activationState.pausedByApp()
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             self.deactivateAudioSession()
             call.resolve()
@@ -199,6 +200,7 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func cancelPendingResume(_ call: CAPPluginCall) {
         performOnMain {
             self.interruptionState.pause()
+            self.activationState.pausedByApp()
             self.lastKnownIsPlaying = false
             call.resolve()
         }
@@ -258,6 +260,7 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         }))
         remoteCommandTokens.append((commandCenter.pauseCommand, commandCenter.pauseCommand.addTarget { [weak self] _ in
             self?.interruptionState.pause()
+            self?.activationState.pausedByApp()
             self?.lastKnownIsPlaying = false
             self?.sendControl("pause")
             return .success
@@ -331,7 +334,7 @@ class CrateMediaSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             // already paused before the interruption" — resuming in the
             // latter case would silently undo the user's own pause.
             interruptionState.begin(wasPlaying: lastKnownIsPlaying)
-            activationState.interrupted()
+            activationState.interrupted(wasPlaying: lastKnownIsPlaying)
             sendControl("pause", source: "audio-interruption")
         case .ended:
             let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0

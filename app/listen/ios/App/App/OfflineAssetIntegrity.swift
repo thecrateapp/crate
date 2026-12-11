@@ -15,8 +15,11 @@ enum OfflineAssetIntegrity {
         try mutableUrl.setResourceValues(values)
     }
 
-    /// True when `url` stays inside `root` once `..` and symlinks are resolved.
+    /// True when `url` stays inside `root` once symlinks are resolved. Paths with `..` are
+    /// rejected outright: collapsing them lexically before resolving a symlink would judge a
+    /// different path than the one the kernel opens.
     static func isContained(_ url: URL, in root: URL) -> Bool {
+        guard !url.pathComponents.contains("..") else { return false }
         let rootPath = canonicalPath(root)
         let path = canonicalPath(url)
         return path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
