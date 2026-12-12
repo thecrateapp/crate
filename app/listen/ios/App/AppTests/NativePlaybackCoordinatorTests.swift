@@ -91,13 +91,100 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(coordinator.currentIndex, 1)
         XCTAssertEqual(coordinator.currentTrack?.id, "t2")
-        let trackChanges = events.filter { $0.name == "trackChanged" }
+        let trackChanges = events.filter { $0.name == "trackChanged" && $0.payload["reason"] as? String != "playlist" }
         XCTAssertEqual(trackChanges.count, 1)
         XCTAssertEqual(trackChanges.first?.payload["reason"] as? String, "auto")
         XCTAssertEqual(trackChanges.first?.payload["index"] as? Int, 1)
         XCTAssertEqual(standby.loads, ["t2@0"], "the standby deck took over without reloading")
         XCTAssertEqual(active.loads.last, "t3@0", "the old active deck preloads the next track")
-        XCTAssertEqual(coordinator.durableEvents().count, 1)
+        XCTAssertEqual(
+            coordinator.durableEvents().compactMap { ($0["payload"] as? [String: Any])?["reason"] as? String },
+            ["playlist", "auto"]
+        )
+    }
+
+    func testAnEndArrivingBeforeTheScheduledStartLeavesThePreciseStartAlone() throws {
+        let (active, standby) = try playingQueue(count: 3)
+        active.positionMs = 179_000
+        active.send(.approachingEnd)
+        let scheduled = try XCTUnwrap(standby.scheduledHostTime)
+
+        active.end()
+
+        XCTAssertEqual(coordinator.currentTrack?.id, "t2")
+        XCTAssertEqual(standby.playCalls, 0, "play() would replace the host-time start")
+        XCTAssertEqual(standby.scheduledHostTime, scheduled)
+        XCTAssertTrue(standby.hasScheduledStart)
+        standby.startScheduledPlayback()
+        XCTAssertTrue(coordinator.isPlaying)
+        XCTAssertEqual(events.filter { $0.name == "trackChanged" }.count, 2)
+    }
+
+    func testAnEndWithoutAScheduledStartStillStartsTheStandby() throws {
+        let (active, standby) = try playingQueue(count: 3)
+
+        active.end()
+
+        XCTAssertEqual(coordinator.currentTrack?.id, "t2")
+        XCTAssertEqual(standby.playCalls, 1)
+        XCTAssertTrue(standby.isPlaying)
+    }
+
+    func testAStallAfterTheHandOffWasScheduledCancelsItAndResumingReArmsIt() throws {
+        let (active, standby) = try playingQueue(count: 3)
+        active.positionMs = 179_000
+        active.send(.approachingEnd)
+        XCTAssertTrue(coordinator.isHandoffScheduled)
+
+        active.stall()
+
+        XCTAssertFalse(coordinator.isHandoffScheduled)
+        XCTAssertNil(standby.scheduledHostTime, "the standby must not start over the stalled track")
+        XCTAssertEqual(standby.cancelledSchedules, 1)
+        XCTAssertEqual(coordinator.currentTrack?.id, "t1")
+
+        active.resume()
+
+        XCTAssertTrue(coordinator.isHandoffScheduled)
+        XCTAssertNotNil(standby.scheduledHostTime)
+    }
+
+    func testAnActiveDeckStoppingAtItsEndKeepsTheScheduledHandOff() throws {
+        let (active, standby) = try playingQueue(count: 3)
+        active.positionMs = 179_000
+        active.send(.approachingEnd)
+
+        active.positionMs = active.durationMs
+        active.isPlaying = false
+        active.send(.playingChanged(false))
+
+        XCTAssertTrue(coordinator.isHandoffScheduled)
+        XCTAssertNotNil(standby.scheduledHostTime)
+    }
+
+    func testSetQueueReportsAPlaylistTrackChangeLikeAndroid() throws {
+        coordinator.setQueue(request(count: 3, index: 1, positionMs: 1500))
+
+        let changes = events.filter { $0.name == "trackChanged" }.map(\.payload)
+        XCTAssertEqual(changes.count, 1)
+        XCTAssertEqual(changes.first?["reason"] as? String, "playlist")
+        XCTAssertEqual(changes.first?["index"] as? Int, 1)
+        XCTAssertEqual(changes.first?["trackId"] as? String, "t2")
+        XCTAssertEqual(changes.first?["positionMs"] as? Int64, 1500)
+        XCTAssertEqual(changes.first?["isPlaying"] as? Bool, false)
+        XCTAssertEqual(eventNames.filter { $0 == "stateChanged" }.count, 1)
+        XCTAssertEqual(coordinator.durableEvents().count, 1, "trackChanged is durable")
+
+        coordinator.setQueue(try NativeSetQueueRequest(json: ["revision": "empty", "tracks": [Any]()]))
+        let cleared = try XCTUnwrap(events.last { $0.name == "trackChanged" }?.payload)
+        XCTAssertEqual(cleared["reason"] as? String, "playlist")
+        XCTAssertEqual(cleared["trackId"] as? String, "")
+        XCTAssertEqual(cleared["index"] as? Int, 0)
+
+        events.removeAll()
+        coordinator.setQueue(try NativeSetQueueRequest(json: ["revision": "still-empty", "tracks": [Any]()]))
+        XCTAssertFalse(eventNames.contains("trackChanged"), "an empty queue that stays empty changes no track")
+        XCTAssertEqual(eventNames.filter { $0 == "stateChanged" }.count, 1)
     }
 
     func testAHandOffWaitsForTheStandbyAndIsNotScheduledTooEarly() throws {
@@ -428,6 +515,8 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
     func testAMediaServicesResetRebuildsTheDecksWhereTheyWere() async throws {
         let (active, _) = try playingQueue(count: 2)
         active.positionMs = 90_000
+        scheduler.advance(byMs: 1000)
+        active.positionMs = 0
 
         notifications.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
         await drainMainQueue()

@@ -13,6 +13,9 @@ final class NativeDeck: NativePlaybackDeck {
     private(set) var status = NativeDeckStatus.empty
     private(set) var isBuffering = false
     private(set) var isPlaying = false
+    private(set) var hasScheduledStart = false
+    /// The start position the initial seek of a loading item is on its way to, if any.
+    private(set) var pendingStartSeekMs: Int64?
 
     let algorithm: AVAudioTimePitchAlgorithm
     let approachingEndLeadMs: Int64
@@ -105,6 +108,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     func play() {
         wantsPlay = true
+        hasScheduledStart = false
         guard status == .ready else { return }
         player.automaticallyWaitsToMinimizeStalling = true
         player.play()
@@ -112,6 +116,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     func pause() {
         wantsPlay = false
+        hasScheduledStart = false
         player.pause()
         updatePlaybackFlags()
     }
@@ -134,6 +139,7 @@ final class NativeDeck: NativePlaybackDeck {
     func scheduleStart(atHostTime hostTime: CMTime) -> Bool {
         guard status == .ready, player.status == .readyToPlay, let item, hostTime.isNumeric else { return false }
         wantsPlay = true
+        hasScheduledStart = true
         player.automaticallyWaitsToMinimizeStalling = false
         let requested = NativeStartSchedule.requestedHostSeconds(
             target: hostTime.seconds,
@@ -147,6 +153,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     func cancelScheduledStart() {
         wantsPlay = false
+        hasScheduledStart = false
         player.pause()
         player.automaticallyWaitsToMinimizeStalling = true
         guard status == .ready else { return }
@@ -180,6 +187,8 @@ final class NativeDeck: NativePlaybackDeck {
         track = nil
         status = .empty
         wantsPlay = false
+        hasScheduledStart = false
+        pendingStartSeekMs = nil
         isStalled = false
         isBuffering = false
         isPlaying = false
@@ -278,15 +287,19 @@ final class NativeDeck: NativePlaybackDeck {
         }
     }
 
-    private func becomeReady(generation: Int) {
-        guard startPositionMs > 0 else {
+    /// Seeks to the start position before reporting ready, again if a seek arrived meanwhile.
+    private func becomeReady(generation: Int, seekedMs: Int64 = 0) {
+        let target = startPositionMs
+        guard target != seekedMs else {
+            pendingStartSeekMs = nil
             finishReady()
             return
         }
-        player.seek(to: Self.time(ms: startPositionMs), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        pendingStartSeekMs = target
+        player.seek(to: Self.time(ms: target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             enqueueOnMainActor {
                 guard let self, self.generation == generation, self.status == .loading else { return }
-                self.finishReady()
+                self.becomeReady(generation: generation, seekedMs: target)
             }
         }
     }
@@ -344,6 +357,7 @@ final class NativeDeck: NativePlaybackDeck {
         let playing = player.timeControlStatus == .playing
         if playing {
             isStalled = false
+            hasScheduledStart = false
             if !player.automaticallyWaitsToMinimizeStalling {
                 player.automaticallyWaitsToMinimizeStalling = true
             }
@@ -379,6 +393,7 @@ final class NativeDeck: NativePlaybackDeck {
         guard generation == self.generation, status != .failed else { return }
         status = .failed
         wantsPlay = false
+        hasScheduledStart = false
         isBuffering = false
         isPlaying = false
         player.pause()

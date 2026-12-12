@@ -62,6 +62,8 @@ protocol NativePlaybackDeck: AnyObject {
     var status: NativeDeckStatus { get }
     var isBuffering: Bool { get }
     var isPlaying: Bool { get }
+    /// A `scheduleStart` is pending: the deck will start on its own at the host time.
+    var hasScheduledStart: Bool { get }
     var positionMs: Int64 { get }
     var durationMs: Int64 { get }
     var gain: Float { get set }

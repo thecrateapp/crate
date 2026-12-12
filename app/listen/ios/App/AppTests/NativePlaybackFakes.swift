@@ -17,6 +17,7 @@ final class FakeDeck: NativePlaybackDeck {
     private(set) var loads: [String] = []
     private(set) var scheduledHostTime: CMTime?
     private(set) var cancelledSchedules = 0
+    private(set) var playCalls = 0
     private(set) var seeks: [Int64] = []
     let hostOffsetSeconds: Double = 1000
 
@@ -30,8 +31,13 @@ final class FakeDeck: NativePlaybackDeck {
         loads.append("\(track.id)@\(startPositionMs)")
     }
 
+    var hasScheduledStart: Bool { scheduledHostTime != nil && !isPlaying }
+
+    /// Like AVPlayer, playing now replaces a pending scheduled start.
     func play() {
+        playCalls += 1
         wantsPlay = true
+        scheduledHostTime = nil
         if status == .ready { isPlaying = true }
     }
 
@@ -84,6 +90,21 @@ final class FakeDeck: NativePlaybackDeck {
 
     func startScheduledPlayback() {
         isPlaying = true
+    }
+
+    /// The deck stopped without reaching its end: a stall or a lost route.
+    func stall() {
+        isPlaying = false
+        isBuffering = true
+        onEvent?(.bufferingChanged(true))
+        onEvent?(.playingChanged(false))
+    }
+
+    func resume() {
+        isBuffering = false
+        isPlaying = true
+        onEvent?(.bufferingChanged(false))
+        onEvent?(.playingChanged(true))
     }
 
     func end() {

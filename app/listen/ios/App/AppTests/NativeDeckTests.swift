@@ -110,6 +110,27 @@ final class NativeDeckTests: XCTestCase {
         try await waitFor { deck.status == .ready }
     }
 
+    func testASeekDuringTheInitialSeekIsWhereTheDeckStarts() async throws {
+        try Self.writeTone(to: directory.appendingPathComponent("long.wav"), seconds: 3)
+        let deck = makeDeck()
+        var caught = false
+        for _ in 0..<5 where !caught {
+            deck.load(track(name: "long.wav"), startPositionMs: 600)
+            let deadline = Date().addingTimeInterval(8)
+            while deck.status == .loading, deck.pendingStartSeekMs == nil, Date() < deadline {
+                await drainMainQueue()
+            }
+            guard deck.pendingStartSeekMs == 600 else { continue }
+            caught = true
+            deck.seek(toMs: 2000)
+        }
+        try XCTSkipUnless(caught, "the initial seek finished before the test could seek")
+
+        try await waitFor { deck.status == .ready }
+        XCTAssertEqual(deck.positionMs, 2000)
+        XCTAssertNil(deck.pendingStartSeekMs)
+    }
+
     func testAMissingFileFailsWithTheHttpStatus() async throws {
         let deck = makeDeck()
         deck.load(track(name: "missing.wav"), startPositionMs: 0)

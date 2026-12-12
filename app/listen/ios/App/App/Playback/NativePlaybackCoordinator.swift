@@ -19,6 +19,7 @@ final class NativePlaybackCoordinator {
     nonisolated static let networkRecoveryWindowMs: Int64 = 15 * 60_000
     nonisolated static let networkRecoveryIntervalMs: Int64 = 5000
     nonisolated static let minimumScheduleLeadMs: Int64 = 30
+    nonisolated static let endToleranceMs: Int64 = 30
     nonisolated static let checkpointPersistIntervalMs: Int64 = 30_000
 
     private let deckFactory: () -> NativePlaybackDeck
@@ -245,7 +246,10 @@ final class NativePlaybackCoordinator {
 
     // MARK: - Queue
 
+    /// Like Android's `setMediaItems`, a new queue is a `playlist` track change, and so is
+    /// emptying a queue that had tracks.
     func setQueue(_ request: NativeSetQueueRequest) {
+        let hadTracks = !queue.isEmpty
         cancelHandoff()
         disarmNetworkRecovery()
         resumeAuthorizationPending = false
@@ -267,8 +271,12 @@ final class NativePlaybackCoordinator {
             playWhenReady = false
             lastKnownPositionMs = 0
             releaseSession()
-            persistCheckpoint()
-            publishState(force: true)
+            if hadTracks {
+                emitTrackChanged(reason: "playlist", forceState: true)
+            } else {
+                persistCheckpoint()
+                publishState(force: true)
+            }
             return
         }
         currentIndex = queue.clampPlaybackIndex(startIndex)
@@ -276,9 +284,7 @@ final class NativePlaybackCoordinator {
         claimSession()
         if playWhenReady { audioSession.playbackChanged(isPlaying: true) }
         loadActive(at: currentIndex, positionMs: request.positionMs)
-        persistCheckpoint()
-        publishState(force: true)
-        emitPosition()
+        emitTrackChanged(reason: "playlist", forceState: true)
     }
 
     func appendTracks(revision: String?, _ tracks: [NativeTrack]) -> Bool {
@@ -622,6 +628,12 @@ final class NativePlaybackCoordinator {
         isHandoffScheduled = standby.scheduleStart(atHostTime: endHostTime)
     }
 
+    /// A deck that stops at its end is ending, not stalling: its scheduled hand-off stands.
+    private var activeReachedEnd: Bool {
+        let duration = active.durationMs
+        return duration > 0 && active.positionMs >= duration - Self.endToleranceMs
+    }
+
     private var approachingEndLeadMs: Int64 {
         (active as? NativeDeck)?.approachingEndLeadMs ?? 2000
     }
@@ -642,7 +654,11 @@ final class NativePlaybackCoordinator {
             preloadNextIfNeeded()
             publishState()
         case .bufferingChanged, .playingChanged:
-            armHandoffIfNeeded()
+            if isHandoffScheduled, !active.isPlaying, !activeReachedEnd {
+                cancelHandoff()
+            } else {
+                armHandoffIfNeeded()
+            }
             publishState()
         case .approachingEnd:
             armHandoffIfNeeded()
@@ -681,7 +697,7 @@ final class NativePlaybackCoordinator {
         if standbyUsable {
             swapDecks()
             standby.unload()
-            active.play()
+            if !active.isPlaying, !active.hasScheduledStart { active.play() }
         } else {
             cancelHandoff()
             standby.unload()
@@ -809,12 +825,12 @@ final class NativePlaybackCoordinator {
         telemetry.emit(eventName, payload: payload)
     }
 
-    private func emitTrackChanged(reason: String) {
+    private func emitTrackChanged(reason: String, forceState: Bool = false) {
         playEventCheckpoints.reset()
         emitPosition()
         persistCheckpoint()
         var payload = basePayload()
-        payload["index"] = currentIndex
+        payload["index"] = max(0, currentIndex)
         payload["reason"] = reason
         payload["trackId"] = currentTrack?.id ?? ""
         payload["positionMs"] = positionMs
@@ -822,7 +838,7 @@ final class NativePlaybackCoordinator {
         payload["isPlaying"] = isPlaying
         emit("trackChanged", payload)
         emitNearQueueEndIfNeeded()
-        publishState()
+        publishState(force: forceState)
     }
 
     private func emitNearQueueEndIfNeeded() {
@@ -1039,10 +1055,10 @@ extension NativePlaybackCoordinator: AudioSessionCoordinatorDelegate {
         play()
     }
 
-    /// The media server reset invalidated both players: rebuild the decks and resume where the
-    /// active one was.
+    /// The media server reset invalidated both players, so their positions are gone: rebuild the
+    /// decks and resume from the last position the ticker read.
     func audioSessionMediaServicesWereReset() {
-        let position = positionMs
+        let position = lastKnownPositionMs
         active.onEvent = nil
         standby.onEvent = nil
         active.unload()
