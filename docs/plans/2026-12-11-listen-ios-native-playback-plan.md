@@ -641,6 +641,31 @@ lo siguiente; cada mutación rompe al menos un test:
 
 JUnit y Vitest sin cambios: no se tocó ni Android ni JS.
 
+**Revisión de la fase 4 (2026-12-12).** Seis hallazgos, todos confirmados en el código y
+corregidos. Cada uno tiene un test que falla sin el arreglo (comprobado por mutación):
+
+- **Alto: reanudar a mano no cerraba la espera del final.** El plazo de 60 s quedaba vencido para
+  siempre y el relleno no volvía a pedirse. Ahora, como Android con cualquier estado distinto de
+  `ENDED`, salir del final borra el plazo y su temporizador. Pasa en `loadActive`, `seekTo`,
+  `resetDecks` y `setRepeat`.
+- **Medio: un `setRepeat` durante la espera del final daba un falso «playing» sin audio.** Si la
+  cola sigue con intención de sonar, ahora salta a la siguiente pista (con `all`, la primera). Si
+  no, queda en pausa como antes.
+- **Medio: la credencial del stream se elegía una vez, al cargar.** Ahora se resuelve en cada
+  petición del loader, como el `ResolvingDataSource` de Android. `NativeStreamCredentials` guarda,
+  solo en memoria y sin describirse, el bearer de sesión por origen y el token de continuación.
+  Solo se envía a orígenes de confianza.
+- **Bajo: el reloj monótono no contaba el tiempo dormido.** Ahora usa
+  `clock_gettime_nsec_np(CLOCK_MONOTONIC)`, que sí lo cuenta, como `elapsedRealtime`. Nada
+  dependía de `systemUptime`: el audio se programa con host time. El test solo detecta la
+  regresión si la máquina ha dormido desde el arranque.
+- **Bajo: una redirección sin petición original se seguía.** Ahora no se sigue, como en los demás
+  loaders.
+- **Bajo: el stub de los tests copiaba `Authorization` en la redirección.** Ahora la quita, como
+  `URLSession`, así que el test comprueba de verdad que se restaura dentro del mismo origen.
+
+XCTest: 282 tests en verde.
+
 **Prueba en simulador (pendiente, Diego).** Network Link Conditioner no se puede automatizar.
 
 1. Instalar Additional Tools for Xcode y activar Network Link Conditioner en el Mac. El simulador

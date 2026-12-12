@@ -356,10 +356,12 @@ final class URLSessionContinuationTransport: NSObject, NativeContinuationTranspo
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let original = task.originalRequest else {
-            completionHandler(request)
-            return
-        }
-        completionHandler(NativeTrustedOrigin.redirect(request, from: original, allowLoopbackHttp: allowLoopbackHttp))
+        completionHandler(Self.redirect(request, from: task.originalRequest, allowLoopbackHttp: allowLoopbackHttp))
+    }
+
+    /// A redirect whose original request is unknown is not followed.
+    static func redirect(_ request: URLRequest, from original: URLRequest?, allowLoopbackHttp: Bool) -> URLRequest? {
+        guard let original else { return nil }
+        return NativeTrustedOrigin.redirect(request, from: original, allowLoopbackHttp: allowLoopbackHttp)
     }
 }

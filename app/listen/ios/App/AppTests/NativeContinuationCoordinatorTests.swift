@@ -70,7 +70,8 @@ final class NativeContinuationCoordinatorTests: XCTestCase {
             networkMonitor: FakeNetworkMonitor(),
             clock: clock,
             scheduler: scheduler,
-            continuationTransport: transport
+            continuationTransport: transport,
+            streamCredentials: NativeStreamCredentials(nowWallMs: { [clock] in clock!.wallMs })
         )
         coordinator.setEventSink { [unowned self] name, payload in
             self.events.append((name, payload))
@@ -121,19 +122,26 @@ final class NativeContinuationCoordinatorTests: XCTestCase {
         coordinator.setContinuation(config())
         coordinator.setAppInForeground(false)
         await settle()
+        let appended = try XCTUnwrap(coordinator.queue.track(at: 4))
+        XCTAssertEqual(appended.authorization, "", "the queue keeps no credential")
+        let url = try XCTUnwrap(URL(string: appended.url))
 
-        coordinator.jumpTo(4, autoplay: true)
-        XCTAssertEqual(decks.last { $0.track?.id == "n1" }?.track?.authorization, session)
-
+        XCTAssertEqual(coordinator.streamCredentials.authorization(for: url, fallback: appended.authorization), session)
         clock.wallMs += 9 * 60_000 + 30_000
-        coordinator.jumpTo(3, autoplay: true)
-        coordinator.jumpTo(4, autoplay: true)
-        XCTAssertEqual(decks.last { $0.track?.id == "n1" }?.track?.authorization, "Bearer crv_continuation")
-        XCTAssertEqual(coordinator.queue.track(at: 4)?.authorization, "", "the queue keeps no credential")
+        XCTAssertEqual(
+            coordinator.streamCredentials.authorization(for: url, fallback: appended.authorization),
+            "Bearer crv_continuation",
+            "resolved again for each request, not once at load"
+        )
+        let foreign = try XCTUnwrap(URL(string: "https://elsewhere.example/stream"))
+        XCTAssertEqual(coordinator.streamCredentials.authorization(for: foreign, fallback: ""), "")
+
+        coordinator.setQueue(request(count: 1, revision: "queue-rev-2", authorization: ""))
+        XCTAssertEqual(coordinator.streamCredentials.authorization(for: url, fallback: ""), "", "a new queue drops the old credentials")
 
         let checkpoint = try String(contentsOf: checkpointURL, encoding: .utf8)
         let log = try String(contentsOf: logURL, encoding: .utf8)
-        for text in [checkpoint, log] {
+        for text in [checkpoint, log, String(describing: coordinator.streamCredentials)] {
             XCTAssertFalse(text.contains("crv_continuation"))
             XCTAssertFalse(text.contains(session))
         }
@@ -265,6 +273,59 @@ final class NativeContinuationCoordinatorTests: XCTestCase {
         scheduler.advance(byMs: 1)
         XCTAssertFalse(coordinator.playWhenReady)
         XCTAssertTrue(coordinator.refillPolicy.endedDeadlineExpired(nowMs: clock.uptimeMs))
+    }
+
+    func testResumingAnEndedQueueByHandEndsItsRefillWait() async throws {
+        try playQueue(count: 2)
+        coordinator.jumpTo(1, autoplay: true)
+        coordinator.setAppInForeground(false)
+        transport.respond(503)
+        coordinator.setContinuation(config())
+        await settle()
+        let last = try XCTUnwrap(decks.last { $0.track?.id == "t2" })
+        last.becomeReady()
+        last.end()
+
+        coordinator.previous()
+        scheduler.advance(byMs: 61_000)
+        await settle()
+        XCTAssertTrue(coordinator.playWhenReady)
+        XCTAssertFalse(coordinator.refillPolicy.endedDeadlineExpired(nowMs: clock.uptimeMs))
+
+        transport.respond(200, continuationResponse(["n1"]))
+        scheduler.advance(byMs: 60_000)
+        await settle()
+        XCTAssertEqual(coordinator.queue.count, 3, "the refill keeps going after the manual resume")
+    }
+
+    func testRepeatWhileWaitingAtTheEndPlaysAgainInsteadOfFakingPlayback() async throws {
+        try playQueue(count: 1)
+        coordinator.setAppInForeground(false)
+        transport.respond(503)
+        coordinator.setContinuation(config())
+        await settle()
+        let deck = try XCTUnwrap(decks.last { $0.track?.id == "t1" })
+        deck.end()
+        XCTAssertTrue(coordinator.playWhenReady)
+
+        coordinator.setRepeat("all")
+
+        XCTAssertFalse(coordinator.isPlaying, "nothing sounds until the track reloads")
+        XCTAssertEqual(coordinator.playbackState, "buffering")
+        let reloaded = try XCTUnwrap(decks.last { $0.track?.id == "t1" })
+        XCTAssertEqual(reloaded.loads.last, "t1@0")
+        reloaded.becomeReady()
+        XCTAssertTrue(coordinator.isPlaying)
+    }
+
+    func testRepeatAfterAStoppedEndWaitsPaused() throws {
+        try playQueue(count: 1)
+        try XCTUnwrap(decks.last { $0.track?.id == "t1" }).end()
+
+        coordinator.setRepeat("all")
+
+        XCTAssertFalse(coordinator.isPlaying)
+        XCTAssertEqual(coordinator.playbackState, "paused")
     }
 
     func testAnEndedQueueWithoutContinuationStopsAsBefore() throws {

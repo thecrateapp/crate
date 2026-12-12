@@ -39,4 +39,9 @@ final class NativeStreamAuthorizationTests: XCTestCase {
         XCTAssertEqual(NativeStreamAuthorization.choose(session: session, continuationToken: nil, nowWallMs: Self.expMs + 1), session)
         XCTAssertNil(NativeStreamAuthorization.choose(session: nil, continuationToken: "", nowWallMs: 0))
     }
+
+    func testTheClockKeepsCountingWhileTheDeviceSleeps() {
+        let monotonicMs = Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000)
+        XCTAssertLessThan(abs(SystemPlaybackClock().uptimeMs - monotonicMs), 1000)
+    }
 }

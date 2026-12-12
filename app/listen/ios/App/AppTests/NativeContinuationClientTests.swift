@@ -1,7 +1,8 @@
 @testable import App
 import XCTest
 
-/// Answers every request of a test session from `handler` and records what was sent.
+/// Answers every request of a test session from `handler` and records what was sent. A redirect
+/// drops `Authorization`, as URLSession does, so only the transport's redirect rule restores it.
 final class ContinuationStubProtocol: URLProtocol {
     struct Sent {
         let url: URL
@@ -31,7 +32,9 @@ final class ContinuationStubProtocol: URLProtocol {
                 var next = URLRequest(url: target.absoluteURL)
                 next.httpMethod = request.httpMethod
                 next.httpBody = Self.bodyData(of: request)
-                request.allHTTPHeaderFields?.forEach { next.setValue($0.value, forHTTPHeaderField: $0.key) }
+                request.allHTTPHeaderFields?
+                    .filter { $0.key.caseInsensitiveCompare("Authorization") != .orderedSame }
+                    .forEach { next.setValue($0.value, forHTTPHeaderField: $0.key) }
                 client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
                 return
             }
@@ -416,6 +419,17 @@ final class NativeContinuationClientTests: XCTestCase {
             "https://cdn.example/continuation",
         ])
         XCTAssertEqual(ContinuationStubProtocol.sent.map(\.authorization), ["Bearer crv_continuation", "Bearer crv_continuation", nil])
+    }
+
+    func testARedirectWithoutItsOriginalRequestIsNotFollowed() {
+        let next = URLRequest(url: URL(string: "https://api.example/next")!)
+        XCTAssertNil(URLSessionContinuationTransport.redirect(next, from: nil, allowLoopbackHttp: false))
+        var original = URLRequest(url: URL(string: "https://api.example/first")!)
+        original.setValue("Bearer crv_x", forHTTPHeaderField: "Authorization")
+        XCTAssertEqual(
+            URLSessionContinuationTransport.redirect(next, from: original, allowLoopbackHttp: false)?.value(forHTTPHeaderField: "Authorization"),
+            "Bearer crv_x"
+        )
     }
 
     func testTheConfigurationNeverDescribesItsToken() {

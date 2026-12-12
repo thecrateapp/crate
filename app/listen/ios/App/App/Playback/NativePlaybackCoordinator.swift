@@ -34,6 +34,7 @@ final class NativePlaybackCoordinator {
     private let scheduler: NativePlaybackScheduling
     private let telemetry: NativePlaybackTelemetry
     private let continuationClient: NativeContinuationClient
+    let streamCredentials: NativeStreamCredentials
     private let sequence = NativeEventSequence()
 
     private(set) var queue = NativeQueueState()
@@ -98,8 +99,10 @@ final class NativePlaybackCoordinator {
         clock: NativePlaybackClock = SystemPlaybackClock(),
         scheduler: NativePlaybackScheduling,
         continuationTransport: NativeContinuationTransport = URLSessionContinuationTransport(),
+        streamCredentials: NativeStreamCredentials = NativeStreamCredentials(),
         maxBufferedEvents: Int = maxBufferedEvents
     ) {
+        self.streamCredentials = streamCredentials
         self.deckFactory = deckFactory
         self.checkpointStore = checkpointStore
         self.durableLog = durableLog
@@ -122,14 +125,16 @@ final class NativePlaybackCoordinator {
     }
 
     static func live() throws -> NativePlaybackCoordinator {
-        NativePlaybackCoordinator(
-            deckFactory: { NativeDeck() },
+        let credentials = NativeStreamCredentials()
+        return NativePlaybackCoordinator(
+            deckFactory: { NativeDeck(credentials: credentials) },
             checkpointStore: try PlaybackCheckpointStore.standard(),
             durableLog: try NativeDurableEventLog.standard(maxEntries: maxDurableEvents),
             audioSession: AudioSessionCoordinator(),
             nowPlaying: NowPlayingController(commands: SystemRemoteCommands()),
             networkMonitor: NativeNetworkPathMonitor(),
-            scheduler: MainQueuePlaybackScheduler()
+            scheduler: MainQueuePlaybackScheduler(),
+            streamCredentials: credentials
         )
     }
 
@@ -286,6 +291,7 @@ final class NativePlaybackCoordinator {
             playable.append(track)
         }
         queue.replace(revision: request.revision, tracks: playable)
+        refreshStreamCredentials()
         resetDecks()
         if playable.isEmpty {
             currentIndex = -1
@@ -354,6 +360,7 @@ final class NativePlaybackCoordinator {
     }
 
     private func queueChanged() {
+        refreshStreamCredentials()
         refreshStandby()
         persistCheckpoint()
         publishState(force: true)
@@ -397,7 +404,7 @@ final class NativePlaybackCoordinator {
         disarmNetworkRecovery()
         audioSession.userPaused()
         resetDecks()
-        hasEnded = false
+        leaveEndedState()
         hasFailed = false
         persistCheckpoint()
         publishState()
@@ -416,7 +423,7 @@ final class NativePlaybackCoordinator {
         lastKnownPositionMs = target
         playEventCheckpoints.reset()
         if hasEnded {
-            hasEnded = false
+            leaveEndedState()
             if playWhenReady { active.play() }
         }
         if active.status == .ready || active.status == .loading {
@@ -502,14 +509,23 @@ final class NativePlaybackCoordinator {
 
     // MARK: - Settings
 
+    /// A repeat that gives an ended queue somewhere to go: a queue still meant to play (waiting
+    /// for its refill) plays it; a stopped one waits there, paused.
     func setRepeat(_ mode: String) {
         refillRetry?.cancel()
         refillPolicy.invalidateInFlight()
         repeatMode = Self.normalizedRepeat(mode)
-        if hasEnded, nextIndex() != nil { hasEnded = false }
+        if hasEnded, let next = nextIndex() {
+            if playWhenReady {
+                skip(to: next)
+            } else {
+                leaveEndedState()
+            }
+        }
         settleEndedPlayback()
         refreshStandby()
         persistCheckpoint()
+        publishState()
     }
 
     func setCrossfadeMs(_ milliseconds: Int) {
@@ -563,14 +579,14 @@ final class NativePlaybackCoordinator {
         active.unload()
         standby.unload()
         standbyIndex = nil
-        hasEnded = false
+        leaveEndedState()
         hasFailed = false
     }
 
     private func loadActive(at index: Int, positionMs: Int64) {
         guard let track = queue.track(at: index) else { return }
         cancelHandoff()
-        hasEnded = false
+        leaveEndedState()
         hasFailed = false
         lastKnownPositionMs = max(0, positionMs)
         if positionMs <= 0, standbyIndex == index, standby.track?.id == track.id,
@@ -584,8 +600,16 @@ final class NativePlaybackCoordinator {
         }
         active.unload()
         active.gain = volume
-        active.load(authorizedForLoad(track), startPositionMs: max(0, positionMs))
+        active.load(track, startPositionMs: max(0, positionMs))
         if playWhenReady { active.play() }
+    }
+
+    /// Leaving the ended state (Android: any state but `STATE_ENDED`) ends its refill wait.
+    private func leaveEndedState() {
+        hasEnded = false
+        endedPlaybackTimeout?.cancel()
+        endedPlaybackTimeout = nil
+        refillPolicy.clearEndedDeadline()
     }
 
     private func swapDecks() {
@@ -611,7 +635,7 @@ final class NativePlaybackCoordinator {
         cancelHandoff()
         standby.unload()
         standby.gain = volume
-        standby.load(authorizedForLoad(track), startPositionMs: 0)
+        standby.load(track, startPositionMs: 0)
         standbyIndex = next
     }
 
@@ -733,7 +757,7 @@ final class NativePlaybackCoordinator {
             if let track = queue.track(at: next) {
                 active.unload()
                 active.gain = volume
-                active.load(authorizedForLoad(track), startPositionMs: 0)
+                active.load(track, startPositionMs: 0)
                 active.play()
             }
         }
@@ -1021,6 +1045,7 @@ final class NativePlaybackCoordinator {
             refillSessionId = config.sessionId
         }
         continuationConfig = config
+        refreshStreamCredentials()
         settleEndedPlayback()
         if hasEnded, canContinuePlayback {
             refillPolicy.onPlaybackEnded(nowMs: clock.uptimeMs)
@@ -1107,6 +1132,7 @@ final class NativePlaybackCoordinator {
     private func invalidateContinuationAuthorization() {
         cancelContinuationRequests()
         continuationConfig = nil
+        refreshStreamCredentials()
         refillPolicy.onUnauthorized()
         settleEndedPlayback()
         emit("continuationAuthorizationRequired", basePayload())
@@ -1197,22 +1223,8 @@ final class NativePlaybackCoordinator {
         }
     }
 
-    /// As Android's `authorizeStream`: the session bearer JS last sent for the track's origin, or
-    /// the continuation token for its server once that bearer is about to expire.
-    private func authorizedForLoad(_ track: NativeTrack) -> NativeTrack {
-        let origin = NativeTrustedOrigin.of(URL(string: track.url))
-        guard !origin.isEmpty else { return track }
-        let config = continuationConfig
-        let continuationToken = config.flatMap {
-            $0.isUsable(nowWallMs: clock.wallMs) && NativeTrustedOrigin.of(URL(string: $0.apiBase)) == origin ? $0.token : nil
-        }
-        let authorization = NativeStreamAuthorization.choose(
-            session: authorization(forOrigin: track.url, artwork: false),
-            continuationToken: continuationToken,
-            nowWallMs: clock.wallMs
-        ) ?? ""
-        guard authorization != track.authorization else { return track }
-        return track.with(authorization: authorization)
+    private func refreshStreamCredentials() {
+        streamCredentials.update(tracks: queue.tracks, continuation: continuationConfig)
     }
 
     /// The last non-empty credential the queue carries for the origin of `url`, as Android's

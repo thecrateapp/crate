@@ -13,9 +13,12 @@ protocol NativePlaybackClock {
     var uptimeMs: Int64 { get }
 }
 
+/// `uptimeMs` is monotonic and keeps counting while the device sleeps, like Android's
+/// `elapsedRealtime`, so backoffs and deadlines span a locked, sleeping phone. Audio scheduling
+/// stays on host time (`NativeDeck.hostTime(ofItemMs:)`).
 struct SystemPlaybackClock: NativePlaybackClock {
     var wallMs: Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
-    var uptimeMs: Int64 { Int64((ProcessInfo.processInfo.systemUptime * 1000).rounded()) }
+    var uptimeMs: Int64 { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }
 }
 
 @MainActor

@@ -147,6 +147,25 @@ final class NativeDeckTests: XCTestCase {
         XCTAssertNil(configuration.httpCookieStorage)
     }
 
+    func testEachStreamRequestResolvesTheCredentialAgain() async throws {
+        let credentials = NativeStreamCredentials()
+        let stale = NativeTrack(id: "tone.wav", url: track().url, authorization: "Bearer expired")
+        credentials.update(tracks: [stale], continuation: nil)
+        let loader = NativeStreamLoader(source: try XCTUnwrap(NativeStreamSource(track: stale, credentials: credentials)), retryPolicy: .none)
+        defer { loader.invalidate() }
+        do {
+            _ = try await asset(from: loader).loadTracks(withMediaType: .audio)
+            XCTFail("a stale credential loaded")
+        } catch {}
+        XCTAssertEqual(loader.lastFailure, .httpStatus(401))
+
+        credentials.update(tracks: [track()], continuation: nil)
+        let tracks = try await asset(from: loader).loadTracks(withMediaType: .audio)
+
+        XCTAssertFalse(tracks.isEmpty)
+        XCTAssertTrue(server.requests.last?.authorized ?? false)
+    }
+
     func testASeekDuringTheInitialSeekIsWhereTheDeckStarts() async throws {
         try Self.writeTone(to: directory.appendingPathComponent("long.wav"), seconds: 3)
         let deck = makeDeck()
@@ -276,6 +295,14 @@ final class NativeDeckTests: XCTestCase {
         for text in [String(describing: source), String(reflecting: source), "\(Mirror(reflecting: source).children.map(\.value))"] {
             XCTAssertFalse(text.contains("secret"), text)
         }
+        let credentials = NativeStreamCredentials()
+        credentials.update(tracks: [NativeTrack(id: "t", url: "https://api.example/a", authorization: "Bearer secret")], continuation: nil)
+        let resolved = try XCTUnwrap(NativeStreamSource(track: NativeTrack(id: "n", url: "https://api.example/b"), credentials: credentials))
+        XCTAssertEqual(resolved.headers, ["Authorization": "Bearer secret"])
+        for text in [String(describing: resolved), String(reflecting: resolved), String(describing: credentials), "\(Mirror(reflecting: credentials).children.map(\.value))"] {
+            XCTAssertFalse(text.contains("secret"), text)
+        }
+        XCTAssertEqual(NativeStreamSource(track: NativeTrack(id: "u", url: "http://api.example/b"), credentials: credentials, allowLoopbackHttp: false)?.headers, [:])
         XCTAssertNil(NativeStreamSource(track: NativeTrack(id: "f", url: "file:///tmp/a.flac")))
         XCTAssertTrue(NativeStreamSource(track: NativeTrack(id: "n", url: "https://api.example/x"))?.headers.isEmpty ?? false)
     }

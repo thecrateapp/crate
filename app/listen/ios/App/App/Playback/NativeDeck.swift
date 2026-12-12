@@ -22,6 +22,7 @@ final class NativeDeck: NativePlaybackDeck {
     var rate: Float = 1
 
     private let retryPolicy: NativeLoadRetryPolicy
+    private let credentials: NativeStreamCredentials?
     private let player = AVPlayer()
     private let tapParameters = DeckTapParameters()
     private var item: AVPlayerItem?
@@ -41,8 +42,10 @@ final class NativeDeck: NativePlaybackDeck {
     init(
         algorithm: AVAudioTimePitchAlgorithm = .timeDomain,
         approachingEndLeadMs: Int64 = 2000,
-        retryPolicy: NativeLoadRetryPolicy = .standard
+        retryPolicy: NativeLoadRetryPolicy = .standard,
+        credentials: NativeStreamCredentials? = nil
     ) {
+        self.credentials = credentials
         self.algorithm = algorithm
         self.approachingEndLeadMs = approachingEndLeadMs
         self.retryPolicy = retryPolicy
@@ -204,7 +207,7 @@ final class NativeDeck: NativePlaybackDeck {
         if scheme == "file" {
             return AVURLAsset(url: url, options: options)
         }
-        guard let source = NativeStreamSource(track: track) else { return nil }
+        guard let source = NativeStreamSource(track: track, credentials: credentials) else { return nil }
         let loader = NativeStreamLoader(source: source, retryPolicy: retryPolicy) { [weak self] error in
             enqueueOnMainActor { self?.streamFailed(error, generation: generation) }
         }

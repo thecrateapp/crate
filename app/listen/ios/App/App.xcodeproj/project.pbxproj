@@ -87,6 +87,7 @@
 		CD5678C1A51DFA2A2B855606 /* SpikeAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900B3D0ADFF3BCC6E221F5FF /* SpikeAnalysis.swift */; };
 		CF3CBFA68D3ADD1237DA3340 /* NowPlayingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C379F982A04A4B64F8FD3B7 /* NowPlayingController.swift */; };
 		CFC2C70373EDB242CF5514DF /* NativeSetQueueRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFC27FF90FE765A2911596E4 /* NativeSetQueueRequest.swift */; };
+		D0CC05B7C0E64A6650214502 /* NativeStreamCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = F33E12E0A4B4ED9EA11F3BA8 /* NativeStreamCredentials.swift */; };
 		D4E68B54B9C85C50CE96ED85 /* PlaybackCheckpointStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B79A64A4C7B4244FA54346 /* PlaybackCheckpointStoreTests.swift */; };
 		D5C9AE180E415BE9D527CF3F /* RemoteCommandConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */; };
 		DEA3EB49875910A459CB5FB7 /* NativeStreamAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9A4770CCAB7C5C4458D616 /* NativeStreamAuthorization.swift */; };
@@ -202,6 +203,7 @@
 		E93BFB1F8C395B62BA20C42C /* PluginEventRetentionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PluginEventRetentionTests.swift; sourceTree = "<group>"; };
 		EB9A4770CCAB7C5C4458D616 /* NativeStreamAuthorization.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeStreamAuthorization.swift; sourceTree = "<group>"; };
 		F0CA4BB131664E97567DF11E /* NativePlaybackCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePlaybackCoordinator.swift; sourceTree = "<group>"; };
+		F33E12E0A4B4ED9EA11F3BA8 /* NativeStreamCredentials.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeStreamCredentials.swift; sourceTree = "<group>"; };
 		F8A7924C774E58FB7BAE2018 /* NativePayload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePayload.swift; sourceTree = "<group>"; };
 		FB9FFFC715BF012D373D89F6 /* Pods-AppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AppTests.debug.xcconfig"; path = "Target Support Files/Pods-AppTests/Pods-AppTests.debug.xcconfig"; sourceTree = "<group>"; };
 		FBB8524829E4CB5F7AD4F916 /* RemoteCommandConfigurationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemoteCommandConfigurationTests.swift; sourceTree = "<group>"; };
@@ -347,6 +349,7 @@
 				CEF280222326E7F2E61C1693 /* NativeContinuationPolicy.swift */,
 				CB15732FCFFC9789B2992FE3 /* NativeContinuationClient.swift */,
 				EB9A4770CCAB7C5C4458D616 /* NativeStreamAuthorization.swift */,
+				F33E12E0A4B4ED9EA11F3BA8 /* NativeStreamCredentials.swift */,
 			);
 			name = Playback;
 			path = Playback;
@@ -688,6 +691,7 @@
 				05E6C90863C75621FAA05A4A /* NativeContinuationPolicy.swift in Sources */,
 				9F6C43FD8847C1C9C8BAC978 /* NativeContinuationClient.swift in Sources */,
 				DEA3EB49875910A459CB5FB7 /* NativeStreamAuthorization.swift in Sources */,
+				D0CC05B7C0E64A6650214502 /* NativeStreamCredentials.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

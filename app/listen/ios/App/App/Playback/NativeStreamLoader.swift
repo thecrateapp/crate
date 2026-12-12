@@ -2,14 +2,22 @@ import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
-/// Where a deck reads a stream from, with the headers JS sent for that track. The authorization
-/// goes only to a trusted origin (`NativeTrustedOrigin`). It lives only in memory, inside one
-/// loader, and never prints its URL or headers.
+/// Where a deck reads a stream from. Its headers are resolved for each request: with
+/// `credentials`, from what the coordinator knows now for the URL's origin; otherwise from the
+/// track. The authorization goes only to a trusted origin (`NativeTrustedOrigin`). It lives only in
+/// memory, inside one loader, and never prints its URL or headers.
 struct NativeStreamSource: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let url: URL
-    let headers: [String: String]
+    private let trusted: Bool
+    private let trackAuthorization: String
+    private let credentials: NativeStreamCredentials?
+    private let allowLoopbackHttp: Bool
 
-    init?(track: NativeTrack, allowLoopbackHttp: Bool = NativeTrustedOrigin.allowsLoopbackHttp) {
+    init?(
+        track: NativeTrack,
+        credentials: NativeStreamCredentials? = nil,
+        allowLoopbackHttp: Bool = NativeTrustedOrigin.allowsLoopbackHttp
+    ) {
         guard
             let url = URL(string: track.url),
             let scheme = url.scheme?.lowercased(),
@@ -17,8 +25,17 @@ struct NativeStreamSource: Sendable, CustomStringConvertible, CustomDebugStringC
             url.host != nil
         else { return nil }
         self.url = url
-        let trusted = NativeTrustedOrigin.isTrusted(url, allowLoopbackHttp: allowLoopbackHttp)
-        headers = track.authorization.isEmpty || !trusted ? [:] : ["Authorization": track.authorization]
+        trusted = NativeTrustedOrigin.isTrusted(url, allowLoopbackHttp: allowLoopbackHttp)
+        trackAuthorization = track.authorization
+        self.credentials = credentials
+        self.allowLoopbackHttp = allowLoopbackHttp
+    }
+
+    var headers: [String: String] {
+        guard trusted else { return [:] }
+        let authorization = credentials?.authorization(for: url, fallback: trackAuthorization, allowLoopbackHttp: allowLoopbackHttp)
+            ?? trackAuthorization
+        return authorization.isEmpty ? [:] : ["Authorization": authorization]
     }
 
     var description: String { "NativeStreamSource(<redacted>)" }
