@@ -61,25 +61,26 @@ capacidades.
 Se rellena durante el plan. Cada fila tiene un procedimiento ejecutable en un iPhone 13 con iOS 18
 y un resultado vacío hasta que se ejecute.
 
-| ID   | Fase | Comprobación                                                                                             | Procedimiento                                                             | Resultado |
-| ---- | ---- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------- |
-| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                            | Chromecast en la misma red; checklist de `ios-release-and-cast.md`        |           |
-| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada | Llamada entrante y Siri con música sonando                                |           |
-| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                   | EarPods y auriculares Bluetooth                                           |           |
-| D-04 | 3    | Desconectar auriculares pausa                                                                            | Quitar auriculares con música sonando                                     |           |
-| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ, con `.spectral` y con `.timeDomain`            | Instruments (Time Profiler) durante la batería de transiciones del spike  |           |
-| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                    | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono              |           |
-| D-07 | 3    | AirPlay                                                                                                  | Enviar a un receptor AirPlay y volver                                     |           |
-| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                         | Radio de artista; comparar escuchas en el servidor con las pistas sonadas |           |
-| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                     | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                        |           |
-| D-10 | 6    | Beatmatch audible y estable                                                                              | Batería de transiciones de referencia con beatmatch                       |           |
-| D-11 | 7    | Descarga de un álbum con la app suspendida                                                               | Iniciar descarga y bloquear el teléfono 10 min                            |           |
-| D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`              | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone    |           |
-| D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                 | Ajustes > Desarrollador > Restablecer servicios multimedia sonando        |           |
-| D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                      | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3    |           |
-| D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida             | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas      |           |
-| D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente      | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla        |           |
-| D-17 | 5    | EQ sin clics audibles al mover bandas, al aplicar un preset y al activarla o desactivarla                | Arrastrar bandas y cambiar presets con un tono y con música sonando       |           |
+| ID   | Fase | Comprobación                                                                                                                                                               | Procedimiento                                                                                                                          | Resultado |
+| ---- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                                                                                              | Chromecast en la misma red; checklist de `ios-release-and-cast.md`                                                                     |           |
+| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada                                                                   | Llamada entrante y Siri con música sonando                                                                                             |           |
+| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                                                                                     | EarPods y auriculares Bluetooth                                                                                                        |           |
+| D-04 | 3    | Desconectar auriculares pausa                                                                                                                                              | Quitar auriculares con música sonando                                                                                                  |           |
+| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ, con `.spectral` y con `.timeDomain`                                                                              | Instruments (Time Profiler) durante la batería de transiciones del spike                                                               |           |
+| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                                                                                      | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono                                                                           |           |
+| D-07 | 3    | AirPlay                                                                                                                                                                    | Enviar a un receptor AirPlay y volver                                                                                                  |           |
+| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                                                                                           | Radio de artista; comparar escuchas en el servidor con las pistas sonadas                                                              |           |
+| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                                                                                       | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                                                                                     |           |
+| D-10 | 6    | Beatmatch audible y estable                                                                                                                                                | Batería de transiciones de referencia con beatmatch                                                                                    |           |
+| D-11 | 7    | Descarga de un álbum con la app suspendida                                                                                                                                 | Iniciar descarga y bloquear el teléfono 10 min                                                                                         |           |
+| D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`                                                                                | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone                                                                 |           |
+| D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                                                                                   | Ajustes > Desarrollador > Restablecer servicios multimedia sonando                                                                     |           |
+| D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                                                                                        | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3                                                                 |           |
+| D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida                                                                               | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas                                                                   |           |
+| D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente                                                                        | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla                                                                     |           |
+| D-17 | 5    | EQ sin clics audibles al mover bandas, al aplicar un preset y al activarla o desactivarla                                                                                  | Arrastrar bandas y cambiar presets con un tono y con música sonando                                                                    |           |
+| D-18 | 5    | Android: una pista revocada en caché falla; en modo avión la pista cacheada suena; latencia de arranque desde caché con red lenta (la comprobación se repite en cada seek) | Precargar un álbum, revocar la sesión en el servidor y reproducir; modo avión y reproducir; perfil de red lenta, arrancar y hacer seek |           |
 
 ---
 
@@ -1085,10 +1086,11 @@ Riesgos:
   `access_token`, `exp`, `expires`, `signature` ni `sig`, con los parámetros ordenados y `delivery`
   incluido. En disco cada entrada se llama por el SHA-256 de la clave, así que ni la URL ni un
   token llegan al sistema de ficheros. Los metadatos solo guardan longitud y tipo.
-- **401/403 (desviación deliberada).** Android sirve lo cacheado sin preguntar al servidor: una
-  pista revocada que ya está en caché suena, y el 401 solo aparece en los rangos que faltan. Eso
-  incumple el invariante 7 del diseño, así que iOS es más estricto. Antes de servir una entrada,
-  el loader pide `bytes=0-1` con las credenciales de la pista (5 s de plazo):
+- **401/403.** Al hacer esta tarea, Android servía lo cacheado sin preguntar al servidor: una
+  pista revocada que ya estaba en caché sonaba, y el 401 solo aparecía en los rangos que faltaban.
+  Eso incumplía el invariante 7 del diseño. iOS comprueba antes de servir, y Android pasó a hacer
+  lo mismo en `e20989440`. Antes de servir una entrada, el loader pide `bytes=0-1` con las
+  credenciales de la pista (5 s de plazo):
   - 2xx: sirve la caché. Si la longitud no coincide, son otros bytes: borra la entrada y sigue por
     red, el equivalente de «dropsACachedCopyOfDifferentBytes».
   - 401/403: falla la carga con ese estado, como un stream sin caché, y borra la entrada. Una
@@ -1133,7 +1135,9 @@ rompe el test.
 
 Desviaciones respecto a Android:
 
-- La comprobación con el servidor antes de servir la caché (arriba).
+- **Frecuencia de la comprobación.** Las dos plataformas comprueban con el servidor antes de
+  servir la caché. iOS lo hace una vez por pista (por loader). Android la repite en cada seek,
+  porque Media3 reabre el `DataSource` en cada uno.
 - La caché guarda solo pistas enteras, no tramos sueltos. En Android el reproductor puede
   aprovechar tramos de una descarga cortada; en iOS una descarga cortada no deja nada.
 - La recencia del LRU es la fecha de modificación del fichero, no el índice de `SimpleCache`.
@@ -1154,15 +1158,52 @@ dispositivo D-05, D-16 y D-17.
 
 Comprobaciones (suite completa, una vez al final):
 
-| Comprobación                           | Resultado                                                  |
-| -------------------------------------- | ---------------------------------------------------------- |
-| XCTest (`xcodebuild test`, iOS 18.2)   | 390 tests en verde (348 tras 5.1; +20 de EQ, +22 de caché) |
-| Vitest de Listen                       | 4.606 tests pasan, 4 se saltan (559 ficheros)              |
-| typecheck, lint e i18n:check de Listen | En verde                                                   |
-| `build` y `check:bundle`               | 228.333 bytes gzip de JS inicial (presupuesto 307.200)     |
-| Escritorio (typecheck y Vitest)        | 95 tests                                                   |
-| JUnit                                  | Sin cambios en Android ni en los fixtures; no se ejecuta   |
-| Build de simulador Debug               | En verde                                                   |
+| Comprobación                           | Resultado                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------- |
+| XCTest (`xcodebuild test`, iOS 18.2)   | 390 tests en verde (348 tras 5.1; +20 de EQ, +22 de caché)                |
+| Vitest de Listen                       | 4.606 tests pasan, 4 se saltan (559 ficheros)                             |
+| typecheck, lint e i18n:check de Listen | En verde                                                                  |
+| `build` y `check:bundle`               | 228.333 bytes gzip de JS inicial (presupuesto 307.200)                    |
+| Escritorio (typecheck y Vitest)        | 95 tests                                                                  |
+| JUnit (`testDebugUnitTest`)            | 537 tests en verde, con la comprobación de caché de Android (`e20989440`) |
+| Build de simulador Debug               | En verde                                                                  |
+
+**Revisión de la fase 5 (2026-12-12).** Ocho hallazgos, todos confirmados en el código: siete
+arreglos y dos huecos de test. Cada arreglo tiene un test que falla sin él: de 15 mutaciones
+sobreviven solo la de la prueba de carga de la EQ (abajo); otras dos sobrevivían en la primera
+pasada y se cerraron endureciendo los tests.
+
+- **Medio: la mezcla perdía la arista frente al relevo gapless.** `armHandoffIfNeeded` armaba el
+  relevo 2 s antes del final aunque hubiera una mezcla pendiente. Con un plan de menos de unos
+  1,4 s la mezcla ya no arrancaba. Con un standby listo tarde y `incomingCueMs > 0`, el relevo y
+  el trigger se disputaban el cue (0 y el cue, una y otra vez) hasta el fallback. Ahora, mientras
+  hay un plan pendiente para la arista, el relevo no se arma ni rebobina. El trigger decide, y en
+  su fallback rebobina a 0 y arma el relevo. 4 tests en `NativeMixCoordinatorTests`.
+- **Medio: el prefetcher repetía cada 30 s lo que no podía cachear.** Ahora recuerda, hasta que
+  cambia la revisión de la cola, los 401/403, las pistas por encima del tope y las respuestas sin
+  longitud total. Una variante en preparación se reintenta con backoff: 60 s, doblando hasta
+  15 min.
+- **Bajo: restos de una ejecución cortada.** Al abrir la caché se borran los `.part` y los
+  ficheros de datos o metadatos sin pareja, y se desaloja hasta el límite.
+- **Bajo: bytes de dos versiones.** El loader abre el fichero cacheado una vez, al pasar la
+  comprobación, y lee todos los bloques de ese descriptor.
+- **Bajo: respuestas truncadas.** El prefetcher no guarda una respuesta sin longitud total
+  conocida. La comprobación trata una longitud desconocida (`bytes 0-1/*`) como otros bytes:
+  borra la copia y va por red.
+- **Bajo: capacidad.** `streamCache` solo es `true` si la caché se pudo abrir.
+- **Bajo: índices de la transición.** Insertar, borrar o mover pistas delante de la arista que
+  se mezcla corrige `outgoingIndex` e `incomingIndex` de los eventos de transición.
+- **Huecos de test.**
+  - Comprobación sin respuesta: el servidor acepta la conexión y no contesta. El plazo es
+    inyectable y la copia suena tras 0,5 s.
+  - Prueba de carga de la EQ: un hilo publica 200.000 veces mientras otro renderiza. Es solo de
+    humo: la mutación que quita la segunda lectura de la generación sobrevive, porque la carrera
+    es demasiado estrecha para provocarla. La garantía sigue siendo el argumento del doble búfer.
+
+`SpikeHTTPServer` gana tres comportamientos por fichero: no contestar, respuesta sin
+`Content-Length` y `Content-Range` sin total.
+
+XCTest completo: 404 tests en verde (390 antes; +5 de mezcla, +1 de EQ y +8 de caché).
 
 **Prueba manual en simulador (pendiente, Diego).**
 
@@ -1201,7 +1242,7 @@ Resultado:
 
 - La prueba manual de arriba y las de las fases 3 y 4.
 - Las filas de dispositivo de la fase 5: D-05 (CPU con dos decks y EQ), D-16 (clics del
-  crossfade) y D-17 (clics de la EQ).
+  crossfade), D-17 (clics de la EQ) y D-18 (comprobación de caché en Android).
 
 ---
 
