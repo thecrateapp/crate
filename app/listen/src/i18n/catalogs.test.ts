@@ -127,6 +127,7 @@ const fullyLocalizedNextCutPrefixes = [
 const completedNextCutEnglishFallbackAllowlist = new Set<string>([
   "share.storyStyle.podium.title",
   "share.kind.digging",
+  "search.sections.labels",
   "stats.digging.band.title",
   "stats.scope.yourDna",
   "stats.signal.playReplay",

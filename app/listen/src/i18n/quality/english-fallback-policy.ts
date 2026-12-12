@@ -118,6 +118,7 @@ export const COMPLETED_ENGLISH_FALLBACK_ALLOWLIST = new Set<string>([
   "search.resultType.album",
   "search.resultType.track",
   "search.resultType.playlist",
+  "search.sections.labels",
   "search.albumsCount",
   "share.kind.album",
   "share.kind.playlist",
