@@ -430,4 +430,86 @@ describe("SearchResults", () => {
       "/artists/birds-in-row/gris-klein",
     );
   });
+
+  it("shows matching scenes and labels without the empty state when only entities match", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?"))
+        return {
+          items: [{ slug: "madchester", name: "Madchester", artist_count: 12 }],
+          total: 1,
+        };
+      if (path.startsWith("/api/labels?"))
+        return {
+          items: [
+            { slug: "factory", name: "Factory Records", artist_count: 7 },
+          ],
+          total: 1,
+        };
+      return { artists: [], albums: [], tracks: [] };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=mad",
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Scenes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Labels" })).toBeInTheDocument();
+    expect(screen.getByText("Madchester")).toBeInTheDocument();
+    expect(screen.queryByText("No music found")).not.toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith(
+      "/api/scenes?q=mad&limit=8",
+      "GET",
+      undefined,
+      expect.any(Object),
+    );
+  });
+
+  it("places the entity sections after the artists", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?"))
+        return {
+          items: [{ slug: "madchester", name: "Madchester", artist_count: 12 }],
+          total: 1,
+        };
+      if (path.startsWith("/api/labels?")) return { items: [], total: 0 };
+      return {
+        artists: [{ id: 1, name: "Mad Artist", slug: "mad-artist" }],
+        albums: [],
+        tracks: [],
+      };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=mad",
+    });
+
+    const artists = await screen.findByRole("heading", { name: /artist/i });
+    const scenes = await screen.findByRole("heading", { name: "Scenes" });
+    expect(
+      artists.compareDocumentPosition(scenes) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("keeps the empty state when no entity matches either", async () => {
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.startsWith("/api/scenes?") || path.startsWith("/api/labels?")
+        ? { items: [], total: 0 }
+        : { artists: [], albums: [], tracks: [] },
+    );
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=imaginary-band",
+    });
+
+    expect(await screen.findByText("No music found")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Scenes" }),
+    ).not.toBeInTheDocument();
+  });
 });

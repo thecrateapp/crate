@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
+import { useEntitySearch } from "@/components/facet/use-entity-search";
 import { CrateLoader } from "@/components/ui/CrateLoader";
 import { usePlayerActions } from "@/contexts/PlayerContext";
 import { useNetworkSearchAvailable } from "@/hooks/use-network-search-available";
@@ -26,6 +27,7 @@ export function SearchResults() {
   const networkAvailable = useNetworkSearchAvailable();
   const { result, searching, error, network, searchNetworkAgain } =
     useSearchResults(query, retryKey, networkAvailable);
+  const entities = useEntitySearch(query);
   const data = result?.data;
   const currentQuery = query.trim();
 
@@ -76,6 +78,7 @@ export function SearchResults() {
       {pending ? <CrateLoader label={t("search.loadingResults")} /> : null}
       <SearchResultsContent
         data={data}
+        entities={entities}
         query={result!.query}
         trackRowData={trackRowData}
         playAll={playAll}
