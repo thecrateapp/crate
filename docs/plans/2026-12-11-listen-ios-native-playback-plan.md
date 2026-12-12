@@ -1141,6 +1141,62 @@ Riesgos:
 - Una revocación a mitad de una pista ya autorizada no corta el audio servido desde disco, igual
   que el audio ya en el búfer de un stream.
 
+### Cierre de la fase 5
+
+**Estado (2026-12-12).** Las tareas 5.1 a 5.3 están hechas en commits locales. `getCapabilities`
+de iOS devuelve `crossfade`, `eq` y `streamCache` a `true`; `beatmatch`, `bassHandoff` y
+`nativePlayReporting` siguen a `false`. Quedan la prueba manual en simulador y las filas de
+dispositivo D-05, D-16 y D-17.
+
+Comprobaciones (suite completa, una vez al final):
+
+| Comprobación                           | Resultado                                                  |
+| -------------------------------------- | ---------------------------------------------------------- |
+| XCTest (`xcodebuild test`, iOS 18.2)   | 390 tests en verde (348 tras 5.1; +20 de EQ, +22 de caché) |
+| Vitest de Listen                       | 4.606 tests pasan, 4 se saltan (559 ficheros)              |
+| typecheck, lint e i18n:check de Listen | En verde                                                   |
+| `build` y `check:bundle`               | 228.333 bytes gzip de JS inicial (presupuesto 307.200)     |
+| Escritorio (typecheck y Vitest)        | 95 tests                                                   |
+| JUnit                                  | Sin cambios en Android ni en los fixtures; no se ejecuta   |
+| Build de simulador Debug               | En verde                                                   |
+
+**Prueba manual en simulador (pendiente, Diego).**
+
+1. Build y sincronización: `cd app/listen && npm run build:cap:debug`, `npm run cap:ios`. En
+   Xcode: esquema `App`, Debug, `Crate iPhone 13 iOS 18.2`. Iniciar sesión en un servidor con el
+   flag `android_native_crossfade` activo.
+2. **Crossfade con Smart Mix.** Activar Smart Mix con un crossfade de 6–8 s y lanzar una radio de
+   artista (pistas de álbumes distintos).
+   - Esperado: en cada cambio de pista, la saliente baja mientras la entrante sube, sin hueco ni
+     salto de volumen; la UI muestra la transición y después la pista nueva una sola vez.
+   - Esperado: un álbum en orden sigue sin mezcla (gapless).
+   - Esperado: pausa, seek y siguiente a mitad de una mezcla la cancelan y dejan una sola pista
+     sonando.
+3. **EQ.** Con una pista sonando, abrir el ecualizador desde el reproductor a pantalla completa.
+   - Esperado: el panel está disponible (antes no lo estaba en iOS).
+   - Esperado: subir 32–125 Hz a +12 dB cambia el sonido de forma clara, y bajar 4–16 kHz lo
+     apaga; el cambio entra en unos 80 ms, sin clics en los auriculares del Mac.
+   - Esperado: apagar la EQ vuelve al sonido plano y al reabrir la app la EQ guardada se aplica
+     sin tocarla.
+   - Esperado: durante un crossfade de Smart Mix las dos pistas suenan con la misma EQ.
+4. **Caché.** Reproducir un álbum online al menos hasta la mitad de la primera pista (el
+   prefetcher descarga la actual y la siguiente). Activar el perfil «100% Loss» de Network Link
+   Conditioner y volver a reproducir la primera pista desde el principio; después la segunda.
+   - Esperado: las dos suenan enteras sin red, como en Android.
+   - Esperado: en una red no medida (la Wi-Fi del Mac) también se precarga la tercera; la cuarta
+     falla como cualquier stream sin red.
+   - Esperado: con la red de vuelta, revocar la sesión en el servidor y reproducir de nuevo la
+     primera pista: no suena desde la caché, falla con 401 como un stream sin caché.
+5. Anotar aquí el resultado (fecha, build y desviaciones).
+
+Resultado:
+
+**Pendiente para Diego:**
+
+- La prueba manual de arriba y las de las fases 3 y 4.
+- Las filas de dispositivo de la fase 5: D-05 (CPU con dos decks y EQ), D-16 (clics del
+  crossfade) y D-17 (clics de la EQ).
+
 ---
 
 ## Fase 6: beatmatch y bass handoff
