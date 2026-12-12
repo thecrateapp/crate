@@ -444,6 +444,102 @@ Desviaciones:
   desde la pantalla de bloqueo del simulador.
 - Añadir D-06 y D-07 a pendientes.
 
+**Estado (2026-12-12).** XCTest hecho; la prueba manual queda para Diego.
+
+`NativePlaybackIntegrationTests` monta el motor real contra el servidor local de la fase 1:
+`NativeDeck`, `NativeStreamLoader`, el coordinador y el plugin. Solo la sesión de audio, Now
+Playing y el monitor de red son falsos. Los tonos (WAV y AAC en m4a, de 2–3 s) se generan en
+`setUp`, así que los tests corren en CI sin `Fixtures/generated`. Los decks suenan a ganancia 0.
+Son siete tests y unos 8,4 s de reproducción real:
+
+- `setQueue` → `play` → dos relevos gapless por host time y un `trackChanged` por pista
+  (`playlist`, `auto`, `auto`), también en el log durable.
+- Seek, next y previous con decks reales.
+- Ediciones con revisión antigua descartadas.
+- Checkpoint sin credenciales, reanudado en un coordinador nuevo vía
+  `resumeAuthorizationRequired`.
+- `drainEvents`/`getDurableEvents`/`ackEvents` con el proceso muerto entre la lectura y el ack:
+  los eventos vuelven (al menos una vez) y solo el ack los borra. También a través del plugin,
+  reiniciándolo.
+
+D-06 y D-07 ya estaban en la tabla de pendientes.
+
+**Prueba manual en simulador (pendiente, Diego).** El agente no puede bloquear el simulador.
+Pasos:
+
+1. Build de desarrollo con el motor nativo y sincronización:
+   `cd app/listen && VITE_IOS_NATIVE_PLAYER=true npm run build:cap:debug`.
+   `assert-release-mobile-config.mjs` impide que el flag llegue a un build de release.
+2. `npm run cap:ios`. En Xcode: esquema `App`, configuración Debug, destino
+   `Crate iPhone 13 iOS 18.2`. Ejecutar.
+3. Iniciar sesión en un servidor con un álbum de al menos 4 pistas, mejor de más de 15 min.
+   Comprobar en Safari > Desarrollo > Simulador > Listen que `Capacitor.isPluginAvailable("CrateNativePlayback")`
+   devuelve `true` y que la pestaña Red no pide el audio desde la WebView (lo descarga el
+   loader nativo).
+4. Reproducir el álbum desde la primera pista y bloquear el simulador (Device > Lock, ⌘L).
+   Esperar al menos dos cambios de pista sin tocar nada.
+   - Esperado: el audio no se corta y el relevo no tiene hueco audible.
+   - Esperado: al despertar la pantalla, Now Playing muestra la pista actual con carátula,
+     duración y progreso correctos.
+5. Con la pantalla bloqueada, desde el reproductor de la pantalla de bloqueo: pausa, play,
+   siguiente, anterior y arrastrar la barra de progreso.
+   - Esperado: cada comando actúa una sola vez, sin dos Now Playing (D-14).
+   - Esperado: el progreso no avanza mientras está en pausa ni durante el buffering.
+6. Desbloquear, ir a la pantalla de inicio (Device > Home, ⇧⌘H) y dejar sonar otro cambio de
+   pista con la app en segundo plano. Volver a la app.
+   - Esperado: la UI muestra la pista y la posición reales, sin saltos ni pistas duplicadas en
+     el historial de escuchas.
+7. Anotar aquí el resultado (fecha, build y desviaciones).
+
+Resultado:
+
+### Cierre de la fase 3
+
+**Estado (2026-12-12).** Las tareas 3.1 a 3.4 están hechas en commits locales. Queda la prueba
+manual en simulador de la tarea 3.4, que hace Diego.
+
+La revisión independiente de 3.1–3.3 encontró tres medios y cinco bajos. Están corregidos, con
+un test que falla sin cada arreglo (comprobado por mutación salvo donde se indica):
+
+- **Medios:**
+  - El relevo programado se cancela si el deck activo se para sin llegar al final, y se rearma
+    al reanudar.
+  - El nuevo deck activo no recibe `play()` si ya suena o tiene un arranque programado.
+  - `setQueue` emite `trackChanged` con `reason: "playlist"` como Android.
+- **Bajos:**
+  - Un seek durante el seek inicial se aplica antes de `ready`.
+  - `mediaServicesWereReset` usa la última posición del ticker.
+  - El tap no hace retain ni release en el render: su almacenamiento es un estado con punteros
+    C. Comprobado con un test estructural, no por mutación.
+  - Credenciales solo a orígenes de confianza (`NativeTrustedOrigin`, como Android).
+  - El test de caché recarga con el mismo loader tras revocar el token.
+- **Telemetría QoE:** iOS envía `engine: "avplayer"` y el servidor lo acepta. Android sigue con
+  `media3` y el `runtime` ya era `ios_native`.
+
+Riesgo abierto: en el simulador iOS 18.2, `URLSession` quita `Authorization` en cualquier
+redirección, también dentro del mismo origen. Los loaders de streams y de carátulas lo quitan
+además explícitamente entre orígenes. `/api/catalog/tracks/{uid}/stream` responde con un 307
+dentro del mismo origen y está en la lista de rutas nativas de `native-device-authorization.ts`.
+Si el destino exige `Authorization`, iOS fallará donde Android no. Hay que comprobarlo antes de
+la tarea 4.3: si falla, el loader debe volver a añadir la cabecera en redirecciones al mismo
+origen.
+
+Comprobaciones:
+
+| Comprobación                           | Resultado                             |
+| -------------------------------------- | ------------------------------------- |
+| XCTest (`scripts/test-ios.sh`)         | 199 tests (181 antes)                 |
+| Vitest de Listen                       | 4.613 tests pasan, 4 se saltan        |
+| Escritorio                             | 95 tests                              |
+| typecheck, lint, i18n:check y Prettier | En verde                              |
+| pytest de telemetría y catálogo        | 33 tests                              |
+| JUnit                                  | Sin cambios en Android ni en fixtures |
+
+**Pendiente para Diego:**
+
+- La prueba manual en simulador de la tarea 3.4.
+- Las filas de dispositivo de la fase 3: D-03, D-04, D-06, D-07, D-13, D-14 y D-15.
+
 ---
 
 ## Fase 4: play reporting nativo y continuación
