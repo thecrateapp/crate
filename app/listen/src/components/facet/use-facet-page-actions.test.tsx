@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ItemActionMenuEntry } from "@/components/actions/ItemActionMenu";
 import { startShapedRadio } from "@/lib/radio";
+import { openShareSheet } from "@/lib/social-share";
 import {
   createMockTrack,
   renderWithListenProviders,
@@ -19,6 +20,10 @@ const notify = vi.hoisted(() => ({
 
 vi.mock("@/lib/radio", () => ({ startShapedRadio: vi.fn() }));
 vi.mock("@crate/ui/lib/notify", () => ({ notify }));
+vi.mock("@/lib/social-share", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/social-share")>()),
+  openShareSheet: vi.fn(() => true),
+}));
 vi.mock("@crate/ui/lib/use-breakpoint", () => ({
   useIsDesktop: () => viewportState.isDesktop,
 }));
@@ -53,6 +58,7 @@ describe("useFacetPageActions", () => {
   beforeEach(() => {
     viewportState.isDesktop = false;
     vi.mocked(startShapedRadio).mockReset();
+    vi.mocked(openShareSheet).mockClear();
     notify.info.mockReset();
     notify.error.mockReset();
     notify.success.mockReset();
@@ -132,6 +138,21 @@ describe("useFacetPageActions", () => {
     const { result } = renderActions();
 
     expect(menuKeys(actions(result).menuActions)).toEqual(["copy-link"]);
+  });
+
+  it("opens the share sheet with the scene kind and page link", () => {
+    const { result } = renderActions();
+
+    act(() => actions(result).share());
+
+    expect(openShareSheet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "scene",
+        title: "Madchester",
+        subtitle: "Scene",
+        url: expect.stringMatching(/\/scenes\/madchester$/),
+      }),
+    );
   });
 
   it("copies the public page link", async () => {

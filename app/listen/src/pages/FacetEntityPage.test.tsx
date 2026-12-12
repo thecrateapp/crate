@@ -9,6 +9,7 @@ import type {
 } from "@/components/facet/facet-types";
 import { useEntityPage } from "@/components/facet/use-entity-page";
 import { startShapedRadio } from "@/lib/radio";
+import { SHARE_REQUEST_EVENT, type SharePayload } from "@/lib/social-share";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
 
 import { FacetEntityPage } from "./FacetEntityPage";
@@ -182,7 +183,9 @@ describe("FacetEntityPage", () => {
 
     const artists = sectionByHeading("Artists");
     for (const name of ["Happy Mondays", "The Stone Roses", "Northside"]) {
-      expect(within(artists).getByText(name)).toBeInTheDocument();
+      expect(
+        within(artists).getByRole("link", { name: `Open ${name}` }),
+      ).toHaveAttribute("href", expect.stringContaining("/artists/"));
     }
     const albums = sectionByHeading("Top albums");
     expect(within(albums).getByText("Bummed")).toBeInTheDocument();
@@ -197,7 +200,9 @@ describe("FacetEntityPage", () => {
     expect(screen.queryByRole("button", { name: "Play scene radio" })).toBe(
       null,
     );
-    expect(screen.queryByText("Try again")).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading..." })).toBeNull();
   });
 
   it("shows the read state while loading", () => {
@@ -205,8 +210,20 @@ describe("FacetEntityPage", () => {
 
     renderPage("scene", "/scenes/madchester");
 
+    expect(
+      screen.getByRole("status", { name: "Loading..." }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Scene not found")).toBeNull();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
+  it("shows the retry banner on a non-404 error", () => {
+    mockPage({ data: null, error: "Server error", status: 500 });
+
+    renderPage("scene", "/scenes/madchester");
+
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText("Scene not found")).toBeNull();
   });
 
   it("renders the hero alone when the scene has no members", () => {
@@ -277,6 +294,44 @@ describe("FacetEntityPage", () => {
     );
   });
 
+  it("shares and copies the canonical page link when the URL is an alias", async () => {
+    viewportState.isDesktop = true;
+    mockPage({ data: scene() });
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    let sharePayload: SharePayload | null = null;
+    const onShare = (event: Event) => {
+      sharePayload = (event as CustomEvent<SharePayload>).detail;
+    };
+    window.addEventListener(SHARE_REQUEST_EVENT, onShare);
+
+    try {
+      renderPage("scene", "/scenes/baggy");
+
+      fireEvent.click(screen.getByRole("button", { name: "Share scene" }));
+      expect(sharePayload).toMatchObject({
+        kind: "scene",
+        title: "Madchester",
+        url: expect.stringMatching(/\/scenes\/madchester$/),
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "Copy link" }),
+      );
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledWith(
+          expect.stringMatching(/\/scenes\/madchester$/),
+        ),
+      );
+    } finally {
+      window.removeEventListener(SHARE_REQUEST_EVENT, onShare);
+    }
+  });
+
   it("shows the first 12 members on mobile and all of them on desktop", () => {
     const members = Array.from({ length: 14 }, (_, index) =>
       member(index + 1, `Artist ${index + 1}`),
@@ -296,6 +351,32 @@ describe("FacetEntityPage", () => {
     renderPage("scene", "/scenes/madchester");
     expect(
       within(sectionByHeading("Artists")).getByText("Artist 14"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the first 12 albums on mobile and all of them on desktop", () => {
+    const members = Array.from({ length: 14 }, (_, index) =>
+      member(index + 1, `Artist ${index + 1}`, {
+        top_albums: [
+          { id: 1000 + index, name: `Album ${index + 1}`, year: "1990" },
+        ],
+      }),
+    );
+    mockPage({ data: scene({ members }) });
+
+    const { unmount } = renderPage("scene", "/scenes/madchester");
+    expect(
+      within(sectionByHeading("Top albums")).getByText("Album 12"),
+    ).toBeInTheDocument();
+    expect(
+      within(sectionByHeading("Top albums")).queryByText("Album 13"),
+    ).toBeNull();
+    unmount();
+
+    viewportState.isDesktop = true;
+    renderPage("scene", "/scenes/madchester");
+    expect(
+      within(sectionByHeading("Top albums")).getByText("Album 14"),
     ).toBeInTheDocument();
   });
 
