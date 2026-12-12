@@ -7,6 +7,11 @@ import {
   clearMediaAccessTickets,
   setMediaAccessTickets,
 } from "@/lib/media-access";
+import {
+  onNativeMediaControl,
+  stopNativeMediaSession,
+  syncNativeMediaSession,
+} from "@/lib/native-media-session";
 import { getCurrentServerId } from "@/lib/server-store";
 
 import type { Track } from "./player-types";
@@ -16,6 +21,7 @@ const runtime = vi.hoisted(() => ({
   isNative: false,
   isIosBrowser: false,
   isTauriRuntime: false,
+  nativePlayer: false,
 }));
 const nativeMediaSession = vi.hoisted(() => ({
   cancelPendingResume: vi.fn(async () => {}),
@@ -33,7 +39,7 @@ vi.mock("@/lib/capacitor-runtime", () => ({
 }));
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  isNativePlayerAvailable: () => false,
+  isNativePlayerAvailable: () => runtime.nativePlayer,
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -148,6 +154,7 @@ beforeEach(() => {
   runtime.isNative = false;
   runtime.isIosBrowser = false;
   runtime.isTauriRuntime = false;
+  runtime.nativePlayer = false;
   nativeMediaSession.controlListener = null;
   nativeMediaSession.resumeAllowed = true;
   vi.clearAllMocks();
@@ -389,5 +396,21 @@ describe("useMediaSession", () => {
     });
 
     expect(controls.resume).not.toHaveBeenCalled();
+  });
+
+  it("leaves Now Playing and remote commands to the native player", async () => {
+    runtime.isNative = true;
+    runtime.nativePlayer = true;
+    const { rerender } = renderSession(TRACK_A, 0, true);
+    rerender({ track: TRACK_B, time: 12, playing: false });
+    renderSession(undefined, 0, false);
+    await Promise.resolve();
+
+    expect(onNativeMediaControl).not.toHaveBeenCalled();
+    expect(nativeMediaSession.controlListener).toBeNull();
+    expect(syncNativeMediaSession).not.toHaveBeenCalled();
+    expect(stopNativeMediaSession).not.toHaveBeenCalled();
+    expect(mediaSession.metadata).toBeNull();
+    expect(mediaSession.setActionHandler).not.toHaveBeenCalled();
   });
 });

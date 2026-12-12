@@ -13,7 +13,7 @@ import {
   setNativeSmartMixEnabledPreference,
   setNativeSmartMixSecondsPreference,
 } from "@/lib/player-playback-prefs";
-import { nativeCapabilities } from "@/lib/native-playback-runtime";
+import { useNativeCapabilities } from "@/lib/native-playback-runtime";
 import {
   getServerSmartMixCapabilities,
   subscribeSmartMixCapabilities,
@@ -31,6 +31,7 @@ export function SmartMixSettings() {
   );
   const [enabled, setEnabled] = useState(getNativeSmartMixEnabledPreference);
   const [seconds, setSeconds] = useState(getNativeSmartMixSecondsPreference);
+  const engine = useNativeCapabilities();
 
   useEffect(
     () =>
@@ -43,7 +44,6 @@ export function SmartMixSettings() {
   if (!nativeRuntime) return null;
 
   // The server allows each mode; the native engine must also support it.
-  const engine = nativeCapabilities();
   const serverEnabled =
     capabilities.available && capabilities.nativeCrossfade && engine.crossfade;
   const beatmatchAvailable = capabilities.nativeBeatmatch && engine.beatmatch;

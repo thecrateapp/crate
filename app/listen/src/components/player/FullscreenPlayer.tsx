@@ -5,7 +5,7 @@ import { getPlaySourceLabel } from "@/components/player/player-source";
 import { useResolvedPlayerArtist } from "@/components/player/useResolvedPlayerArtist";
 import { useFullscreenPlayerLyrics } from "@/components/player/useFullscreenPlayerLyrics";
 import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
-import { nativeCapabilities } from "@/lib/native-playback-runtime";
+import { useNativeCapabilities } from "@/lib/native-playback-runtime";
 import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
 import { artistPagePath } from "@/lib/library-routes";
 import { usePlayerState, usePlayerActions } from "@/contexts/PlayerContext";
@@ -65,8 +65,9 @@ export function FullscreenPlayer({ open, onClose }: FullscreenPlayerProps) {
   );
   const navigate = useNavigate();
   const nativePlayerEnabled = isNativePlayerAvailable();
+  const nativeEngine = useNativeCapabilities();
   const allowMobileEqualizer =
-    canUseWebAudioEffects || (nativePlayerEnabled && nativeCapabilities().eq);
+    canUseWebAudioEffects || (nativePlayerEnabled && nativeEngine.eq);
   const spinningDiscJogSeekMode = nativePlayerEnabled ? "commit" : "live";
 
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
