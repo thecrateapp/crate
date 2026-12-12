@@ -60,6 +60,32 @@ final class DeckAudioTapTests: XCTestCase {
         XCTAssertEqual(next.samples(0), [0, 0, 0, 0, 0, 0, 0, 0])
     }
 
+    /// The render callbacks reach only the tap's raw render state, never the Swift object, so
+    /// they do no retain or release; the processing tap keeps the object alive until finalize.
+    func testTheProcessingTapStoresTheRawRenderStateAndOwnsItsTap() throws {
+        weak var owner: DeckAudioTap?
+        var processingTap: MTAudioProcessingTap?
+        do {
+            let tap = DeckAudioTap(parameters: DeckTapParameters(gain: 0.5))
+            owner = tap
+            processingTap = try tap.makeProcessingTap()
+            XCTAssertEqual(MTAudioProcessingTapGetStorage(try XCTUnwrap(processingTap)), UnsafeMutableRawPointer(tap.renderState))
+        }
+        XCTAssertNotNil(owner, "the processing tap retains its deck tap")
+
+        let state = MTAudioProcessingTapGetStorage(try XCTUnwrap(processingTap)).assumingMemoryBound(to: DeckTapRenderState.self)
+        DeckAudioTap.prepare(state, format: Self.format(interleaved: false))
+        let buffers = Buffers(channels: 2, frames: 4, interleaved: false, value: 1)
+        DeckAudioTap.process(state, buffers.list, frames: 4, time: DeckAudioTap.BlockTime(start: 1, step: 0.25))
+
+        XCTAssertEqual(buffers.samples(0), [0.5, 0.5, 0.5, 0.5])
+        XCTAssertEqual(owner?.renderedFrames.load(), 4)
+        XCTAssertEqual(owner?.renderedItemTime.load(), 2)
+
+        processingTap = nil
+        XCTAssertNil(owner, "finalize releases the deck tap")
+    }
+
     func testLeavesNonFloatAudioUntouched() {
         var format = Self.format(interleaved: false)
         format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsNonInterleaved

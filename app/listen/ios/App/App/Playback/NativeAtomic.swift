@@ -3,7 +3,9 @@ import Foundation
 /// A lock-free value shared between the main actor and an audio render thread, backed by the
 /// C11 atomics in `CrateAtomics.c`. Loads and stores never lock or allocate.
 final class NativeAtomicWord: @unchecked Sendable {
-    private let word: OpaquePointer
+    /// The C word itself, for render code that must not touch the Swift object. Valid while this
+    /// object lives.
+    let word: OpaquePointer
 
     init(_ initial: UInt64 = 0) {
         word = crate_atomic_word_create(initial)
@@ -33,7 +35,7 @@ final class NativeAtomicWord: @unchecked Sendable {
 }
 
 final class NativeAtomicFloat: @unchecked Sendable {
-    private let word: NativeAtomicWord
+    let word: NativeAtomicWord
 
     init(_ initial: Float) {
         word = NativeAtomicWord(UInt64(initial.bitPattern))
@@ -51,7 +53,7 @@ final class NativeAtomicFloat: @unchecked Sendable {
 }
 
 final class NativeAtomicDouble: @unchecked Sendable {
-    private let word: NativeAtomicWord
+    let word: NativeAtomicWord
 
     init(_ initial: Double) {
         word = NativeAtomicWord(initial.bitPattern)
