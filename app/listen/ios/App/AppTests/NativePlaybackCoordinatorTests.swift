@@ -566,7 +566,7 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(checked, [
             "stateChanged", "bufferingChanged", "positionChanged", "playEventCheckpoint", "trackChanged",
             "nearQueueEnd", "queueEnded", "error", "crossfadeChanged", "resumeAuthorizationRequired",
-            "mixStateChanged",
+            "mixStateChanged", "eqChanged",
         ])
     }
 

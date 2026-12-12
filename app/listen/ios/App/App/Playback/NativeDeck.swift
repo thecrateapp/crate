@@ -25,7 +25,7 @@ final class NativeDeck: NativePlaybackDeck {
     private let credentials: NativeStreamCredentials?
     private let recorder: DeckTapRecorder?
     private let player = AVPlayer()
-    private let tapParameters = DeckTapParameters()
+    private let tapParameters: DeckTapParameters
     private var item: AVPlayerItem?
     private var tap: DeckAudioTap?
     private var loader: NativeStreamLoader?
@@ -45,8 +45,10 @@ final class NativeDeck: NativePlaybackDeck {
         approachingEndLeadMs: Int64 = 2000,
         retryPolicy: NativeLoadRetryPolicy = .standard,
         credentials: NativeStreamCredentials? = nil,
-        recorder: DeckTapRecorder? = nil
+        recorder: DeckTapRecorder? = nil,
+        eq: NativeEqParameters? = nil
     ) {
+        tapParameters = DeckTapParameters(eq: eq)
         self.credentials = credentials
         self.recorder = recorder
         self.algorithm = algorithm
@@ -62,6 +64,9 @@ final class NativeDeck: NativePlaybackDeck {
     deinit {
         loader?.invalidate()
     }
+
+    /// The EQ this deck's taps apply, shared with the other deck.
+    var eqParameters: NativeEqParameters? { tapParameters.eq }
 
     var gain: Float {
         get { tapParameters.gain.load() }

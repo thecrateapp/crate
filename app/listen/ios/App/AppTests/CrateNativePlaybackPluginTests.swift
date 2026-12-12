@@ -94,7 +94,8 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         XCTAssertEqual(payload["platform"] as? String, "ios")
         XCTAssertEqual(payload["contractVersion"] as? Int, fixtures["contractVersion"] as? Int)
         XCTAssertEqual(payload["crossfade"] as? Bool, true)
-        for flag in ["eq", "beatmatch", "bassHandoff", "streamCache", "nativePlayReporting"] {
+        XCTAssertEqual(payload["eq"] as? Bool, true)
+        for flag in ["beatmatch", "bassHandoff", "streamCache", "nativePlayReporting"] {
             XCTAssertEqual(payload[flag] as? Bool, false, flag)
         }
     }

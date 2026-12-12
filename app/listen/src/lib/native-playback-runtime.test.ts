@@ -42,7 +42,7 @@ const iosReported = {
   platform: "ios",
   contractVersion: 1,
   crossfade: true,
-  eq: false,
+  eq: true,
   beatmatch: false,
   bassHandoff: false,
   streamCache: false,

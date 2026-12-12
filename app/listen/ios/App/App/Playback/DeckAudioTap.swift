@@ -23,9 +23,12 @@ final class DeckTapParameters: @unchecked Sendable {
     /// Written by the render thread: the low 32 bits are the progress, the high ones the
     /// sequence of the envelope it belongs to.
     let envelopeProgress = NativeAtomicWord()
+    /// The EQ every deck applies, shared by both decks; nil for none.
+    let eq: NativeEqParameters?
 
-    init(gain: Float = 1) {
+    init(gain: Float = 1, eq: NativeEqParameters? = nil) {
         self.gain = NativeAtomicFloat(gain)
+        self.eq = eq
     }
 
     /// Starts an envelope whose progress is 0 at item time `startSeconds` and 1 after
@@ -166,6 +169,7 @@ struct DeckTapRenderState {
     var sampleRate = 44_100.0
     var appliedSequence: UInt64 = 0
     var envelope = DeckTapEnvelope()
+    var eq: DeckEqRenderState
 }
 
 /// The envelope as the render thread runs it. `position` is the item time elapsed since the
@@ -188,8 +192,8 @@ struct DeckTapEnvelope {
     }
 }
 
-/// The per-item MTAudioProcessingTap of a deck: a per-sample gain stage and the Smart Mix
-/// envelope today, the place for the EQ biquads later. The tap runs after the time-pitch stage,
+/// The per-item MTAudioProcessingTap of a deck: the EQ biquads (`DeckEqualizer`), then a
+/// per-sample gain stage and the Smart Mix envelope. The tap runs after the time-pitch stage,
 /// so its frames are output frames and item time advances by `timeRange.duration / frames` per
 /// frame; blocks with an invalid range (priming, flush) carry no item time.
 ///
@@ -240,11 +244,13 @@ final class DeckAudioTap: @unchecked Sendable {
             envelopeStaging: parameters.envelopeStaging.word.word,
             envelopeProgress: parameters.envelopeProgress.word,
             recording: recorder?.recording,
-            appliedGain: parameters.gain.load()
+            appliedGain: parameters.gain.load(),
+            eq: DeckEqRenderState(parameters: parameters.eq)
         ))
     }
 
     deinit {
+        renderState.pointee.eq.deallocate()
         renderState.deinitialize(count: 1)
         renderState.deallocate()
     }
@@ -262,6 +268,7 @@ final class DeckAudioTap: @unchecked Sendable {
         state.pointee.isInterleaved = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0
         state.pointee.sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
         state.pointee.appliedGain = loadFloat(state.pointee.gain)
+        DeckEqualizer.prepare(&state.pointee.eq, sampleRate: state.pointee.sampleRate)
     }
 
     static func process(
@@ -272,6 +279,15 @@ final class DeckAudioTap: @unchecked Sendable {
         hostTicks: UInt64 = 0
     ) {
         guard frames > 0 else { return }
+        if state.pointee.isFloat {
+            DeckEqualizer.process(
+                &state.pointee.eq,
+                list,
+                frames: frames,
+                interleaved: state.pointee.isInterleaved,
+                sampleRate: state.pointee.sampleRate
+            )
+        }
         pickUpEnvelope(state)
         let target = loadFloat(state.pointee.gain)
         let from = state.pointee.appliedGain

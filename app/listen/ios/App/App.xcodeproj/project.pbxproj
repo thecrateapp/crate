@@ -20,7 +20,9 @@
 		214137C9434ABD311183F972 /* NativeQueueStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF0DBA9CCBAB3CF011A60CC /* NativeQueueStateTests.swift */; };
 		2569C23E62FA62D4ECA9003D /* Pods_App.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 98DE6ED76CEB3D5E120773DF /* Pods_App.framework */; };
 		26131B52C33ED6EB31A8234E /* NativeStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D569FC4FACD44A6063FF30 /* NativeStreamLoader.swift */; };
+		29A9B584477E56778F642E0C /* NativeEqTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C99194DEFFE956064D29E42 /* NativeEqTests.swift */; };
 		2A573D2BC66A00903AC1FAF6 /* NativeDeckSpikeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D268E7ED5C84201ACA3FA8B3 /* NativeDeckSpikeTests.swift */; };
+		2B151855BE0A2430CAEE2AE3 /* NativeEqState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA6F663681F8CC5CE91F2E4 /* NativeEqState.swift */; };
 		2D46EC5BECA557046B8CBC08 /* NativeMixControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27DD8FE2EA6A30A475A402DC /* NativeMixControllerTests.swift */; };
 		2EA50DC3429D7A8189747D29 /* CrateSocialSharePluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C1999C666237C814E47009 /* CrateSocialSharePluginTests.swift */; };
 		2F094757F18CB990BA6D716D /* DeckAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = C59AC9B55EDD58636496E3D3 /* DeckAudioTap.swift */; };
@@ -66,6 +68,8 @@
 		92993FDCB60E7724527FBD4C /* NativeMixState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71FF2110844CAFF4FD70F57C /* NativeMixState.swift */; };
 		9345D6600EB81872ABA96AE9 /* NativePlayEventCheckpoints.swift in Sources */ = {isa = PBXBuildFile; fileRef = 582C5F67EA78A871BB5E4CDD /* NativePlayEventCheckpoints.swift */; };
 		94B12AB2E29D8FADA9C6130E /* NativeMixCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9937081BB10A73A77119B6AF /* NativeMixCoordinatorTests.swift */; };
+		997685374313DD7A83F76AB0 /* NativeEqIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C00F06FD3A0AFD74D25C003 /* NativeEqIntegrationTests.swift */; };
+		9A2EDA42FC5D0077E59D198B /* DeckEqualizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AC0C9E2240ABE868A5DE587 /* DeckEqualizer.swift */; };
 		9BEF588DEBB385503FB817B2 /* NativePlaybackTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B47A97627BC0283BB58E4364 /* NativePlaybackTelemetry.swift */; };
 		9F6C43FD8847C1C9C8BAC978 /* NativeContinuationClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB15732FCFFC9789B2992FE3 /* NativeContinuationClient.swift */; };
 		9FBF1058801EAF4530492D33 /* PluginEventRetention.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09F400165E08766C5DEF4145 /* PluginEventRetention.swift */; };
@@ -116,6 +120,7 @@
 
 /* Begin PBXFileReference section */
 		09F400165E08766C5DEF4145 /* PluginEventRetention.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PluginEventRetention.swift; sourceTree = "<group>"; };
+		0C99194DEFFE956064D29E42 /* NativeEqTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeEqTests.swift; sourceTree = "<group>"; };
 		0DF0DBA9CCBAB3CF011A60CC /* NativeQueueStateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeQueueStateTests.swift; sourceTree = "<group>"; };
 		0E8579B034D675EECC32F4CC /* Pods_AppTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_AppTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SecureSessionStoreTests.swift; sourceTree = "<group>"; };
@@ -142,6 +147,7 @@
 		41A15FA7AC45724050187733 /* CrateNativePlaybackPluginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateNativePlaybackPluginTests.swift; sourceTree = "<group>"; };
 		49727DC7F2C7BE2DEE6A5204 /* AudioSessionCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinatorTests.swift; sourceTree = "<group>"; };
 		4A71CFD9C72A7A71786CE41A /* CrateAtomics.c */ = {isa = PBXFileReference; includeInIndex = 1; path = CrateAtomics.c; sourceTree = "<group>"; };
+		4C00F06FD3A0AFD74D25C003 /* NativeEqIntegrationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeEqIntegrationTests.swift; sourceTree = "<group>"; };
 		4E4261629C10CBB3859F4CED /* MediaSessionArtworkStateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaSessionArtworkStateTests.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -175,6 +181,7 @@
 		872DDAF55E5B1B6B8B8EF807 /* NativeAtomic.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeAtomic.swift; sourceTree = "<group>"; };
 		87655347CC83A64D66ABDD9B /* Pods-AppTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AppTests.release.xcconfig"; path = "Target Support Files/Pods-AppTests/Pods-AppTests.release.xcconfig"; sourceTree = "<group>"; };
 		883F33504E0841E13924EB51 /* NativeDurableEventLogTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeDurableEventLogTests.swift; sourceTree = "<group>"; };
+		8AC0C9E2240ABE868A5DE587 /* DeckEqualizer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeckEqualizer.swift; sourceTree = "<group>"; };
 		8D16AF4394BACAC4A873B9A4 /* NativeContinuationClientTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeContinuationClientTests.swift; sourceTree = "<group>"; };
 		8D92DA1E2FB941B1D76B2E3D /* AudioSessionCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinator.swift; sourceTree = "<group>"; };
 		900B3D0ADFF3BCC6E221F5FF /* SpikeAnalysis.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpikeAnalysis.swift; sourceTree = "<group>"; };
@@ -220,6 +227,7 @@
 		F8A7924C774E58FB7BAE2018 /* NativePayload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePayload.swift; sourceTree = "<group>"; };
 		FB9FFFC715BF012D373D89F6 /* Pods-AppTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AppTests.debug.xcconfig"; path = "Target Support Files/Pods-AppTests/Pods-AppTests.debug.xcconfig"; sourceTree = "<group>"; };
 		FC0751F01FED442D1AE2EE5E /* NativeOutputPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeOutputPicker.swift; sourceTree = "<group>"; };
+		FEA6F663681F8CC5CE91F2E4 /* NativeEqState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeEqState.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -365,6 +373,8 @@
 				785FBE42ADE8DEF3FE357EE4 /* NativeMixController.swift */,
 				24A70704BDD2DBF01F4847B5 /* NativeMixTrigger.swift */,
 				71FF2110844CAFF4FD70F57C /* NativeMixState.swift */,
+				FEA6F663681F8CC5CE91F2E4 /* NativeEqState.swift */,
+				8AC0C9E2240ABE868A5DE587 /* DeckEqualizer.swift */,
 			);
 			name = Playback;
 			path = Playback;
@@ -409,6 +419,8 @@
 				27DD8FE2EA6A30A475A402DC /* NativeMixControllerTests.swift */,
 				9937081BB10A73A77119B6AF /* NativeMixCoordinatorTests.swift */,
 				7DEE42499C367F5C07823BCB /* NativeMixIntegrationTests.swift */,
+				0C99194DEFFE956064D29E42 /* NativeEqTests.swift */,
+				4C00F06FD3A0AFD74D25C003 /* NativeEqIntegrationTests.swift */,
 			);
 			name = AppTests;
 			path = AppTests;
@@ -660,6 +672,8 @@
 				2D46EC5BECA557046B8CBC08 /* NativeMixControllerTests.swift in Sources */,
 				94B12AB2E29D8FADA9C6130E /* NativeMixCoordinatorTests.swift in Sources */,
 				87D092C9CE8BE3B2D87C0815 /* NativeMixIntegrationTests.swift in Sources */,
+				29A9B584477E56778F642E0C /* NativeEqTests.swift in Sources */,
+				997685374313DD7A83F76AB0 /* NativeEqIntegrationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -716,6 +730,8 @@
 				596C53DF43F4D3523EE74973 /* NativeMixController.swift in Sources */,
 				16B790D61082EB0696EF22EB /* NativeMixTrigger.swift in Sources */,
 				92993FDCB60E7724527FBD4C /* NativeMixState.swift in Sources */,
+				2B151855BE0A2430CAEE2AE3 /* NativeEqState.swift in Sources */,
+				9A2EDA42FC5D0077E59D198B /* DeckEqualizer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

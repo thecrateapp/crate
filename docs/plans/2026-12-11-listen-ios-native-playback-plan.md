@@ -79,6 +79,7 @@ y un resultado vacío hasta que se ejecute.
 | D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                      | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3    |           |
 | D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida             | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas      |           |
 | D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente      | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla        |           |
+| D-17 | 5    | EQ sin clics audibles al mover bandas, al aplicar un preset y al activarla o desactivarla                | Arrastrar bandas y cambiar presets con un tono y con música sonando       |           |
 
 ---
 
@@ -963,6 +964,91 @@ Riesgos:
 - `NativeEqState` de 10 bandas (32 Hz-16 kHz) con rampas, aplicado en el tap de cada deck.
 - **Tests:** respuesta en frecuencia de la captura con ruido rosa frente a las ganancias; sin
   discontinuidades al cambiar la EQ.
+
+**Estado (2026-12-12).** Hecha en un commit local.
+
+- **Filtros.** Los de `PcmBusEqualizer`, el ecualizador que usa Android con el bus PCM: un biquad
+  peaking RBJ por banda (32 Hz–16 kHz), Q 1,41 y ganancias limitadas a ±12 dB. Sin preamp ni
+  limitador, como en Android. `NativeEqController` (el `Equalizer` del sistema) no se porta,
+  porque Android no lo usa con el bus activo.
+- **Qué ganancias se aplican.** `NativeEqState.resolve` sigue a `applyEqForCurrentTrack`:
+  - las `eqGains` de la pista si las trae y, si no, las globales;
+  - plano si la EQ está apagada.
+
+  El coordinador lo aplica en `setEq`, en `setQueue` y en cada `trackChanged`, también en el
+  relevo de una mezcla, y emite `eqChanged` con las claves del fixture. iOS no tiene
+  `audioSessionId` y envía 0, el valor «sin sesión» de Android.
+
+- **Publicación.** `NativeEqParameters` calcula en main los coeficientes de doce frecuencias de
+  muestreo (8–192 kHz) y los publica en un doble búfer de `CrateAtomicDoubles`. Es un tipo nuevo
+  del puente C11: un array de dobles atómicos relajados con barreras de liberación y adquisición.
+  Una generación atómica indica la ranura viva.
+  - El tap lee la cabecera y los coeficientes de su frecuencia. Solo los acepta si la generación
+    no cambió durante la lectura; si cambió, lo intenta en el bloque siguiente.
+  - No reserva memoria ni usa locks. Los búferes del tap se reservan al crear `DeckAudioTap`.
+  - Los dos decks comparten una instancia, así que aplican la misma EQ, como el bus de Android.
+- **Rampas.** El tap interpola los cinco coeficientes de cada banda muestra a muestra desde donde
+  están hasta el objetivo, con una curva smoothstep, y conserva el estado del filtro.
+  - Cada par `(a1, a2)` intermedio es combinación convexa de dos estables, así que el filtro sigue
+    siendo estable durante la rampa.
+  - Un cambio a mitad de rampa parte de los coeficientes interpolados.
+  - El primer bloque de un tap aplica el objetivo directamente, sin rampa.
+  - Plano y terminado, el tap filtra 100 ms más y después se salta la EQ y borra su estado.
+- **JS.** La UI ya se activaba con `nativeEngine.eq` (`FullscreenPlayer`, `usePlayerBarController`
+  y `PlaybackSection`) y no depende de WebAudio. Había un fallo: `useEqualizerRuntime` solo
+  enviaba la curva al montar o al cambiar la EQ. En iOS la capacidad llega después, con
+  `getCapabilities`, así que la EQ guardada no se aplicaba hasta tocarla. Ahora el efecto depende
+  de `useNativeCapabilities().eq`. `ExtendedPlayer` (escritorio) sigue con `canUseWebAudioEffects`,
+  igual que en Android.
+- **Contrato.** Sin métodos ni eventos nuevos: `setEq` y `eqChanged` ya estaban en los fixtures.
+  `getCapabilities` devuelve `eq: true`.
+
+Tests:
+
+- `NativeEqTests` (18):
+  - los 6 de `PcmBusEqualizerTest` sobre el tap a 48 kHz;
+  - los 3 de `NativeEqControllerTest` en forma de iOS: decks que comparten parámetros, la EQ que
+    sigue tras un cambio de pista y el apagado a plano;
+  - 9 propios: bandas y Q, coeficientes, resolución, frecuencias, ranuras, canales, primer
+    bloque, ausencia de clics y `eqChanged` frente al fixture.
+- `NativeEqIntegrationTests` (2, unos 12 s), con un `NativeDeck` real y la captura del tap:
+
+  | Medida                                                             | Umbral                       | Medido             | Justificación                                                                                                                                    |
+  | ------------------------------------------------------------------ | ---------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Respuesta con ruido rosa frente a la cascada analítica (19 puntos) | ≤ 0,25 dB                    | 0,18 dB            | Estimador H1 sobre captura y fuente alineadas a la muestra; el spike midió ≤ 0,001 dB de error de ganancia, el resto es el borde de las ventanas |
+  | Bandas con ganancia (±6/±9 dB) frente a su ganancia                | ≤ 1,5 dB                     | Dentro             | Con Q 1,41 las bandas a dos octavas aún suman en torno a 1 dB                                                                                    |
+  | Cuarta diferencia con 0 → +12 → −12 dB → plano durante la pista    | ≤ 1,05 × la meseta de +12 dB | 1,00 × (4,09·10⁻⁴) | Un tono limpio de amplitud A da A·(2π·f/fs)⁴; un escalón s da hasta 3s                                                                           |
+
+- Vitest: `use-equalizer-runtime-native.test.tsx` (2) y el test de capacidades de iOS.
+
+Comprobado por mutación: 16 mutaciones en Swift y una en JS, cada una rompe al menos un test.
+Cubren coeficientes por subbloque en vez de por muestra, rampa lineal en vez de smoothstep (solo
+la detecta la prueba con deck real), sin rampa, primer bloque con rampa, sin bypass, estado
+compartido entre canales, Q, frecuencia de muestreo, ganancias de pista, aplicación en el cambio
+de pista y en `setEq`, EQ apagada que sigue sonando, deck sin EQ, rampa mínima, capacidad, ranura
+del doble búfer y, en JS, el reenvío al llegar la capacidad.
+
+Desviaciones respecto a Android:
+
+- **Forma de la rampa.** Android sube en dB de forma lineal y cambia los coeficientes por bloque
+  de su bus. iOS los mueve muestra a muestra con smoothstep, porque un bloque del tap dura unos
+  86 ms, casi toda la rampa de 80 ms. Con coeficientes por subbloque de 32 muestras la cuarta
+  diferencia subía 6 veces, y con rampa lineal un 9 %. El primer bloque de una rampa sube menos
+  que en Android; el test portado lo refleja.
+- **Rampa mínima de 20 ms.** Android aplica `rampMs: 0` de golpe; iOS lo convierte en 20 ms para
+  que nunca haya escalón.
+- **Bypass.** Android se salta la banda en cuanto llega a 0 dB; iOS filtra 100 ms más antes de
+  saltarse la EQ, para que no quede el resto del estado como escalón.
+- **Frecuencias no publicadas.** Un tap a una frecuencia que no está entre las doce usa la más
+  cercana, con las bandas algo desplazadas. Las bandas por encima del 45 % de la frecuencia de
+  muestreo quedan planas (16 kHz a 32 kHz o menos).
+
+Riesgos:
+
+- **Clics y CPU en el iPhone.** No se pueden medir en el simulador. D-05 ya cubre la CPU con dos
+  decks y EQ; D-17 cubre los clics al mover la EQ.
+- **Formato del tap.** Solo se ecualiza Float32, como la ganancia. Hasta 8 canales; los demás
+  pasan sin EQ.
 
 ### Tarea 5.3: caché de streams
 

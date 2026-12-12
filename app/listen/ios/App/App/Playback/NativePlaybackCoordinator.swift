@@ -44,6 +44,8 @@ final class NativePlaybackCoordinator {
     private let telemetry: NativePlaybackTelemetry
     private let continuationClient: NativeContinuationClient
     let streamCredentials: NativeStreamCredentials
+    /// The EQ both decks' taps apply; see `applyEqForCurrentTrack`.
+    let eqParameters: NativeEqParameters
     private let sequence = NativeEventSequence()
     let mixController = NativeMixController()
 
@@ -56,7 +58,7 @@ final class NativePlaybackCoordinator {
     private(set) var playbackRate: Float = 1
     private(set) var eqEnabled = false
     private(set) var eqGains = [Float](repeating: 0, count: NativeTrack.eqBandCount)
-    private(set) var eqRampMs = 0
+    private(set) var eqRampMs = NativeEqState.defaultRampMs
     private(set) var ownsSession = false
     private(set) var resumeAuthorizationPending = false
 
@@ -126,9 +128,11 @@ final class NativePlaybackCoordinator {
         scheduler: NativePlaybackScheduling,
         continuationTransport: NativeContinuationTransport = URLSessionContinuationTransport(),
         streamCredentials: NativeStreamCredentials = NativeStreamCredentials(),
+        eqParameters: NativeEqParameters = NativeEqParameters(),
         maxBufferedEvents: Int = maxBufferedEvents
     ) {
         self.streamCredentials = streamCredentials
+        self.eqParameters = eqParameters
         self.deckFactory = deckFactory
         self.checkpointStore = checkpointStore
         self.durableLog = durableLog
@@ -153,15 +157,17 @@ final class NativePlaybackCoordinator {
 
     static func live() throws -> NativePlaybackCoordinator {
         let credentials = NativeStreamCredentials()
+        let eq = NativeEqParameters()
         return NativePlaybackCoordinator(
-            deckFactory: { NativeDeck(credentials: credentials) },
+            deckFactory: { NativeDeck(credentials: credentials, eq: eq) },
             checkpointStore: try PlaybackCheckpointStore.standard(),
             durableLog: try NativeDurableEventLog.standard(maxEntries: maxDurableEvents),
             audioSession: AudioSessionCoordinator(),
             nowPlaying: NowPlayingController(commands: SystemRemoteCommands()),
             networkMonitor: NativeNetworkPathMonitor(),
             scheduler: MainQueuePlaybackScheduler(),
-            streamCredentials: credentials
+            streamCredentials: credentials,
+            eqParameters: eq
         )
     }
 
@@ -609,13 +615,28 @@ final class NativePlaybackCoordinator {
         playbackRate = rate.isFinite ? max(0.25, min(4, rate)) : 1
     }
 
-    /// Stored until the EQ stage lands in the tap (phase 5).
     func setEq(enabled: Bool, gains: [Float], rampMs: Int) {
         eqEnabled = enabled
         eqRampMs = max(0, rampMs)
-        var padded = [Float](repeating: 0, count: NativeTrack.eqBandCount)
-        for index in 0..<min(gains.count, padded.count) { padded[index] = gains[index] }
-        eqGains = padded
+        eqGains = NativeEqState.padded(gains)
+        applyEqForCurrentTrack()
+    }
+
+    /// Ramps both decks to the current track's gains (its own, else the global ones; flat when
+    /// the EQ is off) and emits `eqChanged`, as Android does on `setEq`, `setQueue` and every
+    /// track change. iOS has no audio session id, so it reports 0 (Android's unset id).
+    private func applyEqForCurrentTrack() {
+        guard let track = currentTrack else { return }
+        let resolution = NativeEqState.resolve(enabled: eqEnabled, globalGains: eqGains, trackGains: track.eqGains)
+        eqParameters.publish(gains: resolution.targetGains, rampMs: eqRampMs)
+        var payload = basePayload()
+        payload["enabled"] = eqEnabled
+        payload["applied"] = resolution.isApplied
+        payload["trackId"] = track.id
+        payload["source"] = resolution.source
+        payload["audioSessionId"] = 0
+        payload["gains"] = resolution.gains.map(Double.init)
+        emit("eqChanged", payload)
     }
 
     func shutdown() {
@@ -1219,6 +1240,7 @@ final class NativePlaybackCoordinator {
         payload["durationMs"] = durationMs
         payload["isPlaying"] = isPlaying
         emit("trackChanged", payload)
+        applyEqForCurrentTrack()
         maybeRefillQueue()
         emitNearQueueEndIfNeeded()
         publishState(force: forceState)

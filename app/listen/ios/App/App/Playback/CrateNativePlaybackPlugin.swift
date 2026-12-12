@@ -15,8 +15,8 @@ import UIKit
 /// does between `handleOnStop` and `handleOnStart`.
 ///
 /// `setTransitionPlans` accepts gapless and adaptive plans for the current revision; beatmatch
-/// plans play as adaptive crossfades until phase 6. `setEq` only stores its state until the EQ
-/// lands in the tap (task 5.2). `getCapabilities` reports exactly that.
+/// plans play as adaptive crossfades until phase 6. `setEq` ramps the EQ in both decks' taps.
+/// `getCapabilities` reports exactly that.
 @objc(CrateNativePlaybackPlugin)
 class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     nonisolated static let contractVersion = 1
@@ -39,7 +39,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
             "platform": "ios",
             "contractVersion": contractVersion,
             "crossfade": true,
-            "eq": false,
+            "eq": true,
             "beatmatch": false,
             "bassHandoff": false,
             "streamCache": false,
