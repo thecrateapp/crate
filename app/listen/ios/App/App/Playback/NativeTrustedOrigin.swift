@@ -35,12 +35,27 @@ enum NativeTrustedOrigin {
         !of(url, allowLoopbackHttp: allowLoopbackHttp).isEmpty
     }
 
-    /// A redirect to another origin drops the Authorization header.
-    static func redirect(_ request: URLRequest, from original: URL) -> URLRequest {
-        guard let target = request.url, !isSameOrigin(target, original) else { return request }
-        var stripped = request
-        stripped.setValue(nil, forHTTPHeaderField: "Authorization")
-        return stripped
+    /// The Authorization of `original` follows a redirect only to the same trusted origin, and
+    /// is dropped for any other. URLSession strips it on every redirect, the same-origin 307 of
+    /// `/api/catalog/tracks/{id}/stream` included, so it is restored here.
+    static func redirect(
+        _ request: URLRequest,
+        from original: URLRequest,
+        allowLoopbackHttp: Bool = allowsLoopbackHttp
+    ) -> URLRequest {
+        var next = request
+        guard
+            let target = request.url,
+            let source = original.url,
+            isSameOrigin(target, source),
+            isTrusted(target, allowLoopbackHttp: allowLoopbackHttp),
+            let authorization = original.value(forHTTPHeaderField: "Authorization")
+        else {
+            next.setValue(nil, forHTTPHeaderField: "Authorization")
+            return next
+        }
+        next.setValue(authorization, forHTTPHeaderField: "Authorization")
+        return next
     }
 
     private static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {

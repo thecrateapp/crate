@@ -64,6 +64,24 @@ final class NowPlayingControllerTests: XCTestCase {
         XCTAssertTrue(artwork.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
     }
 
+    func testTheArtworkLoaderKeepsTheAuthorizationOnASameOriginRedirect() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NowPlayingControllerTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Self.png().write(to: directory.appendingPathComponent("cover.png"))
+        let server = try SpikeHTTPServer(root: directory)
+        try await server.start()
+        defer { server.stop() }
+        server.redirect("same", to: "/cover.png", status: "307 Temporary Redirect")
+
+        let data = await load(URLSessionArtworkLoader(), "http://127.0.0.1:\(server.port)/same")
+
+        XCTAssertNotNil(data)
+        XCTAssertEqual(server.requests.map(\.path), ["same", "cover.png"])
+        XCTAssertEqual(server.requests.map(\.authorized), [true, true])
+    }
+
     func testTheArtworkLoaderDropsTheAuthorizationOnACrossOriginRedirect() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("NowPlayingControllerTests-\(UUID().uuidString)", isDirectory: true)

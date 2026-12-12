@@ -132,7 +132,7 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
             return
         }
         if let info = entry.request.contentInformationRequest {
-            info.contentType = Self.contentType(mimeType: http.mimeType, url: source.url)
+            info.contentType = Self.contentType(mimeType: http.mimeType, url: http.url ?? source.url)
             info.contentLength = Self.totalLength(http) ?? max(0, http.expectedContentLength)
             info.isByteRangeAccessSupported = http.statusCode == 206
                 || (http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased().contains("bytes") ?? false)
@@ -199,7 +199,11 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        completionHandler(NativeTrustedOrigin.redirect(request, from: source.url))
+        guard let original = task.originalRequest else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(NativeTrustedOrigin.redirect(request, from: original))
     }
 
     // MARK: - Requests

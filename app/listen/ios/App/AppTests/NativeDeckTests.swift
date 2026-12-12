@@ -49,6 +49,28 @@ final class NativeDeckTests: XCTestCase {
         XCTAssertTrue(requests.allSatisfy { $0.authorized && $0.range != nil && $0.path == "tone.wav" })
     }
 
+    func testASameOriginRedirectKeepsTheTrackAuthorization() async throws {
+        server.redirect("stream", to: "/tone.wav", status: "307 Temporary Redirect")
+        let deck = makeDeck()
+        deck.load(track(name: "stream"), startPositionMs: 0)
+        try await waitFor { deck.status == .ready }
+
+        let requests = server.requests
+        XCTAssertTrue(requests.contains { $0.path == "tone.wav" })
+        XCTAssertTrue(requests.allSatisfy(\.authorized))
+    }
+
+    func testACrossOriginRedirectDropsTheTrackAuthorization() async throws {
+        server.redirect("stream", to: "http://localhost:\(server.port)/tone.wav", status: "307 Temporary Redirect")
+        let deck = makeDeck()
+        deck.load(track(name: "stream"), startPositionMs: 0)
+        try await waitFor { self.failureEvent() != nil }
+
+        let followed = server.requests.filter { $0.path == "tone.wav" }
+        XCTAssertFalse(followed.isEmpty)
+        XCTAssertTrue(followed.allSatisfy { !$0.authorized })
+    }
+
     func testAScheduledStartSoundsAtTheRequestedHostTime() async throws {
         let deck = makeDeck()
         deck.load(track(), startPositionMs: 0)
@@ -201,15 +223,24 @@ final class NativeDeckTests: XCTestCase {
         XCTAssertEqual(NativeStreamLoader.contentType(mimeType: nil, url: stream), "public.audio")
     }
 
-    func testCrossOriginRedirectsDropTheAuthorizationHeader() {
-        let original = URL(string: "https://api.example/api/tracks/1/stream")!
-        var sameOrigin = URLRequest(url: URL(string: "https://api.example/api/stream/abc")!)
-        sameOrigin.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
-        var otherOrigin = URLRequest(url: URL(string: "https://cdn.example/abc")!)
-        otherOrigin.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+    func testRedirectsKeepTheAuthorizationOnlyWithinTheTrustedOrigin() {
+        var original = URLRequest(url: URL(string: "https://api.example/api/catalog/tracks/1/stream")!)
+        original.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+        func authorization(after target: String, from original: URLRequest = original) -> String? {
+            // URLSession has already stripped the header from the redirected request.
+            NativeTrustedOrigin.redirect(URLRequest(url: URL(string: target)!), from: original, allowLoopbackHttp: false)
+                .value(forHTTPHeaderField: "Authorization")
+        }
+        var leaked = URLRequest(url: URL(string: "https://cdn.example/abc")!)
+        leaked.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
 
-        XCTAssertEqual(NativeTrustedOrigin.redirect(sameOrigin, from: original).value(forHTTPHeaderField: "Authorization"), "Bearer secret")
-        XCTAssertNil(NativeTrustedOrigin.redirect(otherOrigin, from: original).value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(authorization(after: "https://api.example/api/stream/abc"), "Bearer secret")
+        XCTAssertEqual(authorization(after: "https://API.example/x"), "Bearer secret")
+        XCTAssertNil(authorization(after: "https://cdn.example/abc"))
+        XCTAssertNil(authorization(after: "https://api.example:8443/abc"))
+        XCTAssertNil(authorization(after: "http://api.example/abc"))
+        XCTAssertNil(authorization(after: "https://api.example/abc", from: URLRequest(url: original.url!)))
+        XCTAssertNil(NativeTrustedOrigin.redirect(leaked, from: original).value(forHTTPHeaderField: "Authorization"))
     }
 
     func testCredentialsGoOnlyToTrustedOriginsLikeAndroid() {

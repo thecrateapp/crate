@@ -18,7 +18,7 @@ final class SpikeHTTPServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.cratemusic.spike.http")
     private var log: [Request] = []
     private var isRevoked = false
-    private var redirects: [String: String] = [:]
+    private var redirects: [String: (status: String, location: String)] = [:]
 
     init(root: URL) throws {
         self.root = root
@@ -36,9 +36,10 @@ final class SpikeHTTPServer: @unchecked Sendable {
         queue.sync { isRevoked = true }
     }
 
-    /// Answers `name` with a 302 to `location`, before checking the token.
-    func redirect(_ name: String, to location: String) {
-        queue.sync { redirects[name] = location }
+    /// Answers `name` with a redirect (302 unless `status` says otherwise) to `location`, before
+    /// checking the token.
+    func redirect(_ name: String, to location: String, status: String = "302 Found") {
+        queue.sync { redirects[name] = (status, location) }
     }
 
     func start() async throws {
@@ -101,8 +102,8 @@ final class SpikeHTTPServer: @unchecked Sendable {
         let name = String(requestLine[1].dropFirst())
         let authorized = headers["authorization"] == Self.authorization
         log.append(Request(method: method, path: name, range: headers["range"], authorized: authorized))
-        if let location = redirects[name] {
-            return send(connection, status: "302 Found", headers: ["Location": location])
+        if let redirect = redirects[name] {
+            return send(connection, status: redirect.status, headers: ["Location": redirect.location])
         }
         guard authorized, !isRevoked else {
             return send(connection, status: "401 Unauthorized")

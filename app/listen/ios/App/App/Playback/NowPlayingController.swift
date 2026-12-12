@@ -82,7 +82,7 @@ protocol NowPlayingArtworkLoading: AnyObject {
 }
 
 /// Artwork requests carry the track's artwork authorization only in memory: ephemeral session,
-/// no cache, no cookies, and no Authorization after a redirect to another origin.
+/// no cache, no cookies, and the Authorization follows a redirect only within its trusted origin.
 final class URLSessionArtworkLoader: NowPlayingArtworkLoading {
     private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
         func urlSession(
@@ -92,7 +92,7 @@ final class URLSessionArtworkLoader: NowPlayingArtworkLoading {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            guard let original = task.originalRequest?.url else {
+            guard let original = task.originalRequest else {
                 completionHandler(nil)
                 return
             }
