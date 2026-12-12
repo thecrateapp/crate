@@ -57,17 +57,11 @@ let capabilitiesRequest: Promise<NativePlaybackCapabilities | null> | null =
 const capabilityListeners = new Set<() => void>();
 
 /**
- * iOS plays through its native engine only in builds made with
- * VITE_IOS_NATIVE_PLAYER=true (development builds; release builds refuse the
- * flag) whose shell registers the plugin, until the engine replaces the web
- * one for good.
+ * The iOS shell plays only through its native engine. A shell without the
+ * plugin cannot play at all, so it is not treated as a native runtime.
  */
 function isIosNativePlayerEnabled(): boolean {
-  return (
-    isIosNative &&
-    import.meta.env.VITE_IOS_NATIVE_PLAYER === "true" &&
-    Capacitor.isPluginAvailable(NATIVE_PLAYBACK_PLUGIN)
-  );
+  return isIosNative && Capacitor.isPluginAvailable(NATIVE_PLAYBACK_PLUGIN);
 }
 
 /**

@@ -9,7 +9,7 @@ final class ArtworkDownsamplerTests: XCTestCase {
         let encoded = try makeJpeg(width: 2048, height: 1536)
 
         let thumbnail = try XCTUnwrap(
-            CrateArtworkDownsampler.decode(data: encoded, maxPixelSize: 512)
+            ArtworkDownsampler.decode(data: encoded, maxPixelSize: 512)
         )
 
         XCTAssertLessThanOrEqual(max(thumbnail.width, thumbnail.height), 512)

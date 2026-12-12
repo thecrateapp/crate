@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-enum CrateArtworkDownsampler {
+enum ArtworkDownsampler {
     static func decode(data: Data, maxPixelSize: Int = 1024) -> CGImage? {
         guard
             maxPixelSize > 0,

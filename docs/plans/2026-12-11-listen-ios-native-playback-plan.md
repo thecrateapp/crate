@@ -27,9 +27,8 @@ capacidades.
 - **CI:** `macos-15` usa otra versión de Xcode. La tarea 0.1 fija el Xcode y el destino de CI y
   registra la diferencia con el entorno local.
 - El motor nativo **sustituye al web en iOS** al cerrar la fase 4 (tarea 4.3), sin fallback ni
-  preferencia para desactivarlo. Hasta entonces convive con el web detrás del flag de build
-  `VITE_IOS_NATIVE_PLAYER` (solo en builds de desarrollo). `GaplessWebEngine` se mantiene para web
-  y Tauri.
+  preferencia para desactivarlo. Hasta el corte convivió con el web detrás de un flag de build solo
+  para desarrollo, que el corte borró. `GaplessWebEngine` se mantiene para web y Tauri.
 - No se invierte en código que el corte va a borrar: los arreglos de la fase 0 en
   `CrateMediaSessionPlugin` se limitan a lo que pasa al motor nativo (máquinas de estado) y a lo
   que puede colgar o corromper estado mientras siga en producción.
@@ -467,9 +466,8 @@ D-06 y D-07 ya estaban en la tabla de pendientes.
 **Prueba manual en simulador (pendiente, Diego).** El agente no puede bloquear el simulador.
 Pasos:
 
-1. Build de desarrollo con el motor nativo y sincronización:
-   `cd app/listen && VITE_IOS_NATIVE_PLAYER=true npm run build:cap:debug`.
-   `assert-release-mobile-config.mjs` impide que el flag llegue a un build de release.
+1. Build de desarrollo y sincronización: `cd app/listen && npm run build:cap:debug`. Desde el
+   corte (tarea 4.3) el motor nativo es el único en iOS y no hace falta ningún flag.
 2. `npm run cap:ios`. En Xcode: esquema `App`, configuración Debug, destino
    `Crate iPhone 13 iOS 18.2`. Ejecutar.
 3. Iniciar sesión en un servidor con un álbum de al menos 4 pistas, mejor de más de 15 min.
@@ -670,8 +668,8 @@ XCTest: 282 tests en verde.
 
 1. Instalar Additional Tools for Xcode y activar Network Link Conditioner en el Mac. El simulador
    usa la red del Mac.
-2. Build de desarrollo con el motor nativo
-   (`cd app/listen && VITE_IOS_NATIVE_PLAYER=true npm run build:cap:debug`, `npm run cap:ios`).
+2. Build de desarrollo (`cd app/listen && npm run build:cap:debug`, `npm run cap:ios`). Desde el
+   corte el motor nativo es el único en iOS.
    Ejecutar en `Crate iPhone 13 iOS 18.2`.
 3. Iniciar una radio de artista y pasar la app a segundo plano (Device > Home, ⇧⌘H).
 4. Dejarla sonar al menos 30 min, mejor 2 h.
@@ -706,6 +704,119 @@ Diseño §8.3. Un solo commit de corte tras 4.1 y 4.2 verdes.
 - **Verificación:** Vitest de Listen completo, `xcodebuild test`, build de simulador; en simulador,
   arranque en frío, álbum, radio, offline con modo avión y reanudación tras kill con el motor
   nativo como único camino.
+
+**Estado (2026-12-12).** Hecha en un commit local de corte. Queda la prueba manual en simulador
+(ver «Cierre de la fase 4»).
+
+- **Gating.** `isNativePlayerAvailable()` es true en iOS siempre que el shell registre
+  `CrateNativePlayback`. Un shell sin el plugin no tiene motor nativo, pero no existe: el bundle
+  JS va con su shell. `VITE_IOS_NATIVE_PLAYER` desaparece del runtime, de `vite-env.d.ts`, de
+  sus tests y de `assert-release-mobile-config.mjs`, que vuelve a su versión anterior al flag
+  (sin `releaseMobileEnv` ni `loadEnv`). Android no cambia.
+- **Swift borrado.** `CrateMediaSessionPlugin.swift`, su registro en `BridgeViewController`,
+  `CrateMediaSessionPluginTests` (7 tests) y `RemoteCommandConfigurationTests` (1 test). Este
+  último comprobaba que el plugin viejo configuraba los comandos remotos al cargar; el motor
+  nativo los registra al reclamar la sesión y ya lo cubre `NowPlayingControllerTests`.
+- **Swift movido a `Playback/`, con los tipos renombrados sin el prefijo del plugin borrado.**
+  Los cuatro los usa el motor:
+  - `MediaSessionInterruptionState` y `AudioSessionActivationState` (mismo fichero, como antes),
+    desde `AudioSessionCoordinator`.
+  - `MediaSessionArtworkState`, desde `NowPlayingController`.
+  - `ArtworkDownsampler`, desde `NowPlayingController`.
+    Sus tests siguen en `AppTests/` con los nombres nuevos.
+- **Salida de audio en iOS.** El menú de salida pedía capacidades y ruta actual al plugin viejo;
+  sin él, el destino AirPlay quedaba no disponible. Ahora:
+  - Las capacidades de iOS son fijas en JS (selector de rutas sí, conmutador de Android no).
+  - `getCurrentRoute` es un método nuevo de `CrateNativePlayback` en `iosMethods` (fixtures,
+    Vitest y XCTest). El contrato de Android no cambia. El nombre de la ruta es el del sistema;
+    si no hay, JS usa su texto por defecto.
+  - Desviación: iOS no emite `routeChanged`. El menú relee la ruta al abrirse y al recuperar el
+    foco la ventana; con el menú abierto no se actualiza solo al cambiar de salida.
+- **JS borrado.** `src/lib/native-media-session.ts` y su test: con el motor nativo en Android e
+  iOS ya no lo usaba nadie. Con él se van, en `use-media-session.ts`, el listener de `control`,
+  la marca de intención de reproducir y el envío de Now Playing al plugin, y en
+  `use-player-transport-controls.ts` las llamadas a `cancelNativeMediaSessionResume` y
+  `markNativeMediaSessionPlayingIntent`, junto con `PlayerPauseOptions.preserveNativeResume`.
+  En Android esas llamadas ya no tenían efecto: `cancelPendingResume` es un no-op en
+  `CrateMediaSessionPlugin.java` y el resto se saltaba con el motor nativo. Se borran sus tests
+  (2 de interrupción en `use-media-session.test.tsx`, uno de motor nativo que ya cubre el de
+  shells nativos, y 3 de intención en `use-player-queue-actions.test.ts`).
+- **JS que se queda.** `native-media-session-bridge.ts` queda solo con el enrutado de salida de
+  Android (`getOutputCapabilities`, `getCurrentRoute`, `showSystemOutputSwitcher`,
+  `routeChanged`); `CrateMediaSessionPlugin.java` no cambia.
+- **Ramas de iOS del camino web: ninguna se borra.** Todas son de `isIosRuntime` o
+  `isIosBrowser`, que incluyen la PWA en Safari de iOS, y esa sigue en el motor web:
+  - `mobile-audio-mode.ts` (`isMobileAudioRuntime`) y sus usos en `gapless-player.ts`
+    (`persistentHTML5Audio`, `loadLimit`) y `player-smart-transition.ts`.
+  - `use-media-session.ts`: acciones de la Media Session web sin saltos de 10 s en Safari de
+    iOS.
+  - `offline-assets.ts` (límite de almacenamiento de Safari), `capacitor-init.ts` (altura del
+    viewport y teclado), `gapless-player-audio-recovery.ts` (estado `interrupted` de WebKit, que
+    también afecta a Tauri en macOS).
+  - `playback-qoe.ts` y `listen-device.ts` usan `isIosNative` para telemetría e identidad, no
+    para el motor.
+    El refill y el tracker de escuchas de JS tampoco eran solo de iOS: el tracker sigue
+    reportando las colas de JS en iOS (tarea 4.1) y el refill lo usan web, Tauri y las colas de JS.
+- **CI.** `build-ios.yml` deja de pasar `native-media-session.test.ts` al paso de contratos y
+  pasa `native-output-router.test.ts` y `native-playback-contract.test.ts`. `build-android.yml`
+  también lo pasaba y se quita. No se ejecutó ningún workflow.
+- **Documentación.** `smart-mix-operations.md` apuntaba al plugin borrado en su lista de fuentes;
+  ahora apunta a `Playback/CrateNativePlaybackPlugin.swift`. Los pasos manuales de las tareas 3.4
+  y 4.2 ya no usan el flag.
+
+### Cierre de la fase 4
+
+**Estado (2026-12-12).** Las tareas 4.1 a 4.3 están hechas en commits locales. El motor nativo es
+el único camino de reproducción en iOS. Quedan las pruebas manuales en simulador de las tareas 3.4,
+4.2 y 4.3, que hace Diego, y las filas de dispositivo D-08 y D-09.
+
+Comprobaciones (suite completa, una vez al final):
+
+| Comprobación                                    | Resultado                                                  |
+| ----------------------------------------------- | ---------------------------------------------------------- |
+| XCTest (`xcodebuild test`, iOS 18.2)            | 276 tests (282 antes: −8 del plugin viejo, +2 de la ruta)  |
+| Vitest de Listen                                | 4.603 tests pasan, 4 se saltan                             |
+| Escritorio (typecheck y Vitest)                 | 95 tests                                                   |
+| typecheck, lint, i18n:check y Prettier          | En verde                                                   |
+| `build` y `check:bundle`                        | 228.337 bytes gzip de JS inicial (presupuesto 307.200)     |
+| Tests de scripts (`node --test`)                | 20 tests                                                   |
+| JUnit (`testDebugUnitTest`, fixtures cambiados) | 530 tests                                                  |
+| Build de simulador Debug y Release              | En verde (Release con `CRATE_ALLOW_DEFAULT_CAST_RECEIVER`) |
+| Arranque en frío en `Crate iPhone 13 iOS 18.2`  | Sin cierre; pantalla de servidor y plugin cargado          |
+
+El agente no pudo probar en simulador lo que necesita un servidor con sesión, el modo avión ni
+matar la app con música sonando.
+
+**Prueba manual en simulador (pendiente, Diego).** Con el motor nativo como único camino:
+
+1. Build y sincronización: `cd app/listen && npm run build:cap:debug`, `npm run cap:ios`. En
+   Xcode: esquema `App`, Debug, `Crate iPhone 13 iOS 18.2`.
+2. **Arranque en frío.** Borrar la app del simulador, instalarla y abrirla.
+   - Esperado: sin cierre; tras iniciar sesión, la home carga.
+   - Esperado: en Safari > Desarrollo, `Capacitor.isPluginAvailable("CrateNativePlayback")` es
+     `true` y la WebView no pide audio.
+3. **Álbum.** Reproducir un álbum de al menos 4 pistas, bloquear (⌘L) y esperar dos cambios de
+   pista.
+   - Esperado: relevos sin hueco; Now Playing con carátula, duración y progreso; un solo Now
+     Playing y cada comando de la pantalla de bloqueo actúa una vez.
+   - Esperado: el menú de salida muestra la ruta actual y abre el selector de AirPlay.
+4. **Radio.** Iniciar una radio de artista y pasar la app a segundo plano (⇧⌘H) 10 min.
+   - Esperado: la cola crece sola y, al volver, la UI muestra las pistas añadidas y el historial
+     tiene una escucha por pista.
+5. **Offline con modo avión.** Descargar un álbum, activar el perfil «100% Loss» de Network Link
+   Conditioner (el simulador no tiene modo avión) y reproducirlo.
+   - Esperado: suena desde el fichero local, con carátula, y no aparecen errores de red en la UI.
+6. **Reanudación tras kill.** Con una pista sonando en mitad, matar la app (Device > App
+   Switcher, deslizar hacia arriba) y abrirla de nuevo.
+   - Esperado: la cola, la pista y la posición se restauran y play sigue donde estaba.
+7. Anotar aquí el resultado (fecha, build y desviaciones).
+
+Resultado:
+
+**Pendiente para Diego:**
+
+- Las pruebas manuales en simulador de las tareas 3.4 y 4.2 y la de arriba.
+- Las filas de dispositivo de las fases 3 y 4, en especial D-08, D-09 y D-14.
 
 ---
 

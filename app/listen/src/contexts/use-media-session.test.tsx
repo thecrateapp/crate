@@ -1,17 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { NativeMediaControlEvent } from "@/lib/native-media-session-bridge";
 import { syncDesktopMediaSession } from "@/lib/desktop-tray";
 import {
   clearMediaAccessTickets,
   setMediaAccessTickets,
 } from "@/lib/media-access";
-import {
-  onNativeMediaControl,
-  stopNativeMediaSession,
-  syncNativeMediaSession,
-} from "@/lib/native-media-session";
 import { getCurrentServerId } from "@/lib/server-store";
 
 import type { Track } from "./player-types";
@@ -21,12 +15,6 @@ const runtime = vi.hoisted(() => ({
   isNative: false,
   isIosBrowser: false,
   isTauriRuntime: false,
-  nativePlayer: false,
-}));
-const nativeMediaSession = vi.hoisted(() => ({
-  cancelPendingResume: vi.fn(async () => {}),
-  controlListener: null as ((event: NativeMediaControlEvent) => void) | null,
-  resumeAllowed: true,
 }));
 
 vi.mock("@/lib/capacitor-runtime", () => ({
@@ -38,32 +26,12 @@ vi.mock("@/lib/capacitor-runtime", () => ({
   },
 }));
 
-vi.mock("@/lib/native-playback-engine", () => ({
-  isNativePlayerAvailable: () => runtime.nativePlayer,
-}));
-
 vi.mock("@/lib/api", () => ({
   resolveMaybeApiAssetUrl: (value: string | undefined) => value ?? "",
 }));
 
 vi.mock("@/lib/desktop-tray", () => ({
   syncDesktopMediaSession: vi.fn(),
-}));
-
-vi.mock("@/lib/native-media-session", () => ({
-  cancelNativeMediaSessionResume: nativeMediaSession.cancelPendingResume,
-  onNativeMediaControl: vi.fn(
-    async (listener: (event: NativeMediaControlEvent) => void) => {
-      nativeMediaSession.controlListener = listener;
-      return () => {
-        nativeMediaSession.controlListener = null;
-      };
-    },
-  ),
-  markNativeMediaSessionPlayingIntent: vi.fn(),
-  shouldResumeAfterNativeInterruption: () => nativeMediaSession.resumeAllowed,
-  stopNativeMediaSession: vi.fn(async () => {}),
-  syncNativeMediaSession: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/platform", () => ({
@@ -154,9 +122,6 @@ beforeEach(() => {
   runtime.isNative = false;
   runtime.isIosBrowser = false;
   runtime.isTauriRuntime = false;
-  runtime.nativePlayer = false;
-  nativeMediaSession.controlListener = null;
-  nativeMediaSession.resumeAllowed = true;
   vi.clearAllMocks();
   mediaSession = {
     metadata: null,
@@ -362,55 +327,5 @@ describe("useMediaSession", () => {
 
     expect(mediaSession.metadata).not.toBeNull();
     expect(mediaSession.playbackState).toBe("playing");
-  });
-
-  it("preserves native interruption resume for the pause requested by iOS", async () => {
-    runtime.isNative = true;
-    const { rerender } = renderSession(TRACK_A, 0, true);
-    await vi.waitFor(() => {
-      expect(nativeMediaSession.controlListener).not.toBeNull();
-    });
-
-    nativeMediaSession.controlListener?.({
-      control: "pause",
-      source: "audio-interruption",
-    });
-    rerender({ track: TRACK_A, time: 0, playing: false });
-
-    expect(controls.pause).toHaveBeenCalledTimes(1);
-    expect(controls.pause).toHaveBeenCalledWith({ preserveNativeResume: true });
-    expect(nativeMediaSession.cancelPendingResume).not.toHaveBeenCalled();
-  });
-
-  it("ignores an interruption resume invalidated by an explicit pause", async () => {
-    runtime.isNative = true;
-    nativeMediaSession.resumeAllowed = false;
-    renderSession(TRACK_A, 0, false);
-    await vi.waitFor(() => {
-      expect(nativeMediaSession.controlListener).not.toBeNull();
-    });
-
-    nativeMediaSession.controlListener?.({
-      control: "play",
-      source: "audio-interruption-resume",
-    });
-
-    expect(controls.resume).not.toHaveBeenCalled();
-  });
-
-  it("leaves Now Playing and remote commands to the native player", async () => {
-    runtime.isNative = true;
-    runtime.nativePlayer = true;
-    const { rerender } = renderSession(TRACK_A, 0, true);
-    rerender({ track: TRACK_B, time: 12, playing: false });
-    renderSession(undefined, 0, false);
-    await Promise.resolve();
-
-    expect(onNativeMediaControl).not.toHaveBeenCalled();
-    expect(nativeMediaSession.controlListener).toBeNull();
-    expect(syncNativeMediaSession).not.toHaveBeenCalled();
-    expect(stopNativeMediaSession).not.toHaveBeenCalled();
-    expect(mediaSession.metadata).toBeNull();
-    expect(mediaSession.setActionHandler).not.toHaveBeenCalled();
   });
 });

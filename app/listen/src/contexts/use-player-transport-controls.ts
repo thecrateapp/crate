@@ -30,10 +30,6 @@ import {
   castSetVolume,
   isCastSessionActive,
 } from "@/lib/cast-sender";
-import {
-  cancelNativeMediaSessionResume,
-  markNativeMediaSessionPlayingIntent,
-} from "@/lib/native-media-session";
 
 const SOFT_PAUSE_FADE_MS = 220;
 
@@ -83,7 +79,6 @@ export function usePlayerTransportControls({
   const pauseLocal = useCallback(() => {
     cancelQueuePreparation?.();
     resetPlaybackIntelligence?.();
-    void cancelNativeMediaSessionResume();
     cancelSoftInterruption();
     bufferingIntentRef.current = false;
     commitIsBuffering(false);
@@ -109,7 +104,6 @@ export function usePlayerTransportControls({
     cancelSoftInterruption();
     if (resumePlaybackIntelligence?.({ userGesture: true })) return;
     if (!queueRef.current.length) return;
-    markNativeMediaSessionPlayingIntent();
     bufferingIntentRef.current = true;
     commitIsBuffering(true);
     if (isNativePlayerAvailable()) {
@@ -146,9 +140,6 @@ export function usePlayerTransportControls({
     (options?: PlayerPauseOptions) => {
       cancelQueuePreparation?.();
       resetPlaybackIntelligence?.();
-      if (!options?.preserveNativeResume) {
-        void cancelNativeMediaSessionResume();
-      }
       if (isCastSessionActive()) {
         void castPause()
           .then((result) => {
@@ -198,7 +189,6 @@ export function usePlayerTransportControls({
     cancelSoftInterruption();
     if (resumePlaybackIntelligence?.({ userGesture: true })) return;
     if (!queueRef.current.length) return;
-    markNativeMediaSessionPlayingIntent();
     if (isCastSessionActive()) {
       void castPlay()
         .then((result) => {

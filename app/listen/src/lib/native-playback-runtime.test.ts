@@ -58,8 +58,7 @@ const NOTHING_SUPPORTED = {
   nativePlayReporting: false,
 };
 
-function enableIosNativePlayer() {
-  vi.stubEnv("VITE_IOS_NATIVE_PLAYER", "true");
+function installIosPlugin() {
   shell.plugins.add("CrateNativePlayback");
 }
 
@@ -67,7 +66,6 @@ describe("native playback runtime", () => {
   afterEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
-    vi.unstubAllEnvs();
     vi.doUnmock("@/lib/capacitor-runtime");
     shell.plugins.clear();
     plugin.getCapabilities = vi.fn();
@@ -79,13 +77,6 @@ describe("native playback runtime", () => {
     expect(runtime.nativePlayerPlatform()).toBe("android");
     expect(runtime.isNativePlayerAvailable()).toBe(true);
     expect(runtime.isNativeMixRuntime()).toBe(true);
-  });
-
-  it("ignores the iOS flag on Android", async () => {
-    vi.stubEnv("VITE_IOS_NATIVE_PLAYER", "false");
-    const runtime = await loadRuntime(ANDROID);
-
-    expect(runtime.nativePlayerPlatform()).toBe("android");
   });
 
   it("reads Android capabilities once from the engine", async () => {
@@ -151,8 +142,8 @@ describe("native playback runtime", () => {
     expect(runtime.isNativeMixRuntime()).toBe(true);
   });
 
-  it("plays through the iOS native engine when the build enables it and the shell has the plugin", async () => {
-    enableIosNativePlayer();
+  it("always plays through the native engine on iOS when the shell has the plugin", async () => {
+    installIosPlugin();
     plugin.getCapabilities.mockResolvedValue(iosReported);
     const runtime = await loadRuntime(IOS);
 
@@ -165,30 +156,18 @@ describe("native playback runtime", () => {
     expect(runtime.isNativeMixRuntime()).toBe(false);
   });
 
-  it("keeps the web engine on iOS when the build flag is off", async () => {
-    shell.plugins.add("CrateNativePlayback");
-    plugin.getCapabilities.mockResolvedValue(iosReported);
+  it("has no native player on iOS when the shell has no plugin", async () => {
     const runtime = await loadRuntime(IOS);
 
     expect(runtime.nativePlayerPlatform()).toBeNull();
-    expect(runtime.isNativePlayerAvailable()).toBe(false);
-    expect(runtime.isNativeMixRuntime()).toBe(false);
     await expect(runtime.loadNativeCapabilities()).resolves.toBeNull();
     expect(plugin.getCapabilities).not.toHaveBeenCalled();
-  });
-
-  it("keeps the web engine on iOS when the shell has no plugin", async () => {
-    vi.stubEnv("VITE_IOS_NATIVE_PLAYER", "true");
-    const runtime = await loadRuntime(IOS);
-
-    expect(runtime.nativePlayerPlatform()).toBeNull();
-    await expect(runtime.loadNativeCapabilities()).resolves.toBeNull();
   });
 
   it("supports nothing on iOS when the plugin rejects getCapabilities", async () => {
     // Capacitor's proxy always has the method; a missing native
     // implementation rejects the call instead.
-    enableIosNativePlayer();
+    installIosPlugin();
     plugin.getCapabilities.mockRejectedValue(
       new Error('"CrateNativePlayback.getCapabilities()" is not implemented'),
     );
@@ -202,7 +181,7 @@ describe("native playback runtime", () => {
   });
 
   it("ignores Android capabilities on iOS", async () => {
-    enableIosNativePlayer();
+    installIosPlugin();
     plugin.getCapabilities.mockResolvedValue(reported);
     const runtime = await loadRuntime(IOS);
 
@@ -233,7 +212,6 @@ describe("native playback runtime", () => {
   });
 
   it("has no native player and no capabilities on the web", async () => {
-    vi.stubEnv("VITE_IOS_NATIVE_PLAYER", "true");
     shell.plugins.add("CrateNativePlayback");
     const runtime = await loadRuntime(WEB);
 

@@ -47,17 +47,16 @@ enum NativeRouteChangePolicy {
 }
 
 /// Owns the audio session while native playback is active: the category, activation through
-/// `CrateMediaSessionActivationState`, interruptions through `CrateMediaSessionInterruptionState`,
-/// route changes and media services resets. Released, it stops observing and deactivates, so
-/// it never competes with `CrateMediaSessionPlugin` while the web engine plays.
+/// `AudioSessionActivationState`, interruptions through `MediaSessionInterruptionState`,
+/// route changes and media services resets. Released, it stops observing and deactivates.
 @MainActor
 final class AudioSessionCoordinator {
     weak var delegate: AudioSessionCoordinatorDelegate?
 
     private let session: AudioSessionControlling
     private let notificationCenter: NotificationCenter
-    private var activation = CrateMediaSessionActivationState()
-    private var interruption = CrateMediaSessionInterruptionState()
+    private var activation = AudioSessionActivationState()
+    private var interruption = MediaSessionInterruptionState()
     private var observers: [NSObjectProtocol] = []
     private var isPlaying = false
     private(set) var isClaimed = false
@@ -165,8 +164,8 @@ final class AudioSessionCoordinator {
     /// engine rebuild its decks; activation follows its next play intent.
     private func mediaServicesWereReset() {
         guard isClaimed else { return }
-        activation = CrateMediaSessionActivationState()
-        interruption = CrateMediaSessionInterruptionState()
+        activation = AudioSessionActivationState()
+        interruption = MediaSessionInterruptionState()
         isConfigured = false
         configure()
         delegate?.audioSessionMediaServicesWereReset()

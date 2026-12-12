@@ -74,7 +74,7 @@ sources:
   - app/listen/src/contexts/player-engine-adapter.ts
   - app/listen/android/app/src/main/java/app/cratemusic/crate/NativeMixAudioProcessor.java
   - app/listen/android/app/src/main/java/app/cratemusic/crate/NativeContinuationClient.java
-  - app/listen/ios/App/App/CrateMediaSessionPlugin.swift
+  - app/listen/ios/App/App/Playback/CrateNativePlaybackPlugin.swift
   - tools/vdj-plugin/src/core/contract_negotiator.cpp
   - tools/vdj-plugin/src/client/smart_mix_client.cpp
   - app/readplane/internal/routes/smart_mix.go

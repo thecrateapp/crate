@@ -146,7 +146,7 @@ final class NowPlayingController {
     private let infoCenter: NowPlayingInfoPublishing
     private let commands: RemoteCommandRegistering
     private let artworkLoader: NowPlayingArtworkLoading
-    private var artworkState: CrateMediaSessionArtworkState
+    private var artworkState: MediaSessionArtworkState
     private var cachedArtworkUrl: String?
     private var cachedArtwork: MPMediaItemArtwork?
     private var item: NowPlayingItem?
@@ -156,7 +156,7 @@ final class NowPlayingController {
         infoCenter: NowPlayingInfoPublishing = MPNowPlayingInfoCenter.default(),
         commands: RemoteCommandRegistering,
         artworkLoader: NowPlayingArtworkLoading = URLSessionArtworkLoader(),
-        artworkState: CrateMediaSessionArtworkState = CrateMediaSessionArtworkState()
+        artworkState: MediaSessionArtworkState = MediaSessionArtworkState()
     ) {
         self.infoCenter = infoCenter
         self.commands = commands
@@ -229,14 +229,14 @@ final class NowPlayingController {
             urlRequest.setValue(item.artworkAuthorization, forHTTPHeaderField: "Authorization")
         }
         artworkLoader.load(urlRequest) { [weak self] data in
-            let image = data.flatMap { CrateArtworkDownsampler.decode(data: $0) }.map(UIImage.init(cgImage:))
+            let image = data.flatMap { ArtworkDownsampler.decode(data: $0) }.map(UIImage.init(cgImage:))
             enqueueOnMainActor {
                 self?.artworkLoaded(image, request: request)
             }
         }
     }
 
-    private func artworkLoaded(_ image: UIImage?, request: CrateMediaSessionArtworkRequest) {
+    private func artworkLoaded(_ image: UIImage?, request: MediaSessionArtworkRequest) {
         guard isActive, artworkState.complete(request), let image else { return }
         let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         cachedArtworkUrl = request.urlString

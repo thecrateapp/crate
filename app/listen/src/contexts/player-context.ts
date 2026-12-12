@@ -37,7 +37,6 @@ export interface JamTransportControls {
 
 export interface PlayerPauseOptions {
   immediate?: boolean;
-  preserveNativeResume?: boolean;
 }
 
 export interface PlayerActionsValue {

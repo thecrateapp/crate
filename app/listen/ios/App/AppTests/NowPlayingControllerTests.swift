@@ -136,6 +136,15 @@ final class NowPlayingControllerTests: XCTestCase {
 
     // TEST_GAP: the AirPlay picker is system UI presented from a live window; opening it and
     // routing to a receiver are checked by hand on the device (D-07).
+    func testOutputRouteTypesMatchTheMenuKinds() {
+        XCTAssertEqual(NativeOutputPicker.routeType(.airPlay), "airplay")
+        XCTAssertEqual(NativeOutputPicker.routeType(.bluetoothA2DP), "bluetooth")
+        XCTAssertEqual(NativeOutputPicker.routeType(.builtInSpeaker), "speaker")
+        XCTAssertEqual(NativeOutputPicker.routeType(.headphones), "wired")
+        XCTAssertEqual(NativeOutputPicker.routeType(.carAudio), "car")
+        XCTAssertEqual(NativeOutputPicker.routeType(nil), "system")
+    }
+
     func testTheOutputPickerFindsTheSystemButton() {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         _ = NativeOutputPicker.show(in: host, accessibilityLabel: "label")

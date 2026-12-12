@@ -3,7 +3,7 @@ import XCTest
 
 final class MediaSessionInterruptionStateTests: XCTestCase {
     func testPlaybackInterruptedWhileActiveResumesOnce() {
-        var state = CrateMediaSessionInterruptionState()
+        var state = MediaSessionInterruptionState()
         state.begin(wasPlaying: true)
 
         XCTAssertTrue(state.end(systemAllowsResume: true))
@@ -11,7 +11,7 @@ final class MediaSessionInterruptionStateTests: XCTestCase {
     }
 
     func testAnExplicitStopDuringTheInterruptionCancelsTheResume() {
-        var state = CrateMediaSessionInterruptionState()
+        var state = MediaSessionInterruptionState()
         state.begin(wasPlaying: true)
         state.stop()
 
@@ -19,21 +19,21 @@ final class MediaSessionInterruptionStateTests: XCTestCase {
     }
 
     func testPlaybackPausedBeforeTheInterruptionStaysPaused() {
-        var state = CrateMediaSessionInterruptionState()
+        var state = MediaSessionInterruptionState()
         state.begin(wasPlaying: false)
 
         XCTAssertFalse(state.end(systemAllowsResume: true))
     }
 
     func testTheSystemResumePolicyIsAuthoritative() {
-        var state = CrateMediaSessionInterruptionState()
+        var state = MediaSessionInterruptionState()
         state.begin(wasPlaying: true)
 
         XCTAssertFalse(state.end(systemAllowsResume: false))
     }
 
     func testAnExplicitPauseDuringTheInterruptionCancelsTheResume() {
-        var state = CrateMediaSessionInterruptionState()
+        var state = MediaSessionInterruptionState()
         state.begin(wasPlaying: true)
         state.pause()
 
@@ -43,21 +43,21 @@ final class MediaSessionInterruptionStateTests: XCTestCase {
 
 final class MediaSessionActivationStateTests: XCTestCase {
     func testPlayingActivatesOnce() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
 
         XCTAssertTrue(activation.activate(forPlayback: true))
         XCTAssertFalse(activation.activate(forPlayback: true))
     }
 
     func testAPausedUpdateNeverActivates() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
 
         XCTAssertFalse(activation.activate(forPlayback: false))
         XCTAssertFalse(activation.isActive)
     }
 
     func testUpdatesDuringAnInterruptionDoNotActivate() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
         activation.interrupted(wasPlaying: true)
 
@@ -69,7 +69,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testAUserResumeAfterJsPausedActivatesWithoutEnded() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
         activation.interrupted(wasPlaying: true)
         _ = activation.activate(forPlayback: false)
@@ -79,7 +79,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testTheSystemResumeActivatesAndClearsTheInterruption() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
         activation.interrupted(wasPlaying: true)
 
@@ -89,7 +89,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testAnEndWithoutResumeWaitsForTheUser() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
         activation.interrupted(wasPlaying: true)
         activation.interruptionEnded()
@@ -98,7 +98,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testInterruptedWhilePausedLetsTheUserResumeWithoutEnded() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         activation.interrupted(wasPlaying: false)
 
         XCTAssertTrue(activation.activate(forPlayback: true))
@@ -106,7 +106,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testAnExplicitPauseDuringTheInterruptionLetsTheUserResume() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
         activation.interrupted(wasPlaying: true)
         activation.pausedByApp()
@@ -115,7 +115,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testDeactivationIsIdempotent() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
 
         XCTAssertTrue(activation.deactivate())
@@ -123,7 +123,7 @@ final class MediaSessionActivationStateTests: XCTestCase {
     }
 
     func testAFailedActivationCanBeRetried() {
-        var activation = CrateMediaSessionActivationState()
+        var activation = AudioSessionActivationState()
         _ = activation.activate(forPlayback: true)
         activation.activationFailed()
 

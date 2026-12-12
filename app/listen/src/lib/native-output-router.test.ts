@@ -5,7 +5,6 @@ const { pluginMock } = vi.hoisted(() => ({
     addListener: vi.fn(),
     getCurrentRoute: vi.fn(),
     getOutputCapabilities: vi.fn(),
-    presentRoutePicker: vi.fn(),
     showSystemOutputSwitcher: vi.fn(),
     showOutputPicker: vi.fn(),
   },
@@ -30,6 +29,8 @@ async function loadRouter(runtime: {
   return import("@/lib/native-output-router");
 }
 
+const IOS = { isNative: true, isAndroidNative: false, isIosNative: true };
+
 describe("native-output-router", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -50,7 +51,6 @@ describe("native-output-router", () => {
       },
     });
     pluginMock.showSystemOutputSwitcher.mockResolvedValue({ shown: true });
-    pluginMock.presentRoutePicker.mockResolvedValue({ shown: true });
     pluginMock.showOutputPicker.mockResolvedValue({ shown: true });
   });
 
@@ -88,31 +88,70 @@ describe("native-output-router", () => {
     expect(pluginMock.showSystemOutputSwitcher).toHaveBeenCalledTimes(1);
   });
 
-  it("uses iOS route picker when running in iOS native", async () => {
-    const router = await loadRouter({
-      isNative: true,
-      isAndroidNative: false,
-      isIosNative: true,
-    });
-
-    expect(await router.showNativeOutputPicker()).toEqual({ shown: true });
-    expect(pluginMock.presentRoutePicker).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens the picker through the native engine with the translated label while it plays on iOS", async () => {
+  it("routes iOS outputs through the native engine with the translated label", async () => {
     engine.platform = "ios";
-    const router = await loadRouter({
-      isNative: true,
-      isAndroidNative: false,
-      isIosNative: true,
+    pluginMock.getCurrentRoute.mockResolvedValue({
+      route: {
+        id: "air",
+        name: "Living room",
+        type: "airplay",
+        platform: "ios",
+      },
     });
+    const router = await loadRouter(IOS);
 
+    expect(await router.getNativeOutputCapabilities()).toEqual({
+      platform: "ios",
+      canShowSystemOutputSwitcher: false,
+      canPresentRoutePicker: true,
+      canReportCurrentRoute: true,
+      routePickerKind: "ios-route-picker",
+    });
+    expect(await router.getNativeCurrentOutputRoute()).toMatchObject({
+      name: "Living room",
+      type: "airplay",
+    });
     expect(
       await router.showNativeOutputPicker({ accessibilityLabel: "Outputs" }),
     ).toEqual({ shown: true });
     expect(pluginMock.showOutputPicker).toHaveBeenCalledWith({
       accessibilityLabel: "Outputs",
     });
-    expect(pluginMock.presentRoutePicker).not.toHaveBeenCalled();
+    expect(pluginMock.getOutputCapabilities).not.toHaveBeenCalled();
+    expect(pluginMock.showSystemOutputSwitcher).not.toHaveBeenCalled();
+  });
+
+  it("offers no output routing on an iOS shell without the native engine", async () => {
+    const router = await loadRouter(IOS);
+
+    expect(await router.getNativeOutputCapabilities()).toMatchObject({
+      platform: "ios",
+      canPresentRoutePicker: false,
+    });
+    expect(await router.getNativeCurrentOutputRoute()).toBeNull();
+    expect(await router.showNativeOutputPicker()).toMatchObject({
+      shown: false,
+    });
+    expect(pluginMock.showOutputPicker).not.toHaveBeenCalled();
+  });
+
+  it("listens for route changes only on Android", async () => {
+    engine.platform = "ios";
+    const ios = await loadRouter(IOS);
+    await ios.onNativeOutputRouteChanged(() => {});
+    expect(pluginMock.addListener).not.toHaveBeenCalled();
+
+    vi.resetModules();
+    pluginMock.addListener.mockResolvedValue({ remove: vi.fn() });
+    const android = await loadRouter({
+      isNative: true,
+      isAndroidNative: true,
+      isIosNative: false,
+    });
+    await android.onNativeOutputRouteChanged(() => {});
+    expect(pluginMock.addListener).toHaveBeenCalledWith(
+      "routeChanged",
+      expect.any(Function),
+    );
   });
 });

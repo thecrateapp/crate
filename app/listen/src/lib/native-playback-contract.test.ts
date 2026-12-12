@@ -381,7 +381,10 @@ describe("native playback contract fixtures", () => {
       IosNativePlaybackMethodName,
       MethodFixture
     >;
-    expect(Object.keys(iosMethods)).toEqual(["showOutputPicker"]);
+    expect(Object.keys(iosMethods).sort()).toEqual([
+      "getCurrentRoute",
+      "showOutputPicker",
+    ]);
     const picker = iosMethods.showOutputPicker;
     expect(
       shapeErrors(picker.requests[0], {
@@ -391,6 +394,16 @@ describe("native playback contract fixtures", () => {
     expect(
       shapeErrors(picker.response, {
         shown: { kinds: ["boolean"], required: true },
+      }),
+    ).toEqual([]);
+    const route = (iosMethods.getCurrentRoute.response as { route: unknown })
+      .route;
+    expect(
+      shapeErrors(route, {
+        id: { kinds: ["string"], required: true },
+        name: { kinds: ["string"], required: true },
+        type: { kinds: ["string"], required: true },
+        platform: { kinds: ["string"], required: true },
       }),
     ).toEqual([]);
   });

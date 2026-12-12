@@ -28,10 +28,6 @@ vi.mock("@/lib/cast-sender", () => ({
   castSetVolume: vi.fn(),
   isCastSessionActive: () => false,
 }));
-vi.mock("@/lib/native-media-session", () => ({
-  cancelNativeMediaSessionResume: vi.fn(),
-  markNativeMediaSessionPlayingIntent: vi.fn(),
-}));
 
 import { usePlayerTransportControls } from "./use-player-transport-controls";
 

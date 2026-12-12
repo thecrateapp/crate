@@ -3,7 +3,7 @@ import XCTest
 
 final class MediaSessionArtworkStateTests: XCTestCase {
     func testAValidUrlStartsARequest() throws {
-        var state = CrateMediaSessionArtworkState()
+        var state = MediaSessionArtworkState()
 
         let request = try XCTUnwrap(state.beginRequest(for: "https://example.com/first.jpg"))
 
@@ -11,7 +11,7 @@ final class MediaSessionArtworkStateTests: XCTestCase {
     }
 
     func testAnEmptyUrlCancelsThePendingRequest() throws {
-        var state = CrateMediaSessionArtworkState()
+        var state = MediaSessionArtworkState()
         let first = try XCTUnwrap(state.beginRequest(for: "https://example.com/first.jpg"))
 
         XCTAssertNil(state.beginRequest(for: ""))
@@ -21,7 +21,7 @@ final class MediaSessionArtworkStateTests: XCTestCase {
     }
 
     func testTheSameUrlDoesNotStartASecondRequest() throws {
-        var state = CrateMediaSessionArtworkState()
+        var state = MediaSessionArtworkState()
         let second = try XCTUnwrap(state.beginRequest(for: "https://example.com/second.jpg"))
 
         XCTAssertNil(state.beginRequest(for: "https://example.com/second.jpg"))
@@ -30,7 +30,7 @@ final class MediaSessionArtworkStateTests: XCTestCase {
     }
 
     func testAnInvalidReplacementCancelsAndAllowsARetry() throws {
-        var state = CrateMediaSessionArtworkState()
+        var state = MediaSessionArtworkState()
         let second = try XCTUnwrap(state.beginRequest(for: "https://example.com/second.jpg"))
 
         XCTAssertNil(state.beginRequest(for: "%"))
@@ -42,7 +42,7 @@ final class MediaSessionArtworkStateTests: XCTestCase {
 
     func testOfflineArtworkInsideTheOfflineRootIsAccepted() throws {
         let root = try makeOfflineRoot()
-        var state = CrateMediaSessionArtworkState(offlineRoot: root)
+        var state = MediaSessionArtworkState(offlineRoot: root)
         let cover = root.appendingPathComponent("profile/cover.jpg")
 
         XCTAssertNotNil(state.beginRequest(for: cover.absoluteString))
@@ -50,7 +50,7 @@ final class MediaSessionArtworkStateTests: XCTestCase {
 
     func testFilesOutsideTheOfflineRootAreRejected() throws {
         let root = try makeOfflineRoot()
-        var state = CrateMediaSessionArtworkState(offlineRoot: root)
+        var state = MediaSessionArtworkState(offlineRoot: root)
         let sibling = root.deletingLastPathComponent().appendingPathComponent("offline-media-evil/cover.jpg")
         let traversal = URL(string: root.absoluteString + "../secret.jpg")!
 
@@ -66,13 +66,13 @@ final class MediaSessionArtworkStateTests: XCTestCase {
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         let link = root.appendingPathComponent("link", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
-        var state = CrateMediaSessionArtworkState(offlineRoot: root)
+        var state = MediaSessionArtworkState(offlineRoot: root)
 
         XCTAssertNil(state.beginRequest(for: link.appendingPathComponent("cover.jpg").absoluteString))
     }
 
     func testCancelAndStopInvalidateTheCurrentRequest() throws {
-        var state = CrateMediaSessionArtworkState()
+        var state = MediaSessionArtworkState()
         let third = try XCTUnwrap(state.beginRequest(for: "https://example.com/third.jpg"))
 
         state.cancelPendingRequest()

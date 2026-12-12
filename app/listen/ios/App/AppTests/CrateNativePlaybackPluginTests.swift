@@ -156,6 +156,15 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         XCTAssertNil(result.data?["reason"])
     }
 
+    func testTheCurrentRouteDescribesTheSessionOutputOnTheMainThread() async throws {
+        let result = await invoke("getCurrentRoute")
+
+        XCTAssertTrue(result.onMain)
+        let route = try XCTUnwrap(result.data?["route"] as? [String: Any])
+        XCTAssertEqual(Set(route.keys), ["id", "name", "type", "platform"])
+        XCTAssertEqual(route["platform"] as? String, "ios")
+    }
+
     // MARK: - Events
 
     func testEventsReachOnlyTheNamesJsListensToAndTheRestWaitForDrain() async throws {

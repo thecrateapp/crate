@@ -1,4 +1,4 @@
-struct CrateMediaSessionInterruptionState {
+struct MediaSessionInterruptionState {
     private var resumeRequested = false
 
     mutating func begin(wasPlaying: Bool) {
@@ -22,12 +22,11 @@ struct CrateMediaSessionInterruptionState {
 
 /// Decides when the audio session may be activated.
 ///
-/// During an interruption (call, Siri) the session belongs to the system. JS keeps sending
-/// once-a-second updates, and one may still say "playing" before JS has handled the pause,
-/// so a "playing" update is ignored until JS has reported a pause. iOS does not always send
-/// `.ended`, so once JS has paused, the next "playing" update is a user resume and may
-/// activate the session again.
-struct CrateMediaSessionActivationState {
+/// During an interruption (call, Siri) the session belongs to the system. A "playing" intent
+/// that arrives before the engine has handled the pause is ignored until a pause is reported.
+/// iOS does not always send `.ended`, so once playback has paused, the next "playing" intent
+/// is a user resume and may activate the session again.
+struct AudioSessionActivationState {
     private enum Interruption {
         case none
         case began
@@ -80,14 +79,14 @@ struct CrateMediaSessionActivationState {
         return true
     }
 
-    /// When playback was already paused, no pause update will follow, so the next
-    /// "playing" update is already a user resume.
+    /// When playback was already paused, no pause will follow, so the next "playing"
+    /// intent is already a user resume.
     mutating func interrupted(wasPlaying: Bool) {
         isActive = false
         interruption = wasPlaying ? .began : .pausedDuringInterruption
     }
 
-    /// JS paused or stopped explicitly (lock screen, stop, cancelled resume).
+    /// The user or JS paused or stopped explicitly (lock screen, stop, cancelled resume).
     mutating func pausedByApp() {
         if interruption == .began {
             interruption = .pausedDuringInterruption

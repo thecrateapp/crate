@@ -30,7 +30,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
         "appendTracks", "insertTrack", "removeTrack", "reorderTrack",
         "play", "pause", "stop", "seekTo", "jumpTo", "next", "previous",
         "setRepeat", "setCrossfadeMs", "setVolume", "setPlaybackRate", "setEq",
-        "showOutputPicker"
+        "showOutputPicker", "getCurrentRoute"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     nonisolated static var capabilities: [String: Any] {
@@ -350,6 +350,14 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
                 call.resolve(["shown": NativeOutputPicker.show(in: view, accessibilityLabel: label)])
+            }
+        }
+    }
+
+    @objc func getCurrentRoute(_ call: CAPPluginCall) {
+        performOnMain {
+            MainActor.assumeIsolated {
+                call.resolve(["route": NativeOutputPicker.currentRoute()])
             }
         }
     }

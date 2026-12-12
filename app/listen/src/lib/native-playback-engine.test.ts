@@ -79,7 +79,6 @@ describe("android native engine flags", () => {
   });
 
   it("leaves JS queues to the JS tracker on the iOS native engine", async () => {
-    vi.stubEnv("VITE_IOS_NATIVE_PLAYER", "true");
     vi.doMock("@/lib/capacitor-runtime", () => ({
       isAndroidNative: false,
       isIosNative: true,

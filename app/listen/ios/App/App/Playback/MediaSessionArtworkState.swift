@@ -1,12 +1,12 @@
 import Foundation
 
-struct CrateMediaSessionArtworkRequest {
+struct MediaSessionArtworkRequest {
     let id: Int
     let url: URL
     let urlString: String
 }
 
-struct CrateMediaSessionArtworkState {
+struct MediaSessionArtworkState {
     /// Offline artwork lives under Capacitor's `Directory.Data` (Documents) in `offline-media/`.
     static let defaultOfflineRoot = FileManager.default
         .urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -20,7 +20,7 @@ struct CrateMediaSessionArtworkState {
         self.offlineRoot = offlineRoot
     }
 
-    mutating func beginRequest(for artworkUrl: String) -> CrateMediaSessionArtworkRequest? {
+    mutating func beginRequest(for artworkUrl: String) -> MediaSessionArtworkRequest? {
         if pendingUrl == artworkUrl {
             return nil
         }
@@ -30,7 +30,7 @@ struct CrateMediaSessionArtworkState {
             return nil
         }
         pendingUrl = artworkUrl
-        return CrateMediaSessionArtworkRequest(
+        return MediaSessionArtworkRequest(
             id: requestId,
             url: url,
             urlString: artworkUrl
@@ -41,7 +41,7 @@ struct CrateMediaSessionArtworkState {
         id == requestId
     }
 
-    mutating func complete(_ request: CrateMediaSessionArtworkRequest) -> Bool {
+    mutating func complete(_ request: MediaSessionArtworkRequest) -> Bool {
         guard isCurrent(request.id), pendingUrl == request.urlString else {
             return false
         }

@@ -573,6 +573,17 @@
     "showOutputPicker": {
       "requests": [{ "accessibilityLabel": "AirPlay and audio outputs" }],
       "response": { "shown": true }
+    },
+    "getCurrentRoute": {
+      "requests": [{}],
+      "response": {
+        "route": {
+          "id": "ios-system-output",
+          "name": "Speaker",
+          "type": "speaker",
+          "platform": "ios"
+        }
+      }
     }
   },
   "events": {
