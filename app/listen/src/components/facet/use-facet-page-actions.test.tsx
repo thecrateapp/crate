@@ -30,15 +30,17 @@ vi.mock("@crate/ui/lib/use-breakpoint", () => ({
 
 type Actions = ReturnType<typeof useFacetPageActions>;
 
-function renderActions() {
+function renderActions(
+  props: Parameters<typeof useFacetPageActions>[0] = {
+    kind: "scene",
+    slug: "madchester",
+    name: "Madchester",
+    imageUrl: null,
+  },
+) {
   const result: { current: Actions | null } = { current: null };
   function Harness() {
-    result.current = useFacetPageActions({
-      kind: "scene",
-      slug: "madchester",
-      name: "Madchester",
-      imageUrl: null,
-    });
+    result.current = useFacetPageActions(props);
     return null;
   }
   const rendered = renderWithListenProviders(<Harness />);
@@ -85,6 +87,45 @@ describe("useFacetPageActions", () => {
     expect(playerActionsValue.playAll).toHaveBeenCalledWith([track], 0, source);
     expect(notify.info).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      kind: "scene" as const,
+      slug: "madchester",
+      name: "Madchester",
+      seedLabel: "scene: Madchester",
+    },
+    {
+      kind: "label" as const,
+      slug: "factory-records",
+      name: "Factory Records",
+      seedLabel: "label: Factory Records",
+    },
+  ])(
+    "names the $kind radio after the page, without the seed prefix",
+    async ({ kind, slug, name, seedLabel }) => {
+      const track = createMockTrack();
+      const radio = { seedType: "facet" as const, seedId: `${kind}:${slug}` };
+      vi.mocked(startShapedRadio).mockResolvedValue({
+        sessionId: "s1",
+        seedLabel,
+        tracks: [track],
+        source: { type: "radio", name: `${seedLabel} Radio`, radio },
+      });
+      const { result, playerActionsValue } = renderActions({
+        kind,
+        slug,
+        name,
+        imageUrl: null,
+      });
+
+      await act(() => actions(result).playRadio());
+
+      const source = vi.mocked(playerActionsValue.playAll).mock.calls[0]?.[2];
+      expect(source).toEqual({ type: "radio", name: `${name} Radio`, radio });
+      expect(source?.name).not.toMatch(/scene:|label:/);
+    },
+  );
 
   it("tells the listener when the radio has no tracks", async () => {
     vi.mocked(startShapedRadio).mockResolvedValue({

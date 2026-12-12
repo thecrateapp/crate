@@ -44,13 +44,15 @@ export function useFacetPageActions({
         notify.info(t("facet.toasts.radioUnavailable", { kind }));
         return;
       }
-      playAll(radio.tracks, 0, radio.source);
+      // The backend seed label reads "scene: Madchester"; the player shows the
+      // page's own name instead.
+      playAll(radio.tracks, 0, { ...radio.source, name: `${name} Radio` });
     } catch {
       notify.error(t("facet.toasts.radioFailed", { kind }));
     } finally {
       setStartingRadio(false);
     }
-  }, [kind, playAll, slug, startingRadio, t]);
+  }, [kind, name, playAll, slug, startingRadio, t]);
 
   const share = useCallback(() => {
     if (!slug) return;
