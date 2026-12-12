@@ -43,21 +43,21 @@ Inputs the spec implies but no happy-path test exercises. Each has a test in the
 
 ## File Structure
 
-| Path (under `app/listen/src`)                | Responsibility                                                      |
-| -------------------------------------------- | ------------------------------------------------------------------- |
-| `lib/facet-routes.ts`                        | `facetPagePath(kind, slug)`: the only place that builds page URLs   |
-| `components/facet/facet-types.ts`            | API types for scene and label detail, and the page model            |
-| `components/facet/facet-page-model.ts`       | `buildFacetPageModel`: detail to page model (pure)                  |
-| `components/facet/use-entity-page.ts`        | `useEntityPage(kind, slug)`: the detail fetch                       |
-| `components/facet/FacetHeroView.tsx`         | Generalised `GenreHeroView` (moved from `components/explore`)       |
-| `components/facet/FacetBackdrop.tsx`         | Cover, else artist mosaic, else nothing                             |
-| `components/facet/use-facet-page-actions.ts` | Radio, share and menu entries                                       |
-| `components/facet/FacetPage.tsx`             | Layout: hero, pills, context tiles, members, albums                 |
-| `pages/FacetEntityPage.tsx`                  | Route element for scenes and labels (loading, not found, page)      |
-| `pages/Genre.tsx`                            | Route element for `/genres/:slug`                                   |
-| `components/artist/artist-facet-pills.ts`    | Artist pills with page links                                        |
-| `components/facet/use-entity-search.ts`      | Scene and label search for the search page                          |
-| `components/facet/SearchEntityResults.tsx`   | Scene and label rows on the search page                             |
+| Path (under `app/listen/src`)                | Responsibility                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------- |
+| `lib/facet-routes.ts`                        | `facetPagePath(kind, slug)`: the only place that builds page URLs |
+| `components/facet/facet-types.ts`            | API types for scene and label detail, and the page model          |
+| `components/facet/facet-page-model.ts`       | `buildFacetPageModel`: detail to page model (pure)                |
+| `components/facet/use-entity-page.ts`        | `useEntityPage(kind, slug)`: the detail fetch                     |
+| `components/facet/FacetHeroView.tsx`         | Generalised `GenreHeroView` (moved from `components/explore`)     |
+| `components/facet/FacetBackdrop.tsx`         | Cover, else artist mosaic, else nothing                           |
+| `components/facet/use-facet-page-actions.ts` | Radio, share and menu entries                                     |
+| `components/facet/FacetPage.tsx`             | Layout: hero, pills, context tiles, members, albums               |
+| `pages/FacetEntityPage.tsx`                  | Route element for scenes and labels (loading, not found, page)    |
+| `pages/Genre.tsx`                            | Route element for `/genres/:slug`                                 |
+| `components/artist/artist-facet-pills.ts`    | Artist pills with page links                                      |
+| `components/facet/use-entity-search.ts`      | Scene and label search for the search page                        |
+| `components/facet/SearchEntityResults.tsx`   | Scene and label rows on the search page                           |
 
 ---
 
@@ -66,9 +66,11 @@ Inputs the spec implies but no happy-path test exercises. Each has a test in the
 The radio already accepts `seed_type: "facet"` with `dimension:slug`; `artist_facet_assignments` is a view that includes scene and label assignments (migration 183). This task proves it, so the client can rely on it.
 
 **Files:**
+
 - Test: `app/tests/test_entity_radio_seeds.py` (create)
 
 **Interfaces:**
+
 - Consumes: `crate.db.repositories.entities.create_entity(kind, attrs, *, source)`, `assign_artist(kind, artist_id, slug, *, source)`, `tests.test_entities_migration.insert_artist(session) -> int`, `crate.db.queries.artist_facets.get_artists_for_facet(dimension, slug)`, `crate.db.queries.paths_endpoint_queries.resolve_endpoint_label("facet", "dimension:slug")`.
 - Produces: nothing; a regression guard.
 
@@ -82,11 +84,13 @@ The radio already accepts `seed_type: "facet"` with `dimension:slug`; `artist_fa
 ### Task 2: Page URL helper and link migration
 
 **Files:**
+
 - Create: `lib/facet-routes.ts`, `lib/facet-routes.test.ts`
 - Modify: `components/actions/genre-actions.ts` (`genrePagePath`), `components/artist/ArtistBioModal.tsx:130`, `components/crates/CratePageHeader.tsx:126`, `components/explore/use-genre-detail-actions.ts:69` (share URL), `components/radio/radio-station-view.ts:121`, `pages/AlbumContent.tsx:100`
 - Test: `components/actions/genre-actions.test.ts:44`, `pages/StatsAnalyticsSections.test.tsx:105`, `components/actions/radio-actions.test.ts:13,21` (update expectations)
 
 **Interfaces:**
+
 - Produces: `type FacetPageKind = "genre" | "scene" | "label"`; `facetPagePath(kind: FacetPageKind, slug: string): string` returning `/genres/<enc>`, `/scenes/<enc>` or `/labels/<enc>` with `encodeURIComponent`; `genrePagePath(slug)` keeps its name and now returns `facetPagePath("genre", slug)`.
 
 - [ ] **Step 1: Write `facet-routes.test.ts`**: `facetPagePath("genre", "post hardcore") === "/genres/post%20hardcore"`, `facetPagePath("scene", "madchester") === "/scenes/madchester"`, `facetPagePath("label", "factory-records") === "/labels/factory-records"`, and `facetPagePath("genre", "Rock/Pop") === "/genres/Rock%2FPop"` (one encoding, slash included).
@@ -101,11 +105,13 @@ The radio already accepts `seed_type: "facet"` with `dimension:slug`; `artist_fa
 ### Task 3: `/genres/:slug` route, legacy redirect, Explore cleanup
 
 **Files:**
+
 - Create: `pages/Genre.tsx`, `pages/Genre.test.tsx`
 - Modify: `app-shell/route-table.tsx` (route table entry near `explore`), `pages/Explore.tsx` (`useTransparentHeader(searchParams.has("genre"))`, the `genre` branch, `GenreExplorer onOpen`), `components/explore/explore-navigation.ts`, `components/explore/ExploreDetailViews.tsx` (related-genre open)
 - Test: `app-shell/route-table.test.tsx`, `pages/Explore.test.tsx` (genre-page tests at ~339-592 move out), `pages/ExploreBrowse.test.tsx` (lines 55, 82, 122, 125, 147), `components/layout/Shell.test.tsx:228`
 
 **Interfaces:**
+
 - Consumes: `GenreDetailView({ slug, onBack })` (existing), `genrePagePath`, `heroRoute` in `route-table.tsx`.
 - Produces: `legacyGenreRedirect(location: { search: string; hash: string }): string | null` in `explore-navigation.ts`; `ExploreSelection` becomes `"decade" | "playlistCategory"`; route `{ path: "genres/:slug", element: heroRoute(<Genre />) }`.
 
@@ -125,9 +131,11 @@ The radio already accepts `seed_type: "facet"` with `dimension:slug`; `artist_fa
 All later tasks use these keys, so they land once. English values below; the other six catalogs get real translations, not English fallbacks.
 
 **Files:**
+
 - Modify: the seven `app/listen/src/i18n/catalogs/*.json` and `.metadata/*.json`
 
 **Interfaces:**
+
 - Produces these keys (ICU `select` carries the kind so translators keep whole sentences):
   - `facet.kind.scene` "Scene", `facet.kind.label` "Label"
   - `facet.years.range` "{first} to {last}", `facet.years.from` "From {first}", `facet.years.until` "Until {last}"
@@ -154,11 +162,13 @@ All later tasks use these keys, so they land once. English values below; the oth
 ### Task 5: `FacetHeroView`
 
 **Files:**
+
 - Move: `components/explore/GenreHeroView.tsx` to `components/facet/FacetHeroView.tsx` (`git mv`)
 - Modify: `components/explore/GenreDetailHero.tsx`, `tools/crate-ui-showcase/reviews/ExploreBrowseReview.tsx:293` (import and props)
 - Test: `components/facet/FacetHeroView.test.tsx` (create)
 
 **Interfaces:**
+
 - Produces: `FacetHeroView(props: { name: string; eyebrow?: string; subtitle?: string | null; description?: string | null; counts: { artists?: number; albums?: number; tracks?: number }; renderImage?: (className: string) => ReactNode; actions?: ReactNode })`. A count renders only when its key is present (zero still renders); each uses `t("common.artistCountLabel" | "common.albumCountLabel" | "common.trackCountLabel", { count })`.
 
 - [ ] **Step 1: Write `FacetHeroView.test.tsx`**: with `eyebrow="Scene"`, `subtitle="Manchester, England"` it shows both and the title as a heading; with only `counts={{ artists: 0 }}` it shows "0 artists" and no albums or tracks text; with no `subtitle` and no `eyebrow` neither appears.
@@ -172,11 +182,14 @@ All later tasks use these keys, so they land once. English values below; the oth
 ### Task 6: Detail types, adapter, fetch hook
 
 **Files:**
+
 - Create: `components/facet/facet-types.ts`, `components/facet/facet-page-model.ts`, `components/facet/facet-page-model.test.ts`, `components/facet/use-entity-page.ts`
 
 **Interfaces:**
+
 - Consumes: `facetPagePath`, `GenreFacetProfileItem` from `@crate/ui/domain/genres/FacetPill`, `TFunction` from i18next, `useApi`.
 - Produces:
+
   - `type EntityKind = "scene" | "label"`; `EntityRef { slug: string; name: string }`; `EntityMemberAlbum { id: number; name: string; slug?: string | null; year?: string | null }`; `EntityMember { artist_id: number; name: string; slug?: string | null; album_count?: number | null; top_albums: EntityMemberAlbum[] }`; `SceneDetail` and `LabelDetail` mirroring `SceneOut` and `LabelOut` (`slug`, `name`, `description`, `country`, `artist_count`, `aliases`, `members`, `cover_url?`, plus scene: `kind`, `place`, `genre_slug`, `first_year`, `last_year`, `broader`, `narrower`, `anchors`; label: `anchored_scenes`).
   - `FacetContextTile { kind: FacetPageKind; slug: string; name: string; relation: string; href: string }`, `FacetMember { artistId: number; slug: string | null; name: string; albumCount: number | null }`, `FacetAlbum { albumId: number; slug: string | null; name: string; artist: string; year: string | null }`.
   - `FacetPageModel { kind: EntityKind; slug: string; name: string; eyebrow: string; subtitle: string | null; description: string | null; artistCount: number; facets: GenreFacetProfileItem[]; context: { title: string; subtitle: string; tiles: FacetContextTile[] }; membersTitle: string; albumsTitle: string; members: FacetMember[]; albums: FacetAlbum[]; coverUrl: string | null; mosaicArtistIds: number[] }`.
@@ -200,13 +213,16 @@ All later tasks use these keys, so they land once. English values below; the oth
 ### Task 7: Artwork, actions, layout and the page
 
 **Files:**
+
 - Create: `components/facet/FacetBackdrop.tsx`, `components/facet/FacetBackdrop.test.tsx`, `components/facet/use-facet-page-actions.ts`, `components/facet/use-facet-page-actions.test.tsx`, `components/facet/FacetPage.tsx`, `pages/FacetEntityPage.tsx`, `pages/FacetEntityPage.test.tsx`
 - Modify: `app-shell/route-table.tsx` (routes `scenes/:slug` and `labels/:slug`), `lib/radio.ts` (`startShapedRadio` seed-type cast) and `contexts/player-types.ts` (`RadioSeedType` gains `"facet"`), `lib/social-share.ts` (`ShareSubjectKind` gains `"scene" | "label"`)
 - Test: `app-shell/route-table.test.tsx` (the two paths)
 
 **Interfaces:**
+
 - Consumes: `FacetPageModel`, `useEntityPage`, `FacetHeroView`, `ListenHeroActionBar`, `FacetPillRow`, `GenreTileView`, `ArtistCard`, `AlbumCard`, `BrowseReadState`, `ErrorState`, `startShapedRadio("seeded", "facet", "<kind>:<slug>")`, `artistPhotoApiUrl({ artistId }, { size: 640, format: "webp" })`, `CrateImage`, `openShareSheet`, `publicShareUrl`, `facetPagePath`, `notify`, `useIsDesktop`.
 - Produces:
+
   - `FacetBackdrop({ coverUrl, artistIds, alt, className }: { coverUrl: string | null; artistIds: number[]; alt: string; className: string })`: the cover while it loads; on error or when absent a mosaic with one cell per artist id (up to four, a 2 by 2 grid); with no ids, `null`.
   - `useFacetPageActions({ kind, slug, name, imageUrl }: { kind: EntityKind; slug: string; name: string; imageUrl: string | null }): { startingRadio: boolean; playRadio: () => Promise<void>; share: () => void; menuActions: ItemActionMenuEntry[] }`. `menuActions` always holds copy link (`share.copyLink`, copies `publicShareUrl(facetPagePath(kind, slug))`, toast `share.toasts.linkCopied`, failure `share.toasts.copyFailed`); it also holds share when the viewport is not desktop. `playRadio` starts the facet radio and toasts `facet.toasts.radioUnavailable` when no tracks come back and `facet.toasts.radioFailed` on a throw.
   - `FacetPage({ model, actions }: { model: FacetPageModel; actions: ReturnType<typeof useFacetPageActions> })`: hero (primary Play with `facet.actions.playRadio` as its aria label; Share as a secondary action on desktop only; the menu from `menuActions`), `FacetPillRow` when `facets` is not empty, the context section when it has tiles, then members and albums, each hidden when empty. Mobile shows the first 12 members and albums, desktop all.
@@ -225,10 +241,12 @@ All later tasks use these keys, so they land once. English values below; the oth
 ### Task 8: Artist pills link into the pages
 
 **Files:**
+
 - Create: `components/artist/artist-facet-pills.ts`, `components/artist/artist-facet-pills.test.ts`
 - Modify: `components/artist/artist-model.ts` (`ArtistDetail` gains optional `scenes` and `labels`), `components/artist/ArtistBioModal.tsx` (`facets={buildArtistFacetPills(artist)}`)
 
 **Interfaces:**
+
 - Produces: `buildArtistFacetPills(artist: { facet_profile?: GenreFacetProfileItem[]; scenes?: { slug: string; name: string }[]; labels?: { slug: string; name: string }[] }): GenreFacetProfileItem[]`. Items with `dimension` `scene` or `label` get `href: facetPagePath(<kind>, slug)`; scenes and labels listed in `scenes` and `labels` but missing from `facet_profile` are appended as `{ dimension, slug, name, href }`; no duplicates by `dimension:slug`; other facets keep their order and have no href.
 
 - [ ] **Step 1: Write `artist-facet-pills.test.ts`**: a `facet_profile` scene item gains `href: "/scenes/<slug>"`; `era` and `origin` items stay without href; a scene present in `scenes` but not in the profile is appended once; the same scene in both is not duplicated; undefined inputs return `[]`.
@@ -242,10 +260,12 @@ All later tasks use these keys, so they land once. English values below; the oth
 ### Task 9: Scenes and labels in search
 
 **Files:**
+
 - Create: `components/facet/use-entity-search.ts`, `components/facet/use-entity-search.test.ts`, `components/facet/SearchEntityResults.tsx`, `components/facet/SearchEntityResults.test.tsx`
 - Modify: `pages/SearchResults.tsx` (calls the hook), `pages/SearchResultsContent.tsx` (new optional `entities` prop, section after artists)
 
 **Interfaces:**
+
 - Produces: `useEntitySearch(query: string): { scenes: EntityListItem[]; labels: EntityListItem[] }` with `EntityListItem { slug: string; name: string; place?: string | null; country?: string | null; artist_count: number }`. It queries `/api/scenes?q=<q>&limit=8` and `/api/labels?q=<q>&limit=8` only for a trimmed query of two or more characters, aborts on change, and returns empty lists on any failure (the section is additive). `SearchEntityResults({ scenes, labels })` renders a `search.sections.scenes` and a `search.sections.labels` section, each a rail of `GenreTileView` (`variant="related"`, kicker `facet.kind.<kind>`, name, detail `common.artistCountLabel`) that opens `facetPagePath`; nothing when both lists are empty.
 
 - [ ] **Step 1: Write the hook test**: a one-character query makes no requests; a two-character query requests both URLs with `limit=8` and returns the items; a rejected request yields empty lists and no throw; changing the query aborts the previous request.
@@ -262,10 +282,12 @@ All later tasks use these keys, so they land once. English values below; the oth
 The standalone mockup page and `FacetPageReview.tsx` exist uncommitted in the worktree. This task makes them use the real components and registers the story.
 
 **Files:**
+
 - Modify: `tools/crate-ui-showcase/reviews/FacetPageReview.tsx` (import `FacetHeroView`, `FacetBackdrop`; apply the four deviations), `tools/design-system-preview/review-1bf-facet-pages.tsx` and `.html`, `tools/design-system-preview/vite.config.mjs`, `tools/crate-ui-showcase/README.md` (a "1BF Facet pages" section like the 1BC one), `docs/plans/2026-12-11-listen-facet-pages-design.md` (corrections below)
 - Create: `tools/crate-ui-showcase/stories/Review1BFFacetPages.stories.tsx` (`id: "reviews-1bf-facet-pages"`, title `Reviews/1BF/Facet pages`, story `Complete`), `tools/crate-ui-showcase/facet-pages-review.spec.ts`
 
 **Interfaces:**
+
 - Consumes: `FacetHeroView`, `FacetBackdrop`, `GenreTileView`.
 - Produces: standalone page `review-1bf-facet-pages.html` on 5186 and story id `reviews-1bf-facet-pages--complete` on 6006.
 
