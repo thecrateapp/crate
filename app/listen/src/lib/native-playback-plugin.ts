@@ -66,11 +66,27 @@ export type NativeAppendedTracksResult = {
   continuationBatchIndex?: number;
 };
 
+export type NativePlayerPlatform = "android" | "ios";
+
+/** What a native engine supports, as its getCapabilities reports it. */
+export type NativePlaybackCapabilities = {
+  platform: NativePlayerPlatform;
+  contractVersion: number;
+  crossfade: boolean;
+  eq: boolean;
+  beatmatch: boolean;
+  bassHandoff: boolean;
+  streamCache: boolean;
+  nativePlayReporting: boolean;
+};
+
 export type CrateNativePlaybackPlugin = {
   checkPermissions(): Promise<NativePlaybackPermissionStatus>;
   requestPermissions(options?: {
     permissions?: string[];
   }): Promise<NativePlaybackPermissionStatus>;
+  /** Missing on shells older than the contract fixtures (Android before phase 2). */
+  getCapabilities(): Promise<NativePlaybackCapabilities>;
   getState(): Promise<EngineState>;
   getQueue(): Promise<
     EngineState & { tracks?: NativeQueueTrack[]; appendedSequence?: number }

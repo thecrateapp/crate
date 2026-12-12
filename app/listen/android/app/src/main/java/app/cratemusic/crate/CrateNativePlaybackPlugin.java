@@ -36,6 +36,9 @@ import java.util.List;
 @UnstableApi
 public class CrateNativePlaybackPlugin extends Plugin {
     private static final String TAG = "CrateNativePlaybackPlugin";
+    // Bumped when a method or event changes incompatibly; JS reads it from
+    // getCapabilities (native-playback-contract.fixtures.json).
+    static final int CONTRACT_VERSION = 1;
 
     private CrateNativePlaybackService service;
     private boolean binding = false;
@@ -66,6 +69,26 @@ public class CrateNativePlaybackPlugin extends Plugin {
     public void load() {
         super.load();
         bindPlaybackService();
+    }
+
+    // What this engine supports, so JS stops inferring it from the platform.
+    // Server rollout flags still gate Smart Mix modes on top of this.
+    @PluginMethod
+    public void getCapabilities(PluginCall call) {
+        call.resolve(capabilities());
+    }
+
+    static JSObject capabilities() {
+        JSObject payload = new JSObject();
+        payload.put("platform", "android");
+        payload.put("contractVersion", CONTRACT_VERSION);
+        payload.put("crossfade", true);
+        payload.put("eq", true);
+        payload.put("beatmatch", true);
+        payload.put("bassHandoff", true);
+        payload.put("streamCache", true);
+        payload.put("nativePlayReporting", true);
+        return payload;
     }
 
     @PluginMethod

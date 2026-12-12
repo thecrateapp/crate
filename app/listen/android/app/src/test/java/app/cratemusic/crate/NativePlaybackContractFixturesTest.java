@@ -48,8 +48,8 @@ public class NativePlaybackContractFixturesTest {
     // Every @PluginMethod of CrateNativePlaybackPlugin, plus the inherited
     // permission methods Capacitor provides.
     private static final List<String> PLUGIN_METHODS = Arrays.asList(
-        "checkPermissions", "requestPermissions", "getState", "getQueue", "drainEvents",
-        "getDurableEvents", "ackEvents", "setQueue", "setTransitionPlans", "setContinuation",
+        "checkPermissions", "requestPermissions", "getCapabilities", "getState", "getQueue",
+        "drainEvents", "getDurableEvents", "ackEvents", "setQueue", "setTransitionPlans", "setContinuation",
         "getAppendedTracks", "appendTracks", "insertTrack", "removeTrack", "reorderTrack",
         "play", "pause", "stop", "seekTo", "jumpTo", "next", "previous", "setRepeat",
         "setCrossfadeMs", "setVolume", "setPlaybackRate", "setEq"
@@ -70,6 +70,21 @@ public class NativePlaybackContractFixturesTest {
     public void fixturesCoverEveryPluginMethodAndEmittedEvent() {
         assertEquals(new HashSet<>(PLUGIN_METHODS), keys(fixtures.optJSONObject("methods")));
         assertEquals(new HashSet<>(ANDROID_EVENTS), keys(fixtures.optJSONObject("events")));
+    }
+
+    @Test
+    public void capabilitiesMatchTheContractFixture() throws JSONException {
+        JSONObject expected = fixtures.getJSONObject("methods")
+            .getJSONObject("getCapabilities").getJSONObject("response");
+        JSONObject actual = CrateNativePlaybackPlugin.capabilities();
+
+        assertEquals(keys(expected), keys(actual));
+        Iterator<String> iterator = expected.keys();
+        while (iterator.hasNext()) {
+            String key = iterator.next();
+            assertEquals(key, expected.get(key), actual.get(key));
+        }
+        assertEquals(fixtures.getInt("contractVersion"), CrateNativePlaybackPlugin.CONTRACT_VERSION);
     }
 
     @Test

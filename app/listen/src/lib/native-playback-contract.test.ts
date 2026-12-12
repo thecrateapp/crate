@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import fixtures from "@/lib/native-playback-contract.fixtures.json";
 import type {
+  NativePlaybackCapabilities,
   NativePlaybackMethodName,
   NativeQueueTrack,
 } from "@/lib/native-playback-plugin";
@@ -259,9 +260,21 @@ const appendedTrackSpec: Spec<EngineAppendedTrack> = {
   source: req("object"),
 };
 
+const capabilitiesSpec: Spec<NativePlaybackCapabilities> = {
+  platform: oneOf(["android", "ios"]),
+  contractVersion: req("number"),
+  crossfade: req("boolean"),
+  eq: req("boolean"),
+  beatmatch: req("boolean"),
+  bassHandoff: req("boolean"),
+  streamCache: req("boolean"),
+  nativePlayReporting: req("boolean"),
+};
+
 const METHODS = {
   checkPermissions: true,
   requestPermissions: true,
+  getCapabilities: true,
   getState: true,
   getQueue: true,
   drainEvents: true,
@@ -369,6 +382,16 @@ describe("native playback contract fixtures", () => {
     }
     const mixChanged = events.mixStateChanged as { mixState: unknown };
     expect(shapeErrors(mixChanged.mixState, mixStateSpec)).toEqual([]);
+  });
+
+  it("report capabilities of the contract version", () => {
+    expect(shapeErrors(response("getCapabilities"), capabilitiesSpec)).toEqual(
+      [],
+    );
+    expect(
+      (response("getCapabilities") as NativePlaybackCapabilities)
+        .contractVersion,
+    ).toBe(fixtures.contractVersion);
   });
 
   it("describe engine states in every state response", () => {

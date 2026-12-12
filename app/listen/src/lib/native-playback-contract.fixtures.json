@@ -9,6 +9,19 @@
       "requests": [{ "permissions": ["notifications"] }],
       "response": { "notifications": "granted" }
     },
+    "getCapabilities": {
+      "requests": [{}],
+      "response": {
+        "platform": "android",
+        "contractVersion": 1,
+        "crossfade": true,
+        "eq": true,
+        "beatmatch": true,
+        "bassHandoff": true,
+        "streamCache": true,
+        "nativePlayReporting": true
+      }
+    },
     "getState": {
       "requests": [{}],
       "response": {
