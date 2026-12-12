@@ -14,10 +14,10 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         .deletingLastPathComponent()
         .appendingPathComponent("src/lib/native-playback-contract.fixtures.json")
 
-    /// Contract events iOS does not emit yet: mixing and EQ (phase 5), continuation (phase 4).
+    /// Contract events iOS does not emit yet: mixing and EQ (phase 5).
     private static let eventsNotEmittedYet: Set<String> = [
         "mixStateChanged", "transitionStarted", "transitionProgress", "transitionEnded",
-        "transitionCancelled", "continuationAuthorizationRequired", "eqChanged",
+        "transitionCancelled", "eqChanged",
     ]
 
     private struct Resolution {
@@ -33,6 +33,7 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
     private var clock: TestClock!
     private var scheduler: ManualScheduler!
     private var received: [(name: String, payload: [String: Any])] = []
+    private var transport: FakeContinuationTransport!
 
     override func setUp() async throws {
         let data = try Data(contentsOf: Self.fixturesURL)
@@ -190,6 +191,7 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         _ = await invoke("setQueue", try queueRequest(count: 4))
         let fourth = try XCTUnwrap(decks.last { $0.track?.id == "q1" })
         fourth.becomeReady()
+        _ = await invoke("setContinuation", ["token": "crv_expired", "apiBase": "https://api.example", "expiresAtMs": 1, "refill": true])
         _ = await invoke("jumpTo", ["index": 3, "autoplay": true])
         let last = try XCTUnwrap(decks.last { $0.track?.id == "q4" })
         last.becomeReady()
@@ -252,9 +254,45 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         XCTAssertFalse((drained.data?["events"] as? [Any] ?? []).isEmpty)
     }
 
+    // MARK: - Continuation
+
+    func testSetContinuationRefillsInTheBackgroundAndGetAppendedTracksReturnsTheAdditions() async throws {
+        _ = await invoke("setQueue", try queueRequest(count: 4))
+        try XCTUnwrap(decks.last { $0.track?.id == "q1" }).becomeReady()
+        transport.respond(200, [
+            "status": "ok",
+            "sessionId": "session-1",
+            "batchIndex": 2,
+            "tracks": [["id": "n1", "entityUid": "uid-n1", "url": "/api/tracks/by-entity/uid-n1/stream", "source": ["type": "radio"]]],
+        ])
+
+        _ = await invoke("setContinuation", try request("setContinuation", 1))
+        XCTAssertNotNil(plugin.coordinator?.continuationConfig)
+        XCTAssertTrue(transport.sent.isEmpty)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        await drainMainQueue()
+        await plugin.coordinator?.continuationTask?.value
+        await drainMainQueue()
+
+        XCTAssertEqual(transport.sent.first?.token, "fixture-continuation-token")
+        let appended = await invoke("getAppendedTracks", ["revision": "queue-rev-2", "afterSequence": 0])
+        XCTAssertEqual((appended.data?["tracks"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, ["n1"])
+        XCTAssertEqual(appended.data?["continuationSessionId"] as? String, "session-1")
+        let none = await invoke("getAppendedTracks", ["revision": "queue-rev-2", "afterSequence": 1])
+        XCTAssertEqual((none.data?["tracks"] as? [Any])?.count, 0)
+
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        await drainMainQueue()
+        XCTAssertEqual(plugin.coordinator?.appInForeground, true)
+        _ = await invoke("setContinuation", try request("setContinuation", 0))
+        XCTAssertNil(plugin.coordinator?.continuationConfig)
+    }
+
     // MARK: - Helpers
 
     private func makePlugin(start: Bool = true) -> CrateNativePlaybackPlugin {
+        let transport = FakeContinuationTransport()
+        self.transport = transport
         let clock = TestClock()
         let scheduler = ManualScheduler(clock: clock)
         self.clock = clock
@@ -278,7 +316,8 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
                 ),
                 networkMonitor: FakeNetworkMonitor(),
                 clock: clock,
-                scheduler: scheduler
+                scheduler: scheduler,
+                continuationTransport: transport
             )
         })
         plugin.eventListeners = NSMutableDictionary()

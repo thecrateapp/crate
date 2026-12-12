@@ -579,6 +579,90 @@ Comprobaciones: `native-playback-engine.test.ts` con 50 tests en verde.
 - Prueba en simulador: radio de 2 h con la app en segundo plano y Network Link Conditioner con
   cortes. Añadir D-08 y D-09.
 
+**Estado (2026-12-12).** XCTest hecho; la prueba en simulador queda para Diego. D-08 y D-09 ya
+estaban en la tabla de pendientes.
+
+- **Piezas.** Tres piezas portadas en `Playback/`, con los tests de Android:
+  - `NativeContinuationPolicy`: 22 casos de `NativeContinuationPolicyTest`.
+  - `NativeContinuationClient` y `NativeContinuationConfig`: 28 casos. Son los de
+    `NativeContinuationClientTest`, salvo el de configuración de dispositivo, más tres propios de
+    iOS. Usan el `URLSession` real con un `URLProtocol` de test.
+  - `NativeStreamAuthorization.choose`: 4 casos de `NativeStreamAuthorizationTest`.
+- **Transporte.** `URLSession` efímero, sin caché, cookies ni almacén de credenciales. La cabecera
+  `Authorization` solo va a orígenes de confianza (`NativeTrustedOrigin`) y en una redirección
+  solo se mantiene dentro del mismo origen.
+- **Token `crv_`.** Llega de JS con `setContinuation` y solo vive en memoria, como en Android (un
+  campo `volatile` que el checkpoint no guarda). `NativeContinuationConfig` no lo muestra en
+  `description` ni en `dump`.
+- **Coordinador.** Hace lo mismo que el servicio de Android:
+  - El relleno solo se pide en segundo plano, cuando quedan 3 pistas o menos. El plugin observa
+    `didEnterBackground` y `willEnterForeground`, el equivalente de `handleOnStop` y `handleOnStart`.
+  - Backoff de 10, 30, 60 y 300 s. Un 401/403, `auth_required` o un token caducado emiten
+    `continuationAuthorizationRequired` una vez y paran. `exhausted` para hasta que JS mande una
+    configuración nueva.
+  - Un resultado de otra revisión o generación se descarta.
+  - `getAppendedTracks` devuelve las pistas añadidas sin URLs ni credenciales, con el cursor de la
+    sesión, y `appendedSequence` va en `getQueue`.
+  - Las pistas añadidas usan el bearer de sesión de su origen hasta un minuto antes de que caduque
+    y después el token de continuación.
+  - Una cola terminada espera el relleno hasta 60 s y sigue en la primera pista añadida.
+  - `nearQueueEnd` ya se emitía.
+- **`NativeContinuationServiceContractTest`.** Se portan seis de sus nueve casos a
+  `NativeContinuationCoordinatorTests`, que tiene 19 tests. Los otros tres solo comprueban el foco
+  de audio y la parada del servicio, que no existen en iOS.
+- **JS y contrato.** Sin cambios: JS ya llamaba a `setContinuation` y `getAppendedTracks` con el
+  motor nativo. No hay métodos ni eventos nuevos. XCTest valida los fixtures de `setContinuation`
+  y `getAppendedTracks`, y el test de eventos del plugin ya cubre
+  `continuationAuthorizationRequired`.
+
+Desviaciones respecto a Android:
+
+- No se piden planes de transición en segundo plano (`fetchPlans` está portado y probado) ni se
+  instalan los que trae la continuación: iOS no hace crossfade hasta la fase 5.
+- No hay continuación con token de dispositivo (`Config.forDevice`), porque iOS no tiene colas
+  `native:` ni perfil de dispositivo (tarea 4.1).
+- Android envía el bearer a cualquier `apiBase`; iOS solo a orígenes de confianza.
+- Al agotar la espera de 60 s, Android suelta el foco y para el servicio. iOS renuncia a la
+  intención de reproducir y mantiene la sesión y Now Playing, como ya hacía al terminar una cola.
+
+Riesgo: con la app en segundo plano, iOS la suspende poco después de que el audio pare. La espera
+de 60 s tras el final solo sirve mientras la app siga viva. El relleno real se pide antes, con
+3 pistas por delante. Lo comprueban D-08 y D-09.
+
+Comprobaciones: XCTest con 276 tests en verde (74 nuevos). Se comprobó por mutación
+lo siguiente; cada mutación rompe al menos un test:
+
+- Token a origen no fiable y redirección a otro origen.
+- Relleno en primer plano y resultado de una generación antigua.
+- Espera tras el final e `isPlaying` en una cola terminada.
+- Credencial de las pistas añadidas.
+- Cableado del plugin: `setContinuation`, ciclo de vida y `afterSequence`.
+- Política (primer plano), margen de caducidad y deduplicación.
+
+JUnit y Vitest sin cambios: no se tocó ni Android ni JS.
+
+**Prueba en simulador (pendiente, Diego).** Network Link Conditioner no se puede automatizar.
+
+1. Instalar Additional Tools for Xcode y activar Network Link Conditioner en el Mac. El simulador
+   usa la red del Mac.
+2. Build de desarrollo con el motor nativo
+   (`cd app/listen && VITE_IOS_NATIVE_PLAYER=true npm run build:cap:debug`, `npm run cap:ios`).
+   Ejecutar en `Crate iPhone 13 iOS 18.2`.
+3. Iniciar una radio de artista y pasar la app a segundo plano (Device > Home, ⇧⌘H).
+4. Dejarla sonar al menos 30 min, mejor 2 h.
+   - Esperado: la cola crece sola, sin cortes.
+   - Esperado: en Safari > Desarrollo la WebView no hace peticiones a `/api/playback/continuation`
+     mientras está en segundo plano.
+5. Durante la reproducción, activar el perfil «100% Loss» 60 s y volver a «Wi-Fi».
+   - Esperado: la pista cargada sigue sonando.
+   - Esperado: el relleno reintenta y la cola sigue creciendo cuando vuelve la red.
+6. Volver a primer plano.
+   - Esperado: la cola de la UI muestra las pistas añadidas (`getAppendedTracks`).
+   - Esperado: el historial tiene una escucha por pista sonada, sin duplicados.
+7. Anotar aquí el resultado (fecha, build y desviaciones).
+
+Resultado:
+
 ### Tarea 4.3: corte — el motor nativo sustituye al web en iOS
 
 Diseño §8.3. Un solo commit de corte tras 4.1 y 4.2 verdes.

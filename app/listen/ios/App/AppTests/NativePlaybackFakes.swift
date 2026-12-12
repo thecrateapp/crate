@@ -127,7 +127,7 @@ final class FakeDeck: NativePlaybackDeck {
 
 final class TestClock: NativePlaybackClock, @unchecked Sendable {
     var uptimeMs: Int64 = 0
-    let wallMs: Int64 = 1_765_000_000_000
+    var wallMs: Int64 = 1_765_000_000_000
 }
 
 @MainActor

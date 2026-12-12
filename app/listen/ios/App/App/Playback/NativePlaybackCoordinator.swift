@@ -21,6 +21,8 @@ final class NativePlaybackCoordinator {
     nonisolated static let minimumScheduleLeadMs: Int64 = 30
     nonisolated static let endToleranceMs: Int64 = 30
     nonisolated static let checkpointPersistIntervalMs: Int64 = 30_000
+    nonisolated static let refillBatch = 10
+    nonisolated static let maxAppendedLog = 200
 
     private let deckFactory: () -> NativePlaybackDeck
     private let checkpointStore: PlaybackCheckpointStore
@@ -31,6 +33,7 @@ final class NativePlaybackCoordinator {
     private let clock: NativePlaybackClock
     private let scheduler: NativePlaybackScheduling
     private let telemetry: NativePlaybackTelemetry
+    private let continuationClient: NativeContinuationClient
     private let sequence = NativeEventSequence()
 
     private(set) var queue = NativeQueueState()
@@ -65,6 +68,18 @@ final class NativePlaybackCoordinator {
     private var publishedBuffering = false
     private var lastPersistUptimeMs: Int64 = 0
 
+    private(set) var continuationConfig: NativeContinuationConfig?
+    private(set) var refillPolicy = NativeContinuationPolicy()
+    private(set) var appInForeground = true
+    private(set) var continuationTask: Task<Void, Never>?
+    private var refillRetry: NativeCancellable?
+    private var endedPlaybackTimeout: NativeCancellable?
+    private var refillSessionId = ""
+    private var refillBatchIndex = 0
+    private var appendSequence: Int64 = 0
+    private var appendedLog: [[String: Any]] = []
+    private var appendedLogRevision = ""
+
     private struct PublishedState: Equatable {
         let revision: String
         let playbackState: String
@@ -82,6 +97,7 @@ final class NativePlaybackCoordinator {
         networkMonitor: NativeNetworkPathMonitoring,
         clock: NativePlaybackClock = SystemPlaybackClock(),
         scheduler: NativePlaybackScheduling,
+        continuationTransport: NativeContinuationTransport = URLSessionContinuationTransport(),
         maxBufferedEvents: Int = maxBufferedEvents
     ) {
         self.deckFactory = deckFactory
@@ -93,6 +109,7 @@ final class NativePlaybackCoordinator {
         self.clock = clock
         self.scheduler = scheduler
         telemetry = NativePlaybackTelemetry(maxBufferedEvents: maxBufferedEvents)
+        continuationClient = NativeContinuationClient(transport: continuationTransport)
         active = deckFactory()
         standby = deckFactory()
         NativeEventSequence.advanceTo(durableLog.maxSequence)
@@ -152,7 +169,7 @@ final class NativePlaybackCoordinator {
     }
 
     var isPlaying: Bool {
-        hasPlayableCursor && playWhenReady && active.status == .ready && !active.isBuffering
+        hasPlayableCursor && playWhenReady && !hasEnded && active.status == .ready && !active.isBuffering
     }
 
     var playbackState: String {
@@ -215,7 +232,7 @@ final class NativePlaybackCoordinator {
     func queueSnapshot() -> [String: Any] {
         var payload = snapshot()
         payload["tracks"] = queue.isNativeOwned ? queue.tracks.map(\.queueEntry) : []
-        payload["appendedSequence"] = 0
+        payload["appendedSequence"] = queue.revision == appendedLogRevision ? appendSequence : 0
         return payload
     }
 
@@ -250,6 +267,10 @@ final class NativePlaybackCoordinator {
     /// emptying a queue that had tracks.
     func setQueue(_ request: NativeSetQueueRequest) {
         let hadTracks = !queue.isEmpty
+        cancelContinuationRequests()
+        continuationConfig = nil
+        refillSessionId = ""
+        refillBatchIndex = 0
         cancelHandoff()
         disarmNetworkRecovery()
         resumeAuthorizationPending = false
@@ -370,6 +391,7 @@ final class NativePlaybackCoordinator {
             persistCheckpoint()
             return
         }
+        cancelContinuationRequests()
         lastKnownPositionMs = positionMs
         playWhenReady = false
         disarmNetworkRecovery()
@@ -460,6 +482,7 @@ final class NativePlaybackCoordinator {
     }
 
     private func pause(userInitiated: Bool) {
+        cancelContinuationRequests()
         if resumeAuthorizationPending {
             resumeIntent = currentResumeIntent().withPlayWhenReady(false)
             persistCheckpoint()
@@ -480,8 +503,11 @@ final class NativePlaybackCoordinator {
     // MARK: - Settings
 
     func setRepeat(_ mode: String) {
+        refillRetry?.cancel()
+        refillPolicy.invalidateInFlight()
         repeatMode = Self.normalizedRepeat(mode)
         if hasEnded, nextIndex() != nil { hasEnded = false }
+        settleEndedPlayback()
         refreshStandby()
         persistCheckpoint()
     }
@@ -514,6 +540,8 @@ final class NativePlaybackCoordinator {
     }
 
     func shutdown() {
+        cancelContinuationRequests()
+        continuationTask?.cancel()
         recoveryTask?.cancel()
         positionTicker?.cancel()
         resetDecks()
@@ -556,7 +584,7 @@ final class NativePlaybackCoordinator {
         }
         active.unload()
         active.gain = volume
-        active.load(track, startPositionMs: max(0, positionMs))
+        active.load(authorizedForLoad(track), startPositionMs: max(0, positionMs))
         if playWhenReady { active.play() }
     }
 
@@ -583,7 +611,7 @@ final class NativePlaybackCoordinator {
         cancelHandoff()
         standby.unload()
         standby.gain = volume
-        standby.load(track, startPositionMs: 0)
+        standby.load(authorizedForLoad(track), startPositionMs: 0)
         standbyIndex = next
     }
 
@@ -705,7 +733,7 @@ final class NativePlaybackCoordinator {
             if let track = queue.track(at: next) {
                 active.unload()
                 active.gain = volume
-                active.load(track, startPositionMs: 0)
+                active.load(authorizedForLoad(track), startPositionMs: 0)
                 active.play()
             }
         }
@@ -715,11 +743,18 @@ final class NativePlaybackCoordinator {
         preloadNextIfNeeded()
     }
 
+    /// Like Android's `STATE_ENDED`: with a refill configured, the play intent survives the end
+    /// for up to `NativeContinuationPolicy.maxEndedWaitMs` so the appended tracks resume it.
     private func finishQueue() {
         cancelHandoff()
         hasEnded = true
-        playWhenReady = false
-        audioSession.playbackChanged(isPlaying: false)
+        refillPolicy.onPlaybackEnded(nowMs: clock.uptimeMs)
+        maybeRefillQueue()
+        settleEndedPlayback()
+        endedPlaybackTimeout?.cancel()
+        endedPlaybackTimeout = nil
+        let waitMs = refillPolicy.remainingEndedWaitMs(nowMs: clock.uptimeMs)
+        if waitMs > 0, canContinuePlayback { scheduleEndedPlaybackTimeout(afterMs: waitMs) }
         persistCheckpoint()
         publishState()
         emit("queueEnded", basePayload())
@@ -837,6 +872,7 @@ final class NativePlaybackCoordinator {
         payload["durationMs"] = durationMs
         payload["isPlaying"] = isPlaying
         emit("trackChanged", payload)
+        maybeRefillQueue()
         emitNearQueueEndIfNeeded()
         publishState(force: forceState)
     }
@@ -901,7 +937,9 @@ final class NativePlaybackCoordinator {
             queueSize: queue.count
         )
         if force || state != publishedState {
+            let startedPlaying = state.isPlaying && publishedState?.isPlaying != true
             publishedState = state
+            if startedPlaying { maybeRefillQueue() }
             emit("stateChanged", snapshot())
         }
         syncNowPlaying()
@@ -933,7 +971,7 @@ final class NativePlaybackCoordinator {
             artist: track.artist,
             album: track.album,
             artwork: track.artwork,
-            artworkAuthorization: track.artworkAuthorization,
+            artworkAuthorization: authorization(forOrigin: track.artwork, artwork: true),
             durationMs: durationMs,
             positionMs: positionMs,
             isPlaying: playWhenReady && !hasEnded && !hasFailed,
@@ -956,9 +994,238 @@ final class NativePlaybackCoordinator {
             index: intent?.index ?? max(0, currentIndex),
             positionMs: intent?.positionMs ?? positionMs,
             repeatMode: repeatMode,
-            playWhenReady: intent?.playWhenReady ?? playWhenReady
+            playWhenReady: intent?.playWhenReady ?? (playWhenReady && !hasEnded)
         )
         try? checkpointStore.save(checkpoint)
+    }
+
+    // MARK: - Continuation
+
+    /// JS's continuation for the queue it loaded (`setContinuation`), as Android's
+    /// `setContinuationConfig`. Native refills only in the background; in the foreground JS does.
+    func setContinuation(_ config: NativeContinuationConfig?) {
+        let changed: Bool
+        if let current = continuationConfig, let config {
+            changed = current.token != config.token || current.sessionId != config.sessionId || config.authoritativeCursor
+        } else {
+            changed = (continuationConfig == nil) != (config == nil)
+        }
+        if changed {
+            cancelContinuationRequests()
+        } else {
+            refillRetry?.cancel()
+            refillPolicy.invalidateInFlight()
+        }
+        if let config {
+            refillBatchIndex = config.nextBatchIndex(previousSessionId: refillSessionId, previousBatchIndex: refillBatchIndex)
+            refillSessionId = config.sessionId
+        }
+        continuationConfig = config
+        settleEndedPlayback()
+        if hasEnded, canContinuePlayback {
+            refillPolicy.onPlaybackEnded(nowMs: clock.uptimeMs)
+            scheduleEndedPlaybackTimeout(afterMs: refillPolicy.remainingEndedWaitMs(nowMs: clock.uptimeMs))
+        }
+        scheduleRefillRetry()
+        maybeRefillQueue()
+    }
+
+    func setAppInForeground(_ foreground: Bool) {
+        appInForeground = foreground
+        refillRetry?.cancel()
+        refillPolicy.invalidateInFlight()
+        guard !foreground else { return }
+        scheduleRefillRetry()
+        maybeRefillQueue()
+    }
+
+    /// The tracks native appended to `revision` after `afterSequence`, without URLs or credentials.
+    func appendedTracks(revision: String, afterSequence: Int64) -> [String: Any] {
+        let tracks = revision == appendedLogRevision
+            ? appendedLog.filter { NativePayload.int64($0["sequence"]) > afterSequence }
+            : []
+        let current = revision == queue.revision
+        var result: [String: Any] = ["revision": current ? revision : appendedLogRevision, "tracks": tracks]
+        if current, !refillSessionId.isEmpty {
+            result["continuationSessionId"] = refillSessionId
+            result["continuationBatchIndex"] = refillBatchIndex
+        }
+        return result
+    }
+
+    private var canContinuePlayback: Bool {
+        guard let config = continuationConfig else { return false }
+        return playWhenReady
+            && repeatMode == "off"
+            && !refillPolicy.isTerminal
+            && !refillPolicy.endedDeadlineExpired(nowMs: clock.uptimeMs)
+            && config.refill
+            && config.isUsable(nowWallMs: clock.wallMs)
+    }
+
+    private func cancelContinuationRequests() {
+        refillRetry?.cancel()
+        refillRetry = nil
+        endedPlaybackTimeout?.cancel()
+        endedPlaybackTimeout = nil
+        refillPolicy.reset()
+    }
+
+    private func scheduleRefillRetry() {
+        refillRetry?.cancel()
+        refillRetry = nil
+        let delayMs = refillPolicy.retryDelayMs(nowMs: clock.uptimeMs)
+        guard delayMs >= 0, !appInForeground, playWhenReady else { return }
+        refillRetry = scheduler.schedule(after: Double(delayMs) / 1000) { [weak self] in
+            self?.maybeRefillQueue()
+        }
+    }
+
+    private func scheduleEndedPlaybackTimeout(afterMs delayMs: Int64) {
+        endedPlaybackTimeout?.cancel()
+        endedPlaybackTimeout = scheduler.schedule(after: Double(max(0, delayMs)) / 1000) { [weak self] in
+            self?.settleEndedPlayback()
+        }
+    }
+
+    /// An ended queue that cannot continue (or waited too long) gives up its play intent.
+    private func settleEndedPlayback() {
+        guard hasEnded else { return }
+        if canContinuePlayback { return }
+        endedPlaybackTimeout?.cancel()
+        endedPlaybackTimeout = nil
+        refillRetry?.cancel()
+        refillRetry = nil
+        refillPolicy.invalidateInFlight()
+        guard playWhenReady else { return }
+        playWhenReady = false
+        audioSession.playbackChanged(isPlaying: false)
+        persistCheckpoint()
+        publishState()
+    }
+
+    private func invalidateContinuationAuthorization() {
+        cancelContinuationRequests()
+        continuationConfig = nil
+        refillPolicy.onUnauthorized()
+        settleEndedPlayback()
+        emit("continuationAuthorizationRequired", basePayload())
+    }
+
+    private func maybeRefillQueue() {
+        if let config = continuationConfig, config.refill, !config.isUsable(nowWallMs: clock.wallMs) {
+            invalidateContinuationAuthorization()
+            return
+        }
+        guard canContinuePlayback, let config = continuationConfig, currentIndex >= 0 else { return }
+        guard refillPolicy.nextRefill(
+            foreground: appInForeground,
+            configured: true,
+            currentIndex: currentIndex,
+            queueSize: queue.count,
+            nowMs: clock.uptimeMs
+        ) else { return }
+        let revision = queue.revision
+        let ahead = Array(queue.tracks[min(currentIndex, queue.count)...])
+        let generation = refillPolicy.generation
+        let batchIndex = refillBatchIndex
+        let client = continuationClient
+        continuationTask = Task { [weak self] in
+            let result = await client.fetchContinuation(config, queue: ahead, limit: Self.refillBatch, batchIndex: batchIndex)
+            self?.applyRefill(revision: revision, generation: generation, batchIndex: batchIndex, result: result)
+        }
+    }
+
+    private func applyRefill(revision: String, generation: Int64, batchIndex: Int, result: NativeContinuation) {
+        settleEndedPlayback()
+        guard revision == queue.revision, refillPolicy.acceptsResult(generation) else { return }
+        switch result.outcome {
+        case .unauthorized:
+            invalidateContinuationAuthorization()
+            return
+        case .failed:
+            refillPolicy.onFailure(nowMs: clock.uptimeMs)
+            scheduleRefillRetry()
+            return
+        case .planned:
+            break
+        }
+        refillBatchIndex = result.batchIndex >= 0 || result.status == "retryable_empty"
+            ? result.batchIndex + 1
+            : batchIndex + 1
+        guard !result.tracks.isEmpty else {
+            if result.exhausted {
+                refillPolicy.onExhausted()
+                settleEndedPlayback()
+            } else {
+                refillPolicy.onFailure(nowMs: clock.uptimeMs)
+                scheduleRefillRetry()
+            }
+            return
+        }
+        refillPolicy.onSuccess()
+        let before = queue.count
+        let resume = hasEnded && canContinuePlayback
+        guard appendTracks(revision: revision, result.tracks), queue.count > before else { return }
+        recordAppended(revision: revision, result)
+        guard resume else { return }
+        endedPlaybackTimeout?.cancel()
+        endedPlaybackTimeout = nil
+        refillPolicy.clearEndedDeadline()
+        currentIndex = before
+        loadActive(at: before, positionMs: 0)
+        emitTrackChanged(reason: "seek")
+    }
+
+    private func recordAppended(revision: String, _ result: NativeContinuation) {
+        if revision != appendedLogRevision {
+            appendedLog.removeAll()
+            appendedLogRevision = revision
+        }
+        for (index, track) in result.tracks.enumerated() {
+            appendSequence += 1
+            appendedLog.append([
+                "sequence": appendSequence,
+                "id": track.id,
+                "entityUid": track.entityUid,
+                "durationMs": track.durationMs,
+                "source": index < result.sources.count ? result.sources[index] : [String: Any](),
+            ])
+        }
+        if appendedLog.count > Self.maxAppendedLog {
+            appendedLog.removeFirst(appendedLog.count - Self.maxAppendedLog)
+        }
+    }
+
+    /// As Android's `authorizeStream`: the session bearer JS last sent for the track's origin, or
+    /// the continuation token for its server once that bearer is about to expire.
+    private func authorizedForLoad(_ track: NativeTrack) -> NativeTrack {
+        let origin = NativeTrustedOrigin.of(URL(string: track.url))
+        guard !origin.isEmpty else { return track }
+        let config = continuationConfig
+        let continuationToken = config.flatMap {
+            $0.isUsable(nowWallMs: clock.wallMs) && NativeTrustedOrigin.of(URL(string: $0.apiBase)) == origin ? $0.token : nil
+        }
+        let authorization = NativeStreamAuthorization.choose(
+            session: authorization(forOrigin: track.url, artwork: false),
+            continuationToken: continuationToken,
+            nowWallMs: clock.wallMs
+        ) ?? ""
+        guard authorization != track.authorization else { return track }
+        return track.with(authorization: authorization)
+    }
+
+    /// The last non-empty credential the queue carries for the origin of `url`, as Android's
+    /// `streamAuthorizationByOrigin` and `artworkAuthorizationByOrigin`.
+    private func authorization(forOrigin url: String, artwork: Bool) -> String {
+        let origin = NativeTrustedOrigin.of(URL(string: url))
+        guard !origin.isEmpty else { return "" }
+        for track in queue.tracks.reversed() {
+            let value = artwork ? track.artworkAuthorization : track.authorization
+            let trackURL = artwork ? track.artwork : track.url
+            if !value.isEmpty, NativeTrustedOrigin.of(URL(string: trackURL)) == origin { return value }
+        }
+        return ""
     }
 
     // MARK: - Session ownership

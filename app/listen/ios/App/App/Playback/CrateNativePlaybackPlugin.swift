@@ -11,9 +11,11 @@ import UIKit
 /// bounded buffer for `drainEvents` (or in the durable log for `getDurableEvents`). Capacitor never
 /// retains or replays these events (`PluginEventRetention`).
 ///
+/// `setContinuation` refills the queue natively while the app is in the background, as Android
+/// does between `handleOnStop` and `handleOnStart`.
+///
 /// Not implemented yet, by design: `setTransitionPlans` resolves `{accepted: false}` and
-/// `setEq` only stores its state (phase 5); `setContinuation` is a no-op and `getAppendedTracks`
-/// returns no tracks (phase 4). `getCapabilities` reports exactly that.
+/// `setEq` only stores its state (phase 5). `getCapabilities` reports exactly that.
 @objc(CrateNativePlaybackPlugin)
 class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     nonisolated static let contractVersion = 1
@@ -46,6 +48,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private let makeCoordinator: @MainActor () throws -> NativePlaybackCoordinator
     @MainActor private(set) var coordinator: NativePlaybackCoordinator?
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     init(makeCoordinator: @escaping @MainActor () throws -> NativePlaybackCoordinator) {
         self.makeCoordinator = makeCoordinator
@@ -67,11 +70,32 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     func startCoordinator() {
         guard coordinator == nil, let coordinator = try? makeCoordinator() else { return }
         self.coordinator = coordinator
+        observeLifecycle(coordinator)
         coordinator.restoreCheckpoint()
         coordinator.setEventSink { [weak self] name, payload in
             self?.deliver(name, payload) ?? false
         }
         emit("ready", coordinator.snapshot())
+    }
+
+    @MainActor
+    private func observeLifecycle(_ coordinator: NativePlaybackCoordinator) {
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak coordinator] _ in
+                MainActor.assumeIsolated { coordinator?.setAppInForeground(false) }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak coordinator] _ in
+                MainActor.assumeIsolated { coordinator?.setAppInForeground(true) }
+            },
+        ]
+        if UIApplication.shared.applicationState == .background {
+            coordinator.setAppInForeground(false)
+        }
+    }
+
+    deinit {
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     private func deliver(_ name: String, _ payload: [String: Any]) -> Bool {
@@ -175,12 +199,19 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func setContinuation(_ call: CAPPluginCall) {
-        run(call) { call, _ in call.resolve() }
+        run(call) { call, coordinator in
+            coordinator.setContinuation(NativeContinuationConfig.fromJSON(Self.options(call)))
+            call.resolve()
+        }
     }
 
     @objc func getAppendedTracks(_ call: CAPPluginCall) {
         run(call) { call, coordinator in
-            call.resolve(["revision": coordinator.queue.revision, "tracks": [Any]()])
+            let options = Self.options(call)
+            call.resolve(coordinator.appendedTracks(
+                revision: NativePayload.string(options["revision"]),
+                afterSequence: NativePayload.int64(options["afterSequence"])
+            ))
         }
     }
 

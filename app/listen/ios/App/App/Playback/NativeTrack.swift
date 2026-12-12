@@ -88,6 +88,22 @@ struct NativeTrack: Equatable, Sendable {
         )
     }
 
+    func with(authorization: String) -> NativeTrack {
+        NativeTrack(
+            id: id,
+            entityUid: entityUid,
+            url: url,
+            authorization: authorization,
+            title: title,
+            artist: artist,
+            album: album,
+            artwork: artwork,
+            artworkAuthorization: artworkAuthorization,
+            durationMs: durationMs,
+            eqGains: eqGains
+        )
+    }
+
     var safeCheckpointTrack: PlaybackCheckpointStore.SafeTrack {
         PlaybackCheckpointStore.SafeTrack(
             id: id,
