@@ -20,6 +20,7 @@ import {
 } from "@/components/crates/crate-model";
 import { UserProfileLink } from "@/components/social/UserProfileLink";
 import { UserProfileAvatar } from "@/pages/UserProfileAvatar";
+import { facetPagePath } from "@/lib/facet-routes";
 import { genreSlug } from "@/lib/utils";
 import type { CrateDetail } from "@/pages/crates-types";
 
@@ -122,11 +123,7 @@ export function CrateHero({
           max={6}
           className="mt-3 hidden sm:flex"
           onSelect={(item) =>
-            navigate(
-              `/explore?genre=${encodeURIComponent(
-                item.slug || genreSlug(item.name),
-              )}`,
-            )
+            navigate(facetPagePath("genre", item.slug || genreSlug(item.name)))
           }
         />
       ) : null}

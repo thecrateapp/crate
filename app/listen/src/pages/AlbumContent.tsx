@@ -2,6 +2,7 @@ import { AlbumActionNotices } from "@/components/album/AlbumActionNotices";
 import { AlbumActions } from "@/components/album/AlbumActions";
 import { AlbumHero } from "@/components/album/AlbumHero";
 import { AlbumTrackList } from "@/components/album/AlbumTrackList";
+import { facetPagePath } from "@/lib/facet-routes";
 import { genreSlug } from "@/lib/utils";
 import type { LoadedAlbumPageController } from "@/pages/use-album-page-controller";
 
@@ -96,11 +97,7 @@ export function AlbumContent({ page }: { page: LoadedAlbumPageController }) {
         }
         onArtistNavigate={presentation.handleGoToArtist}
         onGenreSelect={(item) =>
-          navigate(
-            `/explore?genre=${encodeURIComponent(
-              item.slug || genreSlug(item.name),
-            )}`,
-          )
+          navigate(facetPagePath("genre", item.slug || genreSlug(item.name)))
         }
         t={t}
       />

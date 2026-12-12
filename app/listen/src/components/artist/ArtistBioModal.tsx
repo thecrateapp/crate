@@ -11,6 +11,7 @@ import {
   type ArtistBioMember,
 } from "@crate/ui/domain/ArtistBioProfile";
 import { openExternalUrl } from "@/lib/external-links";
+import { facetPagePath } from "@/lib/facet-routes";
 import { genreSlug } from "@/lib/utils";
 
 import type { ArtistBioModalProps } from "./artist-bio-types";
@@ -126,11 +127,7 @@ export function ArtistBioModal({
         urls={urls}
         onClose={onClose}
         onGenreSelect={(item) => {
-          navigate(
-            `/explore?genre=${encodeURIComponent(
-              item.slug || genreSlug(item.name),
-            )}`,
-          );
+          navigate(facetPagePath("genre", item.slug || genreSlug(item.name)));
           onClose();
         }}
         onExternalLink={(url) =>

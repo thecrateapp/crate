@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 
 import type { RadioSeedKind } from "@/components/actions/radio-actions";
 import { resolveMaybeApiAssetUrl } from "@/lib/api";
+import { facetPagePath } from "@/lib/facet-routes";
 import {
   albumCoverApiUrl,
   albumPagePath,
@@ -118,7 +119,7 @@ export function radioStationSeedPath(station: RadioStationLike): string | null {
   const kind = radioSeedKind(station);
   if (kind === "genre") {
     const slug = station.genre_slug || station.seed_value;
-    return slug ? `/explore?genre=${encodeURIComponent(slug)}` : null;
+    return slug ? facetPagePath("genre", slug) : null;
   }
   if (kind === "album" || kind === "track") {
     if (!station.album_name && station.album_id == null) return null;

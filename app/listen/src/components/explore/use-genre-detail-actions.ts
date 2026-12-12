@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { notify } from "@crate/ui/lib/notify";
 
 import { type ItemActionMenuEntry } from "@/components/actions/ItemActionMenu";
+import { genrePagePath } from "@/components/actions/genre-actions";
 import { action } from "@/components/actions/shared";
 import { usePlayerActions } from "@/contexts/PlayerContext";
 import { startShapedRadio } from "@/lib/radio";
@@ -66,7 +67,7 @@ export function useGenreDetailActions({
       title: data.name,
       subtitle: t("genre.kind"),
       imageUrl: heroCoverUrl,
-      url: publicShareUrl(`/explore?genre=${encodeURIComponent(data.slug)}`),
+      url: publicShareUrl(genrePagePath(data.slug)),
     });
   }, [data, heroCoverUrl, t]);
 
