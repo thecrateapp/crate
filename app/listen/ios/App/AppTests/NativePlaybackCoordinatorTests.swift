@@ -566,6 +566,7 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(checked, [
             "stateChanged", "bufferingChanged", "positionChanged", "playEventCheckpoint", "trackChanged",
             "nearQueueEnd", "queueEnded", "error", "crossfadeChanged", "resumeAuthorizationRequired",
+            "mixStateChanged",
         ])
     }
 
@@ -579,7 +580,12 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(Set(coordinator.snapshot().keys), Set(getState.keys))
         XCTAssertEqual(Set(coordinator.queueSnapshot().keys), Set(getQueue.keys))
-        XCTAssertTrue(coordinator.snapshot()["mixState"] is NSNull)
+        let events = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["events"] as? [String: Any])
+        let fixtureMixState = try XCTUnwrap((events["mixStateChanged"] as? [String: Any])?["mixState"] as? [String: Any])
+        let mixState = try XCTUnwrap(coordinator.snapshot()["mixState"] as? [String: Any], "an adjacent pair without Smart Mix is a confirmed gapless")
+        XCTAssertEqual(Set(mixState.keys), Set(fixtureMixState.keys))
+        XCTAssertEqual(mixState["mode"] as? String, "gapless")
+        XCTAssertEqual(mixState["phase"] as? String, "idle")
     }
 
     // MARK: - Helpers

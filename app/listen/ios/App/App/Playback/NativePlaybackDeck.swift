@@ -77,5 +77,13 @@ protocol NativePlaybackDeck: AnyObject {
     func cancelScheduledStart()
     /// Host time at which the playing item reaches `itemMs`, or nil while it is not running.
     func hostTime(ofItemMs itemMs: Int64) -> CMTime?
+    /// Item time the playing item reaches at `hostTime`, or nil while it is not running.
+    func itemMs(atHostTime hostTime: CMTime) -> Int64?
+    /// Progress (0…1) of the mix envelope as the tap last rendered it.
+    var envelopeProgress: Float { get }
+    /// Shapes the deck's output with a Smart Mix envelope from item time `startItemMs`.
+    func startEnvelope(role: MixEnvelope.Role, startItemMs: Int64, durationMs: Int64, stagingGainDb: Float, djBlend: Bool)
+    /// Drops the envelope keeping the current level, then ramps back to `gain`.
+    func clearEnvelope()
     func unload()
 }

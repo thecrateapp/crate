@@ -55,6 +55,47 @@ final class NativePlaybackContractFixturesTests: XCTestCase {
         XCTAssertEqual(request.transitionPlans[0]["outgoingTrackId"] as? String, "track-1")
     }
 
+    func testTransitionPlanFixturesParseIntoPlansThisEngineCanPlay() throws {
+        let setQueue = try NativeSetQueueRequest(json: request("setQueue"))
+        let queued = NativeTransitionPlan.resolve(setQueue.transitionPlans, tracks: setQueue.tracks, fallbackDurationMs: Int64(setQueue.crossfadeMs))
+        XCTAssertEqual(queued.count, 1)
+        XCTAssertEqual(queued[0].mode, .adaptive)
+        XCTAssertEqual(queued[0].durationMs, 6000)
+        XCTAssertEqual(queued[0].outgoingCueMs, 170_000)
+        XCTAssertEqual(queued[0].incomingGainDb, -1.5)
+        XCTAssertNil(queued[0].fallbackReason)
+
+        let replacement = try request("setTransitionPlans")
+        let plans = NativeTransitionPlan.resolve(
+            try NativeSetQueueRequest.parseTransitionPlans(replacement["transitionPlans"]),
+            tracks: setQueue.tracks,
+            fallbackDurationMs: 0
+        )
+        XCTAssertEqual(plans.count, 1)
+        XCTAssertEqual(plans[0].mode, .adaptive, "beatmatch plays as a crossfade until phase 6")
+        XCTAssertEqual(plans[0].fallbackReason, NativeTransitionPlan.beatmatchUnsupportedReason)
+        XCTAssertEqual(plans[0].incomingTempoRatio, 1)
+        XCTAssertFalse(plans[0].hasBassHandoff)
+        XCTAssertEqual(plans[0].incomingCueMs, 1200)
+
+        var state = NativeQueueState()
+        state.replace(revision: setQueue.revision, tracks: setQueue.tracks)
+        XCTAssertTrue(state.replaceTransitionPlans(revision: NativePayload.string(replacement["revision"]), plans))
+        XCTAssertFalse(state.replaceTransitionPlans(revision: "queue-rev-0", plans))
+    }
+
+    func testTheMixStateFixtureMatchesTheEncodedState() throws {
+        let events = try XCTUnwrap(fixtures["events"] as? [String: Any])
+        let expected = try XCTUnwrap((events["mixStateChanged"] as? [String: Any])?["mixState"] as? [String: Any])
+        let state = NativeMixState.mixing(
+            revision: "queue-rev-1",
+            executionId: 7,
+            plan: NativeTransitionPlan.safeFallback(outgoingTrackId: "track-1", incomingTrackId: "track-2", durationMs: 6000, reason: nil)
+        )
+
+        XCTAssertEqual(NSDictionary(dictionary: state.json), NSDictionary(dictionary: expected))
+    }
+
     func testQueueEditsParseAndAreValidatedAgainstTheQueueRevision() throws {
         let setQueue = try NativeSetQueueRequest(json: request("setQueue"))
         var state = NativeQueueState()

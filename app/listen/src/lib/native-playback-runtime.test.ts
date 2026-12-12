@@ -41,7 +41,7 @@ const reported = {
 const iosReported = {
   platform: "ios",
   contractVersion: 1,
-  crossfade: false,
+  crossfade: true,
   eq: false,
   beatmatch: false,
   bassHandoff: false,
@@ -150,10 +150,12 @@ describe("native playback runtime", () => {
     expect(runtime.nativePlayerPlatform()).toBe("ios");
     expect(runtime.isNativePlayerAvailable()).toBe(true);
     expect(runtime.nativeCapabilities()).toMatchObject(NOTHING_SUPPORTED);
+    expect(runtime.isNativeMixRuntime()).toBe(false);
     await expect(runtime.loadNativeCapabilities()).resolves.toEqual(
       iosReported,
     );
-    expect(runtime.isNativeMixRuntime()).toBe(false);
+    // Smart Mix turns on from the engine's answer, not from the platform.
+    expect(runtime.isNativeMixRuntime()).toBe(true);
   });
 
   it("has no native player on iOS when the shell has no plugin", async () => {

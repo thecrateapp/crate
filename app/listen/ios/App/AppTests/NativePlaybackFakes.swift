@@ -12,7 +12,6 @@ final class FakeDeck: NativePlaybackDeck {
     var isPlaying = false
     var positionMs: Int64 = 0
     var durationMs: Int64 = 180_000
-    var gain: Float = 1
     private(set) var wantsPlay = false
     private(set) var loads: [String] = []
     private(set) var scheduledHostTime: CMTime?
@@ -20,6 +19,15 @@ final class FakeDeck: NativePlaybackDeck {
     private(set) var playCalls = 0
     private(set) var seeks: [Int64] = []
     let hostOffsetSeconds: Double = 1000
+    /// What the mix asked of the deck, in order: `envelope:<role>:<startMs>:<durationMs>:<dB>`,
+    /// `clear-envelope`, `gain:<value>`, `unload`.
+    private(set) var calls: [String] = []
+    private(set) var envelopeRole: MixEnvelope.Role?
+    private(set) var envelopeDjBlend = false
+    var envelopeProgress: Float = 0
+    var gain: Float = 1 {
+        didSet { calls.append("gain:\(gain)") }
+    }
 
     func load(_ track: NativeTrack, startPositionMs: Int64) {
         self.track = track
@@ -51,8 +59,10 @@ final class FakeDeck: NativePlaybackDeck {
         seeks.append(positionMs)
     }
 
+    var refuseSchedule = false
+
     func scheduleStart(atHostTime hostTime: CMTime) -> Bool {
-        guard status == .ready else { return false }
+        guard status == .ready, !refuseSchedule else { return false }
         wantsPlay = true
         scheduledHostTime = hostTime
         return true
@@ -69,7 +79,26 @@ final class FakeDeck: NativePlaybackDeck {
         return CMTime(seconds: hostOffsetSeconds + Double(itemMs - positionMs) / 1000, preferredTimescale: 1_000_000_000)
     }
 
+    func itemMs(atHostTime hostTime: CMTime) -> Int64? {
+        guard isPlaying else { return nil }
+        return positionMs + Int64(((hostTime.seconds - hostOffsetSeconds) * 1000).rounded())
+    }
+
+    func startEnvelope(role: MixEnvelope.Role, startItemMs: Int64, durationMs: Int64, stagingGainDb: Float, djBlend: Bool) {
+        calls.append("envelope:\(role):\(startItemMs):\(durationMs):\(stagingGainDb)")
+        envelopeRole = role
+        envelopeDjBlend = djBlend
+        envelopeProgress = 0
+    }
+
+    func clearEnvelope() {
+        calls.append("clear-envelope")
+        envelopeRole = nil
+    }
+
     func unload() {
+        calls.append("unload")
+        envelopeRole = nil
         track = nil
         status = .empty
         isPlaying = false

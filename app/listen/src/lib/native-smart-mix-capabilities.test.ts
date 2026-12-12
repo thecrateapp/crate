@@ -20,7 +20,7 @@ const ANDROID: NativePlaybackCapabilities = {
   ...everything,
 };
 const IOS_FULL: NativePlaybackCapabilities = { platform: "ios", ...everything };
-const IOS_TODAY: NativePlaybackCapabilities = {
+const IOS_NOTHING: NativePlaybackCapabilities = {
   platform: "ios",
   contractVersion: 1,
   crossfade: false,
@@ -107,11 +107,34 @@ describe("selectNativeSmartMixCapabilities", () => {
     });
   });
 
+  it("turns on only crossfade with an iOS engine that mixes without tempo", () => {
+    const crossfadeOnly = { ...IOS_NOTHING, crossfade: true };
+
+    expect(
+      selectNativeSmartMixCapabilities(
+        { ...server, ios_beatmatch: true },
+        crossfadeOnly,
+      ),
+    ).toMatchObject({
+      available: true,
+      nativeCrossfade: true,
+      nativeBeatmatch: false,
+      nativeBassHandoff: false,
+      nativeLongBeatmatch: false,
+    });
+    expect(
+      selectNativeSmartMixCapabilities(
+        { ...server, android_native_crossfade: false },
+        crossfadeOnly,
+      ).nativeCrossfade,
+    ).toBe(false);
+  });
+
   it("keeps every mode off while the iOS engine supports none", () => {
     expect(
       selectNativeSmartMixCapabilities(
         { ...server, ios_beatmatch: true },
-        IOS_TODAY,
+        IOS_NOTHING,
       ),
     ).toMatchObject({
       available: true,

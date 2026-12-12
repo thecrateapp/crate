@@ -1,0 +1,491 @@
+import AVFoundation
+import XCTest
+@testable import App
+
+/// Smart Mix inside the coordinator, with fake decks: the trigger, the standby cue, the hand-off
+/// and the rules that keep a transition from happening (album in order, repeat one, manual
+/// transport, stale revisions). Covers the queue and standby cases of Android's
+/// `NativeMixControllerTest` and `NativeMixLifecycleTest`, which iOS keeps in the coordinator.
+@MainActor
+final class NativeMixCoordinatorTests: XCTestCase {
+    private static let fixturesURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("src/lib/native-playback-contract.fixtures.json")
+
+    private var directory: URL!
+    private var decks: [FakeDeck] = []
+    private var clock: TestClock!
+    private var scheduler: ManualScheduler!
+    private var events: [(name: String, payload: [String: Any])] = []
+    private var coordinator: NativePlaybackCoordinator!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NativeMixCoordinatorTests-\(UUID().uuidString)", isDirectory: true)
+        clock = TestClock()
+        scheduler = ManualScheduler(clock: clock)
+        decks = []
+        events = []
+        coordinator = NativePlaybackCoordinator(
+            deckFactory: { [unowned self] in
+                let deck = FakeDeck()
+                self.decks.append(deck)
+                return deck
+            },
+            checkpointStore: PlaybackCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
+            durableLog: NativeDurableEventLog(fileURL: directory.appendingPathComponent("events.jsonl"), maxEntries: 100),
+            audioSession: AudioSessionCoordinator(session: FakeAudioSession(), notificationCenter: NotificationCenter()),
+            nowPlaying: NowPlayingController(infoCenter: FakeInfoCenter(), commands: FakeRemoteCommands(), artworkLoader: FakeArtworkLoader()),
+            networkMonitor: FakeNetworkMonitor(),
+            clock: clock,
+            scheduler: scheduler
+        )
+        coordinator.hostNow = { CMTime(seconds: 1000, preferredTimescale: 1_000_000_000) }
+        coordinator.setEventSink { [unowned self] name, payload in
+            self.events.append((name, payload))
+            return true
+        }
+    }
+
+    override func tearDown() async throws {
+        coordinator?.shutdown()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    // MARK: - A planned crossfade
+
+    func testAPlannedCrossfadeStartsAtTheCueHandsOffOnceAndPreloadsTheNextTrack() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+
+        reachTheFallbackCue(outgoing)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(outgoing.calls.filter { $0.hasPrefix("envelope:") }, ["envelope:outgoing:175900:4000:0.0"])
+        XCTAssertEqual(incoming.calls.filter { $0.hasPrefix("envelope:") }, ["envelope:incoming:0:4000:0.0"])
+        XCTAssertEqual(try XCTUnwrap(incoming.scheduledHostTime).seconds, 1000.5, accuracy: 1e-9, "the incoming deck starts on the host clock")
+        XCTAssertEqual(coordinator.activeTransitionPlan?.fallbackReason, "missing_plan")
+        XCTAssertEqual(coordinator.activeTransitionPlan?.outgoingCueMs, 175_900)
+        XCTAssertEqual((coordinator.snapshot()["mixState"] as? [String: Any])?["mode"] as? String, "crossfade")
+
+        incoming.startScheduledPlayback()
+        incoming.send(.playingChanged(true))
+        incoming.envelopeProgress = 0.5
+        scheduler.advance(byMs: 20)
+
+        XCTAssertEqual(coordinator.currentTrack?.id, "t2")
+        XCTAssertEqual(automaticTrackChanges.map(\.index), [1])
+        XCTAssertNil(deck(holding: "t3"), "nothing replaces the outgoing deck while it still sounds")
+
+        incoming.envelopeProgress = 1
+        scheduler.advance(byMs: 20)
+        scheduler.advance(byMs: 20)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(automaticTrackChanges.map(\.index), [1], "the queue advances exactly once")
+        XCTAssertNil(incoming.envelopeRole)
+        XCTAssertTrue(incoming.isPlaying)
+        XCTAssertFalse(outgoing.isPlaying)
+        XCTAssertTrue(deck(holding: "t3") === outgoing, "the released deck preloads the next track")
+        let ended = try XCTUnwrap(events.last { $0.name == "transitionEnded" }?.payload)
+        XCTAssertEqual(ended["finalIndex"] as? Int, 1)
+        XCTAssertEqual(ended["outgoingIndex"] as? Int, 0)
+        XCTAssertEqual(names.filter { $0.hasPrefix("transition") }.first, "transitionStarted")
+        XCTAssertEqual(names.filter { $0 == "transitionEnded" }.count, 1)
+    }
+
+    func testTheStandbyIsCuedAtThePlannedIncomingCueAndStartsOnlyOnceItsSeekCompleted() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 8000)])
+        scheduler.advance(byMs: 1000)
+        XCTAssertEqual(incoming.seeks, [8000])
+
+        outgoing.positionMs = 169_450
+        scheduler.advance(byMs: 1000)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive, "never before the standby is at its cue")
+        XCTAssertFalse(incoming.hasScheduledStart)
+
+        incoming.send(.seekCompleted)
+        scheduler.advance(byMs: 20)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.seeks, [8000], "cued once")
+        XCTAssertEqual(incoming.calls.filter { $0.hasPrefix("envelope:") }, ["envelope:incoming:8000:6000:-1.5"])
+        XCTAssertEqual(coordinator.activeTransitionPlan?.incomingCueMs, 8000)
+    }
+
+    func testABeatmatchPlanPlaysAsACrossfadeOfItsWindow() throws {
+        var beatmatch = plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 0)
+        beatmatch["mode"] = "beatmatch"
+        beatmatch["incomingTempoRatio"] = 1.04
+        beatmatch["bassHandoff"] = "balanced"
+        let (outgoing, _) = try playingQueue(count: 3, plans: [beatmatch])
+
+        outgoing.positionMs = 169_450
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertEqual(coordinator.activeTransitionPlan?.mode, .adaptive)
+        XCTAssertEqual(coordinator.activeTransitionPlan?.fallbackReason, NativeTransitionPlan.beatmatchUnsupportedReason)
+        XCTAssertEqual((coordinator.snapshot()["mixState"] as? [String: Any])?["bassHandoff"] as? Bool, false)
+    }
+
+    // MARK: - What never mixes
+
+    func testAnAlbumInOrderStaysGaplessWithSmartMixOn() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, sameAlbum: true)
+
+        reachTheFallbackCue(outgoing)
+        outgoing.positionMs = 178_500
+        outgoing.send(.approachingEnd)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertFalse((outgoing.calls + incoming.calls).contains { $0.hasPrefix("envelope") })
+        XCTAssertTrue(coordinator.isHandoffScheduled)
+        XCTAssertEqual((coordinator.snapshot()["mixState"] as? [String: Any])?["mode"] as? String, "gapless")
+    }
+
+    func testRepeatOneAndTheQueueEndNeverMix() throws {
+        let (outgoing, _) = try playingQueue(count: 2)
+        coordinator.setRepeat("one")
+
+        reachTheFallbackCue(outgoing)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        coordinator.setRepeat("off")
+        coordinator.jumpTo(1, autoplay: true)
+        let last = try XCTUnwrap(deck(holding: "t2"))
+        last.becomeReady()
+        reachTheFallbackCue(last)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertFalse(names.contains("transitionStarted"))
+    }
+
+    /// Repeat one must not even evaluate the edge: a fall-back there would keep the edge gapless
+    /// once repeat is off again.
+    func testRepeatOneLeavesTheEdgeFreeToMixOnceItIsOff() throws {
+        let (outgoing, _) = try playingQueue(count: 3)
+        coordinator.setRepeat("one")
+        outgoing.positionMs = 179_000
+        scheduler.advance(byMs: 1000)
+
+        coordinator.setRepeat("off")
+        coordinator.seekTo(175_400)
+        try XCTUnwrap(deck(holding: "t2")).becomeReady()
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+    }
+
+    func testTurningSmartMixOffWithACuedStandbyRewindsItBeforeTheGaplessHandOff() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 8000)])
+        scheduler.advance(byMs: 1000)
+        incoming.send(.seekCompleted)
+        coordinator.setCrossfadeMs(0)
+
+        outgoing.positionMs = 178_500
+        outgoing.send(.approachingEnd)
+
+        XCTAssertFalse(coordinator.isHandoffScheduled, "a gapless start from the mix cue would skip 8 s")
+        XCTAssertEqual(incoming.seeks, [8000, 0])
+        incoming.send(.seekCompleted)
+        XCTAssertTrue(coordinator.isHandoffScheduled)
+    }
+
+    func testSmartMixOffNeverStartsAMixAndTurningItOffCancelsOne() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, crossfadeMs: 0)
+        reachTheFallbackCue(outgoing)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+
+        coordinator.setCrossfadeMs(4000)
+        scheduler.advance(byMs: 20)
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+
+        coordinator.setCrossfadeMs(0)
+
+        XCTAssertEqual(lastCancellation?["reason"] as? String, "disabled")
+        assertOutgoingAloneAudible(outgoing, incoming)
+        XCTAssertEqual(names.filter { $0 == "crossfadeChanged" }.count, 2)
+    }
+
+    func testManualNextSeekPauseAndStopCancelAMixAndNeverBecomeOne() async throws {
+        for (reason, action) in [
+            ("skip", { (coordinator: NativePlaybackCoordinator) in coordinator.next() }),
+            ("seek", { $0.seekTo(60_000) }),
+            ("pause", { $0.pause() }),
+            ("stop", { $0.stop() }),
+        ] as [(String, (NativePlaybackCoordinator) -> Void)] {
+            coordinator.shutdown()
+            try await setUp()
+            let (outgoing, _) = try playingQueue(count: 3)
+            reachTheFallbackCue(outgoing)
+            XCTAssertTrue(coordinator.mixController.isTransitionActive, reason)
+
+            action(coordinator)
+
+            XCTAssertFalse(coordinator.mixController.isTransitionActive, reason)
+            XCTAssertEqual(lastCancellation?["reason"] as? String, reason)
+            XCTAssertEqual(lastCancellation?["afterHandoff"] as? Bool, false, reason)
+            XCTAssertTrue(decks.allSatisfy { $0.envelopeRole == nil }, reason)
+            XCTAssertTrue(automaticTrackChanges.isEmpty, reason)
+            XCTAssertEqual(names.filter { $0 == "transitionStarted" }.count, 1, reason)
+        }
+    }
+
+    func testAManualNextWithoutAMixLoadsTheNextTrackFromItsStart() throws {
+        let (_, incoming) = try playingQueue(count: 3, plans: [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 8000)])
+        scheduler.advance(byMs: 1000)
+        incoming.send(.seekCompleted)
+        XCTAssertEqual(incoming.seeks, [8000])
+
+        coordinator.next()
+
+        XCTAssertEqual(coordinator.currentTrack?.id, "t2")
+        XCTAssertEqual(incoming.seeks, [8000, 0], "a skip plays the track from its start, not from the mix cue")
+        XCTAssertFalse(names.contains("transitionStarted"))
+        XCTAssertEqual(events.last { $0.name == "trackChanged" }?.payload["reason"] as? String, "seek")
+    }
+
+    // MARK: - Plans and revisions
+
+    func testPlansOfAStaleRevisionAreRejectedAndPlansApplyOnlyToTheirEdge() throws {
+        let (outgoing, _) = try playingQueue(count: 3)
+
+        XCTAssertFalse(coordinator.setTransitionPlans(revision: "queue-rev-0", [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 0)]))
+        XCTAssertTrue(coordinator.setTransitionPlans(revision: "queue-rev-1", [plan("t2", "t3", outgoingCueMs: 170_000, incomingCueMs: 0)]))
+        XCTAssertNil(coordinator.queue.transitionPlan(from: "t1", to: "t2"))
+
+        reachTheFallbackCue(outgoing)
+
+        XCTAssertEqual(coordinator.activeTransitionPlan?.durationMs, 4000, "the current edge has no plan: crossfadeMs")
+        XCTAssertEqual(coordinator.activeTransitionPlan?.fallbackReason, "missing_plan")
+    }
+
+    func testANewQueueRevisionDropsThePlansOfThePreviousOne() throws {
+        _ = try playingQueue(count: 3)
+        XCTAssertTrue(coordinator.setTransitionPlans(revision: "queue-rev-1", [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 0)]))
+        XCTAssertNotNil(coordinator.queue.transitionPlan(from: "t1", to: "t2"))
+
+        coordinator.setQueue(try NativeSetQueueRequest(json: requestJSON(count: 3, revision: "queue-rev-2")))
+
+        XCTAssertNil(coordinator.queue.transitionPlan(from: "t1", to: "t2"))
+        XCTAssertFalse(coordinator.setTransitionPlans(revision: "queue-rev-1", [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 0)]))
+    }
+
+    func testAPlanThatNoLongerFitsFallsBackToGaplessAndRewindsTheStandby() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 8000)])
+        scheduler.advance(byMs: 1000)
+        incoming.send(.seekCompleted)
+
+        outgoing.positionMs = 179_000
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.seeks, [8000, 0])
+        XCTAssertEqual((coordinator.snapshot()["mixState"] as? [String: Any])?["mode"] as? String, "gapless")
+        outgoing.send(.approachingEnd)
+        XCTAssertFalse(coordinator.isHandoffScheduled, "not before the standby is back at 0")
+
+        incoming.send(.seekCompleted)
+
+        XCTAssertTrue(coordinator.isHandoffScheduled)
+        scheduler.advance(byMs: 2000)
+        XCTAssertFalse(names.contains("transitionStarted"), "a fallen-back edge stays gapless")
+    }
+
+    func testAStandbyThatFailedNeverStartsAMixAndTheOutgoingTrackKeepsPlaying() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        incoming.fail(NativeDeckFailure(error: nil, streamError: .httpStatus(500)))
+
+        reachTheFallbackCue(outgoing)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(coordinator.currentIndex, 0)
+        XCTAssertTrue(outgoing.isPlaying)
+        XCTAssertNil(outgoing.envelopeRole)
+    }
+
+    // MARK: - During a mix
+
+    func testQueueEditsKeepAMixWhoseEdgeStaysAndCancelOneTheyBreak() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        reachTheFallbackCue(outgoing)
+
+        let four = NativeTrack(id: "t4", url: "https://api.example/api/tracks/4/stream", album: "Album 4")
+        XCTAssertTrue(coordinator.appendTracks(revision: "queue-rev-1", [four]))
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertNil(lastCancellation)
+
+        let five = NativeTrack(id: "t5", url: "https://api.example/api/tracks/5/stream", album: "Album 5")
+        XCTAssertTrue(coordinator.insertTrack(revision: "queue-rev-1", at: 3, five))
+        XCTAssertTrue(coordinator.reorderTrack(revision: "queue-rev-1", from: 3, to: 2))
+        XCTAssertTrue(coordinator.mixController.isTransitionActive, "edits after the mixed edge keep it")
+        XCTAssertNil(lastCancellation)
+
+        XCTAssertTrue(coordinator.removeTrack(revision: "queue-rev-1", at: 1))
+
+        XCTAssertEqual(lastCancellation?["reason"] as? String, "queue_updated")
+        assertOutgoingAloneAudible(outgoing, incoming)
+        XCTAssertEqual(deck(holding: "t5")?.loads.last, "t5@0", "the new neighbour preloads")
+    }
+
+    func testBufferingBeforeTheIncomingStartIsNotAStarvationButAfterItIs() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        reachTheFallbackCue(outgoing)
+
+        incoming.send(.bufferingChanged(true))
+        XCTAssertTrue(coordinator.mixController.isTransitionActive, "waiting for its host time is not a stall")
+
+        incoming.startScheduledPlayback()
+        incoming.send(.playingChanged(true))
+        incoming.stall()
+
+        XCTAssertEqual(lastCancellation?["reason"] as? String, "incoming_deck_starved")
+        assertOutgoingAloneAudible(outgoing, incoming)
+        XCTAssertEqual(deck(holding: "t2")?.loads.last, "t2@0", "the standby prepares again")
+    }
+
+    func testTheOutgoingItemEndingMidMixCompletesWithOneTrackChange() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        reachTheFallbackCue(outgoing)
+        incoming.startScheduledPlayback()
+
+        outgoing.end()
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(coordinator.currentTrack?.id, "t2")
+        XCTAssertEqual(automaticTrackChanges.map(\.index), [1])
+        XCTAssertFalse(names.contains("queueEnded"))
+        XCTAssertNil(incoming.envelopeRole)
+    }
+
+    func testVolumeDuringAMixReachesBothDecks() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        reachTheFallbackCue(outgoing)
+
+        coordinator.setVolume(0.3)
+
+        XCTAssertEqual(outgoing.gain, 0.3)
+        XCTAssertEqual(incoming.gain, 0.3)
+    }
+
+    func testTransitionEventsMatchTheContractFixtures() throws {
+        let data = try Data(contentsOf: Self.fixturesURL)
+        let fixtures = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["events"] as? [String: [String: Any]])
+        let (outgoing, incoming) = try playingQueue(count: 4)
+        reachTheFallbackCue(outgoing)
+        incoming.startScheduledPlayback()
+        incoming.envelopeProgress = 0.3
+        scheduler.advance(byMs: 300)
+        incoming.envelopeProgress = 1
+        scheduler.advance(byMs: 20)
+        let next = try XCTUnwrap(deck(holding: "t3"))
+        next.becomeReady()
+        reachTheFallbackCue(incoming)
+        coordinator.pause()
+
+        var checked: Set<String> = []
+        for (name, payload) in events where name.hasPrefix("transition") || name == "mixStateChanged" {
+            let fixture = try XCTUnwrap(fixtures[name], name)
+            XCTAssertEqual(Set(payload.keys), Set(fixture.keys), name)
+            XCTAssertTrue(JSONSerialization.isValidJSONObject(payload), name)
+            if let state = payload["mixState"] as? [String: Any] {
+                XCTAssertEqual(Set(state.keys), Set(try XCTUnwrap(fixture["mixState"] as? [String: Any]).keys))
+            }
+            checked.insert(name)
+        }
+        XCTAssertEqual(checked, ["transitionStarted", "transitionProgress", "transitionEnded", "transitionCancelled", "mixStateChanged"])
+        XCTAssertEqual(names.filter { $0 == "transitionProgress" }.count, 2, "throttled to one every 250 ms, plus the final one")
+    }
+
+    // MARK: - Helpers
+
+    private var names: [String] { events.map(\.name) }
+
+    private var automaticTrackChanges: [(index: Int, trackId: String)] {
+        events.filter { $0.name == "trackChanged" && $0.payload["reason"] as? String == "auto" }
+            .map { ($0.payload["index"] as? Int ?? -1, $0.payload["trackId"] as? String ?? "") }
+    }
+
+    private var lastCancellation: [String: Any]? {
+        events.last { $0.name == "transitionCancelled" }?.payload
+    }
+
+    private func deck(holding trackId: String) -> FakeDeck? {
+        decks.last { $0.track?.id == trackId }
+    }
+
+    /// The fallback plan of a 180 s track with 4 s of crossfade cues at 175 950 ms; the mix is
+    /// due once the position plus the start lead reaches it, minus the safety lead.
+    private func reachTheFallbackCue(_ deck: FakeDeck) {
+        deck.positionMs = 175_400
+        scheduler.advance(byMs: 1000)
+    }
+
+    private func assertOutgoingAloneAudible(_ outgoing: FakeDeck, _ incoming: FakeDeck, line: UInt = #line) {
+        XCTAssertFalse(coordinator.mixController.isTransitionActive, line: line)
+        XCTAssertTrue(outgoing.isPlaying, line: line)
+        XCTAssertNil(outgoing.envelopeRole, line: line)
+        XCTAssertFalse(incoming.isPlaying, line: line)
+        XCTAssertEqual(coordinator.currentIndex, 0, line: line)
+    }
+
+    private func playingQueue(
+        count: Int,
+        crossfadeMs: Int = 4000,
+        plans: [[String: Any]] = [],
+        sameAlbum: Bool = false
+    ) throws -> (FakeDeck, FakeDeck) {
+        coordinator.setQueue(try NativeSetQueueRequest(json: requestJSON(count: count, crossfadeMs: crossfadeMs, plans: plans, sameAlbum: sameAlbum)))
+        let active = try XCTUnwrap(deck(holding: "t1"))
+        active.becomeReady()
+        let standby = try XCTUnwrap(deck(holding: "t2"))
+        standby.becomeReady()
+        return (active, standby)
+    }
+
+    private func requestJSON(
+        count: Int,
+        crossfadeMs: Int = 4000,
+        plans: [[String: Any]] = [],
+        sameAlbum: Bool = false,
+        revision: String = "queue-rev-1"
+    ) -> [String: Any] {
+        [
+            "revision": revision,
+            "tracks": (1...count).map { number -> [String: Any] in
+                [
+                    "id": "t\(number)",
+                    "url": "https://api.example/api/tracks/\(number)/stream",
+                    "title": "Track \(number)",
+                    "artist": "Artist",
+                    "album": sameAlbum ? "Album" : "Album \(number)",
+                    "durationMs": 180_000,
+                ]
+            },
+            "currentIndex": 0,
+            "autoplay": true,
+            "crossfadeMs": crossfadeMs,
+            "volume": 1,
+            "transitionPlans": plans,
+        ]
+    }
+
+    private func plan(_ outgoing: String, _ incoming: String, outgoingCueMs: Int64, incomingCueMs: Int64) -> [String: Any] {
+        [
+            "plannerVersion": 2,
+            "outgoingTrackId": outgoing,
+            "incomingTrackId": incoming,
+            "mode": "adaptive",
+            "durationMs": 6000,
+            "outgoingCueMs": outgoingCueMs,
+            "incomingCueMs": incomingCueMs,
+            "handoffProgress": 0.5,
+            "outgoingGainDb": 0,
+            "incomingGainDb": -1.5,
+            "curve": "equal-power",
+            "bassHandoff": "none",
+            "confidence": 0.8,
+        ]
+    }
+}

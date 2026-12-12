@@ -2,12 +2,19 @@ import AVFoundation
 import Foundation
 
 /// The single owner of native playback state: the queue, the active and standby decks, gapless
-/// hand-offs, checkpoints, durable events, the audio session and Now Playing.
+/// hand-offs, Smart Mix transitions, checkpoints, durable events, the audio session and Now
+/// Playing.
 ///
 /// Gapless: once the active deck is ready the next track preloads on the standby deck, and when
 /// the active item approaches its end the standby is scheduled with `setRate(_:time:atHostTime:)`
 /// at the host time the active item ends. Manual next, seek and pause cancel that schedule; they
 /// never become a planned transition.
+///
+/// Smart Mix (`crossfadeMs > 0`): a mix ticker evaluates the plan of the current edge as
+/// Android's service does (`NativeMixTrigger`), cues the standby at the plan's incoming cue and
+/// hands the transition to `NativeMixController`, which starts the incoming deck at a host time
+/// `mixStartLeadMs` ahead. An album in order, repeat one and an edge that fell back stay
+/// gapless; manual next, seek, pause and stop cancel a running mix.
 ///
 /// It owns the audio session, Now Playing and the remote commands only while native playback is
 /// in use (from a non-empty `setQueue` or `play` until `stop`, an empty queue or `shutdown`).
@@ -23,6 +30,8 @@ final class NativePlaybackCoordinator {
     nonisolated static let checkpointPersistIntervalMs: Int64 = 30_000
     nonisolated static let refillBatch = 10
     nonisolated static let maxAppendedLog = 200
+    nonisolated static let mixStartLeadMs: Int64 = 500
+    nonisolated static let mixProgressEventIntervalMs: Int64 = 250
 
     private let deckFactory: () -> NativePlaybackDeck
     private let checkpointStore: PlaybackCheckpointStore
@@ -36,6 +45,7 @@ final class NativePlaybackCoordinator {
     private let continuationClient: NativeContinuationClient
     let streamCredentials: NativeStreamCredentials
     private let sequence = NativeEventSequence()
+    let mixController = NativeMixController()
 
     private(set) var queue = NativeQueueState()
     private(set) var currentIndex = -1
@@ -81,6 +91,22 @@ final class NativePlaybackCoordinator {
     private var appendedLog: [[String: Any]] = []
     private var appendedLogRevision = ""
 
+    private var mixTicker: NativeCancellable?
+    private var fallenBackEdge = ""
+    /// Item time the standby deck is (or is seeking to) at; 0 is where a gapless start needs it.
+    private(set) var standbyCueMs: Int64 = 0
+    private var standbySeekPending = false
+    private var mixIncomingStarted = false
+    /// The running transition with the timing it actually started with.
+    private(set) var activeTransitionPlan: NativeTransitionPlan?
+    /// The host clock mixes are scheduled on; tests replace it to match their fake decks.
+    var hostNow: () -> CMTime = { NativeStartSchedule.hostNow() }
+    private var transitionOutgoingIndex = -1
+    private var transitionStartedWallMs: Int64 = 0
+    private var lastTransitionProgressEventMs: Int64 = 0
+    private var suppressMixRefresh = false
+    private var publishedMixState: (revision: String, state: NativeMixState?)?
+
     private struct PublishedState: Equatable {
         let revision: String
         let playbackState: String
@@ -117,6 +143,7 @@ final class NativePlaybackCoordinator {
         standby = deckFactory()
         NativeEventSequence.advanceTo(durableLog.maxSequence)
         audioSession.delegate = self
+        mixController.listener = self
         networkMonitor.onPathChange = { [weak self] satisfied in
             if satisfied { self?.attemptNetworkRecovery() }
         }
@@ -228,7 +255,7 @@ final class NativePlaybackCoordinator {
         payload["queueSize"] = queue.count
         payload["crossfadeMs"] = crossfadeMs
         payload["eqEnabled"] = eqEnabled
-        payload["mixState"] = NSNull()
+        payload["mixState"] = captureMixState()?.json ?? NSNull()
         return payload
     }
 
@@ -276,6 +303,7 @@ final class NativePlaybackCoordinator {
         continuationConfig = nil
         refillSessionId = ""
         refillBatchIndex = 0
+        cancelTransition("queue_replaced", refreshStandby: false)
         cancelHandoff()
         disarmNetworkRecovery()
         resumeAuthorizationPending = false
@@ -283,6 +311,7 @@ final class NativePlaybackCoordinator {
         playEventCheckpoints.reset()
         crossfadeMs = max(0, request.crossfadeMs)
         volume = Self.clampVolume(request.volume)
+        mixController.setOutputVolume(volume)
         repeatMode = Self.normalizedRepeat(request.repeatMode)
         var playable: [NativeTrack] = []
         var startIndex = 0
@@ -290,7 +319,16 @@ final class NativePlaybackCoordinator {
             if index < request.currentIndex { startIndex += 1 }
             playable.append(track)
         }
-        queue.replace(revision: request.revision, tracks: playable)
+        queue.replace(
+            revision: request.revision,
+            tracks: playable,
+            transitionPlans: NativeTransitionPlan.resolve(
+                request.transitionPlans,
+                tracks: playable,
+                fallbackDurationMs: Int64(crossfadeMs)
+            )
+        )
+        fallenBackEdge = ""
         refreshStreamCredentials()
         resetDecks()
         if playable.isEmpty {
@@ -314,6 +352,19 @@ final class NativePlaybackCoordinator {
         emitTrackChanged(reason: "playlist", forceState: true)
     }
 
+    /// Accepts the plans of the current revision only, as Android; a stale revision is refused.
+    func setTransitionPlans(revision: String, _ payloads: [[String: Any]]) -> Bool {
+        let accepted = queue.replaceTransitionPlans(
+            revision: revision,
+            NativeTransitionPlan.resolve(payloads, tracks: queue.tracks, fallbackDurationMs: Int64(crossfadeMs))
+        )
+        if accepted {
+            publishMixState()
+            syncMixTicker()
+        }
+        return accepted
+    }
+
     func appendTracks(revision: String?, _ tracks: [NativeTrack]) -> Bool {
         guard queue.append(revision: revision, tracks) else { return false }
         queueChanged()
@@ -323,6 +374,7 @@ final class NativePlaybackCoordinator {
     func insertTrack(revision: String?, at index: Int, _ track: NativeTrack) -> Bool {
         guard let inserted = queue.insert(revision: revision, at: index, track) else { return false }
         if currentIndex >= 0, inserted <= currentIndex { currentIndex += 1 }
+        cancelTransitionUnlessEdgeKept()
         queueChanged()
         return true
     }
@@ -330,6 +382,7 @@ final class NativePlaybackCoordinator {
     func removeTrack(revision: String?, at index: Int) -> Bool {
         let wasCurrent = index == currentIndex
         guard queue.remove(revision: revision, at: index) else { return false }
+        cancelTransitionUnlessEdgeKept()
         if queue.isEmpty {
             currentIndex = -1
             playWhenReady = false
@@ -348,6 +401,7 @@ final class NativePlaybackCoordinator {
 
     func reorderTrack(revision: String?, from fromIndex: Int, to toIndex: Int) -> Bool {
         guard queue.reorder(revision: revision, from: fromIndex, to: toIndex) else { return false }
+        cancelTransitionUnlessEdgeKept()
         if fromIndex == currentIndex {
             currentIndex = toIndex
         } else if fromIndex < currentIndex, toIndex >= currentIndex {
@@ -399,6 +453,7 @@ final class NativePlaybackCoordinator {
             return
         }
         cancelContinuationRequests()
+        cancelTransition("stop", refreshStandby: false)
         lastKnownPositionMs = positionMs
         playWhenReady = false
         disarmNetworkRecovery()
@@ -417,6 +472,7 @@ final class NativePlaybackCoordinator {
             return
         }
         guard currentIndex >= 0 else { return }
+        cancelTransition("seek")
         cancelHandoff()
         let duration = durationMs
         let target = max(0, duration > 0 ? min(requestedMs, duration) : requestedMs)
@@ -475,6 +531,7 @@ final class NativePlaybackCoordinator {
     }
 
     private func skip(to index: Int) {
+        cancelTransition("skip")
         cancelHandoff()
         let changed = index != currentIndex
         currentIndex = index
@@ -499,6 +556,7 @@ final class NativePlaybackCoordinator {
         if userInitiated { audioSession.userPaused() }
         audioSession.playbackChanged(isPlaying: false)
         disarmNetworkRecovery()
+        cancelTransition("pause")
         cancelHandoff()
         active.pause()
         if active.status == .ready { lastKnownPositionMs = active.positionMs }
@@ -515,6 +573,7 @@ final class NativePlaybackCoordinator {
         refillRetry?.cancel()
         refillPolicy.invalidateInFlight()
         repeatMode = Self.normalizedRepeat(mode)
+        if repeatMode == "one" { cancelTransition("repeat_one") }
         if hasEnded, let next = nextIndex() {
             if playWhenReady {
                 skip(to: next)
@@ -530,15 +589,19 @@ final class NativePlaybackCoordinator {
 
     func setCrossfadeMs(_ milliseconds: Int) {
         crossfadeMs = max(0, milliseconds)
+        if crossfadeMs == 0 { cancelTransition("disabled") }
         var payload = basePayload()
         payload["crossfadeMs"] = crossfadeMs
         emit("crossfadeChanged", payload)
+        publishMixState()
+        syncMixTicker()
     }
 
     func setVolume(_ requested: Float) {
         volume = Self.clampVolume(requested)
         active.gain = volume
         standby.gain = volume
+        mixController.setOutputVolume(volume)
     }
 
     /// Stored for `getState`; phase 3 decks play at rate 1 (tempo arrives with the mix plans).
@@ -556,6 +619,9 @@ final class NativePlaybackCoordinator {
     }
 
     func shutdown() {
+        cancelTransition("service_destroyed", refreshStandby: false)
+        mixTicker?.cancel()
+        mixTicker = nil
         cancelContinuationRequests()
         continuationTask?.cancel()
         recoveryTask?.cancel()
@@ -575,24 +641,30 @@ final class NativePlaybackCoordinator {
     }
 
     private func resetDecks() {
+        cancelTransition("queue_replaced", refreshStandby: false)
         cancelHandoff()
         active.unload()
         standby.unload()
         standbyIndex = nil
+        standbyCueMs = 0
+        standbySeekPending = false
         leaveEndedState()
         hasFailed = false
     }
 
     private func loadActive(at index: Int, positionMs: Int64) {
         guard let track = queue.track(at: index) else { return }
+        cancelTransition("skip")
         cancelHandoff()
         leaveEndedState()
         hasFailed = false
         lastKnownPositionMs = max(0, positionMs)
         if positionMs <= 0, standbyIndex == index, standby.track?.id == track.id,
            standby.status == .ready || standby.status == .loading {
+            let cued = standbyCueMs != 0
             swapDecks()
             standby.unload()
+            if cued { active.seek(toMs: 0) }
             active.gain = volume
             if playWhenReady { active.play() }
             preloadNextIfNeeded()
@@ -615,6 +687,8 @@ final class NativePlaybackCoordinator {
     private func swapDecks() {
         swap(&active, &standby)
         standbyIndex = nil
+        standbyCueMs = 0
+        standbySeekPending = false
         isHandoffScheduled = false
     }
 
@@ -626,6 +700,7 @@ final class NativePlaybackCoordinator {
     }
 
     private func preloadNextIfNeeded() {
+        guard !mixController.isTransitionActive else { return }
         guard hasPlayableCursor, active.status == .ready, let next = nextIndex(), let track = queue.track(at: next) else {
             return
         }
@@ -637,15 +712,20 @@ final class NativePlaybackCoordinator {
         standby.gain = volume
         standby.load(track, startPositionMs: 0)
         standbyIndex = next
+        standbyCueMs = 0
+        standbySeekPending = false
     }
 
     private func refreshStandby() {
+        guard !mixController.isTransitionActive else { return }
         let next = nextIndex()
         let expected = next.flatMap { queue.track(at: $0) }
         if standbyIndex != next || standby.track?.id != expected?.id {
             cancelHandoff()
             standby.unload()
             standbyIndex = nil
+            standbyCueMs = 0
+            standbySeekPending = false
         }
         preloadNextIfNeeded()
     }
@@ -658,6 +738,7 @@ final class NativePlaybackCoordinator {
 
     /// Schedules the standby to start exactly when the active item ends.
     private func armHandoffIfNeeded() {
+        guard !mixController.isTransitionActive, !standbySeekPending else { return }
         guard
             !isHandoffScheduled,
             playWhenReady,
@@ -674,9 +755,13 @@ final class NativePlaybackCoordinator {
         guard
             duration > 0,
             remaining > Self.minimumScheduleLeadMs,
-            remaining <= approachingEndLeadMs,
-            let endHostTime = active.hostTime(ofItemMs: duration)
+            remaining <= approachingEndLeadMs
         else { return }
+        guard standbyCueMs == 0 else {
+            cueStandby(at: 0)
+            return
+        }
+        guard let endHostTime = active.hostTime(ofItemMs: duration) else { return }
         isHandoffScheduled = standby.scheduleStart(atHostTime: endHostTime)
     }
 
@@ -691,6 +776,9 @@ final class NativePlaybackCoordinator {
     }
 
     private func handle(_ event: NativeDeckEvent, from deck: NativePlaybackDeck) {
+        if mixController.isTransitionActive, deck === mixController.outgoingDeck || deck === mixController.incomingDeck {
+            guard handleMixDeck(event, from: deck) else { return }
+        }
         if deck === active {
             handleActive(event)
         } else if deck === standby {
@@ -729,12 +817,49 @@ final class NativePlaybackCoordinator {
         switch event {
         case .ready:
             armHandoffIfNeeded()
+            syncMixTicker()
+        case .seekCompleted:
+            standbySeekPending = false
+            armHandoffIfNeeded()
+            syncMixTicker()
         case .failed:
             isHandoffScheduled = false
             standby.unload()
             standbyIndex = nil
-        case .bufferingChanged, .playingChanged, .approachingEnd, .seekCompleted, .ended:
+            standbyCueMs = 0
+            standbySeekPending = false
+        case .bufferingChanged, .playingChanged, .approachingEnd, .ended:
             break
+        }
+    }
+
+    /// Events of the two decks of a running mix. Returns whether the regular active or standby
+    /// handling should still run.
+    private func handleMixDeck(_ event: NativeDeckEvent, from deck: NativePlaybackDeck) -> Bool {
+        let isIncoming = deck === mixController.incomingDeck
+        switch event {
+        case .failed:
+            let handled = mixController.onDeckError(deck)
+            preloadNextIfNeeded()
+            return !handled && deck === active
+        case .ended:
+            if isIncoming {
+                mixController.onDeckEnded(mixController.outgoingDeck ?? deck)
+                return deck === active
+            }
+            mixController.onDeckEnded(deck)
+            return false
+        case .playingChanged(let playing):
+            if isIncoming, playing { mixIncomingStarted = true }
+            return deck === active
+        case .bufferingChanged(let buffering):
+            if buffering, !isIncoming || mixIncomingStarted {
+                mixController.onDeckStarved(deck)
+                preloadNextIfNeeded()
+            }
+            return deck === active
+        case .ready, .approachingEnd, .seekCompleted:
+            return deck === active
         }
     }
 
@@ -802,6 +927,204 @@ final class NativePlaybackCoordinator {
         if failure.isConnectivity { armNetworkRecovery() }
         persistCheckpoint()
         publishState()
+    }
+
+    // MARK: - Smart Mix
+
+    /// Cancels a running mix, leaving one audible deck; `refreshStandby` preloads the next track
+    /// again unless the caller replaces the decks right after.
+    private func cancelTransition(_ reason: String, refreshStandby: Bool = true) {
+        guard mixController.isTransitionActive else { return }
+        suppressMixRefresh = !refreshStandby
+        mixController.cancel(reason)
+        suppressMixRefresh = false
+    }
+
+    /// A queue edit keeps a running mix only while its edge stays adjacent, as Android's
+    /// `updateQueue`.
+    private func cancelTransitionUnlessEdgeKept() {
+        guard mixController.isTransitionActive, !mixController.keepsMixedEdge(queue.tracks) else { return }
+        cancelTransition("queue_updated")
+    }
+
+    private func edgeKey(_ outgoingId: String, _ incomingId: String) -> String {
+        "\(queue.revision):\(outgoingId)>\(incomingId)"
+    }
+
+    /// Android's rule: the next track of the same album and artist is the album playing in order,
+    /// which stays gapless.
+    private var hasMixableAdjacentTrack: Bool {
+        guard let outgoing = queue.track(at: currentIndex), let incoming = queue.track(at: currentIndex + 1) else {
+            return false
+        }
+        let sameAlbum = !outgoing.album.isEmpty && outgoing.album == incoming.album && outgoing.artist == incoming.artist
+        return !sameAlbum
+    }
+
+    /// The plan of the edge after the current track when Smart Mix may mix it: the server's or
+    /// a conservative crossfade of `crossfadeMs`, never for an edge that already fell back.
+    private func pendingMixPlan() -> NativeTransitionPlan? {
+        guard
+            crossfadeMs > 0,
+            repeatMode != "one",
+            hasPlayableCursor,
+            !hasEnded,
+            hasMixableAdjacentTrack,
+            let outgoing = queue.track(at: currentIndex),
+            let incoming = queue.track(at: currentIndex + 1),
+            fallenBackEdge != edgeKey(outgoing.id, incoming.id)
+        else { return nil }
+        return queue.transitionPlan(from: outgoing.id, to: incoming.id)
+            ?? NativeTransitionPlan.safeFallback(
+                outgoingTrackId: outgoing.id,
+                incomingTrackId: incoming.id,
+                durationMs: Int64(crossfadeMs),
+                reason: "missing_plan"
+            )
+    }
+
+    private func isStandbyReady(at cueMs: Int64) -> Bool {
+        standbyIndex == currentIndex + 1
+            && standby.status == .ready
+            && !standbySeekPending
+            && standbyCueMs == cueMs
+            && !standby.isPlaying
+            && !standby.hasScheduledStart
+    }
+
+    private func mixDecision(_ plan: NativeTransitionPlan) -> NativeMixTrigger.Decision {
+        NativeMixTrigger.evaluate(
+            isPlaying: playWhenReady && active.isPlaying,
+            positionMs: active.positionMs + Self.mixStartLeadMs,
+            outgoingDurationMs: active.durationMs,
+            plan: plan,
+            standbyReady: isStandbyReady(at: plan.incomingCueMs)
+        )
+    }
+
+    /// Moves a prepared standby to `cueMs`; it reports ready for a mix or a gapless start once
+    /// its seek completes.
+    private func cueStandby(at cueMs: Int64) {
+        guard standby.status == .ready, standbyCueMs != cueMs, !standby.isPlaying, !isHandoffScheduled else { return }
+        standbyCueMs = cueMs
+        standbySeekPending = true
+        standby.seek(toMs: cueMs)
+    }
+
+    private func syncMixTicker() {
+        mixTicker?.cancel()
+        mixTicker = nil
+        let delayMs: Int64
+        if mixController.isTransitionActive {
+            delayMs = NativeMixTrigger.activeCheckMs
+        } else if let plan = pendingMixPlan(), playWhenReady, active.isPlaying {
+            delayMs = mixDecision(plan).nextCheckDelayMs
+        } else {
+            return
+        }
+        mixTicker = scheduler.schedule(after: Double(delayMs) / 1000) { [weak self] in
+            self?.evaluateMix()
+            self?.syncMixTicker()
+        }
+    }
+
+    /// One tick of the mix: progress of a running transition, or the trigger of the next one.
+    func evaluateMix() {
+        if mixController.isTransitionActive {
+            let progress = mixController.transitionProgress
+            let now = clock.uptimeMs
+            if progress >= 1 || now - lastTransitionProgressEventMs >= Self.mixProgressEventIntervalMs {
+                lastTransitionProgressEventMs = now
+                emit("transitionProgress", transitionPayload(progress: progress))
+            }
+            mixController.observeProgress(executionId: mixController.executionId, progress: progress, nowMs: now)
+            return
+        }
+        guard let plan = pendingMixPlan(), playWhenReady, active.isPlaying else { return }
+        if standbyIndex == currentIndex + 1 { cueStandby(at: plan.incomingCueMs) }
+        let decision = mixDecision(plan)
+        switch decision.action {
+        case .wait:
+            return
+        case .fallBack:
+            fallenBackEdge = edgeKey(plan.outgoingTrackId, plan.incomingTrackId)
+            cueStandby(at: 0)
+            publishMixState()
+        case .start:
+            guard !isHandoffScheduled else {
+                fallenBackEdge = edgeKey(plan.outgoingTrackId, plan.incomingTrackId)
+                publishMixState()
+                return
+            }
+            beginTransition(plan, durationMs: decision.durationMs)
+        }
+    }
+
+    private func beginTransition(_ plan: NativeTransitionPlan, durationMs: Int64) {
+        let startHostTime = hostNow()
+            + CMTime(value: Self.mixStartLeadMs, timescale: 1000)
+        let outgoingStartMs = active.itemMs(atHostTime: startHostTime) ?? active.positionMs + Self.mixStartLeadMs
+        let bounded = plan.withTiming(outgoingCueMs: outgoingStartMs, incomingCueMs: standbyCueMs, durationMs: durationMs)
+        transitionOutgoingIndex = currentIndex
+        mixIncomingStarted = false
+        guard mixController.beginTransition(
+            bounded,
+            outgoing: active,
+            incoming: standby,
+            outgoingStartItemMs: outgoingStartMs,
+            startHostTime: startHostTime
+        ) else { return }
+        activeTransitionPlan = bounded
+        transitionStartedWallMs = clock.wallMs
+        lastTransitionProgressEventMs = clock.uptimeMs
+        publishMixState()
+        emit("transitionStarted", transitionPayload(progress: 0))
+    }
+
+    private func transitionPayload(progress: Float) -> [String: Any] {
+        var payload = basePayload()
+        let plan = activeTransitionPlan
+        payload["type"] = "crossfade"
+        payload["executionId"] = mixController.executionId
+        payload["outgoingTrackId"] = plan?.outgoingTrackId ?? ""
+        payload["incomingTrackId"] = plan?.incomingTrackId ?? ""
+        payload["outgoingIndex"] = transitionOutgoingIndex
+        payload["incomingIndex"] = transitionOutgoingIndex + 1
+        payload["durationMs"] = plan?.durationMs ?? 0
+        payload["startedAtNativeMs"] = transitionStartedWallMs
+        payload["progress"] = progress
+        payload["outgoingVolume"] = MixEnvelope.equalPowerOutgoing(progress)
+        payload["incomingVolume"] = MixEnvelope.equalPowerIncoming(progress)
+        return payload
+    }
+
+    private func captureMixState() -> NativeMixState? {
+        guard !resumeAuthorizationPending else { return nil }
+        if let state = mixController.activeMixState(revision: queue.revision) { return state }
+        guard let outgoing = queue.track(at: currentIndex), let incoming = queue.track(at: currentIndex + 1) else {
+            return nil
+        }
+        return NativeMixState.confirmedGapless(
+            revision: queue.revision,
+            executionId: mixController.executionId,
+            outgoingTrackId: outgoing.id,
+            incomingTrackId: incoming.id,
+            crossfadeMs: crossfadeMs,
+            mixableAdjacent: hasMixableAdjacentTrack,
+            repeatOne: repeatMode == "one",
+            gaplessPlan: queue.transitionPlan(from: outgoing.id, to: incoming.id)?.mode == .gapless,
+            fellBack: fallenBackEdge == edgeKey(outgoing.id, incoming.id)
+        )
+    }
+
+    /// `mixStateChanged` on semantic changes only, as Android's `NativeMixStateReporter`.
+    private func publishMixState() {
+        let state = captureMixState()
+        if let published = publishedMixState, published.revision == queue.revision, published.state == state { return }
+        publishedMixState = (queue.revision, state)
+        var payload = basePayload()
+        payload["mixState"] = state?.json ?? NSNull()
+        emit("mixStateChanged", payload)
     }
 
     // MARK: - Network recovery
@@ -968,6 +1291,8 @@ final class NativePlaybackCoordinator {
         }
         syncNowPlaying()
         syncPositionTicker()
+        publishMixState()
+        syncMixTicker()
     }
 
     private func syncPositionTicker() {
@@ -1194,6 +1519,10 @@ final class NativePlaybackCoordinator {
         let resume = hasEnded && canContinuePlayback
         guard appendTracks(revision: revision, result.tracks), queue.count > before else { return }
         recordAppended(revision: revision, result)
+        _ = queue.mergeTransitionPlans(
+            revision: revision,
+            NativeTransitionPlan.resolve(result.plans, tracks: queue.tracks, fallbackDurationMs: Int64(crossfadeMs))
+        )
         guard resume else { return }
         endedPlaybackTimeout?.cancel()
         endedPlaybackTimeout = nil
@@ -1337,6 +1666,7 @@ extension NativePlaybackCoordinator: AudioSessionCoordinatorDelegate {
     /// The media server reset invalidated both players, so their positions are gone: rebuild the
     /// decks and resume from the last position the ticker read.
     func audioSessionMediaServicesWereReset() {
+        cancelTransition("media_services_reset", refreshStandby: false)
         let position = lastKnownPositionMs
         active.onEvent = nil
         standby.onEvent = nil
@@ -1347,10 +1677,51 @@ extension NativePlaybackCoordinator: AudioSessionCoordinatorDelegate {
         wire(active)
         wire(standby)
         standbyIndex = nil
+        standbyCueMs = 0
+        standbySeekPending = false
         isHandoffScheduled = false
         guard currentIndex >= 0, !queue.isEmpty, !resumeAuthorizationPending else { return }
         if playWhenReady { audioSession.playbackChanged(isPlaying: true) }
         loadActive(at: currentIndex, positionMs: position)
+        publishState()
+    }
+}
+
+extension NativePlaybackCoordinator: NativeMixControllerListener {
+    /// The incoming deck is now the audible one: it becomes the active deck and the queue
+    /// advances once, as an automatic track change.
+    func mixHandedOff(executionId: Int64) {
+        swapDecks()
+        currentIndex += 1
+        lastKnownPositionMs = active.positionMs
+        emitTrackChanged(reason: "auto")
+    }
+
+    func mixCompleted(executionId: Int64) {
+        standbyIndex = nil
+        mixIncomingStarted = false
+        var payload = transitionPayload(progress: 1)
+        payload["executionId"] = executionId
+        payload["finalIndex"] = currentIndex
+        activeTransitionPlan = nil
+        emit("transitionEnded", payload)
+        preloadNextIfNeeded()
+        publishState()
+    }
+
+    func mixCancelled(executionId: Int64, reason: String, afterHandoff: Bool) {
+        standbyIndex = nil
+        standbyCueMs = 0
+        standbySeekPending = false
+        mixIncomingStarted = false
+        activeTransitionPlan = nil
+        var payload = basePayload()
+        payload["executionId"] = executionId
+        payload["reason"] = reason
+        payload["afterHandoff"] = afterHandoff
+        emit("transitionCancelled", payload)
+        guard !suppressMixRefresh else { return }
+        preloadNextIfNeeded()
         publishState()
     }
 }

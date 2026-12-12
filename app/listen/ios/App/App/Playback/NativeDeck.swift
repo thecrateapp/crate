@@ -23,6 +23,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     private let retryPolicy: NativeLoadRetryPolicy
     private let credentials: NativeStreamCredentials?
+    private let recorder: DeckTapRecorder?
     private let player = AVPlayer()
     private let tapParameters = DeckTapParameters()
     private var item: AVPlayerItem?
@@ -43,9 +44,11 @@ final class NativeDeck: NativePlaybackDeck {
         algorithm: AVAudioTimePitchAlgorithm = .timeDomain,
         approachingEndLeadMs: Int64 = 2000,
         retryPolicy: NativeLoadRetryPolicy = .standard,
-        credentials: NativeStreamCredentials? = nil
+        credentials: NativeStreamCredentials? = nil,
+        recorder: DeckTapRecorder? = nil
     ) {
         self.credentials = credentials
+        self.recorder = recorder
         self.algorithm = algorithm
         self.approachingEndLeadMs = approachingEndLeadMs
         self.retryPolicy = retryPolicy
@@ -169,6 +172,28 @@ final class NativeDeck: NativePlaybackDeck {
         return host.isNumeric ? host : nil
     }
 
+    func itemMs(atHostTime hostTime: CMTime) -> Int64? {
+        guard let timebase = item?.timebase, CMTimebaseGetRate(timebase) != 0, hostTime.isNumeric else { return nil }
+        let itemTime = CMSyncConvertTime(hostTime, from: CMClockGetHostTimeClock(), to: timebase)
+        return itemTime.isNumeric ? Int64((itemTime.seconds * 1000).rounded()) : nil
+    }
+
+    var envelopeProgress: Float { tapParameters.envelopeProgressValue }
+
+    func startEnvelope(role: MixEnvelope.Role, startItemMs: Int64, durationMs: Int64, stagingGainDb: Float, djBlend: Bool) {
+        tapParameters.startEnvelope(
+            role: role,
+            startSeconds: Double(startItemMs) / 1000,
+            durationSeconds: Double(max(1, durationMs)) / 1000,
+            stagingGain: MixEnvelope.stagingGain(db: stagingGainDb),
+            djBlend: djBlend
+        )
+    }
+
+    func clearEnvelope() {
+        tapParameters.clearEnvelope()
+    }
+
     /// Seconds between when item time `itemMs` actually sounds and `plannedHostTime`, read from
     /// the item timebase once playback has started.
     func startError(itemMs: Int64, plannedHostTime: CMTime) -> Double? {
@@ -176,6 +201,7 @@ final class NativeDeck: NativePlaybackDeck {
     }
 
     func unload() {
+        tapParameters.clearEnvelope()
         generation += 1
         loadTask?.cancel()
         loadTask = nil
@@ -219,7 +245,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     private func install(asset: AVURLAsset, audioTrack: AVAssetTrack, generation: Int) {
         guard generation == self.generation else { return }
-        let tap = DeckAudioTap(parameters: tapParameters)
+        let tap = DeckAudioTap(parameters: tapParameters, recorder: recorder)
         let processingTap: MTAudioProcessingTap
         do {
             processingTap = try tap.makeProcessingTap()

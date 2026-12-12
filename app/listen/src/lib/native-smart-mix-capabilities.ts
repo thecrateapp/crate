@@ -35,8 +35,8 @@ export const UNAVAILABLE_NATIVE_SMART_MIX: Readonly<SmartMixCapabilities> =
  *
  * Beatmatch follows the engine's platform: Android keeps `native_* ??
  * android_*`, iOS needs `ios_beatmatch`. Crossfade has a single server
- * rollout flag (`android_native_crossfade`) for every native engine; iOS
- * stays off through its engine capability until its crossfade exists.
+ * rollout flag (`android_native_crossfade`) for every native engine; each
+ * engine turns it on by reporting `crossfade` (iOS since its phase 5).
  */
 export function selectNativeSmartMixCapabilities(
   server: SmartMixServerCapabilities,

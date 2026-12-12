@@ -14,8 +14,9 @@ import UIKit
 /// `setContinuation` refills the queue natively while the app is in the background, as Android
 /// does between `handleOnStop` and `handleOnStart`.
 ///
-/// Not implemented yet, by design: `setTransitionPlans` resolves `{accepted: false}` and
-/// `setEq` only stores its state (phase 5). `getCapabilities` reports exactly that.
+/// `setTransitionPlans` accepts gapless and adaptive plans for the current revision; beatmatch
+/// plans play as adaptive crossfades until phase 6. `setEq` only stores its state until the EQ
+/// lands in the tap (task 5.2). `getCapabilities` reports exactly that.
 @objc(CrateNativePlaybackPlugin)
 class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     nonisolated static let contractVersion = 1
@@ -37,7 +38,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
         [
             "platform": "ios",
             "contractVersion": contractVersion,
-            "crossfade": false,
+            "crossfade": true,
             "eq": false,
             "beatmatch": false,
             "bassHandoff": false,
@@ -189,12 +190,13 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func setTransitionPlans(_ call: CAPPluginCall) {
-        run(call) { call, _ in
-            guard (try? NativeSetQueueRequest.parseTransitionPlans(Self.options(call)["transitionPlans"])) != nil else {
+        run(call) { call, coordinator in
+            let options = Self.options(call)
+            guard let plans = try? NativeSetQueueRequest.parseTransitionPlans(options["transitionPlans"]) else {
                 call.reject("Invalid transition plans payload")
                 return
             }
-            call.resolve(["accepted": false])
+            call.resolve(["accepted": coordinator.setTransitionPlans(revision: NativePayload.string(options["revision"]), plans)])
         }
     }
 
