@@ -1,0 +1,1055 @@
+import AVFoundation
+import Foundation
+
+/// The single owner of native playback state: the queue, the active and standby decks, gapless
+/// hand-offs, checkpoints, durable events, the audio session and Now Playing.
+///
+/// Gapless: once the active deck is ready the next track preloads on the standby deck, and when
+/// the active item approaches its end the standby is scheduled with `setRate(_:time:atHostTime:)`
+/// at the host time the active item ends. Manual next, seek and pause cancel that schedule; they
+/// never become a planned transition.
+///
+/// It owns the audio session, Now Playing and the remote commands only while native playback is
+/// in use (from a non-empty `setQueue` or `play` until `stop`, an empty queue or `shutdown`).
+@MainActor
+final class NativePlaybackCoordinator {
+    nonisolated static let playEventCheckpointMs: Int64 = 5000
+    nonisolated static let maxBufferedEvents = 1000
+    nonisolated static let maxDurableEvents = 1500
+    nonisolated static let networkRecoveryWindowMs: Int64 = 15 * 60_000
+    nonisolated static let networkRecoveryIntervalMs: Int64 = 5000
+    nonisolated static let minimumScheduleLeadMs: Int64 = 30
+    nonisolated static let checkpointPersistIntervalMs: Int64 = 30_000
+
+    private let deckFactory: () -> NativePlaybackDeck
+    private let checkpointStore: PlaybackCheckpointStore
+    private let durableLog: NativeDurableEventLog
+    private let audioSession: AudioSessionCoordinator
+    private let nowPlaying: NowPlayingController
+    private let networkMonitor: NativeNetworkPathMonitoring
+    private let clock: NativePlaybackClock
+    private let scheduler: NativePlaybackScheduling
+    private let telemetry: NativePlaybackTelemetry
+    private let sequence = NativeEventSequence()
+
+    private(set) var queue = NativeQueueState()
+    private(set) var currentIndex = -1
+    private(set) var playWhenReady = false
+    private(set) var repeatMode = "off"
+    private(set) var crossfadeMs = 0
+    private(set) var volume: Float = 1
+    private(set) var playbackRate: Float = 1
+    private(set) var eqEnabled = false
+    private(set) var eqGains = [Float](repeating: 0, count: NativeTrack.eqBandCount)
+    private(set) var eqRampMs = 0
+    private(set) var ownsSession = false
+    private(set) var resumeAuthorizationPending = false
+
+    private var active: NativePlaybackDeck
+    private var standby: NativePlaybackDeck
+    private var standbyIndex: Int?
+    private(set) var isHandoffScheduled = false
+    private var hasEnded = false
+    private var hasFailed = false
+    private var lastKnownPositionMs: Int64 = 0
+    private var resumeIntent: ResumeAuthorizationIntent?
+    private var playEventCheckpoints = NativePlayEventCheckpoints(intervalMs: playEventCheckpointMs)
+    private var networkRecovery = NativeNetworkRecoveryPolicy(
+        windowMs: networkRecoveryWindowMs,
+        minIntervalMs: networkRecoveryIntervalMs
+    )
+    private var recoveryTask: NativeCancellable?
+    private var positionTicker: NativeCancellable?
+    private var publishedState: PublishedState?
+    private var publishedBuffering = false
+    private var lastPersistUptimeMs: Int64 = 0
+
+    private struct PublishedState: Equatable {
+        let revision: String
+        let playbackState: String
+        let isPlaying: Bool
+        let index: Int
+        let queueSize: Int
+    }
+
+    init(
+        deckFactory: @escaping () -> NativePlaybackDeck,
+        checkpointStore: PlaybackCheckpointStore,
+        durableLog: NativeDurableEventLog,
+        audioSession: AudioSessionCoordinator,
+        nowPlaying: NowPlayingController,
+        networkMonitor: NativeNetworkPathMonitoring,
+        clock: NativePlaybackClock = SystemPlaybackClock(),
+        scheduler: NativePlaybackScheduling,
+        maxBufferedEvents: Int = maxBufferedEvents
+    ) {
+        self.deckFactory = deckFactory
+        self.checkpointStore = checkpointStore
+        self.durableLog = durableLog
+        self.audioSession = audioSession
+        self.nowPlaying = nowPlaying
+        self.networkMonitor = networkMonitor
+        self.clock = clock
+        self.scheduler = scheduler
+        telemetry = NativePlaybackTelemetry(maxBufferedEvents: maxBufferedEvents)
+        active = deckFactory()
+        standby = deckFactory()
+        NativeEventSequence.advanceTo(durableLog.maxSequence)
+        audioSession.delegate = self
+        networkMonitor.onPathChange = { [weak self] satisfied in
+            if satisfied { self?.attemptNetworkRecovery() }
+        }
+        wire(active)
+        wire(standby)
+    }
+
+    static func live() throws -> NativePlaybackCoordinator {
+        NativePlaybackCoordinator(
+            deckFactory: { NativeDeck() },
+            checkpointStore: try PlaybackCheckpointStore.standard(),
+            durableLog: try NativeDurableEventLog.standard(maxEntries: maxDurableEvents),
+            audioSession: AudioSessionCoordinator(),
+            nowPlaying: NowPlayingController(commands: SystemRemoteCommands()),
+            networkMonitor: NativeNetworkPathMonitor(),
+            scheduler: MainQueuePlaybackScheduler()
+        )
+    }
+
+    // MARK: - Events
+
+    var hasEventSink: Bool { telemetry.hasEventSink }
+
+    func setEventSink(_ sink: NativePlaybackTelemetry.EventSink?) {
+        telemetry.setEventSink(sink)
+        syncPositionTicker()
+    }
+
+    func drainEvents() -> [[String: Any]] {
+        telemetry.drain()
+    }
+
+    func durableEvents() -> [[String: Any]] {
+        durableLog.pendingEvents
+    }
+
+    func acknowledgeDurableEvents(through sequence: Int64) {
+        durableLog.acknowledge(through: sequence)
+    }
+
+    // MARK: - State
+
+    var isBuffering: Bool {
+        guard hasPlayableCursor else { return false }
+        switch active.status {
+        case .loading:
+            return true
+        case .ready:
+            return playWhenReady && active.isBuffering
+        case .empty, .failed:
+            return false
+        }
+    }
+
+    var isPlaying: Bool {
+        hasPlayableCursor && playWhenReady && active.status == .ready && !active.isBuffering
+    }
+
+    var playbackState: String {
+        guard hasPlayableCursor else { return "idle" }
+        if hasEnded { return "ended" }
+        if isBuffering { return "buffering" }
+        switch active.status {
+        case .ready:
+            return playWhenReady ? "playing" : "paused"
+        case .loading:
+            return "buffering"
+        case .empty, .failed:
+            return "idle"
+        }
+    }
+
+    var positionMs: Int64 {
+        if resumeAuthorizationPending, let resumeIntent { return resumeIntent.positionMs }
+        switch active.status {
+        case .ready, .loading:
+            return active.positionMs
+        case .empty, .failed:
+            return lastKnownPositionMs
+        }
+    }
+
+    var durationMs: Int64 {
+        guard currentIndex >= 0 else { return 0 }
+        if active.status == .ready || active.status == .loading { return active.durationMs }
+        return queue.track(at: currentIndex)?.durationMs ?? 0
+    }
+
+    var currentTrack: NativeTrack? { queue.track(at: currentIndex) }
+
+    private var hasPlayableCursor: Bool {
+        currentIndex >= 0 && !queue.isEmpty && !resumeAuthorizationPending && !hasFailed
+    }
+
+    private var reportedIndex: Int {
+        if resumeAuthorizationPending, let resumeIntent { return resumeIntent.index }
+        return currentIndex
+    }
+
+    func snapshot() -> [String: Any] {
+        var payload = basePayload()
+        payload["isPlaying"] = isPlaying
+        payload["playbackState"] = playbackState
+        payload["index"] = reportedIndex
+        payload["positionMs"] = positionMs
+        payload["durationMs"] = durationMs
+        payload["queueSize"] = queue.count
+        payload["crossfadeMs"] = crossfadeMs
+        payload["eqEnabled"] = eqEnabled
+        payload["mixState"] = NSNull()
+        return payload
+    }
+
+    /// The snapshot plus, for a queue native started itself, its tracks without URLs or
+    /// credentials.
+    func queueSnapshot() -> [String: Any] {
+        var payload = snapshot()
+        payload["tracks"] = queue.isNativeOwned ? queue.tracks.map(\.queueEntry) : []
+        payload["appendedSequence"] = 0
+        return payload
+    }
+
+    // MARK: - Restore
+
+    /// Restores the last checkpoint. It has no URLs or credentials, so the queue waits for JS
+    /// (`resumeAuthorizationRequired`) before it can play.
+    func restoreCheckpoint() {
+        guard let checkpoint = checkpointStore.load(), !checkpoint.tracks.isEmpty else { return }
+        queue.replace(revision: checkpoint.revision, tracks: checkpoint.tracks.map(NativeTrack.init(checkpoint:)))
+        currentIndex = queue.clampPlaybackIndex(checkpoint.index)
+        repeatMode = Self.normalizedRepeat(checkpoint.repeatMode)
+        lastKnownPositionMs = checkpoint.positionMs
+        resumeAuthorizationPending = true
+        resumeIntent = ResumeAuthorizationIntent(
+            index: currentIndex,
+            positionMs: checkpoint.positionMs,
+            playWhenReady: checkpoint.playWhenReady,
+            queueSize: queue.count
+        )
+    }
+
+    // MARK: - Queue
+
+    func setQueue(_ request: NativeSetQueueRequest) {
+        cancelHandoff()
+        disarmNetworkRecovery()
+        resumeAuthorizationPending = false
+        resumeIntent = nil
+        playEventCheckpoints.reset()
+        crossfadeMs = max(0, request.crossfadeMs)
+        volume = Self.clampVolume(request.volume)
+        repeatMode = Self.normalizedRepeat(request.repeatMode)
+        var playable: [NativeTrack] = []
+        var startIndex = 0
+        for (index, track) in request.tracks.enumerated() where !track.url.isEmpty {
+            if index < request.currentIndex { startIndex += 1 }
+            playable.append(track)
+        }
+        queue.replace(revision: request.revision, tracks: playable)
+        resetDecks()
+        if playable.isEmpty {
+            currentIndex = -1
+            playWhenReady = false
+            lastKnownPositionMs = 0
+            releaseSession()
+            persistCheckpoint()
+            publishState(force: true)
+            return
+        }
+        currentIndex = queue.clampPlaybackIndex(startIndex)
+        playWhenReady = request.autoplay
+        claimSession()
+        if playWhenReady { audioSession.playbackChanged(isPlaying: true) }
+        loadActive(at: currentIndex, positionMs: request.positionMs)
+        persistCheckpoint()
+        publishState(force: true)
+        emitPosition()
+    }
+
+    func appendTracks(revision: String?, _ tracks: [NativeTrack]) -> Bool {
+        guard queue.append(revision: revision, tracks) else { return false }
+        queueChanged()
+        return true
+    }
+
+    func insertTrack(revision: String?, at index: Int, _ track: NativeTrack) -> Bool {
+        guard let inserted = queue.insert(revision: revision, at: index, track) else { return false }
+        if currentIndex >= 0, inserted <= currentIndex { currentIndex += 1 }
+        queueChanged()
+        return true
+    }
+
+    func removeTrack(revision: String?, at index: Int) -> Bool {
+        let wasCurrent = index == currentIndex
+        guard queue.remove(revision: revision, at: index) else { return false }
+        if queue.isEmpty {
+            currentIndex = -1
+            playWhenReady = false
+            resetDecks()
+            releaseSession()
+        } else if wasCurrent {
+            currentIndex = min(index, queue.count - 1)
+            loadActive(at: currentIndex, positionMs: 0)
+            emitTrackChanged(reason: "playlist")
+        } else if index < currentIndex {
+            currentIndex -= 1
+        }
+        queueChanged()
+        return true
+    }
+
+    func reorderTrack(revision: String?, from fromIndex: Int, to toIndex: Int) -> Bool {
+        guard queue.reorder(revision: revision, from: fromIndex, to: toIndex) else { return false }
+        if fromIndex == currentIndex {
+            currentIndex = toIndex
+        } else if fromIndex < currentIndex, toIndex >= currentIndex {
+            currentIndex -= 1
+        } else if fromIndex > currentIndex, toIndex <= currentIndex {
+            currentIndex += 1
+        }
+        queueChanged()
+        return true
+    }
+
+    private func queueChanged() {
+        refreshStandby()
+        persistCheckpoint()
+        publishState(force: true)
+    }
+
+    // MARK: - Transport
+
+    func play() {
+        if resumeAuthorizationPending {
+            requestResumeAuthorization(currentResumeIntent().withPlayWhenReady(true))
+            return
+        }
+        guard currentIndex >= 0, !queue.isEmpty else { return }
+        claimSession()
+        playWhenReady = true
+        audioSession.playbackChanged(isPlaying: true)
+        if !hasEnded {
+            if hasFailed || active.status == .empty {
+                loadActive(at: currentIndex, positionMs: lastKnownPositionMs)
+            } else {
+                active.play()
+            }
+        }
+        persistCheckpoint()
+        publishState()
+    }
+
+    func pause() {
+        pause(userInitiated: true)
+    }
+
+    func stop() {
+        if resumeAuthorizationPending {
+            resumeIntent = currentResumeIntent().withPlayWhenReady(false)
+            persistCheckpoint()
+            return
+        }
+        lastKnownPositionMs = positionMs
+        playWhenReady = false
+        disarmNetworkRecovery()
+        audioSession.userPaused()
+        resetDecks()
+        hasEnded = false
+        hasFailed = false
+        persistCheckpoint()
+        publishState()
+        releaseSession()
+    }
+
+    func seekTo(_ requestedMs: Int64) {
+        if resumeAuthorizationPending {
+            requestResumeAuthorization(currentResumeIntent().seekTo(requestedMs))
+            return
+        }
+        guard currentIndex >= 0 else { return }
+        cancelHandoff()
+        let duration = durationMs
+        let target = max(0, duration > 0 ? min(requestedMs, duration) : requestedMs)
+        lastKnownPositionMs = target
+        playEventCheckpoints.reset()
+        if hasEnded {
+            hasEnded = false
+            if playWhenReady { active.play() }
+        }
+        if active.status == .ready || active.status == .loading {
+            active.seek(toMs: target)
+        }
+        emitPosition()
+        persistCheckpoint()
+        publishState()
+    }
+
+    func jumpTo(_ index: Int, autoplay: Bool) {
+        if resumeAuthorizationPending {
+            requestResumeAuthorization(currentResumeIntent().jumpTo(index, autoplay: autoplay))
+            return
+        }
+        guard queue.track(at: index) != nil else { return }
+        if autoplay {
+            playWhenReady = true
+            claimSession()
+            audioSession.playbackChanged(isPlaying: true)
+        }
+        skip(to: index)
+    }
+
+    func next() {
+        if resumeAuthorizationPending {
+            requestResumeAuthorization(currentResumeIntent().next())
+            return
+        }
+        guard currentIndex >= 0 else { return }
+        if currentIndex + 1 < queue.count {
+            skip(to: currentIndex + 1)
+        } else if repeatMode == "all", !queue.isEmpty {
+            skip(to: 0)
+        }
+    }
+
+    func previous() {
+        if resumeAuthorizationPending {
+            requestResumeAuthorization(currentResumeIntent().previous())
+            return
+        }
+        guard currentIndex >= 0 else { return }
+        if currentIndex > 0 {
+            skip(to: currentIndex - 1)
+        } else if repeatMode == "all", !queue.isEmpty {
+            skip(to: queue.count - 1)
+        }
+    }
+
+    private func skip(to index: Int) {
+        cancelHandoff()
+        let changed = index != currentIndex
+        currentIndex = index
+        loadActive(at: index, positionMs: 0)
+        if changed {
+            emitTrackChanged(reason: "seek")
+        } else {
+            emitPosition()
+            persistCheckpoint()
+            publishState()
+        }
+    }
+
+    private func pause(userInitiated: Bool) {
+        if resumeAuthorizationPending {
+            resumeIntent = currentResumeIntent().withPlayWhenReady(false)
+            persistCheckpoint()
+            return
+        }
+        playWhenReady = false
+        if userInitiated { audioSession.userPaused() }
+        audioSession.playbackChanged(isPlaying: false)
+        disarmNetworkRecovery()
+        cancelHandoff()
+        active.pause()
+        if active.status == .ready { lastKnownPositionMs = active.positionMs }
+        emitPosition()
+        persistCheckpoint()
+        publishState()
+    }
+
+    // MARK: - Settings
+
+    func setRepeat(_ mode: String) {
+        repeatMode = Self.normalizedRepeat(mode)
+        if hasEnded, nextIndex() != nil { hasEnded = false }
+        refreshStandby()
+        persistCheckpoint()
+    }
+
+    func setCrossfadeMs(_ milliseconds: Int) {
+        crossfadeMs = max(0, milliseconds)
+        var payload = basePayload()
+        payload["crossfadeMs"] = crossfadeMs
+        emit("crossfadeChanged", payload)
+    }
+
+    func setVolume(_ requested: Float) {
+        volume = Self.clampVolume(requested)
+        active.gain = volume
+        standby.gain = volume
+    }
+
+    /// Stored for `getState`; phase 3 decks play at rate 1 (tempo arrives with the mix plans).
+    func setPlaybackRate(_ rate: Float) {
+        playbackRate = rate.isFinite ? max(0.25, min(4, rate)) : 1
+    }
+
+    /// Stored until the EQ stage lands in the tap (phase 5).
+    func setEq(enabled: Bool, gains: [Float], rampMs: Int) {
+        eqEnabled = enabled
+        eqRampMs = max(0, rampMs)
+        var padded = [Float](repeating: 0, count: NativeTrack.eqBandCount)
+        for index in 0..<min(gains.count, padded.count) { padded[index] = gains[index] }
+        eqGains = padded
+    }
+
+    func shutdown() {
+        recoveryTask?.cancel()
+        positionTicker?.cancel()
+        resetDecks()
+        releaseSession()
+        telemetry.setEventSink(nil)
+    }
+
+    // MARK: - Decks
+
+    private func wire(_ deck: NativePlaybackDeck) {
+        deck.onEvent = { [weak self, weak deck] event in
+            guard let self, let deck else { return }
+            self.handle(event, from: deck)
+        }
+    }
+
+    private func resetDecks() {
+        cancelHandoff()
+        active.unload()
+        standby.unload()
+        standbyIndex = nil
+        hasEnded = false
+        hasFailed = false
+    }
+
+    private func loadActive(at index: Int, positionMs: Int64) {
+        guard let track = queue.track(at: index) else { return }
+        cancelHandoff()
+        hasEnded = false
+        hasFailed = false
+        lastKnownPositionMs = max(0, positionMs)
+        if positionMs <= 0, standbyIndex == index, standby.track?.id == track.id,
+           standby.status == .ready || standby.status == .loading {
+            swapDecks()
+            standby.unload()
+            active.gain = volume
+            if playWhenReady { active.play() }
+            preloadNextIfNeeded()
+            return
+        }
+        active.unload()
+        active.gain = volume
+        active.load(track, startPositionMs: max(0, positionMs))
+        if playWhenReady { active.play() }
+    }
+
+    private func swapDecks() {
+        swap(&active, &standby)
+        standbyIndex = nil
+        isHandoffScheduled = false
+    }
+
+    private func nextIndex() -> Int? {
+        guard currentIndex >= 0, !queue.isEmpty else { return nil }
+        if repeatMode == "one" { return currentIndex }
+        if currentIndex + 1 < queue.count { return currentIndex + 1 }
+        return repeatMode == "all" ? 0 : nil
+    }
+
+    private func preloadNextIfNeeded() {
+        guard hasPlayableCursor, active.status == .ready, let next = nextIndex(), let track = queue.track(at: next) else {
+            return
+        }
+        if standbyIndex == next, standby.track?.id == track.id, standby.status != .failed, standby.status != .empty {
+            return
+        }
+        cancelHandoff()
+        standby.unload()
+        standby.gain = volume
+        standby.load(track, startPositionMs: 0)
+        standbyIndex = next
+    }
+
+    private func refreshStandby() {
+        let next = nextIndex()
+        let expected = next.flatMap { queue.track(at: $0) }
+        if standbyIndex != next || standby.track?.id != expected?.id {
+            cancelHandoff()
+            standby.unload()
+            standbyIndex = nil
+        }
+        preloadNextIfNeeded()
+    }
+
+    private func cancelHandoff() {
+        guard isHandoffScheduled else { return }
+        isHandoffScheduled = false
+        standby.cancelScheduledStart()
+    }
+
+    /// Schedules the standby to start exactly when the active item ends.
+    private func armHandoffIfNeeded() {
+        guard
+            !isHandoffScheduled,
+            playWhenReady,
+            hasPlayableCursor,
+            !hasEnded,
+            active.status == .ready,
+            active.isPlaying,
+            let next = nextIndex(),
+            standbyIndex == next,
+            standby.status == .ready
+        else { return }
+        let duration = active.durationMs
+        let remaining = duration - active.positionMs
+        guard
+            duration > 0,
+            remaining > Self.minimumScheduleLeadMs,
+            remaining <= approachingEndLeadMs,
+            let endHostTime = active.hostTime(ofItemMs: duration)
+        else { return }
+        isHandoffScheduled = standby.scheduleStart(atHostTime: endHostTime)
+    }
+
+    private var approachingEndLeadMs: Int64 {
+        (active as? NativeDeck)?.approachingEndLeadMs ?? 2000
+    }
+
+    private func handle(_ event: NativeDeckEvent, from deck: NativePlaybackDeck) {
+        if deck === active {
+            handleActive(event)
+        } else if deck === standby {
+            handleStandby(event)
+        }
+    }
+
+    private func handleActive(_ event: NativeDeckEvent) {
+        switch event {
+        case .ready:
+            hasFailed = false
+            if networkRecovery.isArmed { disarmNetworkRecovery() }
+            preloadNextIfNeeded()
+            publishState()
+        case .bufferingChanged, .playingChanged:
+            armHandoffIfNeeded()
+            publishState()
+        case .approachingEnd:
+            armHandoffIfNeeded()
+        case .seekCompleted:
+            armHandoffIfNeeded()
+            emitPosition()
+            syncNowPlaying()
+        case .ended:
+            advanceAfterEnd()
+        case .failed(let failure):
+            activeFailed(failure)
+        }
+    }
+
+    private func handleStandby(_ event: NativeDeckEvent) {
+        switch event {
+        case .ready:
+            armHandoffIfNeeded()
+        case .failed:
+            isHandoffScheduled = false
+            standby.unload()
+            standbyIndex = nil
+        case .bufferingChanged, .playingChanged, .approachingEnd, .seekCompleted, .ended:
+            break
+        }
+    }
+
+    private func advanceAfterEnd() {
+        lastKnownPositionMs = active.durationMs
+        guard let next = nextIndex(), playWhenReady else {
+            finishQueue()
+            return
+        }
+        let reason = repeatMode == "one" ? "repeat" : "auto"
+        let standbyUsable = standbyIndex == next && (standby.status == .ready || standby.status == .loading)
+        if standbyUsable {
+            swapDecks()
+            standby.unload()
+            active.play()
+        } else {
+            cancelHandoff()
+            standby.unload()
+            standbyIndex = nil
+            if let track = queue.track(at: next) {
+                active.unload()
+                active.gain = volume
+                active.load(track, startPositionMs: 0)
+                active.play()
+            }
+        }
+        currentIndex = next
+        lastKnownPositionMs = 0
+        emitTrackChanged(reason: reason)
+        preloadNextIfNeeded()
+    }
+
+    private func finishQueue() {
+        cancelHandoff()
+        hasEnded = true
+        playWhenReady = false
+        audioSession.playbackChanged(isPlaying: false)
+        persistCheckpoint()
+        publishState()
+        emit("queueEnded", basePayload())
+    }
+
+    private func activeFailed(_ failure: NativeDeckFailure) {
+        if active.status != .empty { lastKnownPositionMs = max(lastKnownPositionMs, active.positionMs) }
+        cancelHandoff()
+        hasFailed = true
+        var payload = basePayload()
+        payload["code"] = Self.errorCode(for: failure)
+        payload["networkRecoverable"] = failure.isConnectivity
+        payload["message"] = failure.message
+        payload["trackId"] = currentTrack?.id ?? ""
+        payload["index"] = currentIndex
+        payload["url"] = Self.redactedURL(currentTrack?.url ?? "")
+        payload["cause"] = "\(failure.domain)(\(failure.code))"
+        payload["causeMessage"] = failure.message
+        if let status = failure.httpStatus { payload["httpStatus"] = status }
+        emit("error", payload)
+        if failure.isConnectivity { armNetworkRecovery() }
+        persistCheckpoint()
+        publishState()
+    }
+
+    // MARK: - Network recovery
+
+    private func armNetworkRecovery() {
+        networkRecovery.arm(nowMs: clock.uptimeMs)
+        scheduleRecoveryAttempt()
+    }
+
+    private func disarmNetworkRecovery() {
+        networkRecovery.disarm()
+        recoveryTask?.cancel()
+        recoveryTask = nil
+    }
+
+    private func scheduleRecoveryAttempt() {
+        recoveryTask?.cancel()
+        let now = clock.uptimeMs
+        guard networkRecovery.isArmed else { return }
+        guard !networkRecovery.isExpired(nowMs: now) else {
+            disarmNetworkRecovery()
+            return
+        }
+        let delayMs = max(networkRecovery.delayUntilNextAttemptMs(nowMs: now), Self.networkRecoveryIntervalMs)
+        recoveryTask = scheduler.schedule(after: Double(delayMs) / 1000) { [weak self] in
+            self?.attemptNetworkRecovery()
+        }
+    }
+
+    private func attemptNetworkRecovery() {
+        guard networkRecovery.isArmed, hasFailed, currentIndex >= 0, playWhenReady else { return }
+        let now = clock.uptimeMs
+        if networkRecovery.isExpired(nowMs: now) {
+            disarmNetworkRecovery()
+            return
+        }
+        guard networkRecovery.shouldAttempt(nowMs: now) else {
+            scheduleRecoveryAttempt()
+            return
+        }
+        networkRecovery.markAttempt(nowMs: now)
+        loadActive(at: currentIndex, positionMs: lastKnownPositionMs)
+        publishState()
+        scheduleRecoveryAttempt()
+    }
+
+    // MARK: - Resume authorization
+
+    private func currentResumeIntent() -> ResumeAuthorizationIntent {
+        resumeIntent ?? ResumeAuthorizationIntent(
+            index: currentIndex,
+            positionMs: lastKnownPositionMs,
+            playWhenReady: playWhenReady,
+            queueSize: queue.count
+        )
+    }
+
+    private func requestResumeAuthorization(_ intent: ResumeAuthorizationIntent) {
+        resumeIntent = intent
+        var payload = basePayload()
+        payload["index"] = intent.index
+        payload["positionMs"] = intent.positionMs
+        payload["playWhenReady"] = intent.playWhenReady
+        emit("resumeAuthorizationRequired", payload)
+        persistCheckpoint()
+    }
+
+    // MARK: - Publishing
+
+    private func basePayload() -> [String: Any] {
+        [
+            "revision": queue.revision,
+            "nativeSequence": sequence.next(),
+            "nativeTimeMs": clock.wallMs,
+        ]
+    }
+
+    private func emit(_ eventName: String, _ payload: [String: Any]) {
+        durableLog.append(eventName, payload: payload)
+        telemetry.emit(eventName, payload: payload)
+    }
+
+    private func emitTrackChanged(reason: String) {
+        playEventCheckpoints.reset()
+        emitPosition()
+        persistCheckpoint()
+        var payload = basePayload()
+        payload["index"] = currentIndex
+        payload["reason"] = reason
+        payload["trackId"] = currentTrack?.id ?? ""
+        payload["positionMs"] = positionMs
+        payload["durationMs"] = durationMs
+        payload["isPlaying"] = isPlaying
+        emit("trackChanged", payload)
+        emitNearQueueEndIfNeeded()
+        publishState()
+    }
+
+    private func emitNearQueueEndIfNeeded() {
+        guard queue.count >= 4, currentIndex >= 0 else { return }
+        let remaining = queue.count - currentIndex - 1
+        guard remaining <= 3 else { return }
+        var payload = basePayload()
+        payload["remainingTracks"] = remaining
+        emit("nearQueueEnd", payload)
+    }
+
+    private func emitPosition() {
+        guard hasPlayableCursor else { return }
+        if active.status == .ready { lastKnownPositionMs = active.positionMs }
+        var payload = basePayload()
+        payload["index"] = currentIndex
+        payload["trackId"] = currentTrack?.id ?? ""
+        payload["positionMs"] = positionMs
+        payload["durationMs"] = durationMs
+        payload["isPlaying"] = isPlaying
+        emit("positionChanged", payload)
+    }
+
+    private func emitPlayEventCheckpointIfNeeded() {
+        guard isPlaying, let track = currentTrack else { return }
+        guard let checkpoint = playEventCheckpoints.observe(
+            index: currentIndex,
+            trackId: track.id,
+            positionMs: positionMs,
+            playing: true
+        ) else { return }
+        var payload = basePayload()
+        payload["index"] = checkpoint.index
+        payload["trackId"] = checkpoint.trackId
+        payload["positionMs"] = checkpoint.positionMs
+        payload["durationMs"] = durationMs
+        payload["isPlaying"] = true
+        payload["checkpointMs"] = Self.playEventCheckpointMs
+        emit(NativeDurableEventLog.playEventCheckpoint, payload)
+        if clock.uptimeMs - lastPersistUptimeMs >= Self.checkpointPersistIntervalMs {
+            persistCheckpoint()
+        }
+    }
+
+    /// Emits `bufferingChanged` and `stateChanged` when they changed, and keeps Now Playing and
+    /// the position ticker in step with the state.
+    private func publishState(force: Bool = false) {
+        let buffering = isBuffering
+        if buffering != publishedBuffering {
+            publishedBuffering = buffering
+            var payload = basePayload()
+            payload["isBuffering"] = buffering
+            emit("bufferingChanged", payload)
+        }
+        let state = PublishedState(
+            revision: queue.revision,
+            playbackState: playbackState,
+            isPlaying: isPlaying,
+            index: reportedIndex,
+            queueSize: queue.count
+        )
+        if force || state != publishedState {
+            publishedState = state
+            emit("stateChanged", snapshot())
+        }
+        syncNowPlaying()
+        syncPositionTicker()
+    }
+
+    private func syncPositionTicker() {
+        positionTicker?.cancel()
+        positionTicker = nil
+        guard isPlaying else { return }
+        let interval = telemetry.hasEventSink ? 0.5 : 1.0
+        positionTicker = scheduler.schedule(after: interval) { [weak self] in
+            guard let self else { return }
+            self.emitPosition()
+            self.emitPlayEventCheckpointIfNeeded()
+            self.syncPositionTicker()
+        }
+    }
+
+    private func syncNowPlaying() {
+        guard ownsSession else { return }
+        guard let track = currentTrack, currentIndex >= 0 else {
+            nowPlaying.update(nil)
+            return
+        }
+        nowPlaying.update(NowPlayingItem(
+            trackId: track.id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            artwork: track.artwork,
+            artworkAuthorization: track.artworkAuthorization,
+            durationMs: durationMs,
+            positionMs: positionMs,
+            isPlaying: playWhenReady && !hasEnded && !hasFailed,
+            isBuffering: isBuffering,
+            queueIndex: currentIndex,
+            queueCount: queue.count
+        ))
+    }
+
+    private func persistCheckpoint() {
+        lastPersistUptimeMs = clock.uptimeMs
+        guard !queue.isEmpty else {
+            try? checkpointStore.clear()
+            return
+        }
+        let intent = resumeAuthorizationPending ? currentResumeIntent() : nil
+        let checkpoint = PlaybackCheckpointStore.Checkpoint(
+            revision: queue.revision,
+            tracks: queue.tracks.map(\.safeCheckpointTrack),
+            index: intent?.index ?? max(0, currentIndex),
+            positionMs: intent?.positionMs ?? positionMs,
+            repeatMode: repeatMode,
+            playWhenReady: intent?.playWhenReady ?? playWhenReady
+        )
+        try? checkpointStore.save(checkpoint)
+    }
+
+    // MARK: - Session ownership
+
+    private func claimSession() {
+        guard !ownsSession else { return }
+        ownsSession = true
+        audioSession.claim()
+        nowPlaying.activate { [weak self] command in
+            self?.handleRemote(command) ?? false
+        }
+        networkMonitor.start()
+    }
+
+    private func releaseSession() {
+        guard ownsSession else { return }
+        ownsSession = false
+        audioSession.release()
+        nowPlaying.deactivate()
+        networkMonitor.stop()
+    }
+
+    private func handleRemote(_ command: NowPlayingCommand) -> Bool {
+        guard !queue.isEmpty else { return false }
+        switch command {
+        case .play:
+            play()
+        case .pause:
+            pause()
+        case .togglePlayPause:
+            if playWhenReady { pause() } else { play() }
+        case .next:
+            next()
+        case .previous:
+            previous()
+        case .seek(let positionMs):
+            seekTo(positionMs)
+        }
+        return true
+    }
+
+    // MARK: - Helpers
+
+    static func normalizedRepeat(_ mode: String) -> String {
+        switch mode {
+        case "one", "all":
+            return mode
+        default:
+            return "off"
+        }
+    }
+
+    static func clampVolume(_ volume: Float) -> Float {
+        guard volume.isFinite else { return 1 }
+        return max(0, min(1, volume))
+    }
+
+    /// Android's codes, so JS treats both engines alike: connection failed or timed out, bad
+    /// HTTP status, unsupported container, unspecified.
+    static func errorCode(for failure: NativeDeckFailure) -> Int {
+        if failure.httpStatus != nil { return 2004 }
+        if failure.isConnectivity {
+            return failure.code == URLError.timedOut.rawValue ? 2002 : 2001
+        }
+        if failure.streamError == .missingSource { return 2005 }
+        if failure.domain == AVFoundationErrorDomain {
+            switch AVError.Code(rawValue: failure.code) {
+            case .fileFormatNotRecognized, .decoderNotFound, .decoderTemporarilyUnavailable, .failedToParse:
+                return 3003
+            default:
+                break
+            }
+        }
+        return 1000
+    }
+
+    /// Drops the query and fragment, where signed URLs carry their tickets and tokens.
+    static func redactedURL(_ url: String) -> String {
+        guard !url.isEmpty, var components = URLComponents(string: url) else { return "" }
+        components.query = nil
+        components.fragment = nil
+        components.user = nil
+        components.password = nil
+        return components.string ?? ""
+    }
+}
+
+extension NativePlaybackCoordinator: AudioSessionCoordinatorDelegate {
+    func audioSessionRequestsPause(_ reason: AudioSessionPauseReason) {
+        pause(userInitiated: reason == .outputDeviceUnavailable)
+    }
+
+    func audioSessionRequestsResume() {
+        play()
+    }
+
+    /// The media server reset invalidated both players: rebuild the decks and resume where the
+    /// active one was.
+    func audioSessionMediaServicesWereReset() {
+        let position = positionMs
+        active.onEvent = nil
+        standby.onEvent = nil
+        active.unload()
+        standby.unload()
+        active = deckFactory()
+        standby = deckFactory()
+        wire(active)
+        wire(standby)
+        standbyIndex = nil
+        isHandoffScheduled = false
+        guard currentIndex >= 0, !queue.isEmpty, !resumeAuthorizationPending else { return }
+        if playWhenReady { audioSession.playbackChanged(isPlaying: true) }
+        loadActive(at: currentIndex, positionMs: position)
+        publishState()
+    }
+}
