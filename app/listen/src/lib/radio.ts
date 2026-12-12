@@ -367,6 +367,7 @@ export async function startShapedRadio(
             | "crate"
             | "home-playlist"
             | "genre"
+            | "facet"
             | "discovery",
           seedId: seedValue
             ? isNaN(Number(seedValue))

@@ -77,6 +77,7 @@ type RadioSeedType =
   | "crate"
   | "home-playlist"
   | "genre"
+  | "facet"
   | "discovery";
 
 interface RadioSession {
