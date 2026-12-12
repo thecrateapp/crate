@@ -76,6 +76,8 @@ y un resultado vacío hasta que se ejecute.
 | D-10 | 6    | Beatmatch audible y estable                                                                              | Batería de transiciones de referencia con beatmatch                       |           |
 | D-11 | 7    | Descarga de un álbum con la app suspendida                                                               | Iniciar descarga y bloquear el teléfono 10 min                            |           |
 | D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`              | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone    |           |
+| D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                 | Ajustes > Desarrollador > Restablecer servicios multimedia sonando        |           |
+| D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                      | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3    |           |
 
 ---
 
