@@ -118,6 +118,27 @@ final class NativeStreamCache: @unchecked Sendable {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
+        sweep()
+    }
+
+    /// Drops what an interrupted run left behind: partial downloads (the app was killed during a
+    /// prefetch) and data or metadata files without their pair. Then evicts down to the limit.
+    private func sweep() {
+        lock.lock()
+        defer { lock.unlock() }
+        let files = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let names = Set(files.map(\.lastPathComponent))
+        for file in files {
+            let base = file.deletingPathExtension().lastPathComponent
+            let keep: Bool
+            switch file.pathExtension {
+            case "audio": keep = names.contains(base + ".json")
+            case "json": keep = names.contains(base + ".audio")
+            default: keep = false
+            }
+            if !keep { try? fileManager.removeItem(at: file) }
+        }
+        evictLocked(keeping: nil)
     }
 
     /// The complete entry for `key`, or nil. A data file whose size does not match its metadata
@@ -213,7 +234,7 @@ final class NativeStreamCache: @unchecked Sendable {
         }
     }
 
-    private func evictLocked(keeping kept: URL) {
+    private func evictLocked(keeping kept: URL?) {
         var files = dataFiles().sorted { $0.used < $1.used }
         var total = files.reduce(0) { $0 + $1.size }
         while total > maxBytes, let oldest = files.first {

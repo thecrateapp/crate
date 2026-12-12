@@ -36,6 +36,11 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     nonisolated static var capabilities: [String: Any] {
+        capabilities(streamCacheAvailable: NativeStreamCache.shared != nil)
+    }
+
+    /// `streamCache` only when the cache directory could be opened; otherwise tracks stream.
+    nonisolated static func capabilities(streamCacheAvailable: Bool) -> [String: Any] {
         [
             "platform": "ios",
             "contractVersion": contractVersion,
@@ -43,7 +48,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
             "eq": true,
             "beatmatch": false,
             "bassHandoff": false,
-            "streamCache": true,
+            "streamCache": streamCacheAvailable,
             "nativePlayReporting": false,
         ]
     }

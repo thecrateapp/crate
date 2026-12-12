@@ -56,8 +56,8 @@ struct NativeStreamSource: Sendable, CustomStringConvertible, CustomDebugStringC
 /// from disk, but only after the server authorizes this loader: a 2-byte request with the
 /// track's credentials. A 401/403 fails the load and drops the cached copy, so a revoked track
 /// never plays from cache; a server that cannot be reached (or answers anything else) lets the
-/// cached copy play, so what is downloaded keeps playing without network. A different length
-/// means other bytes: the copy is dropped and the track streams. The loader never writes the
+/// cached copy play, so what is downloaded keeps playing without network. A different or unknown
+/// length means other bytes: the copy is dropped and the track streams. The loader never writes the
 /// cache.
 final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate, @unchecked Sendable {
     static let scheme = "crate-stream"
@@ -78,7 +78,11 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
     private var authorizationCheck: URLSessionDataTask?
     private var waitingForCheck: [Entry] = []
 
-    static let authorizationCheckTimeout: TimeInterval = 5
+    static let defaultAuthorizationCheckTimeout: TimeInterval = 5
+    private let authorizationCheckTimeout: TimeInterval
+    /// The cached file, opened once when the check passes, so every chunk comes from the same
+    /// file even if the entry is replaced meanwhile.
+    private var cachedFile: FileHandle?
     static let cacheChunkBytes = 256 * 1024
 
     private enum CacheState {
@@ -107,8 +111,10 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
         source: NativeStreamSource,
         retryPolicy: NativeLoadRetryPolicy = .standard,
         cache: NativeStreamCache? = nil,
+        authorizationCheckTimeout: TimeInterval = NativeStreamLoader.defaultAuthorizationCheckTimeout,
         onFailure: @escaping @Sendable (NativeStreamError) -> Void = { _ in }
     ) {
+        self.authorizationCheckTimeout = authorizationCheckTimeout
         self.source = source
         self.retryPolicy = retryPolicy
         self.cache = cache
@@ -134,6 +140,8 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
             self.waitingForCheck.removeAll()
             self.authorizationCheck?.cancel()
             self.authorizationCheck = nil
+            try? self.cachedFile?.close()
+            self.cachedFile = nil
             self.session?.invalidateAndCancel()
             self.session = nil
         }
@@ -289,7 +297,7 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
     }
 
     private func checkAuthorization() {
-        var request = URLRequest(url: source.url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: Self.authorizationCheckTimeout)
+        var request = URLRequest(url: source.url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: authorizationCheckTimeout)
         for (field, value) in source.headers {
             request.setValue(value, forHTTPHeaderField: field)
         }
@@ -313,15 +321,18 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
             waiting.forEach { fail($0, .httpStatus(status)) }
             return
         }
+        var matches = true
         if let response, (200...299).contains(status) {
             let length = Self.totalLength(response) ?? (status == 200 ? response.expectedContentLength : -1)
-            if length >= 0, length != cached.length {
-                cache?.remove(cacheKey)
-                cacheState = .network
-                waiting.forEach(start)
-                return
-            }
+            matches = length == cached.length
         }
+        guard matches, let file = try? FileHandle(forReadingFrom: cached.fileURL) else {
+            cache?.remove(cacheKey)
+            cacheState = .network
+            waiting.forEach(start)
+            return
+        }
+        cachedFile = file
         cache?.touch(cacheKey)
         cacheState = .cached(cached)
         waiting.forEach { serve($0, from: cached, offset: nil) }
@@ -351,8 +362,10 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
             return
         }
         let count = Int(min(Int64(Self.cacheChunkBytes), end - position))
-        guard let chunk = Self.read(cached.fileURL, offset: position, count: count), chunk.count == count else {
+        guard let chunk = cachedFile.flatMap({ Self.read($0, offset: position, count: count) }), chunk.count == count else {
             cache?.remove(cacheKey)
+            try? cachedFile?.close()
+            cachedFile = nil
             cacheState = .network
             start(entry)
             return
@@ -366,9 +379,7 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
         queue.async { [weak self] in self?.serve(entry, from: cached, offset: next) }
     }
 
-    private static func read(_ url: URL, offset: Int64, count: Int) -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
+    private static func read(_ handle: FileHandle, offset: Int64, count: Int) -> Data? {
         do {
             try handle.seek(toOffset: UInt64(offset))
             return try handle.read(upToCount: count)

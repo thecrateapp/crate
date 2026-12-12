@@ -329,6 +329,96 @@ final class NativeMixCoordinatorTests: XCTestCase {
         XCTAssertEqual(deck(holding: "t5")?.loads.last, "t5@0", "the new neighbour preloads")
     }
 
+    /// Review of phase 5: a mix shorter than the gapless lead used to lose its edge to the
+    /// gapless hand-off armed 2 s before the end.
+    func testAShortMixIsNotPreemptedByTheGaplessHandOff() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, crossfadeMs: 1000)
+        outgoing.positionMs = 178_100
+        outgoing.send(.approachingEnd)
+
+        XCTAssertNil(incoming.scheduledHostTime, "a pending mix keeps the gapless hand-off unarmed")
+
+        outgoing.positionMs = 178_450
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(coordinator.activeTransitionPlan?.durationMs, 1000)
+    }
+
+    /// Review of phase 5: a standby ready less than 2 s before the end goes to the plan's cue
+    /// once, without the gapless rewind fighting it, and mixes if the time is enough.
+    func testALateStandbyIsCuedOnceAndStillMixes() throws {
+        coordinator.setQueue(try NativeSetQueueRequest(json: requestJSON(count: 3, plans: [plan("t1", "t2", outgoingCueMs: 0, incomingCueMs: 1000)])))
+        let outgoing = try XCTUnwrap(deck(holding: "t1"))
+        outgoing.becomeReady()
+        let incoming = try XCTUnwrap(deck(holding: "t2"))
+        outgoing.positionMs = 178_300
+        scheduler.advance(byMs: 1000)
+
+        incoming.becomeReady()
+        XCTAssertNil(incoming.scheduledHostTime)
+        scheduler.advance(byMs: 20)
+        incoming.send(.seekCompleted)
+        scheduler.advance(byMs: 20)
+
+        XCTAssertEqual(incoming.seeks, [1000])
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+    }
+
+    /// When the late standby leaves too little time, the trigger falls back and the gapless
+    /// hand-off is armed from 0.
+    func testALateStandbyWithoutTimeFallsBackToGapless() throws {
+        coordinator.setQueue(try NativeSetQueueRequest(json: requestJSON(count: 3, plans: [plan("t1", "t2", outgoingCueMs: 0, incomingCueMs: 1000)])))
+        let outgoing = try XCTUnwrap(deck(holding: "t1"))
+        outgoing.becomeReady()
+        let incoming = try XCTUnwrap(deck(holding: "t2"))
+        outgoing.positionMs = 178_700
+        scheduler.advance(byMs: 1000)
+
+        incoming.becomeReady()
+        scheduler.advance(byMs: 20)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.seeks, [], "never cued away from 0")
+        XCTAssertNotNil(incoming.scheduledHostTime, "the gapless hand-off is armed")
+    }
+
+    /// A mix that falls back with the standby already at 0 (no seek to wait for) arms the
+    /// gapless hand-off right away.
+    func testAFallBackWithTheStandbyAtZeroArmsTheGaplessHandOff() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, crossfadeMs: 1000)
+        outgoing.positionMs = 179_300
+        outgoing.send(.approachingEnd)
+        XCTAssertNil(incoming.scheduledHostTime, "the mix is still pending")
+
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertNotNil(incoming.scheduledHostTime, "the fall-back arms the gapless hand-off")
+    }
+
+    /// Review of phase 5: edits before the mixed edge move the indices the transition events
+    /// report.
+    func testTransitionEventsFollowEditsBeforeTheMixedEdge() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        reachTheFallbackCue(outgoing)
+        let zero = NativeTrack(id: "t0", url: "https://api.example/api/tracks/0/stream", album: "Album 0")
+
+        XCTAssertTrue(coordinator.insertTrack(revision: "queue-rev-1", at: 0, zero))
+        XCTAssertTrue(coordinator.insertTrack(revision: "queue-rev-1", at: 0, NativeTrack(id: "tx", url: "https://api.example/x", album: "X")))
+        XCTAssertTrue(coordinator.removeTrack(revision: "queue-rev-1", at: 0))
+        XCTAssertTrue(coordinator.reorderTrack(revision: "queue-rev-1", from: 0, to: 3))
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        incoming.startScheduledPlayback()
+        incoming.envelopeProgress = 0.3
+        scheduler.advance(byMs: 300)
+
+        let progress = try XCTUnwrap(events.last { $0.name == "transitionProgress" }?.payload)
+        XCTAssertEqual(progress["outgoingIndex"] as? Int, 0)
+        XCTAssertEqual(progress["incomingIndex"] as? Int, 1)
+        XCTAssertEqual(coordinator.queue.track(at: 0)?.id, "t1")
+    }
+
     func testBufferingBeforeTheIncomingStartIsNotAStarvationButAfterItIs() throws {
         let (outgoing, incoming) = try playingQueue(count: 3)
         reachTheFallbackCue(outgoing)

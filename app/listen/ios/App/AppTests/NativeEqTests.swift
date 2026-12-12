@@ -205,6 +205,54 @@ final class NativeEqTests: XCTestCase {
         XCTAssertFalse(rig.isActive, "flat again, the stage bypasses")
     }
 
+    /// Review of phase 5: one thread publishes two coefficient sets back to back while another
+    /// renders; every set the tap takes is one of the two (or the initial flat one), never a
+    /// mix.
+    func testATapNeverTakesAHalfPublishedSet() {
+        XCTAssertEqual(Self.tornSetsUnderLoad(publishes: 200_000), 0)
+    }
+
+    nonisolated static func tornSetsUnderLoad(publishes: Int) -> Int {
+        let parameters = NativeEqParameters()
+        let a = [Float](repeating: 6, count: 10)
+        let b = [Float](repeating: -6, count: 10)
+        let setA = NativeEqState.coefficients(gains: a, sampleRate: rate)
+        let setB = NativeEqState.coefficients(gains: b, sampleRate: rate)
+        let flat = NativeEqState.coefficients(gains: [], sampleRate: rate)
+        let rig = TapRig(parameters: parameters)
+        let done = NativeAtomicWord()
+        var torn = 0
+        DispatchQueue.concurrentPerform(iterations: 2) { worker in
+            if worker == 0 {
+                // The tables are written raw, without computing them, so the writer laps the
+                // reader as often as possible.
+                let tables = [a, b].map { gains -> [Double] in
+                    let other = NativeEqParameters()
+                    other.publish(gains: gains, rampMs: 20)
+                    var table = [Double](repeating: 0, count: NativeEqParameters.slotCount)
+                    crate_atomic_doubles_read(other.doubles, NativeEqParameters.slotOffset(generation: 1), &table, table.count)
+                    return table
+                }
+                for index in 0..<publishes {
+                    let next = parameters.generation.load() &+ 1
+                    tables[index % 2].withUnsafeBufferPointer { buffer in
+                        crate_atomic_doubles_write(parameters.doubles, NativeEqParameters.slotOffset(generation: next), buffer.baseAddress!, buffer.count)
+                    }
+                    parameters.generation.store(next)
+                }
+                done.store(1)
+            } else {
+                let samples = [Float](repeating: 0.1, count: 64)
+                while done.load() == 0 {
+                    _ = rig.process(samples)
+                    let target = Array(UnsafeBufferPointer(start: rig.tap.renderState.pointee.eq.target, count: NativeEqState.coefficientsPerRate))
+                    if target != setA, target != setB, target != flat { torn += 1 }
+                }
+            }
+        }
+        return torn
+    }
+
     // MARK: - Coordinator (NativeEqControllerTest, applyEqForCurrentTrack)
 
     func testSetEqPublishesToTheSharedParametersAndEmitsEqChanged() throws {

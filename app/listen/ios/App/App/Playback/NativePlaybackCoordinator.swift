@@ -386,6 +386,7 @@ final class NativePlaybackCoordinator {
     func insertTrack(revision: String?, at index: Int, _ track: NativeTrack) -> Bool {
         guard let inserted = queue.insert(revision: revision, at: index, track) else { return false }
         if currentIndex >= 0, inserted <= currentIndex { currentIndex += 1 }
+        if transitionOutgoingIndex >= 0, inserted <= transitionOutgoingIndex { transitionOutgoingIndex += 1 }
         cancelTransitionUnlessEdgeKept()
         queueChanged()
         return true
@@ -394,6 +395,7 @@ final class NativePlaybackCoordinator {
     func removeTrack(revision: String?, at index: Int) -> Bool {
         let wasCurrent = index == currentIndex
         guard queue.remove(revision: revision, at: index) else { return false }
+        if index < transitionOutgoingIndex { transitionOutgoingIndex -= 1 }
         cancelTransitionUnlessEdgeKept()
         if queue.isEmpty {
             currentIndex = -1
@@ -413,6 +415,7 @@ final class NativePlaybackCoordinator {
 
     func reorderTrack(revision: String?, from fromIndex: Int, to toIndex: Int) -> Bool {
         guard queue.reorder(revision: revision, from: fromIndex, to: toIndex) else { return false }
+        transitionOutgoingIndex = Self.reorderedIndex(transitionOutgoingIndex, from: fromIndex, to: toIndex)
         cancelTransitionUnlessEdgeKept()
         if fromIndex == currentIndex {
             currentIndex = toIndex
@@ -764,9 +767,11 @@ final class NativePlaybackCoordinator {
         standby.cancelScheduledStart()
     }
 
-    /// Schedules the standby to start exactly when the active item ends.
+    /// Schedules the standby to start exactly when the active item ends. While a mix is still
+    /// planned for this edge the trigger owns the standby: it cues it, and when it falls back it
+    /// rewinds it to 0 and arms this hand-off.
     private func armHandoffIfNeeded() {
-        guard !mixController.isTransitionActive, !standbySeekPending else { return }
+        guard !mixController.isTransitionActive, !standbySeekPending, pendingMixPlan() == nil else { return }
         guard
             !isHandoffScheduled,
             playWhenReady,
@@ -1079,6 +1084,7 @@ final class NativePlaybackCoordinator {
             fallenBackEdge = edgeKey(plan.outgoingTrackId, plan.incomingTrackId)
             cueStandby(at: 0)
             publishMixState()
+            armHandoffIfNeeded()
         case .start:
             guard !isHandoffScheduled else {
                 fallenBackEdge = edgeKey(plan.outgoingTrackId, plan.incomingTrackId)
@@ -1391,7 +1397,7 @@ final class NativePlaybackCoordinator {
             return
         }
         let planned = NativeStreamPrefetchPlan.select(queue.tracks, currentIndex: currentIndex, unmetered: networkMonitor.isUnmetered)
-        streamPrefetcher.prefetch(planned.compactMap { NativeStreamSource(track: $0, credentials: streamCredentials) })
+        streamPrefetcher.prefetch(planned.compactMap { NativeStreamSource(track: $0, credentials: streamCredentials) }, revision: queue.revision)
     }
 
     // MARK: - Continuation
@@ -1655,6 +1661,15 @@ final class NativePlaybackCoordinator {
     }
 
     // MARK: - Helpers
+
+    /// Where the entry at `index` ends up after moving the one at `fromIndex` to `toIndex`.
+    static func reorderedIndex(_ index: Int, from fromIndex: Int, to toIndex: Int) -> Int {
+        guard index >= 0 else { return index }
+        if fromIndex == index { return toIndex }
+        if fromIndex < index, toIndex >= index { return index - 1 }
+        if fromIndex > index, toIndex <= index { return index + 1 }
+        return index
+    }
 
     static func normalizedRepeat(_ mode: String) -> String {
         switch mode {

@@ -298,6 +298,118 @@ final class NativeStreamCacheTests: XCTestCase {
         XCTAssertLessThan(SpikeAnalysis.amplitude(recorded, start: start, count: count, frequency: 440, sampleRate: rate), 0.002)
     }
 
+    // MARK: - Review of phase 5
+
+    /// What a retry cannot fix (here a 401) is not asked again for the same queue. A new
+    /// revision forgets it.
+    func testRefusedTracksAreNotRetriedUntilTheQueueChanges() async throws {
+        let (cache, prefetcher) = try makePrefetcher()
+        server.revoke()
+        try await prefetch(prefetcher, ["tone.wav", "other.wav"])
+        let asked = server.requests.count
+        XCTAssertEqual(asked, 2)
+
+        try await prefetch(prefetcher, ["tone.wav", "other.wav", "third.wav"])
+        XCTAssertEqual(Array(server.requests.map(\.path).dropFirst(asked)), ["third.wav"], "refused tracks are skipped")
+
+        try await prefetch(prefetcher, ["tone.wav", "other.wav"], revision: "rev-2")
+        XCTAssertEqual(server.requests.count, asked + 3, "a new queue revision asks again")
+        XCTAssertNil(cache.entry(forKey: key("other.wav")))
+    }
+
+    /// A response without a known total length could be a truncated one: never cached.
+    func testAResponseOfUnknownLengthIsNotCached() async throws {
+        server.setBehavior("tone.wav", .closeDelimited)
+        let (cache, prefetcher) = try makePrefetcher()
+
+        try await prefetch(prefetcher, ["tone.wav"])
+        try await prefetch(prefetcher, ["tone.wav"])
+
+        XCTAssertNil(cache.entry(forKey: key("tone.wav")))
+        XCTAssertEqual(try leftoverDownloads(cache), [])
+        XCTAssertEqual(server.requests.count, 1, "and not asked again for the same queue")
+    }
+
+    func testAVariantStillPreparingIsRetriedWithABackoff() async throws {
+        server.setHeaders("tone.wav", [NativeStableStreamResponse.variantStatusHeader: "preparing"])
+        let clock = TestUptime()
+        let (cache, prefetcher) = try makePrefetcher(now: { clock.value })
+        try await prefetch(prefetcher, ["tone.wav"])
+        clock.value += 59
+        try await prefetch(prefetcher, ["tone.wav", "other.wav"])
+        XCTAssertEqual(server.requests.filter { $0.path == "tone.wav" }.count, 1, "within the first 60 s")
+
+        server.setHeaders("tone.wav", [:])
+        clock.value += 2
+        try await prefetch(prefetcher, ["tone.wav"])
+
+        XCTAssertEqual(server.requests.filter { $0.path == "tone.wav" }.count, 2)
+        XCTAssertNotNil(cache.entry(forKey: key("tone.wav")))
+    }
+
+    /// The check must give a total length; `bytes 0-1/*` cannot vouch for the cached bytes.
+    func testACheckWithoutATotalLengthDropsTheCachedCopy() async throws {
+        let (cache, prefetcher) = try makePrefetcher()
+        try await prefetch(prefetcher, ["tone.wav"])
+        server.setBehavior("tone.wav", .unknownTotal)
+
+        _ = try? await load("tone.wav", cache: cache)
+
+        XCTAssertNil(cache.entry(forKey: key("tone.wav")))
+    }
+
+    /// A server that takes the connection and never answers lets the cached copy play once
+    /// the check times out.
+    func testACheckThatNeverAnswersTimesOutAndPlaysTheCachedCopy() async throws {
+        let (cache, prefetcher) = try makePrefetcher()
+        try await prefetch(prefetcher, ["tone.wav"])
+        server.setBehavior("tone.wav", .hang)
+        let started = Date()
+
+        let asset = asset(makeLoader("tone.wav", cache: cache, checkTimeout: 0.5))
+        _ = try await asset.loadTracks(withMediaType: .audio)
+        let duration = try await asset.load(.duration).seconds
+
+        XCTAssertEqual(duration, 1.5, accuracy: 0.001)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3, "the check's own timeout, not the request's")
+    }
+
+    /// Once checked, a loader keeps reading the file it opened, even if the entry goes away.
+    func testACheckedLoaderKeepsItsOpenedFile() async throws {
+        let (cache, prefetcher) = try makePrefetcher()
+        try await prefetch(prefetcher, ["tone.wav"])
+        let loader = makeLoader("tone.wav", cache: cache)
+        _ = try await asset(loader).loadTracks(withMediaType: .audio)
+        server.stop()
+        cache.remove(key("tone.wav"))
+
+        let again = asset(loader)
+        _ = try await again.loadTracks(withMediaType: .audio)
+
+        let duration = try await again.load(.duration).seconds
+        XCTAssertEqual(duration, 1.5, accuracy: 0.001)
+    }
+
+    func testOpeningTheCacheSweepsWhatAnInterruptedRunLeft() throws {
+        let folder = directory.appendingPathComponent("cache")
+        let cache = try NativeStreamCache(directory: folder)
+        try store(cache, "kept", bytes: 10)
+        let name = NativeStreamCacheKeys.fileName(for: "kept")
+        for orphan in ["download-1.part", "aa.json", "bb.audio"] {
+            try Data([1, 2, 3]).write(to: folder.appendingPathComponent(orphan))
+        }
+
+        let reopened = try NativeStreamCache(directory: folder)
+
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)), [name + ".audio", name + ".json"])
+        XCTAssertNotNil(reopened.entry(forKey: "kept"))
+    }
+
+    func testStreamCacheIsReportedOnlyWhenTheCacheOpened() {
+        XCTAssertEqual(CrateNativePlaybackPlugin.capabilities(streamCacheAvailable: true)["streamCache"] as? Bool, true)
+        XCTAssertEqual(CrateNativePlaybackPlugin.capabilities(streamCacheAvailable: false)["streamCache"] as? Bool, false)
+    }
+
     // MARK: - Coordinator (schedulePrefetch)
 
     func testTheCoordinatorPrefetchesTheCurrentAndNextNetworkTracks() throws {
@@ -352,17 +464,20 @@ final class NativeStreamCacheTests: XCTestCase {
         ))!
     }
 
-    private func makePrefetcher(maxPrefetchBytes: Int64 = NativeStreamCache.maxPrefetchBytes) throws -> (NativeStreamCache, NativeStreamPrefetcher) {
+    private func makePrefetcher(
+        maxPrefetchBytes: Int64 = NativeStreamCache.maxPrefetchBytes,
+        now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) throws -> (NativeStreamCache, NativeStreamPrefetcher) {
         let cache = try NativeStreamCache(directory: directory.appendingPathComponent("cache"))
-        let prefetcher = NativeStreamPrefetcher(cache: cache, maxBytes: maxPrefetchBytes)
+        let prefetcher = NativeStreamPrefetcher(cache: cache, maxBytes: maxPrefetchBytes, now: now)
         addTeardownBlock { prefetcher.invalidate() }
         return (cache, prefetcher)
     }
 
-    private func prefetch(_ prefetcher: NativeStreamPrefetcher, _ names: [String]) async throws {
+    private func prefetch(_ prefetcher: NativeStreamPrefetcher, _ names: [String], revision: String = "rev-1") async throws {
         let idle = expectation(description: "prefetch plan done")
         prefetcher.onIdle = { idle.fulfill() }
-        prefetcher.prefetch(names.map { source($0) })
+        prefetcher.prefetch(names.map { source($0) }, revision: revision)
         await fulfillment(of: [idle], timeout: 10)
         prefetcher.onIdle = nil
     }
@@ -377,8 +492,8 @@ final class NativeStreamCacheTests: XCTestCase {
         try FileManager.default.contentsOfDirectory(atPath: cache.directory.path).filter { $0.hasSuffix(".part") }
     }
 
-    private func makeLoader(_ name: String, cache: NativeStreamCache, port: UInt16? = nil) -> NativeStreamLoader {
-        let loader = NativeStreamLoader(source: source(name, port: port), retryPolicy: .none, cache: cache)
+    private func makeLoader(_ name: String, cache: NativeStreamCache, port: UInt16? = nil, checkTimeout: TimeInterval = 5) -> NativeStreamLoader {
+        let loader = NativeStreamLoader(source: source(name, port: port), retryPolicy: .none, cache: cache, authorizationCheckTimeout: checkTimeout)
         loaders.append(loader)
         return loader
     }
@@ -407,4 +522,8 @@ final class NativeStreamCacheTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
     }
+}
+
+private final class TestUptime: @unchecked Sendable {
+    var value: TimeInterval = 1000
 }

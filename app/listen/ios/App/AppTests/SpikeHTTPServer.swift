@@ -20,6 +20,18 @@ final class SpikeHTTPServer: @unchecked Sendable {
     private var isRevoked = false
     private var redirects: [String: (status: String, location: String)] = [:]
     private var extraHeaders: [String: [String: String]] = [:]
+    private var behaviors: [String: Behavior] = [:]
+    private var hungConnections: [NWConnection] = []
+
+    /// How the server answers one file, for the stream cache tests.
+    enum Behavior {
+        /// Accepts the request and never answers.
+        case hang
+        /// A full response without `Content-Length`, ended by closing the connection.
+        case closeDelimited
+        /// Ranges answer `Content-Range: bytes a-b/*`.
+        case unknownTotal
+    }
 
     init(root: URL) throws {
         self.root = root
@@ -35,6 +47,10 @@ final class SpikeHTTPServer: @unchecked Sendable {
     /// From now on every request answers 401, as after a revoked session.
     func revoke() {
         queue.sync { isRevoked = true }
+    }
+
+    func setBehavior(_ name: String, _ behavior: Behavior?) {
+        queue.sync { behaviors[name] = behavior }
     }
 
     /// Adds headers to every successful response for `name`.
@@ -75,6 +91,10 @@ final class SpikeHTTPServer: @unchecked Sendable {
 
     func stop() {
         listener.cancel()
+        queue.sync {
+            hungConnections.forEach { $0.cancel() }
+            hungConnections.removeAll()
+        }
     }
 
     private func receive(_ connection: NWConnection, buffer: Data) {
@@ -120,6 +140,11 @@ final class SpikeHTTPServer: @unchecked Sendable {
         }
         let type = Self.contentType(URL(fileURLWithPath: file).pathExtension)
         let extra = extraHeaders[file] ?? [:]
+        let behavior = behaviors[file]
+        if behavior == .hang {
+            hungConnections.append(connection)
+            return
+        }
         let body = method == "HEAD"
         if let header = headers["range"], let range = Self.parse(range: header, count: data.count) {
             send(
@@ -127,13 +152,19 @@ final class SpikeHTTPServer: @unchecked Sendable {
                 status: "206 Partial Content",
                 headers: extra.merging([
                     "Content-Type": type,
-                    "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound)/\(data.count)",
+                    "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound)/\(behavior == .unknownTotal ? "*" : String(data.count))",
                 ]) { $1 },
                 body: body ? Data() : data.subdata(in: range.lowerBound..<(range.upperBound + 1)),
                 length: range.count
             )
         } else {
-            send(connection, status: "200 OK", headers: extra.merging(["Content-Type": type]) { $1 }, body: body ? Data() : data, length: data.count)
+            send(
+                connection,
+                status: "200 OK",
+                headers: extra.merging(["Content-Type": type]) { $1 },
+                body: body ? Data() : data,
+                length: behavior == .closeDelimited ? nil : data.count
+            )
         }
     }
 
@@ -142,9 +173,9 @@ final class SpikeHTTPServer: @unchecked Sendable {
         status: String,
         headers: [String: String] = [:],
         body: Data = Data(),
-        length: Int = 0
+        length: Int? = 0
     ) {
-        var head = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
+        var head = "HTTP/1.1 \(status)\r\n" + (length.map { "Content-Length: \($0)\r\n" } ?? "") + "Accept-Ranges: bytes\r\nConnection: close\r\n"
         for (name, value) in headers {
             head += "\(name): \(value)\r\n"
         }

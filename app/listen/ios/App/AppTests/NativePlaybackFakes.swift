@@ -281,7 +281,10 @@ final class FakeStreamPrefetcher: NativeStreamPrefetching {
     private(set) var plans: [[String]] = []
     private(set) var cancels = 0
 
-    func prefetch(_ sources: [NativeStreamSource]) {
+    private(set) var revisions: [String] = []
+
+    func prefetch(_ sources: [NativeStreamSource], revision: String) {
+        revisions.append(revision)
         plans.append(sources.map(\.url.lastPathComponent))
     }
 
