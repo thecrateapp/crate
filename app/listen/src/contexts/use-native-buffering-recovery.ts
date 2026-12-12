@@ -8,7 +8,7 @@ import { getStreamUrl } from "@/contexts/player-utils";
 import { refreshAuthToken } from "@/lib/api";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import type { EngineEventMap } from "@/lib/playback-engine";
 import { createQueueRevision } from "@/lib/playback-engine";
@@ -157,7 +157,7 @@ export function useNativeBufferingRecovery({
       index?: number;
       positionMs?: number;
     }) => {
-      if (!shouldUseNativePlayer()) return false;
+      if (!isNativePlayerAvailable()) return false;
       const intentGeneration =
         options.intentGeneration ?? captureNativePlaybackRecoveryIntent();
       const isCurrentIntent = () =>
@@ -354,7 +354,7 @@ export function useNativeBufferingRecovery({
   const retryNativePlaybackAfterAuthError = useCallback(
     (nativeError: EngineEventMap["error"]): boolean => {
       if (nativeError.httpStatus !== 401) return false;
-      if (!shouldUseNativePlayer()) return false;
+      if (!isNativePlayerAvailable()) return false;
 
       const queueSnapshot = queueRef.current;
       if (queueSnapshot.length === 0) return false;

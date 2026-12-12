@@ -49,24 +49,20 @@ describe("android native engine flags", () => {
 
   it("uses the native player by default on Android native runtime", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
-    const { shouldUseNativePlayer } =
+    const { isNativePlayerAvailable } =
       await import("@/lib/native-playback-engine");
 
-    expect(shouldUseNativePlayer()).toBe(true);
+    expect(isNativePlayerAvailable()).toBe(true);
   });
 
-  it("allows Android native playback to be disabled as a kill switch", async () => {
+  it("plays natively on Android even with the retired disabled preference", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
-    const { setNativePlayerEnabled, shouldUseNativePlayer } =
+    localStorage.setItem("crate-native-player-disabled", "true");
+    const { isNativePlayerAvailable } =
       await import("@/lib/native-playback-engine");
 
-    setNativePlayerEnabled(false);
-
-    expect(shouldUseNativePlayer()).toBe(false);
-
-    setNativePlayerEnabled(true);
-
-    expect(shouldUseNativePlayer()).toBe(true);
+    expect(isNativePlayerAvailable()).toBe(true);
+    expect(localStorage.getItem("crate-native-player-disabled")).toBeNull();
   });
 
   it("says native reports plays only while it holds a queue it owns", async () => {
@@ -93,20 +89,20 @@ describe("android native engine flags", () => {
 
   it("ignores the flag outside Android native runtime", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
-    const { shouldUseNativePlayer } =
+    const { isNativePlayerAvailable } =
       await import("@/lib/native-playback-engine");
 
-    expect(shouldUseNativePlayer()).toBe(false);
+    expect(isNativePlayerAvailable()).toBe(false);
   });
 
   it("keeps the native player enabled with a legacy crossfade preference", async () => {
     vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: true }));
     localStorage.setItem("listen-player-crossfade-seconds", "4");
     localStorage.setItem("crate-native-player-crossfade-enabled", "true");
-    const { shouldUseNativePlayer } =
+    const { isNativePlayerAvailable } =
       await import("@/lib/native-playback-engine");
 
-    expect(shouldUseNativePlayer()).toBe(true);
+    expect(isNativePlayerAvailable()).toBe(true);
     expect(
       localStorage.getItem("crate-native-player-crossfade-enabled"),
     ).toBeNull();
@@ -128,7 +124,8 @@ describe("android native engine flags", () => {
     nativePlaybackMock.getState.mockResolvedValue(state);
     nativePlaybackMock.setQueue.mockResolvedValue(state);
     nativePlaybackMock.appendTracks.mockResolvedValue(state);
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
     const track = {
       id: "track-1",
@@ -186,7 +183,8 @@ describe("android native engine flags", () => {
     nativePlaybackMock.getState.mockResolvedValue(state);
     nativePlaybackMock.setQueue.mockResolvedValue(state);
     nativePlaybackMock.setTransitionPlans.mockResolvedValue({ accepted: true });
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
     const plan = {
       plannerVersion: 2,
@@ -387,7 +385,8 @@ describe("android native engine flags", () => {
     nativePlaybackMock.getState.mockResolvedValue(state);
     nativePlaybackMock.setQueue.mockResolvedValue(state);
     nativePlaybackMock.setTransitionPlans.mockResolvedValue({ accepted: true });
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
     const gapless = { mode: "gapless" } as unknown as EngineTransitionPlan;
     const adaptive = { mode: "adaptive" } as unknown as EngineTransitionPlan;
@@ -502,7 +501,8 @@ describe("android native engine flags", () => {
     nativePlaybackMock.getState.mockResolvedValue(state);
     nativePlaybackMock.setQueue.mockResolvedValue(state);
     nativePlaybackMock.setTransitionPlans.mockResolvedValue({ accepted: true });
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
     const ahead = { mode: "adaptive" } as unknown as EngineTransitionPlan;
     const replanTransitionPlans = vi.fn(async (index?: number) =>
@@ -656,7 +656,8 @@ describe("android native engine flags", () => {
     };
     nativePlaybackMock.getState.mockResolvedValue(state);
     nativePlaybackMock.setQueue.mockResolvedValue(state);
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
 
     const queue = {
@@ -701,7 +702,8 @@ describe("android native engine flags", () => {
     nativePlaybackMock.addListener.mockResolvedValue({
       remove: vi.fn(),
     });
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
 
     const loadPromise = engine.loadQueue({
@@ -737,7 +739,8 @@ describe("android native engine flags", () => {
         return Promise.resolve({ remove: vi.fn() });
       },
     );
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
 
     const eventsPromise = engine.drainEvents();
@@ -782,7 +785,8 @@ describe("android native engine flags", () => {
         return Promise.resolve({ remove: vi.fn() });
       },
     );
-    const { NativePlaybackEngine } = await import("@/lib/native-playback-engine");
+    const { NativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const engine = new NativePlaybackEngine();
 
     const statePromise = engine.getState();

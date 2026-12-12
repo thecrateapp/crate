@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 
 vi.mock("@/lib/gapless-player", () => ({ initPlayer: () => ({}) }));
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
 }));
 vi.mock("@/lib/cast-sender", () => ({ isCastSessionActive: () => false }));
 

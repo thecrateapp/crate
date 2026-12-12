@@ -24,7 +24,7 @@ const native = vi.hoisted(() => ({
 const listeners = new Map<EngineEventName, (event: unknown) => void>();
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => true,
+  isNativePlayerAvailable: () => true,
   isNativeOwnedQueueRevision: (revision?: string | null) =>
     typeof revision === "string" && revision.startsWith("native:"),
   nativePlaybackEngine: {

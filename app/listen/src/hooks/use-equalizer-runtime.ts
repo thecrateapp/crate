@@ -13,7 +13,7 @@ import {
 } from "@/lib/equalizer-prefs";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { eqModeOf, reportResolvedEqualizer } from "@/lib/desktop-control";
 import { setEqualizer as engineSetEqualizer } from "@/lib/gapless-player";
@@ -114,7 +114,7 @@ export function useEqualizerRuntime(currentTrack: Track | undefined) {
   }, [effectiveEq, effectiveGains, snapshot, trackGenre]);
 
   useEffect(() => {
-    if (shouldUseNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       engineSetEqualizer(false, FLAT_GAINS);
       if (!nativeCapabilities().eq) return;
       void nativePlaybackEngine

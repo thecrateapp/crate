@@ -15,7 +15,7 @@ import {
 } from "@/contexts/player-engine-adapter";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import {
   getTrackIndex as gpGetTrackIndex,
@@ -91,7 +91,7 @@ export function usePlayerTrackRecovery({
       recoveryQueue.length,
     );
     const positionMs = Math.max(0, Math.round(currentTimeRef.current * 1000));
-    const nativePlayerActive = shouldUseNativePlayer();
+    const nativePlayerActive = isNativePlayerAvailable();
 
     if (nativePlayerActive) {
       const revision = createQueueRevision();
@@ -196,7 +196,7 @@ export function usePlayerTrackRecovery({
   }, [recoverActiveTrack]);
 
   const preResolveNextTrack = useCallback(() => {
-    if (shouldUseNativePlayer()) return;
+    if (isNativePlayerAvailable()) return;
 
     const queueSnapshot = queueRef.current;
     const currentIndex = currentIndexRef.current;

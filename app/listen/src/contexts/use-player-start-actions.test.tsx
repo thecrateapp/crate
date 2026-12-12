@@ -18,7 +18,7 @@ vi.mock("@/lib/native-playback-engine", () => ({
     loadQueue: mocks.loadQueue,
     setContinuationContext: vi.fn().mockResolvedValue(undefined),
   },
-  shouldUseNativePlayer: () => true,
+  isNativePlayerAvailable: () => true,
 }));
 
 vi.mock("@/lib/offline", () => ({

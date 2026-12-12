@@ -50,7 +50,7 @@ vi.mock("@/lib/api", () => ({
 }));
 
 const nativePlaybackEngineMock = vi.hoisted(() => ({
-  shouldUseNativePlayer: vi.fn(() => false),
+  isNativePlayerAvailable: vi.fn(() => false),
 }));
 
 vi.mock("@/lib/native-playback-engine", () => nativePlaybackEngineMock);
@@ -264,7 +264,7 @@ describe("FullscreenPlayer", () => {
     navigateMock.mockReset();
     resolvedArtistMock.value = null;
     localStorage.removeItem("listen-eq-enabled");
-    nativePlaybackEngineMock.shouldUseNativePlayer.mockReturnValue(false);
+    nativePlaybackEngineMock.isNativePlayerAvailable.mockReturnValue(false);
   });
 
   // ════════════════════════════════════════════════════════════════════
@@ -595,9 +595,7 @@ describe("FullscreenPlayer", () => {
     });
 
     it("uses commit-only disc jog seeks for Android native playback", async () => {
-      nativePlaybackEngineMock.shouldUseNativePlayer.mockReturnValue(
-        true,
-      );
+      nativePlaybackEngineMock.isNativePlayerAvailable.mockReturnValue(true);
       const track = makeTrack();
 
       renderWithListenProviders(<FullscreenPlayer open onClose={vi.fn()} />, {

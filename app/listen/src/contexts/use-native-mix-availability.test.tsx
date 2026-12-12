@@ -6,7 +6,7 @@ import { usePlayerRuntimeState } from "./use-player-runtime-state";
 
 const flags = vi.hoisted(() => ({ native: true, cast: false }));
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => flags.native,
+  isNativePlayerAvailable: () => flags.native,
 }));
 vi.mock("@/lib/cast-sender", () => ({ isCastSessionActive: () => flags.cast }));
 vi.mock("@/lib/gapless-player", () => ({ initPlayer: () => ({}) }));
@@ -52,7 +52,7 @@ describe("native mix authority", () => {
     act(() => result.current.setMixState(mix));
     expect(result.current.visibleMixState).toEqual(mix);
   });
-  it("clears for paused Cast sessions and native motor preference changes", () => {
+  it("clears for paused Cast sessions", () => {
     const { result, rerender } = renderHook(useScene, {
       initialProps: { castActive: false, remoteActive: false },
     });
@@ -63,19 +63,6 @@ describe("native mix authority", () => {
     act(() => result.current.setMixState(mix));
     flags.cast = false;
     rerender({ castActive: false, remoteActive: false });
-    expect(result.current.mixState).toBeNull();
-    act(() => result.current.setMixState(mix));
-    flags.native = false;
-    act(() =>
-      window.dispatchEvent(new Event("crate:native-player-pref-changed")),
-    );
-    expect(result.current.available).toBe(false);
-    expect(result.current.visibleMixState).toBeNull();
-    flags.native = true;
-    act(() =>
-      window.dispatchEvent(new Event("crate:native-player-pref-changed")),
-    );
-    expect(result.current.available).toBe(true);
     expect(result.current.mixState).toBeNull();
   });
   it("preserves state identity for duplicate native readings without progress-driven updates", () => {
@@ -90,7 +77,7 @@ describe("native mix authority", () => {
     expect(result.current.mixState).not.toBe(actual);
     expect(result.current.mixState?.bassHandoff).toBe(false);
   });
-  it("keeps web or older engines unknown and clears a queue replacement", () => {
+  it("keeps web or older engines unknown", () => {
     flags.native = false;
     const { result } = renderHook(useScene, {
       initialProps: { castActive: false, remoteActive: false },
@@ -98,10 +85,11 @@ describe("native mix authority", () => {
     act(() => result.current.setMixState(mix));
     expect(result.current.available).toBe(false);
     expect(result.current.mixState).toBeNull();
-    flags.native = true;
-    act(() =>
-      window.dispatchEvent(new Event("crate:native-player-pref-changed")),
-    );
+  });
+  it("clears the native mix on a queue replacement", () => {
+    const { result } = renderHook(useScene, {
+      initialProps: { castActive: false, remoteActive: false },
+    });
     act(() => result.current.setMixState(mix));
     act(() =>
       result.current.commitQueue([{ id: "c", title: "C", artist: "Band" }]),

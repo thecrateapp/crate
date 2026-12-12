@@ -5,7 +5,7 @@ vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: {
     hasBackgroundContinuation: () => nativeActive.configured,
   },
-  shouldUseNativePlayer: () => nativeActive.value,
+  isNativePlayerAvailable: () => nativeActive.value,
 }));
 
 import { nativeOwnsBackgroundRefill } from "./use-playback-refill-runtime";

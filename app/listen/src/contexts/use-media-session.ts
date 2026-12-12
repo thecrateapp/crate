@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { PlayerPauseOptions } from "./player-context";
 import type { Track } from "./player-types";
-import { shouldUseNativePlayer } from "@/lib/native-playback-engine";
+import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
 import { resolveMaybeApiAssetUrl } from "@/lib/api";
 import { isIosBrowser, isNative } from "@/lib/capacitor-runtime";
 import { useMediaAccessVersion } from "@/hooks/use-media-access-version";
@@ -66,7 +66,7 @@ export function useMediaSession({
   }, [currentTime, duration, next, pause, prev, resume, seek]);
 
   useEffect(() => {
-    if (shouldUseNativePlayer()) return;
+    if (isNativePlayerAvailable()) return;
 
     let disposed = false;
     let cleanup: (() => void) | null = null;
@@ -219,7 +219,7 @@ export function useMediaSession({
   ]);
 
   useEffect(() => {
-    if (shouldUseNativePlayer()) return;
+    if (isNativePlayerAvailable()) return;
 
     if (!currentTrack) {
       void stopNativeMediaSession();

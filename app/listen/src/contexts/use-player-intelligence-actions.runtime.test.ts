@@ -15,7 +15,7 @@ vi.mock("@/lib/cast-sender", () => ({
   castQueueJumpTo: mocks.jump,
 }));
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => mocks.native,
+  isNativePlayerAvailable: () => mocks.native,
   nativePlaybackEngine: { appendTracks: mocks.nativeAppend },
 }));
 vi.mock("@/contexts/player-engine-adapter", () => ({

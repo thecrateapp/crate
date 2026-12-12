@@ -21,7 +21,6 @@ import {
 import {
   isNativePlayerAvailable,
   nativePlayerPlatform,
-  shouldUseNativePlayer,
 } from "@/lib/native-playback-runtime";
 import {
   beginNativePlaybackIntent,
@@ -40,10 +39,7 @@ import {
   subscribeSmartMixCapabilities,
   type SmartMixCapabilities,
 } from "@/lib/smart-mix";
-import {
-  getCrossfadeDurationPreference,
-  NATIVE_PLAYER_DISABLED_KEY,
-} from "@/lib/player-playback-prefs";
+import { getCrossfadeDurationPreference } from "@/lib/player-playback-prefs";
 import { actualNativeMixState } from "./native-mix-state";
 
 const NATIVE_SMART_MIX_KILL_SWITCH_KEY = "crate-native-smart-mix-kill-switch";
@@ -65,7 +61,7 @@ export type NativeSmartMixCapabilities = SmartMixCapabilities;
 export type { NativeQueueTrack };
 // Gating lives in the runtime module; re-exported so consumers (and the test
 // doubles that replace this module) keep one import for the native player.
-export { isNativePlayerAvailable, shouldUseNativePlayer };
+export { isNativePlayerAvailable };
 
 /** A native-owned queue (a car started it) with what JS needs to adopt it. */
 export type NativeOwnedQueueSnapshot = EngineState & {
@@ -104,25 +100,12 @@ export function isNativeOwnedQueueRevision(
  */
 export function isPlayReportedNatively(): boolean {
   return (
-    shouldUseNativePlayer() &&
+    isNativePlayerAvailable() &&
     isNativeOwnedQueueRevision(nativePlaybackEngine.currentQueueRevision())
   );
 }
 
 const nativePlayback = getNativePlaybackPlugin();
-
-export function setNativePlayerEnabled(enabled: boolean): void {
-  try {
-    if (enabled) {
-      localStorage.removeItem(NATIVE_PLAYER_DISABLED_KEY);
-    } else {
-      localStorage.setItem(NATIVE_PLAYER_DISABLED_KEY, "true");
-    }
-    window.dispatchEvent(new CustomEvent("crate:native-player-pref-changed"));
-  } catch {
-    // Preference changes are best-effort in constrained storage modes.
-  }
-}
 
 export function continuationWithModes(
   context: EngineContinuationContext | undefined,

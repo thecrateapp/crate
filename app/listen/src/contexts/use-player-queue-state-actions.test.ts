@@ -15,7 +15,7 @@ const {
 
 vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: { setRepeat: vi.fn() },
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
 }));
 vi.mock("@/lib/cast-sender", () => ({
   castStop: vi.fn(),

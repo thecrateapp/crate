@@ -7,7 +7,7 @@ const engine = vi.hoisted(() => ({
   fadeInAndPlay: vi.fn(),
 }));
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
   nativePlaybackEngine: {},
 }));
 vi.mock("@/lib/capacitor-runtime", () => ({ isNative: false }));

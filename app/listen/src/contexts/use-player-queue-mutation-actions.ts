@@ -10,7 +10,7 @@ import {
 import { getTrackCacheKey } from "@/contexts/player-utils";
 import {
   nativePlaybackEngine as nativeEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import {
   isCustomCastSessionActive,
@@ -94,7 +94,7 @@ export function usePlayerQueueMutationActions({
         return;
       }
 
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void (async () => {
           const engineTrack = await toFreshEngineTrack(track, undefined, {
             target: "native",
@@ -140,7 +140,7 @@ export function usePlayerQueueMutationActions({
         });
         return;
       }
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void (async () => {
           const engineTrack = await toFreshEngineTrack(track, undefined, {
             target: "native",
@@ -226,7 +226,7 @@ export function usePlayerQueueMutationActions({
         return;
       }
 
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.removeTrack(index).catch((error) => {
           console.error("[native-player] failed to remove track:", error);
         });
@@ -313,7 +313,7 @@ export function usePlayerQueueMutationActions({
         return;
       }
 
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.reorderTrack(fromIndex, toIndex).catch((error) => {
           console.error("[native-player] failed to reorder queue:", error);
         });

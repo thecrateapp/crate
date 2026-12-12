@@ -27,7 +27,7 @@ vi.mock(import("@/lib/capacitor"), async (importOriginal) => {
 });
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: vi.fn(() => false),
+  isNativePlayerAvailable: vi.fn(() => false),
   nativePlaybackEngine: {
     pause: vi.fn(() => Promise.resolve()),
     play: vi.fn(() => Promise.resolve()),
@@ -46,9 +46,7 @@ import type { Track } from "./player-types";
 
 const mockFadeOutAndPause = vi.mocked(gaplessPlayer.fadeOutAndPause);
 const mockIsOnline = vi.mocked(capacitor.isOnline);
-const mockUseNativePlayer = vi.mocked(
-  nativeEngine.shouldUseNativePlayer,
-);
+const mockUseNativePlayer = vi.mocked(nativeEngine.isNativePlayerAvailable);
 const mockNativePause = vi.mocked(nativeEngine.nativePlaybackEngine.pause);
 
 function serverDown() {

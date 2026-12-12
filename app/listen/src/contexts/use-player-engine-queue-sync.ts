@@ -17,7 +17,6 @@ import {
 import {
   nativePlaybackEngine,
   isNativePlayerAvailable,
-  shouldUseNativePlayer,
 } from "@/lib/native-playback-engine";
 import { primeOfflineRuntimeProfile } from "@/lib/offline";
 import { createQueueRevision } from "@/lib/playback-engine";
@@ -112,7 +111,7 @@ export function usePlayerEngineQueueSync({
         return;
       }
 
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         silenceGaplessEngine();
         const targetTrack = nextQueue[nextIndex];
         const knownDuration =

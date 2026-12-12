@@ -170,15 +170,13 @@ export function getSmartMixCapabilities(): SmartMixCapabilities {
     getNativeBeatmatchPreference();
   return {
     ...smartMixCapabilities,
-    nativeCrossfade:
-      smartMixCapabilities.nativeCrossfade && userEnabled,
+    nativeCrossfade: smartMixCapabilities.nativeCrossfade && userEnabled,
     nativeBeatmatch: beatmatch,
     nativeBassHandoff:
       beatmatch &&
       smartMixCapabilities.nativeBassHandoff &&
       getNativeBassHandoffPreference(),
-    nativeLongBeatmatch:
-      beatmatch && smartMixCapabilities.nativeLongBeatmatch,
+    nativeLongBeatmatch: beatmatch && smartMixCapabilities.nativeLongBeatmatch,
   };
 }
 

@@ -17,7 +17,7 @@ const { nativePlayerState, credentialState } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => nativePlayerState.enabled,
+  isNativePlayerAvailable: () => nativePlayerState.enabled,
 }));
 
 vi.mock("@/components/settings/ServersSection", () => ({

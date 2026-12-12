@@ -4,7 +4,7 @@ import type { Track } from "@/contexts/player-types";
 import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
 import {
   isPlayReportedNatively,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { isCastSessionActive, onCastSessionChanged } from "@/lib/cast-sender";
 import {
@@ -96,7 +96,7 @@ export function usePlayerPlaybackObservability({
         requestedPolicy: provenance?.requestedPolicy ?? policy,
         effectivePolicy: provenance?.effectivePolicy ?? policy,
         runtime: getPlaybackQoeRuntime(),
-        engine: shouldUseNativePlayer() ? "media3" : "gapless",
+        engine: isNativePlayerAvailable() ? "media3" : "gapless",
         ...details,
       });
     },

@@ -50,7 +50,7 @@ vi.mock("@/hooks/use-equalizer-runtime", async (importOriginal) => {
 });
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => engine.android,
+  isNativePlayerAvailable: () => engine.android,
   nativePlaybackEngine: { setEq: engine.setEq },
 }));
 

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { notify } from "@crate/ui/lib/notify";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { continuationDescriptor } from "@/lib/playback-continuation";
 import { getEffectivePlaybackDeliveryPolicy } from "@/lib/player-playback-prefs";
@@ -310,7 +310,7 @@ export function usePlayerPlaybackRuntime({
       publishContinuationCursor: (source, authoritative) => {
         const radio = source.radio;
         if (
-          !shouldUseNativePlayer() ||
+          !isNativePlayerAvailable() ||
           source !== playSourceRef.current ||
           !radio?.continuationSessionId ||
           !queueReadinessRef.current.ready
@@ -364,8 +364,7 @@ export function usePlayerPlaybackRuntime({
   });
 
   useEffect(() => {
-    if (!shouldUseNativePlayer() || !queueReadinessRef.current.ready)
-      return;
+    if (!isNativePlayerAvailable() || !queueReadinessRef.current.ready) return;
     const capabilities = getSmartMixCapabilities();
     void nativePlaybackEngine
       .setContinuationContext({

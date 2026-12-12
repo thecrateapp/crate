@@ -16,7 +16,7 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("@/lib/gapless-player", () => ({ initPlayer: () => ({}) }));
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
   isPlayReportedNatively: () => false,
 }));
 vi.mock("@/lib/cast-sender", () => ({ isCastSessionActive: () => false }));

@@ -20,7 +20,7 @@ import {
 import { EQ_PRESETS, type EqPresetName } from "@/lib/equalizer";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { setEqualizer as engineSetEqualizer } from "@/lib/gapless-player";
 import { nativeCapabilities } from "@/lib/native-playback-runtime";
@@ -102,7 +102,7 @@ export function useEqualizer() {
 
   const sendLiveGains = useCallback((gains: number[]) => {
     const { enabled } = latestRef.current;
-    if (!shouldUseNativePlayer()) {
+    if (!isNativePlayerAvailable()) {
       engineSetEqualizer(canUseWebAudioEffects && enabled, gains);
       return;
     }

@@ -3,7 +3,7 @@ import { useCallback, useRef, type MutableRefObject } from "react";
 import type { PlaySource, Track } from "@/contexts/player-types";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
   type NativeQueueTrack,
 } from "@/lib/native-playback-engine";
 
@@ -94,7 +94,7 @@ export function useNativeOwnedQueueAdoption({
   const inFlightRef = useRef<Promise<boolean> | null>(null);
 
   return useCallback((): Promise<boolean> => {
-    if (!shouldUseNativePlayer()) return Promise.resolve(false);
+    if (!isNativePlayerAvailable()) return Promise.resolve(false);
     if (inFlightRef.current) return inFlightRef.current;
     const adopt = async (): Promise<boolean> => {
       const revisionAtStart = nativePlaybackEngine.currentQueueRevision();

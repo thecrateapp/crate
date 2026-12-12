@@ -33,7 +33,7 @@ vi.mock("@/lib/capacitor-runtime", () => ({
 }));
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
 }));
 
 vi.mock("@/lib/api", () => ({

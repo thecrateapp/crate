@@ -24,11 +24,11 @@ const mockNativePlaybackEngine = vi.hoisted(() => ({
   destroy: vi.fn(),
 }));
 
-const mockShouldUseNativePlayer = vi.hoisted(() => vi.fn(() => false));
+const mockIsNativePlayerAvailable = vi.hoisted(() => vi.fn(() => false));
 
 vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: mockNativePlaybackEngine,
-  shouldUseNativePlayer: mockShouldUseNativePlayer,
+  isNativePlayerAvailable: mockIsNativePlayerAvailable,
 }));
 
 vi.mock("@/lib/gapless5/gapless5", () => ({
@@ -77,27 +77,27 @@ describe("createPlaybackEngine", () => {
   });
 
   it("creates GaplessWebEngine by default (web runtime)", () => {
-    mockShouldUseNativePlayer.mockReturnValue(false);
+    mockIsNativePlayerAvailable.mockReturnValue(false);
     const engine = createPlaybackEngine();
     // Web engine should be a different object reference than the
     // singleton native engine.
     expect(engine).not.toBe(mockNativePlaybackEngine);
   });
 
-  it("returns native engine when shouldUseNativePlayer is true", () => {
-    mockShouldUseNativePlayer.mockReturnValue(true);
+  it("returns native engine when isNativePlayerAvailable is true", () => {
+    mockIsNativePlayerAvailable.mockReturnValue(true);
     const engine = createPlaybackEngine();
     // The singleton nativePlaybackEngine is returned directly (not a copy).
     expect(engine).toBe(mockNativePlaybackEngine);
   });
 
-  it("calls shouldUseNativePlayer on each invocation", () => {
-    mockShouldUseNativePlayer.mockReturnValue(false);
+  it("calls isNativePlayerAvailable on each invocation", () => {
+    mockIsNativePlayerAvailable.mockReturnValue(false);
     createPlaybackEngine();
-    expect(mockShouldUseNativePlayer).toHaveBeenCalledTimes(1);
+    expect(mockIsNativePlayerAvailable).toHaveBeenCalledTimes(1);
 
     createPlaybackEngine();
-    expect(mockShouldUseNativePlayer).toHaveBeenCalledTimes(2);
+    expect(mockIsNativePlayerAvailable).toHaveBeenCalledTimes(2);
   });
 
   it("GaplessWebEngine satisfies the PlaybackEngine interface", () => {

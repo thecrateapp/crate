@@ -17,7 +17,7 @@ import {
 } from "@/lib/gapless-player";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 
 const SOFT_PAUSE_FADE_MS = 220;
@@ -164,7 +164,7 @@ export function useRestoreOnMount({
 
     if (!stored.queue.length) {
       // Nothing persisted, but a car may have started a queue meanwhile.
-      if (shouldUseNativePlayer()) void adoptNativeOwnedQueue?.();
+      if (isNativePlayerAvailable()) void adoptNativeOwnedQueue?.();
       return;
     }
 
@@ -176,7 +176,7 @@ export function useRestoreOnMount({
     pendingRestoreTimeRef.current =
       stored.currentTime > 0 ? stored.currentTime : 0;
 
-    if (shouldUseNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       gpPause();
       gpStop();
       gpLoadQueue([], 0);

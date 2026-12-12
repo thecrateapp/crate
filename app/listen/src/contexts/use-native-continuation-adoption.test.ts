@@ -8,7 +8,7 @@ const engineMock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: engineMock,
-  shouldUseNativePlayer: () => true,
+  isNativePlayerAvailable: () => true,
   isNativeOwnedQueueRevision: (revision?: string | null) =>
     typeof revision === "string" && revision.startsWith("native:"),
 }));

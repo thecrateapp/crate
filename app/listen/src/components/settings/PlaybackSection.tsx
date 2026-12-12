@@ -18,7 +18,7 @@ import {
 } from "@/lib/player-playback-prefs";
 import { setEqualizerEnabled } from "@/lib/equalizer-prefs";
 import { useEqualizerEnabled } from "@/hooks/use-equalizer-enabled";
-import { shouldUseNativePlayer } from "@/lib/native-playback-engine";
+import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
 import { nativeCapabilities } from "@/lib/native-playback-runtime";
 import {
   PlaybackSettingsView,
@@ -26,7 +26,7 @@ import {
 } from "./PlaybackSettingsView";
 export function PlaybackSection({ ruled }: { ruled?: boolean } = {}) {
   const mobilePlaybackRuntime = isMobilePlaybackRuntime();
-  const nativeEqualizer = shouldUseNativePlayer() && nativeCapabilities().eq;
+  const nativeEqualizer = isNativePlayerAvailable() && nativeCapabilities().eq;
   const equalizerEnabled = useEqualizerEnabled(nativeEqualizer);
   const [value, setValue] = useState<
     Omit<PlaybackSettingsValue, "equalizerEnabled">

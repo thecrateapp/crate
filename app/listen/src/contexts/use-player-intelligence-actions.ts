@@ -4,7 +4,7 @@ import type { PlaySource, RepeatMode, Track } from "@/contexts/player-types";
 import { getTrackCacheKey } from "@/contexts/player-utils";
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import {
   addTrack as gpAddTrack,
@@ -127,7 +127,7 @@ export function usePlayerIntelligenceActions({
         );
         if (!result.ok)
           throw new Error(result.message || "Cast queue append failed");
-      } else if (shouldUseNativePlayer()) {
+      } else if (isNativePlayerAvailable()) {
         const engineTracks = await toFreshEngineTracks(unique, undefined, {
           target: "native",
         });
@@ -222,7 +222,7 @@ export function usePlayerIntelligenceActions({
       };
       const nextQueue = [...queue];
       nextQueue.splice(insertionIndex, 0, marked);
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void (async () => {
           const engineTrack = await toFreshEngineTrack(marked, undefined, {
             target: "native",
@@ -277,7 +277,7 @@ export function usePlayerIntelligenceActions({
         const result = await castQueueJumpTo(nextIndex, canApply);
         if (!result.ok)
           throw new Error(result.message || "Cast queue advance failed");
-      } else if (shouldUseNativePlayer()) {
+      } else if (isNativePlayerAvailable()) {
         await nativePlaybackEngine.jumpTo(nextIndex, true);
       } else gpGotoTrack(nextIndex, true);
       if (!canApply()) return 0;

@@ -12,7 +12,7 @@ const engine = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
   nativePlaybackEngine: {},
 }));
 vi.mock("@/contexts/player-engine-adapter", () => ({
@@ -130,8 +130,7 @@ describe("web track recovery queue consistency", () => {
     vi.mocked(toStartupEngineTracks).mockReturnValueOnce(pending.promise);
     const { options } = setup();
     let readinessWhenPlaying:
-      | { ready: boolean; generation: number }
-      | undefined;
+      { ready: boolean; generation: number } | undefined;
     engine.play.mockImplementation(async () => {
       readinessWhenPlaying = { ...options.queueReadinessRef.current };
     });

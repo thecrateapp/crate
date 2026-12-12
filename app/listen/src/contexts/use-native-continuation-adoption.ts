@@ -4,7 +4,7 @@ import type { PlaySource, Track } from "@/contexts/player-types";
 import {
   nativePlaybackEngine,
   isNativeOwnedQueueRevision,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { ensureContinuationSession } from "@/lib/radio-continuation";
 import type { EngineAppendedTrack } from "@/lib/playback-engine";
@@ -43,7 +43,7 @@ export function useNativeContinuationAdoption({
 }) {
   return useCallback(async () => {
     const isReady = () => queueReadinessRef?.current.ready !== false;
-    if (!shouldUseNativePlayer() || !isReady()) return;
+    if (!isNativePlayerAvailable() || !isReady()) return;
     const generation = queueReadinessRef?.current.generation;
     const source = playSourceRef?.current;
     // An adopted car queue refills natively from the device token's radio,

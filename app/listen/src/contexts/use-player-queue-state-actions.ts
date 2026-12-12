@@ -10,7 +10,7 @@ import { shuffleKeepingCurrent } from "@/contexts/player-queue-helpers";
 import { getTrackCacheKey, STORAGE_KEY } from "@/contexts/player-utils";
 import {
   nativePlaybackEngine as nativeEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { getPosition as gpGetPosition } from "@/lib/gapless-player";
 import {
@@ -34,7 +34,7 @@ function toEngineRepeatMode(repeat: RepeatMode): EngineRepeatMode {
 }
 
 function playbackPositionMs(currentTimeSeconds: number): number {
-  if (shouldUseNativePlayer()) {
+  if (isNativePlayerAvailable()) {
     return Math.max(0, Math.round(currentTimeSeconds * 1000));
   }
   return gpGetPosition();
@@ -305,7 +305,7 @@ export function usePlayerQueueStateActions({
           if (!result.ok)
             console.error("[cast] failed to set repeat:", result.message);
         });
-      } else if (shouldUseNativePlayer()) {
+      } else if (isNativePlayerAvailable()) {
         void nativeEngine
           .setRepeat(toEngineRepeatMode(nextMode))
           .catch((error) => {

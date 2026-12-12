@@ -41,7 +41,6 @@ vi.mock("@/lib/gapless-player", () => ({
 vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: { stop: vi.fn() },
   isNativePlayerAvailable: vi.fn(() => false),
-  shouldUseNativePlayer: vi.fn(() => false),
 }));
 
 vi.mock("@/lib/offline", () => ({

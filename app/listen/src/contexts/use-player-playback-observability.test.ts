@@ -70,7 +70,7 @@ vi.mock("@/lib/playback-provenance", () => ({
 }));
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: vi.fn(() => false),
+  isNativePlayerAvailable: vi.fn(() => false),
   isPlayReportedNatively: vi.fn(() => false),
 }));
 

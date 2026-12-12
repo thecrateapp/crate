@@ -8,7 +8,7 @@ import { subscribeNativePlayerEvents } from "@/contexts/subscribe-native-player-
 import {
   nativePlaybackEngine,
   isNativeOwnedQueueRevision,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import type {
   EngineEventMap,
@@ -472,7 +472,7 @@ export function useNativePlaybackEventBridge({
 
   const reconcileNativePlayback = useCallback(
     (options: PlaybackStateOptions = {}) => {
-      if (!shouldUseNativePlayer()) return;
+      if (!isNativePlayerAvailable()) return;
       setMixState?.(null);
       void nativePlaybackEngine.getState().then((state) => {
         // getState() itself swallows native-bridge failures and resolves
@@ -531,7 +531,7 @@ export function useNativePlaybackEventBridge({
   );
 
   useEffect(() => {
-    if (!shouldUseNativePlayer()) return;
+    if (!isNativePlayerAvailable()) return;
     let disposed = false;
     const resumeAuthorizationCoordinator =
       createNativeResumeAuthorizationCoordinator(

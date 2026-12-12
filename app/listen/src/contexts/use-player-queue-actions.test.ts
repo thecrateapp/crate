@@ -5,7 +5,7 @@ const {
   androidLoadQueueMock,
   androidInsertTrackMock,
   androidRemoveTrackMock,
-  shouldUseNativePlayerMock,
+  isNativePlayerAvailableMock,
   castPauseMock,
   castPlayMock,
   castQueueNextMock,
@@ -21,7 +21,7 @@ const {
   androidLoadQueueMock: vi.fn(),
   androidInsertTrackMock: vi.fn(),
   androidRemoveTrackMock: vi.fn(),
-  shouldUseNativePlayerMock: vi.fn(() => false),
+  isNativePlayerAvailableMock: vi.fn(() => false),
   castPauseMock: vi.fn(),
   castPlayMock: vi.fn(),
   castQueueNextMock: vi.fn(),
@@ -63,8 +63,7 @@ vi.mock("@/lib/native-playback-engine", () => ({
     removeTrack: androidRemoveTrackMock,
     stop: vi.fn(),
   },
-  isNativePlayerAvailable: vi.fn(() => false),
-  shouldUseNativePlayer: shouldUseNativePlayerMock,
+  isNativePlayerAvailable: isNativePlayerAvailableMock,
 }));
 
 vi.mock("@/lib/gapless-player", () => ({
@@ -214,7 +213,7 @@ describe("usePlayerQueueActions", () => {
     isCustomCastSessionActiveMock.mockReturnValue(false);
     startCastSessionMock.mockResolvedValue({ ok: true });
     syncCustomCastQueueMock.mockResolvedValue({ ok: true });
-    shouldUseNativePlayerMock.mockReturnValue(false);
+    isNativePlayerAvailableMock.mockReturnValue(false);
     androidLoadQueueMock.mockResolvedValue(undefined);
     androidInsertTrackMock.mockResolvedValue(undefined);
     androidRemoveTrackMock.mockResolvedValue(undefined);
@@ -597,7 +596,7 @@ describe("usePlayerQueueActions", () => {
   });
 
   it("waits for the native queue ACK before declaring a replacement ready", async () => {
-    shouldUseNativePlayerMock.mockReturnValue(true);
+    isNativePlayerAvailableMock.mockReturnValue(true);
     let resolveSnapshot!: (
       value: Awaited<ReturnType<typeof toStartupEngineQueueSnapshot>>,
     ) => void;
@@ -745,7 +744,7 @@ describe("usePlayerQueueActions", () => {
   });
 
   it("does not let an older native Jam queue mutation append after a newer snapshot", async () => {
-    shouldUseNativePlayerMock.mockReturnValue(true);
+    isNativePlayerAvailableMock.mockReturnValue(true);
     const params = createParams();
     const queuedTrack = {
       ...TRACK,

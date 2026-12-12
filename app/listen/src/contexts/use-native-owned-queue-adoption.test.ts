@@ -12,7 +12,7 @@ const engine = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: engine,
-  shouldUseNativePlayer: () => true,
+  isNativePlayerAvailable: () => true,
 }));
 
 import {

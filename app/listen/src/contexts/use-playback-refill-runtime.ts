@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import {
   nativePlaybackEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { ApiError } from "@/lib/api";
 import { getTrackCacheKey } from "./player-utils";
@@ -31,7 +31,7 @@ const CURSOR_ACK_TIMEOUT_MS = 10_000;
 export function nativeOwnsBackgroundRefill(): boolean {
   return (
     document.visibilityState === "hidden" &&
-    shouldUseNativePlayer() &&
+    isNativePlayerAvailable() &&
     nativePlaybackEngine.hasBackgroundContinuation()
   );
 }
@@ -489,7 +489,7 @@ export function usePlaybackRefillRuntime(options: Options) {
       if (
         state.current.waitingAtEnd &&
         document.visibilityState === "hidden" &&
-        shouldUseNativePlayer()
+        isNativePlayerAvailable()
       )
         state.current.nativeHandoff = state.current.waitingAtEnd;
       if (yieldToNative()) return;

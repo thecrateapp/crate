@@ -16,7 +16,7 @@ import {
 } from "@/lib/gapless-player";
 import {
   nativePlaybackEngine as nativeEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 
 const JAM_EXPLICIT_SYNC_TOLERANCE_SECONDS = 0.005;
@@ -183,7 +183,7 @@ export function usePlayerJamQueueSync({
         const jamQueueSyncRevision = ++jamQueueSyncRevisionRef.current;
         if (options?.queueOnly && activeTrackMatches && currentTrack) {
           const edits = planQueueEdits(queueRef.current, tracks);
-          if (shouldUseNativePlayer()) {
+          if (isNativePlayerAvailable()) {
             const applyNativeEdits = async () => {
               for (const edit of edits) {
                 if (jamQueueSyncRevisionRef.current !== jamQueueSyncRevision) {

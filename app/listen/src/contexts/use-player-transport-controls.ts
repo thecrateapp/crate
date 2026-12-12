@@ -10,7 +10,7 @@ import type { Track } from "@/contexts/player-types";
 import type { PlaybackResumeOptions } from "@/contexts/playback-intelligence-model";
 import {
   nativePlaybackEngine as nativeEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { isNative } from "@/lib/capacitor-runtime";
 import {
@@ -87,7 +87,7 @@ export function usePlayerTransportControls({
     cancelSoftInterruption();
     bufferingIntentRef.current = false;
     commitIsBuffering(false);
-    if (shouldUseNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       silenceGaplessEngine();
       void nativeEngine.pause().catch((error) => {
         console.error("[native-player] failed to pause local playback:", error);
@@ -112,7 +112,7 @@ export function usePlayerTransportControls({
     markNativeMediaSessionPlayingIntent();
     bufferingIntentRef.current = true;
     commitIsBuffering(true);
-    if (shouldUseNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       silenceGaplessEngine();
       void nativeEngine.play().catch((error) => {
         console.error(
@@ -166,7 +166,7 @@ export function usePlayerTransportControls({
       cancelSoftInterruption();
       bufferingIntentRef.current = false;
       commitIsBuffering(false);
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         silenceGaplessEngine();
         void nativeEngine.pause().catch((error) => {
           console.error("[native-player] failed to pause:", error);
@@ -215,7 +215,7 @@ export function usePlayerTransportControls({
     }
     bufferingIntentRef.current = true;
     commitIsBuffering(true);
-    if (shouldUseNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       silenceGaplessEngine();
       void nativeEngine.play().catch((error) => {
         console.error("[native-player] failed to resume:", error);
@@ -262,7 +262,7 @@ export function usePlayerTransportControls({
       }
       const shouldResumeBufferingFlow = isPlayingRef.current;
       bufferingIntentRef.current = shouldResumeBufferingFlow;
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.seekTo(time * 1000).catch((error) => {
           console.error("[native-player] failed to seek:", error);
         });
@@ -307,7 +307,7 @@ export function usePlayerTransportControls({
         return;
       }
       const effectiveVolume = isNative ? 1 : volume;
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.setVolume(effectiveVolume).catch((error) => {
           console.error("[native-player] failed to set volume:", error);
         });
@@ -329,7 +329,7 @@ export function usePlayerTransportControls({
 
   const setPlaybackRate = useCallback((rate: number) => {
     const safeRate = Math.max(0.25, Math.min(rate, 4));
-    if (shouldUseNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       void nativeEngine.setPlaybackRate(safeRate).catch((error) => {
         console.error("[native-player] failed to set playback rate:", error);
       });

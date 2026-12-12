@@ -20,7 +20,7 @@ import {
 import { preparePlaybackDelivery } from "@/lib/playback-delivery";
 import {
   nativePlaybackEngine as nativeEngine,
-  shouldUseNativePlayer,
+  isNativePlayerAvailable,
 } from "@/lib/native-playback-engine";
 import { primeOfflineRuntimeProfile } from "@/lib/offline";
 import {
@@ -190,7 +190,7 @@ export function usePlayerStartActions({
           : { type: "track" as const, name: tracks[normalizedIndex]!.title });
       setPlaySource(nextSource);
 
-      if (shouldUseNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         const intentGeneration = beginNativePlaybackIntent();
         void nativeEngine.setContinuationContext().catch((error) => {
           console.warn(

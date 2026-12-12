@@ -317,11 +317,11 @@ describe("native Smart Mix preference", () => {
     expect(getNativeSmartMixEnabledPreference()).toBe(false);
   });
 
-  it("does not mix when the native player is disabled", () => {
+  it("ignores the retired native player disabled preference", () => {
     localStorage.setItem("crate-native-player-disabled", "true");
 
-    expect(isNativeMixRuntime()).toBe(false);
-    expect(getCrossfadeDurationPreference()).toBe(0);
+    expect(isNativeMixRuntime()).toBe(true);
+    expect(getCrossfadeDurationPreference()).toBe(6);
   });
 
   it("announces changes to the player runtime", () => {

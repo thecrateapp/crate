@@ -6,7 +6,7 @@ import { cancelNativePlaybackRecoveryIntent } from "@/lib/native-playback-intent
 
 const mocks = vi.hoisted(() => ({
   refreshAuthToken: vi.fn(),
-  shouldUseNativePlayer: vi.fn(() => true),
+  isNativePlayerAvailable: vi.fn(() => true),
   toStartupEngineQueueSnapshot: vi.fn(),
   loadQueue: vi.fn(),
   toastError: vi.fn(),
@@ -18,7 +18,7 @@ vi.mock("@/lib/api", () => ({
 
 vi.mock("@/lib/native-playback-engine", () => ({
   nativePlaybackEngine: { loadQueue: mocks.loadQueue },
-  shouldUseNativePlayer: mocks.shouldUseNativePlayer,
+  isNativePlayerAvailable: mocks.isNativePlayerAvailable,
 }));
 
 vi.mock("@/contexts/player-engine-adapter", () => ({
@@ -60,7 +60,7 @@ describe("useNativeBufferingRecovery", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     mocks.refreshAuthToken.mockResolvedValue(false);
-    mocks.shouldUseNativePlayer.mockReturnValue(true);
+    mocks.isNativePlayerAvailable.mockReturnValue(true);
   });
 
   it("clears a pending buffering watchdog when playback is cancelled", () => {

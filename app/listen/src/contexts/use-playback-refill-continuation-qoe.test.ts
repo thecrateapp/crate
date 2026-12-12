@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaySource, Track } from "./player-types";
 
 vi.mock("@/lib/native-playback-engine", () => ({
-  shouldUseNativePlayer: () => false,
+  isNativePlayerAvailable: () => false,
 }));
 vi.mock("@/lib/radio-continuation", () => ({
   fetchContinuationBatch: vi.fn(),

@@ -4,12 +4,15 @@ import {
   type NativePlaybackCapabilities,
   type NativePlayerPlatform,
 } from "@/lib/native-playback-plugin";
-import {
-  NATIVE_PLAYER_DISABLED_KEY,
-  registerNativeMixRuntime,
-} from "@/lib/player-playback-prefs";
+import { registerNativeMixRuntime } from "@/lib/player-playback-prefs";
 
-const NATIVE_PLAYER_CROSSFADE_KEY = "crate-native-player-crossfade-enabled";
+// Retired preferences: a platform with a native engine never falls back to
+// the web engine, so the switch to disable it (set by hand in localStorage,
+// never in the UI) and the old native crossfade flag are dropped at startup.
+const RETIRED_NATIVE_PLAYER_KEYS = [
+  "crate-native-player-disabled",
+  "crate-native-player-crossfade-enabled",
+] as const;
 
 /**
  * What the Android engine supported before it reported capabilities. Shells
@@ -43,13 +46,11 @@ export function isNativePlayerAvailable(): boolean {
   return nativePlayerPlatform() !== null;
 }
 
-export function shouldUseNativePlayer(): boolean {
-  if (!isNativePlayerAvailable()) return false;
+function clearRetiredNativePlayerPreferences(): void {
   try {
-    localStorage.removeItem(NATIVE_PLAYER_CROSSFADE_KEY);
-    return localStorage.getItem(NATIVE_PLAYER_DISABLED_KEY) !== "true";
+    for (const key of RETIRED_NATIVE_PLAYER_KEYS) localStorage.removeItem(key);
   } catch {
-    return true;
+    // Storage may be unavailable; the keys are ignored anyway.
   }
 }
 
@@ -104,6 +105,8 @@ export function loadNativeCapabilities(): Promise<NativePlaybackCapabilities | n
   })();
   return capabilitiesRequest;
 }
+
+clearRetiredNativePlayerPreferences();
 
 registerNativeMixRuntime(
   () => isNativePlayerAvailable() && nativeCapabilities().crossfade,
