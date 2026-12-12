@@ -117,7 +117,7 @@ LABEL_VALUES = {
         "other",
     ),
     "origin_remote": ("remote",),
-    "playback_engine": ("gapless", "media3"),
+    "playback_engine": ("gapless", "media3", "avplayer"),
     "playback_failure_cause": (
         "network",
         "decode",

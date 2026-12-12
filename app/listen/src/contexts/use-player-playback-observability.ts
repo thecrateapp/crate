@@ -16,6 +16,7 @@ import {
 import { recordStablePlayback } from "@/lib/playback-network-quality";
 import { getPlaybackDeliveryProvenance } from "@/lib/playback-provenance";
 import {
+  getPlaybackQoeEngine,
   getPlaybackQoeRuntime,
   installPlaybackQoeFlush,
   recordPlaybackQoe,
@@ -96,7 +97,7 @@ export function usePlayerPlaybackObservability({
         requestedPolicy: provenance?.requestedPolicy ?? policy,
         effectivePolicy: provenance?.effectivePolicy ?? policy,
         runtime: getPlaybackQoeRuntime(),
-        engine: isNativePlayerAvailable() ? "media3" : "gapless",
+        engine: getPlaybackQoeEngine(isNativePlayerAvailable()),
         ...details,
       });
     },

@@ -25,7 +25,7 @@ PlaybackQoePolicy = Literal["original", "balanced", "data_saver"]
 PlaybackQoeRuntime = Literal[
     "desktop_web", "mobile_web", "android_native", "ios_native", "tauri"
 ]
-PlaybackQoeEngine = Literal["gapless", "media3"]
+PlaybackQoeEngine = Literal["gapless", "media3", "avplayer"]
 PlaybackContinuationOutcome = Literal[
     "recovered", "unavailable", "exhausted", "cancelled", "native", "auth"
 ]
