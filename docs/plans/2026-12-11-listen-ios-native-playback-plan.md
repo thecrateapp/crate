@@ -326,6 +326,37 @@ cambio funcional de la fase en Android.
 Vitest de Listen completo, JUnit de Android y pytest de capacidades verdes. Prueba manual en un
 dispositivo Android (Smart Mix, EQ, Android Auto, reanudación): mismo comportamiento que antes.
 
+**Estado (2026-12-12).** Las tareas 2.1 a 2.5 están hechas en cinco commits locales.
+
+Comprobaciones:
+
+| Comprobación                    | Resultado                      |
+| ------------------------------- | ------------------------------ |
+| Vitest de Listen                | 4.590 tests pasan, 4 se saltan |
+| JUnit                           | 530 tests (antes 521)          |
+| pytest de capacidades           | 56 tests                       |
+| typecheck, lint, i18n y desktop | En verde                       |
+
+La revisión independiente no encontró defectos altos ni medios.
+
+**Pendiente para cerrar la fase:** la prueba manual en un dispositivo Android.
+
+**Desviaciones:**
+
+- **`isNativePlayerAvailable`:** los consumidores lo importan desde `native-playback-engine`, que lo reexporta. Así los mocks existentes siguen valiendo.
+- **Más renombres:** también se renombraron `nativeCrossfade` y `nativeLongBeatmatch`. Siguen leyendo `android_*` del servidor.
+- **`PlaybackSettingsView`:** conserva la prop `androidNativePlayerEnabled` porque renombrarla toca `tools/crate-ui-showcase`.
+- **Telemetría QoE:** sigue enviando `android_native`.
+
+**Para la fase 3 (hallazgos bajos de la revisión, latentes hasta activar iOS):**
+
+1. **Capacidades no reactivas.** `nativeCapabilities()` no provoca un nuevo render y devuelve por defecto los valores de Android. Antes de activar iOS hay que:
+   - Exponerla como estado reactivo (store o contexto).
+   - Usar por defecto `false` en plataformas que no sean Android.
+   - Comprobar que `platform` coincide con `nativePlayerPlatform()`.
+2. **Flags del servidor sin plataforma.** El cliente usa `native_beatmatch ?? android_beatmatch` sin mirar la plataforma y no lee `ios_beatmatch`. En iOS tiene que leer `ios_beatmatch` y añadirlo a `CapabilitiesResponse`. El crossfade nativo solo existe como `android_native_crossfade`: hay que decidir su equivalente para iOS.
+3. **Caso de test poco realista.** El test "iOS sin plugin" borra la propiedad de un mock. El proxy de Capacitor nunca la omite: el fallback real es el `catch`.
+
 ---
 
 ## Fase 3: motor básico
