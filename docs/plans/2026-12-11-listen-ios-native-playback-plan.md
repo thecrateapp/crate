@@ -68,13 +68,14 @@ y un resultado vacío hasta que se ejecute.
 | D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada | Llamada entrante y Siri con música sonando                                |           |
 | D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                   | EarPods y auriculares Bluetooth                                           |           |
 | D-04 | 3    | Desconectar auriculares pausa                                                                            | Quitar auriculares con música sonando                                     |           |
-| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ                                                 | Instruments (Time Profiler) durante la batería de transiciones del spike  |           |
+| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ, con `.spectral` y con `.timeDomain`            | Instruments (Time Profiler) durante la batería de transiciones del spike  |           |
 | D-06 | 3    | Álbum completo con pantalla bloqueada                                                                    | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono              |           |
 | D-07 | 3    | AirPlay                                                                                                  | Enviar a un receptor AirPlay y volver                                     |           |
 | D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                         | Radio de artista; comparar escuchas en el servidor con las pistas sonadas |           |
 | D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                     | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                        |           |
 | D-10 | 6    | Beatmatch audible y estable                                                                              | Batería de transiciones de referencia con beatmatch                       |           |
 | D-11 | 7    | Descarga de un álbum con la app suspendida                                                               | Iniciar descarga y bloquear el teléfono 10 min                            |           |
+| D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`              | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone    |           |
 
 ---
 
@@ -231,6 +232,26 @@ que sirva con tests.
 - `docs/plans/2026-12-11-listen-ios-native-playback-spike.md`: valores medidos, entorno (Xcode,
   runtime, Mac), limitaciones del simulador y recomendación A o B.
 - **Parada:** Diego confirma A o B antes de la fase 3. Añadir D-05 a pendientes.
+
+### Estado de la fase 1
+
+Mediciones cerradas el 2026-12-12 (informe en
+`docs/plans/2026-12-11-listen-ios-native-playback-spike.md`). Los cuatro umbrales de simulador se
+cumplen; la recomendación es A con seis condiciones. Las que cambian fases posteriores:
+
+- **Gapless.** Se hace con dos decks y relevo por `atHostTime`. `AVQueuePlayer` deja 272 ms de hueco con taps.
+- **Duración.** `AVURLAssetPreferPreciseDurationAndTimingKey` es obligatorio.
+- **Arranque con rate ≠ 1.** Lleva la corrección del ancla de `setRate(_:time:atHostTime:)` y se verifica con el `timebase` (fases 3 y 6).
+- **Time-stretch.** `.spectral` en los decks con beatmatch si D-05 lo permite.
+- **Formatos.** Riesgo de Ogg y Opus por la política de `delivery` (fase 3).
+
+Diferencias con las tareas:
+
+- El banco sirve también AAC en m4a, porque es lo que transcodifica `balanced`.
+- No hay volcado a WAV: se analiza en memoria y los resultados van a JSON.
+- Añadida D-12.
+
+Pendiente: la decisión de Diego.
 
 ---
 
