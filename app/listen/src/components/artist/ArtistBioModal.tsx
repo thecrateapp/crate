@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 
 import { CrateImage } from "@/components/artwork/CrateImage";
 import type { ArtistData } from "@/components/artist/artist-model";
+import { buildArtistFacetPills } from "@/components/artist/artist-facet-pills";
 import { AppModal } from "@crate/ui/primitives/AppModal";
 import { notify } from "@crate/ui/lib/notify";
 import {
@@ -78,6 +79,7 @@ export function ArtistBioModal({
   const spotifyFollowers = enrichment?.spotify?.followers;
   const spotifyPopularity = enrichment?.spotify?.popularity;
   const genreItems = getGenreItems(artist, tags);
+  const facetItems = useMemo(() => buildArtistFacetPills(artist), [artist]);
 
   return (
     <AppModal
@@ -85,7 +87,6 @@ export function ArtistBioModal({
       onClose={onClose}
       ariaLabel={artist.name}
       size="xl"
-
       mobileSafeArea
     >
       <ArtistBioProfile
@@ -108,7 +109,7 @@ export function ArtistBioModal({
             : []),
         ]}
         genres={genreItems}
-        facets={artist.facet_profile}
+        facets={facetItems}
         bio={bio}
         bioExpanded={bioExpanded}
         onBioToggle={() => setBioExpanded((expanded) => !expanded)}

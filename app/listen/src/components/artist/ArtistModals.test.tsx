@@ -147,6 +147,51 @@ describe("artist mobile modals", () => {
     );
   });
 
+  it("links scene and label pills in the artist bio to their pages", () => {
+    renderWithProviders(
+      <ArtistBioModal
+        open
+        onClose={() => {}}
+        photoUrl="/artist.jpg"
+        tags={[]}
+        artist={{
+          id: 7,
+          name: "Kneecap",
+          albums: [],
+          total_tracks: 0,
+          total_size_mb: 0,
+          primary_format: null,
+          genres: [],
+          facet_profile: [
+            { dimension: "scene", slug: "belfast", name: "Belfast" },
+            { dimension: "era", slug: "2020s", name: "2020s" },
+          ],
+          labels: [
+            { slug: "heavenly", name: "Heavenly", role: null, source: "mb" },
+          ],
+          issue_count: 0,
+        }}
+        artistInfo={{
+          bio: "Belfast trio.",
+          tags: [],
+          similar: [],
+          listeners: 0,
+          playcount: 0,
+          image_url: null,
+          url: "",
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("link", { name: /scene\s*:?\s*belfast/i }),
+    ).toHaveAttribute("href", "/scenes/belfast");
+    expect(
+      screen.getByRole("link", { name: /label\s*:?\s*heavenly/i }),
+    ).toHaveAttribute("href", "/labels/heavenly");
+    expect(screen.queryByRole("link", { name: /2020s/i })).toBeNull();
+  });
+
   it("shows the complete multi-paragraph biography when the bio sheet opens", () => {
     renderWithProviders(
       <ArtistBioModal
