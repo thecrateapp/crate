@@ -1,10 +1,29 @@
-import { useState } from "react";
-import { cn } from "@crate/ui/lib/cn";
-
 import { CrateImage } from "@/components/artwork/CrateImage";
 import { artistPhotoApiUrl } from "@/lib/library-routes";
 
-const MOSAIC_LIMIT = 4;
+import {
+  FacetBackdropView,
+  type FacetBackdropImageProps,
+} from "./FacetBackdropView";
+
+function renderCrateImage({
+  src,
+  alt,
+  className,
+  priority,
+  onError,
+}: FacetBackdropImageProps) {
+  return (
+    <CrateImage
+      src={src}
+      alt={alt}
+      decoding="async"
+      fetchPriority={priority ? "high" : undefined}
+      className={className}
+      onError={onError}
+    />
+  );
+}
 
 /**
  * Hero artwork for scene and label pages: the managed cover while it loads,
@@ -21,38 +40,15 @@ export function FacetBackdrop({
   alt: string;
   className: string;
 }) {
-  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
-
-  if (coverUrl && failedCoverUrl !== coverUrl) {
-    return (
-      <CrateImage
-        key={coverUrl}
-        src={coverUrl}
-        alt={alt}
-        decoding="async"
-        fetchPriority="high"
-        className={className}
-        onError={() => setFailedCoverUrl(coverUrl)}
-      />
-    );
-  }
-
-  const cells = artistIds.slice(0, MOSAIC_LIMIT);
-  if (!cells.length) return null;
   return (
-    <div
-      aria-hidden="true"
-      className={cn(className, "grid grid-cols-2 grid-rows-2")}
-    >
-      {cells.map((artistId) => (
-        <CrateImage
-          key={artistId}
-          src={artistPhotoApiUrl({ artistId }, { size: 640, format: "webp" })}
-          alt=""
-          decoding="async"
-          className="size-full object-cover"
-        />
-      ))}
-    </div>
+    <FacetBackdropView
+      coverUrl={coverUrl}
+      photoUrls={artistIds.map((artistId) =>
+        artistPhotoApiUrl({ artistId }, { size: 640, format: "webp" }),
+      )}
+      alt={alt}
+      className={className}
+      renderImage={renderCrateImage}
+    />
   );
 }

@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import type { GenreFacetProfileItem } from "@crate/ui/domain/genres/FacetPill";
-import { facetPagePath, type FacetPageKind } from "@/lib/facet-routes";
+import { facetPagePath, type FacetPageKind } from "../../lib/facet-routes";
 import type {
   EntityKind,
   EntityMember,

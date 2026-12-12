@@ -1,6 +1,6 @@
 /** Wire contracts for `GET /api/scenes/{slug}` and `GET /api/labels/{slug}`. */
 import type { GenreFacetProfileItem } from "@crate/ui/domain/genres/FacetPill";
-import type { FacetPageKind } from "@/lib/facet-routes";
+import type { FacetPageKind } from "../../lib/facet-routes";
 
 export type EntityKind = "scene" | "label";
 
