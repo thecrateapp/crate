@@ -309,6 +309,19 @@ describe("scopesForUrl", () => {
     expect(scopesForUrl("/api/genres")).toEqual(["library"]);
   });
 
+  it("returns library scope for scene and label pages and lists", () => {
+    for (const url of [
+      "/api/scenes",
+      "/api/scenes?q=mad&limit=8",
+      "/api/scenes/madchester",
+      "/api/labels",
+      "/api/labels?q=fact&limit=8",
+      "/api/labels/factory-records",
+    ]) {
+      expect(scopesForUrl(url)).toEqual(["library"]);
+    }
+  });
+
   it("returns show-dependent scopes for genre detail", () => {
     expect(scopesForUrl("/api/genres/hardcore?view=genre-detail-v5")).toEqual([
       "library",

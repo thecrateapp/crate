@@ -544,10 +544,15 @@ describe("SearchResults", () => {
     await screen.findByRole("heading", { name: 'Results for "madchester"' });
     expect(screen.queryByText("No music found")).not.toBeInTheDocument();
     expect(screen.getByText("Finding your music...")).toBeInTheDocument();
+    const region = screen
+      .getByRole("heading", { name: 'Results for "madchester"' })
+      .closest("[aria-busy]");
+    expect(region).toHaveAttribute("aria-busy", "true");
 
     resolveEntities();
     expect(await screen.findByText("No music found")).toBeInTheDocument();
     expect(screen.queryByText("Finding your music...")).not.toBeInTheDocument();
+    expect(region).toHaveAttribute("aria-busy", "false");
   });
 
   it("never shows the empty state when the late entity search finds matches", async () => {

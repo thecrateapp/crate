@@ -78,7 +78,7 @@ export function SearchResults() {
   // rather than claiming there is no music. Real results are never hidden.
   const waitingForEntities = !entities.settled && searchDataIsEmpty(data);
   return (
-    <div aria-busy={pending} className="space-y-6">
+    <div aria-busy={pending || waitingForEntities} className="space-y-6">
       {pending || waitingForEntities ? (
         <CrateLoader label={t("search.loadingResults")} />
       ) : null}

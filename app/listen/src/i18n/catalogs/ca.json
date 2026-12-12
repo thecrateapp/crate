@@ -1223,7 +1223,7 @@
   "facet.dimension.origin": "origen",
   "facet.dimension.alsoKnownAs": "també conegut com",
   "facet.context.partOf": "Part de",
-  "facet.context.inside": "A dins",
+  "facet.context.inside": "Dins",
   "facet.context.label": "Segell",
   "facet.context.scene": "Escena",
   "facet.scene.contextTitle": "Al voltant d’aquesta escena",

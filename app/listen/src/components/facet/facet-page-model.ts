@@ -36,7 +36,8 @@ function subtitleFor(
   const first = scene?.first_year ?? null;
   const last = scene?.last_year ?? null;
   let years: string | null = null;
-  if (first != null && last != null)
+  if (first != null && first === last) years = String(first);
+  else if (first != null && last != null)
     years = t("facet.years.range", { first, last });
   else if (first != null) years = t("facet.years.from", { first });
   else if (last != null) years = t("facet.years.until", { last });

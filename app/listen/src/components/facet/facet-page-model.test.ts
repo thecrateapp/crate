@@ -267,6 +267,15 @@ describe("buildFacetPageModel", () => {
     expect(until.subtitle).toBe('facet.years.until{"last":1999}');
   });
 
+  it("shows a single year when the first and last year match", () => {
+    const model = buildFacetPageModel(
+      "scene",
+      scene({ place: null, country: null, first_year: 1988, last_year: 1988 }),
+      t,
+    );
+    expect(model.subtitle).toBe("1988");
+  });
+
   it("keeps a member without a slug and its id", () => {
     const model = buildFacetPageModel(
       "label",
