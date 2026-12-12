@@ -1,0 +1,148 @@
+import Foundation
+import Network
+
+/// Serves the spike fixtures over loopback HTTP the way Crate serves streams: a bearer token is
+/// mandatory and byte ranges answer with 206.
+final class SpikeHTTPServer: @unchecked Sendable {
+    static let authorization = "Bearer spike-token"
+
+    struct Request {
+        let method: String
+        let path: String
+        let range: String?
+        let authorized: Bool
+    }
+
+    private let root: URL
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "app.cratemusic.spike.http")
+    private var log: [Request] = []
+
+    init(root: URL) throws {
+        self.root = root
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    var requests: [Request] { queue.sync { log } }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            var resumed = false
+            listener.stateUpdateHandler = { state in
+                guard !resumed else { return }
+                switch state {
+                case .ready:
+                    resumed = true
+                    continuation.resume()
+                case .failed(let error):
+                    resumed = true
+                    continuation.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { return }
+                connection.start(queue: self.queue)
+                self.receive(connection, buffer: Data())
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private func receive(_ connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, done, error in
+            guard let self else { return }
+            var buffer = buffer
+            if let data { buffer.append(data) }
+            if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                self.respond(connection, head: String(decoding: buffer[..<end.lowerBound], as: UTF8.self))
+            } else if done || error != nil {
+                connection.cancel()
+            } else {
+                self.receive(connection, buffer: buffer)
+            }
+        }
+    }
+
+    private func respond(_ connection: NWConnection, head: String) {
+        let lines = head.components(separatedBy: "\r\n")
+        let requestLine = lines.first?.split(separator: " ").map(String.init) ?? []
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...]
+                .trimmingCharacters(in: .whitespaces)
+        }
+        guard requestLine.count >= 2 else {
+            return send(connection, status: "400 Bad Request")
+        }
+        let method = requestLine[0]
+        let name = String(requestLine[1].dropFirst())
+        let authorized = headers["authorization"] == Self.authorization
+        log.append(Request(method: method, path: name, range: headers["range"], authorized: authorized))
+        guard authorized else {
+            return send(connection, status: "401 Unauthorized")
+        }
+        guard !name.contains("/"), let data = try? Data(contentsOf: root.appendingPathComponent(name)) else {
+            return send(connection, status: "404 Not Found")
+        }
+        let type = Self.contentType(URL(fileURLWithPath: name).pathExtension)
+        let body = method == "HEAD"
+        if let header = headers["range"], let range = Self.parse(range: header, count: data.count) {
+            send(
+                connection,
+                status: "206 Partial Content",
+                headers: [
+                    "Content-Type": type,
+                    "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound)/\(data.count)",
+                ],
+                body: body ? Data() : data.subdata(in: range.lowerBound..<(range.upperBound + 1)),
+                length: range.count
+            )
+        } else {
+            send(connection, status: "200 OK", headers: ["Content-Type": type], body: body ? Data() : data, length: data.count)
+        }
+    }
+
+    private func send(
+        _ connection: NWConnection,
+        status: String,
+        headers: [String: String] = [:],
+        body: Data = Data(),
+        length: Int = 0
+    ) {
+        var head = "HTTP/1.1 \(status)\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
+        for (name, value) in headers {
+            head += "\(name): \(value)\r\n"
+        }
+        var payload = Data((head + "\r\n").utf8)
+        payload.append(body)
+        connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    static func parse(range header: String, count: Int) -> ClosedRange<Int>? {
+        guard header.hasPrefix("bytes="), count > 0 else { return nil }
+        let bounds = header.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2, let lower = Int(bounds[0]), lower < count else { return nil }
+        let upper = Int(bounds[1]).map { min($0, count - 1) } ?? count - 1
+        return lower <= upper ? lower...upper : nil
+    }
+
+    static func contentType(_ fileExtension: String) -> String {
+        switch fileExtension {
+        case "flac": return "audio/flac"
+        case "mp3": return "audio/mpeg"
+        case "m4a": return "audio/mp4"
+        default: return "application/octet-stream"
+        }
+    }
+}
