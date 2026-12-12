@@ -1094,6 +1094,8 @@ Riesgos:
   - 401/403: falla la carga con ese estado, como un stream sin caché, y borra la entrada. Una
     pista revocada no suena desde la caché.
   - Servidor inalcanzable u otro estado: sirve la caché. Lo descargado sigue sonando sin red.
+  - Android hace ya la misma comprobación (`CachedStreamAuthorizationDataSource`, una por
+    apertura de una clave cacheada, 5 s de plazo).
 - **Capacidad.** `getCapabilities` devuelve `streamCache: true`, como Android. JS no la usa.
 - **Red no medida.** `NativeNetworkPathMonitor` expone `isUnmetered` (ni cara ni restringida por
   el modo de datos reducidos); antes de arrancar es `false`, como Android sin red activa.
