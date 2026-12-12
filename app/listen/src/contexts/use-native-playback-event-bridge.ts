@@ -6,10 +6,10 @@ import type { Track } from "@/contexts/player-types";
 import { createNativeEventAcknowledger } from "@/contexts/native-event-acknowledger";
 import { subscribeNativePlayerEvents } from "@/contexts/subscribe-native-player-events";
 import {
-  androidNativeEngine,
+  nativePlaybackEngine,
   isNativeOwnedQueueRevision,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 import type {
   EngineEventMap,
   EngineEventName,
@@ -54,7 +54,7 @@ export function nativeQueueNeedsAdoption(
   queueLength: number,
 ): boolean {
   if (!isNativeOwnedQueueRevision(event.revision)) return false;
-  if (!androidNativeEngine.isCurrentQueueRevision(event.revision ?? ""))
+  if (!nativePlaybackEngine.isCurrentQueueRevision(event.revision ?? ""))
     return true;
   return typeof event.queueSize === "number" && event.queueSize > queueLength;
 }
@@ -284,8 +284,8 @@ export function useNativePlaybackEventBridge({
     <K extends EngineEventName>(eventName: K, payload: EngineEventMap[K]) => {
       if (
         setMixState &&
-        androidNativeEngine.isCurrentQueueRevision &&
-        !androidNativeEngine.isCurrentQueueRevision(payload.revision)
+        nativePlaybackEngine.isCurrentQueueRevision &&
+        !nativePlaybackEngine.isCurrentQueueRevision(payload.revision)
       )
         return;
       if (eventName === "positionChanged") {
@@ -472,9 +472,9 @@ export function useNativePlaybackEventBridge({
 
   const reconcileNativePlayback = useCallback(
     (options: PlaybackStateOptions = {}) => {
-      if (!shouldUseAndroidNativePlayer()) return;
+      if (!shouldUseNativePlayer()) return;
       setMixState?.(null);
-      void androidNativeEngine.getState().then((state) => {
+      void nativePlaybackEngine.getState().then((state) => {
         // getState() itself swallows native-bridge failures and resolves
         // null rather than rejecting — nothing else surfaces that, so
         // reconciliation would otherwise fail silently on every foreground.
@@ -531,7 +531,7 @@ export function useNativePlaybackEventBridge({
   );
 
   useEffect(() => {
-    if (!shouldUseAndroidNativePlayer()) return;
+    if (!shouldUseNativePlayer()) return;
     let disposed = false;
     const resumeAuthorizationCoordinator =
       createNativeResumeAuthorizationCoordinator(
@@ -540,7 +540,7 @@ export function useNativePlaybackEventBridge({
       );
     resumeAuthorizationCoordinatorRef.current = resumeAuthorizationCoordinator;
     const acknowledger = createNativeEventAcknowledger((sequence) => {
-      void androidNativeEngine.acknowledgeEvents(sequence);
+      void nativePlaybackEngine.acknowledgeEvents(sequence);
     }, NATIVE_EVENT_ACK_DELAY_MS);
     const observeDurable = (eventName: string, payload: unknown) => {
       if (DURABLE_NATIVE_EVENTS.has(eventName)) {
@@ -550,7 +550,7 @@ export function useNativePlaybackEventBridge({
     let subscription: ReturnType<typeof subscribeNativePlayerEvents> | null =
       null;
     const attach = () =>
-      subscribeNativePlayerEvents(androidNativeEngine, {
+      subscribeNativePlayerEvents(nativePlaybackEngine, {
         positionChanged: (event) => {
           if (disposed) return;
           onNativePosition(event);
@@ -580,7 +580,7 @@ export function useNativePlaybackEventBridge({
             return;
           }
           onNativeTrackChange(event);
-          androidNativeEngine.planAhead(event.index);
+          nativePlaybackEngine.planAhead(event.index);
           observeDurable("trackChanged", event);
         },
         transitionStarted: (event) => {
@@ -625,7 +625,7 @@ export function useNativePlaybackEventBridge({
     // process died) replay before any live listener exists. Capacitor holds
     // live events until a listener attaches, so nothing newer can advance
     // the sequence watermark or replace the queue revision under them.
-    void androidNativeEngine
+    void nativePlaybackEngine
       .getDurableEvents()
       .then((events) => {
         if (disposed) return;
@@ -655,7 +655,7 @@ export function useNativePlaybackEventBridge({
         return attached.ready
           .then(() => {
             if (disposed) return;
-            return androidNativeEngine
+            return nativePlaybackEngine
               .drainEvents()
               .then((events) => {
                 if (disposed) return;

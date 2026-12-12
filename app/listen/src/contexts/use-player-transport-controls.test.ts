@@ -6,9 +6,9 @@ const engine = vi.hoisted(() => ({
   play: vi.fn(),
   fadeInAndPlay: vi.fn(),
 }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => false,
-  androidNativeEngine: {},
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: () => false,
+  nativePlaybackEngine: {},
 }));
 vi.mock("@/lib/capacitor-runtime", () => ({ isNative: false }));
 vi.mock("@/lib/gapless-player", () => ({

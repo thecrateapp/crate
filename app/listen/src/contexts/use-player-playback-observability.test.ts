@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Track } from "@/contexts/player-types";
 import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
-import { isPlayReportedNatively } from "@/lib/android-native-engine";
+import { isPlayReportedNatively } from "@/lib/native-playback-engine";
 import { isCastSessionActive } from "@/lib/cast-sender";
 import { usePlayerPlaybackObservability } from "./use-player-playback-observability";
 
@@ -69,8 +69,8 @@ vi.mock("@/lib/playback-provenance", () => ({
   getPlaybackDeliveryProvenance: vi.fn(() => null),
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: vi.fn(() => false),
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: vi.fn(() => false),
   isPlayReportedNatively: vi.fn(() => false),
 }));
 

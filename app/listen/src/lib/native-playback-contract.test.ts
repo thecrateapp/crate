@@ -486,8 +486,8 @@ describe("native playback client against the fixtures", () => {
   });
 
   async function engine() {
-    const module = await import("@/lib/android-native-engine");
-    const instance = module.androidNativeEngine;
+    const module = await import("@/lib/native-playback-engine");
+    const instance = module.nativePlaybackEngine;
     instance.adoptPersistedQueueRevision("queue-rev-1");
     return instance;
   }

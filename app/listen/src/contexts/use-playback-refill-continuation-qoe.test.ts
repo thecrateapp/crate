@@ -2,8 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaySource, Track } from "./player-types";
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => false,
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: () => false,
 }));
 vi.mock("@/lib/radio-continuation", () => ({
   fetchContinuationBatch: vi.fn(),

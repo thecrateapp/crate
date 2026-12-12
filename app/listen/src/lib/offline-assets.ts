@@ -191,7 +191,7 @@ export async function clearOfflineAssets(profileKey: string): Promise<void> {
 export function getOfflineNativePlaybackUrl(
   track: OfflineTrackIdentityInput,
   storageId?: string | null,
-  options: { target?: "webview" | "android-native" } = {},
+  options: { target?: "webview" | "native" } = {},
 ): string | null {
   return getNativeOfflinePlaybackUrl(track, storageId, options);
 }

@@ -16,9 +16,9 @@ import {
   stop as gpStop,
 } from "@/lib/gapless-player";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 
 const SOFT_PAUSE_FADE_MS = 220;
 const AUTOPLAY_TIMEOUT_MS = 2500;
@@ -164,7 +164,7 @@ export function useRestoreOnMount({
 
     if (!stored.queue.length) {
       // Nothing persisted, but a car may have started a queue meanwhile.
-      if (shouldUseAndroidNativePlayer()) void adoptNativeOwnedQueue?.();
+      if (shouldUseNativePlayer()) void adoptNativeOwnedQueue?.();
       return;
     }
 
@@ -176,7 +176,7 @@ export function useRestoreOnMount({
     pendingRestoreTimeRef.current =
       stored.currentTime > 0 ? stored.currentTime : 0;
 
-    if (shouldUseAndroidNativePlayer()) {
+    if (shouldUseNativePlayer()) {
       gpPause();
       gpStop();
       gpLoadQueue([], 0);
@@ -203,9 +203,9 @@ export function useRestoreOnMount({
       // authorization (resumeAuthorizationRequired), which re-supplies this
       // queue at native's index and position. Pushing the persisted cursor
       // here would rewind the listener to the track the screen went off on.
-      androidNativeEngine.adoptPersistedQueueRevision(nativeRevision);
+      nativePlaybackEngine.adoptPersistedQueueRevision(nativeRevision);
       const queueAtMount = queueRef.current;
-      void androidNativeEngine.getState().then(async (state) => {
+      void nativePlaybackEngine.getState().then(async (state) => {
         // The listener started something else while native answered.
         if (queueRef.current !== queueAtMount) return;
         if (state && state.revision === nativeRevision && state.queueSize > 0) {
@@ -215,7 +215,7 @@ export function useRestoreOnMount({
         // the WebView was gone belongs to native: keep it playing rather
         // than replacing it with the persisted one, and adopt it as the
         // app's queue so the queue view shows what the car plays.
-        const nativeOwned = await androidNativeEngine.getNativeOwnedQueue();
+        const nativeOwned = await nativePlaybackEngine.getNativeOwnedQueue();
         if (queueRef.current !== queueAtMount) return;
         if (nativeOwned) {
           await adoptNativeOwnedQueue?.();

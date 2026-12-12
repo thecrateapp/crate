@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PlaySource, Track } from "./player-types";
-import type { NativeOwnedQueueSnapshot } from "@/lib/android-native-engine";
+import type { NativeOwnedQueueSnapshot } from "@/lib/native-playback-engine";
 
 const engine = vi.hoisted(() => ({
   revision: "js:persisted",
@@ -10,9 +10,9 @@ const engine = vi.hoisted(() => ({
   adoptNativeOwnedQueue: vi.fn(),
   currentQueueRevision: vi.fn(),
 }));
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: engine,
-  shouldUseAndroidNativePlayer: () => true,
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: engine,
+  shouldUseNativePlayer: () => true,
 }));
 
 import {

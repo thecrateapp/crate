@@ -12,12 +12,13 @@ import {
   type EqualizerSnapshot,
 } from "@/lib/equalizer-prefs";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 import { eqModeOf, reportResolvedEqualizer } from "@/lib/desktop-control";
 import { setEqualizer as engineSetEqualizer } from "@/lib/gapless-player";
 import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
+import { nativeCapabilities } from "@/lib/native-playback-runtime";
 
 const FLAT_GAINS: EqGains = new Array(EQ_BAND_COUNT).fill(0);
 export function useEqualizerSnapshotState() {
@@ -113,9 +114,10 @@ export function useEqualizerRuntime(currentTrack: Track | undefined) {
   }, [effectiveEq, effectiveGains, snapshot, trackGenre]);
 
   useEffect(() => {
-    if (shouldUseAndroidNativePlayer()) {
+    if (shouldUseNativePlayer()) {
       engineSetEqualizer(false, FLAT_GAINS);
-      void androidNativeEngine
+      if (!nativeCapabilities().eq) return;
+      void nativePlaybackEngine
         .setEq(snapshot.enabled, [...effectiveGains], 80)
         .catch((error) => {
           console.error("[native-player] failed to apply equalizer:", error);

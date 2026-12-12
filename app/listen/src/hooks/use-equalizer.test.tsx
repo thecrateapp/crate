@@ -49,9 +49,9 @@ vi.mock("@/hooks/use-equalizer-runtime", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => engine.android,
-  androidNativeEngine: { setEq: engine.setEq },
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: () => engine.android,
+  nativePlaybackEngine: { setEq: engine.setEq },
 }));
 
 vi.mock("@/lib/gapless-player", () => ({

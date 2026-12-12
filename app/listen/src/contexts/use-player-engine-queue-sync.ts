@@ -15,10 +15,10 @@ import {
   setSingleMode as gpSetSingleMode,
 } from "@/lib/gapless-player";
 import {
-  androidNativeEngine,
-  isAndroidNativePlayerAvailable,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 import { primeOfflineRuntimeProfile } from "@/lib/offline";
 import { createQueueRevision } from "@/lib/playback-engine";
 import { getNativeCrossfadeMs } from "@/lib/player-playback-prefs";
@@ -50,8 +50,8 @@ function silenceGaplessEngine() {
 }
 
 function stopNativeEngineIfAvailable(context: string) {
-  if (!isAndroidNativePlayerAvailable()) return;
-  void androidNativeEngine.stop().catch((error) => {
+  if (!isNativePlayerAvailable()) return;
+  void nativePlaybackEngine.stop().catch((error) => {
     console.error(`[native-player] failed to stop ${context}:`, error);
   });
 }
@@ -112,7 +112,7 @@ export function usePlayerEngineQueueSync({
         return;
       }
 
-      if (shouldUseAndroidNativePlayer()) {
+      if (shouldUseNativePlayer()) {
         silenceGaplessEngine();
         const targetTrack = nextQueue[nextIndex];
         const knownDuration =
@@ -156,10 +156,10 @@ export function usePlayerEngineQueueSync({
             volume: 1,
             playSource: playSourceRef.current,
             shuffle: shuffleRef.current,
-            target: "android-native",
+            target: "native",
           });
           if (!isCurrentSync()) return;
-          return androidNativeEngine.loadQueue(snapshot);
+          return nativePlaybackEngine.loadQueue(snapshot);
         })().catch((error) => {
           if (!isCurrentSync()) return;
           console.error("[native-player] failed to sync queue:", error);

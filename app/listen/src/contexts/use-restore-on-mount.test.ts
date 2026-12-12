@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MutableRefObject } from "react";
 
 const nativePlayerMock = vi.hoisted(() => ({
-  shouldUseAndroidNativePlayer: vi.fn(() => false),
+  shouldUseNativePlayer: vi.fn(() => false),
   adoptPersistedQueueRevision: vi.fn(),
   getState: vi.fn(),
   getNativeOwnedQueue: vi.fn(),
@@ -21,9 +21,9 @@ vi.mock("@/lib/gapless-player", () => ({
   stop: vi.fn(),
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: nativePlayerMock.shouldUseAndroidNativePlayer,
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: nativePlayerMock.shouldUseNativePlayer,
+  nativePlaybackEngine: {
     adoptPersistedQueueRevision: nativePlayerMock.adoptPersistedQueueRevision,
     getState: nativePlayerMock.getState,
     getNativeOwnedQueue: nativePlayerMock.getNativeOwnedQueue,
@@ -112,7 +112,7 @@ beforeEach(() => {
     if (typeof fn === "function" && "mockClear" in fn)
       (fn as { mockClear: () => void }).mockClear();
   });
-  nativePlayerMock.shouldUseAndroidNativePlayer.mockReturnValue(false);
+  nativePlayerMock.shouldUseNativePlayer.mockReturnValue(false);
   nativePlayerMock.adoptPersistedQueueRevision.mockClear();
   nativePlayerMock.getState.mockReset();
   nativePlayerMock.getNativeOwnedQueue.mockReset();
@@ -152,7 +152,7 @@ describe("useRestoreOnMount", () => {
   });
 
   it("restores through the native player without starting a gapless stream", () => {
-    nativePlayerMock.shouldUseAndroidNativePlayer.mockReturnValue(true);
+    nativePlayerMock.shouldUseNativePlayer.mockReturnValue(true);
     setStored([TRACK_A, TRACK_B], 1, 12, true);
     const opts = createOptions();
 
@@ -186,7 +186,7 @@ describe("useRestoreOnMount", () => {
     });
 
     beforeEach(() => {
-      nativePlayerMock.shouldUseAndroidNativePlayer.mockReturnValue(true);
+      nativePlayerMock.shouldUseNativePlayer.mockReturnValue(true);
     });
 
     it("leaves the queue to native when its checkpoint is the persisted queue", async () => {

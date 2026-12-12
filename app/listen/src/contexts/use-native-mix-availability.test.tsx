@@ -5,8 +5,8 @@ import { useNativeMixAvailability } from "./use-native-mix-availability";
 import { usePlayerRuntimeState } from "./use-player-runtime-state";
 
 const flags = vi.hoisted(() => ({ native: true, cast: false }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => flags.native,
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: () => flags.native,
 }));
 vi.mock("@/lib/cast-sender", () => ({ isCastSessionActive: () => flags.cast }));
 vi.mock("@/lib/gapless-player", () => ({ initPlayer: () => ({}) }));

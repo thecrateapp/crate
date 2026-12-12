@@ -15,9 +15,9 @@ import {
   removeTrack as gpRemoveTrack,
 } from "@/lib/gapless-player";
 import {
-  androidNativeEngine as nativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 
 const JAM_EXPLICIT_SYNC_TOLERANCE_SECONDS = 0.005;
 
@@ -183,7 +183,7 @@ export function usePlayerJamQueueSync({
         const jamQueueSyncRevision = ++jamQueueSyncRevisionRef.current;
         if (options?.queueOnly && activeTrackMatches && currentTrack) {
           const edits = planQueueEdits(queueRef.current, tracks);
-          if (shouldUseAndroidNativePlayer()) {
+          if (shouldUseNativePlayer()) {
             const applyNativeEdits = async () => {
               for (const edit of edits) {
                 if (jamQueueSyncRevisionRef.current !== jamQueueSyncRevision) {
@@ -203,7 +203,7 @@ export function usePlayerJamQueueSync({
                   const engineTrack = await toFreshEngineTrack(
                     edit.track,
                     undefined,
-                    { target: "android-native" },
+                    { target: "native" },
                   );
                   if (
                     jamQueueSyncRevisionRef.current !== jamQueueSyncRevision

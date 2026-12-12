@@ -32,8 +32,8 @@ vi.mock("@/lib/capacitor-runtime", () => ({
   },
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => false,
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: () => false,
 }));
 
 vi.mock("@/lib/api", () => ({

@@ -1,6 +1,6 @@
-import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { PluginListenerHandle } from "@capacitor/core";
 
-import { isAndroidNative } from "@/lib/capacitor-runtime";
+import { requestAndroidPlaybackNotificationPermission } from "@/lib/android-native-notifications";
 import type {
   EngineAppendedTrack,
   EngineContinuationContext,
@@ -14,10 +14,15 @@ import type {
   EngineTransitionPlan,
   PlaybackEngine,
 } from "@/lib/playback-engine";
-import type {
-  CrateNativePlaybackPlugin,
-  NativeQueueTrack,
+import {
+  getNativePlaybackPlugin,
+  type NativeQueueTrack,
 } from "@/lib/native-playback-plugin";
+import {
+  isNativePlayerAvailable,
+  nativePlayerPlatform,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-runtime";
 import {
   beginNativePlaybackIntent,
   cancelNativePlaybackRecoveryIntent,
@@ -38,11 +43,9 @@ import {
 import {
   getCrossfadeDurationPreference,
   NATIVE_PLAYER_DISABLED_KEY,
-  registerNativeMixRuntime,
 } from "@/lib/player-playback-prefs";
 import { actualNativeMixState } from "./native-mix-state";
 
-const NATIVE_PLAYER_CROSSFADE_KEY = "crate-native-player-crossfade-enabled";
 const NATIVE_SMART_MIX_KILL_SWITCH_KEY = "crate-native-smart-mix-kill-switch";
 const NATIVE_PLAYER_EQ_KEY = "crate-native-player-eq-enabled";
 const NATIVE_READY_PROBE_DELAYS_MS = [0, 100, 250] as const;
@@ -58,8 +61,11 @@ const LOCAL_SMART_MIX_CROSSFADE_MS = (() => {
     : 3000;
 })();
 
-export type AndroidNativeSmartMixCapabilities = SmartMixCapabilities;
+export type NativeSmartMixCapabilities = SmartMixCapabilities;
 export type { NativeQueueTrack };
+// Gating lives in the runtime module; re-exported so consumers (and the test
+// doubles that replace this module) keep one import for the native player.
+export { isNativePlayerAvailable, shouldUseNativePlayer };
 
 /** A native-owned queue (a car started it) with what JS needs to adopt it. */
 export type NativeOwnedQueueSnapshot = EngineState & {
@@ -92,38 +98,20 @@ export function isNativeOwnedQueueRevision(
 }
 
 /**
- * True while the Android native player holds a queue native owns, adopted
+ * True while the native player holds a queue native owns, adopted
  * or not: native reports its plays (`NativePlayReporter`, Android Auto D4),
  * so JS's play tracker must not.
  */
 export function isPlayReportedNatively(): boolean {
   return (
-    shouldUseAndroidNativePlayer() &&
-    isNativeOwnedQueueRevision(androidNativeEngine.currentQueueRevision())
+    shouldUseNativePlayer() &&
+    isNativeOwnedQueueRevision(nativePlaybackEngine.currentQueueRevision())
   );
 }
 
-const nativePlayback = registerPlugin<CrateNativePlaybackPlugin>(
-  "CrateNativePlayback",
-);
+const nativePlayback = getNativePlaybackPlugin();
 
-export function isAndroidNativePlayerAvailable(): boolean {
-  return isAndroidNative;
-}
-
-registerNativeMixRuntime(isAndroidNativePlayerAvailable);
-
-export function shouldUseAndroidNativePlayer(): boolean {
-  if (!isAndroidNativePlayerAvailable()) return false;
-  try {
-    localStorage.removeItem(NATIVE_PLAYER_CROSSFADE_KEY);
-    return localStorage.getItem(NATIVE_PLAYER_DISABLED_KEY) !== "true";
-  } catch {
-    return true;
-  }
-}
-
-export function setAndroidNativePlayerEnabled(enabled: boolean): void {
+export function setNativePlayerEnabled(enabled: boolean): void {
   try {
     if (enabled) {
       localStorage.removeItem(NATIVE_PLAYER_DISABLED_KEY);
@@ -144,8 +132,8 @@ export function continuationWithModes(
   const allowLongBeatmatch = continuationLongBeatmatch(capabilities);
   if (
     !context ||
-    (context.allowBeatmatch === capabilities.androidBeatmatch &&
-      context.allowBassHandoff === capabilities.androidBassHandoff &&
+    (context.allowBeatmatch === capabilities.nativeBeatmatch &&
+      context.allowBassHandoff === capabilities.nativeBassHandoff &&
       context.allowLongBeatmatch === allowLongBeatmatch &&
       context.plannerVersion === plannerVersion)
   ) {
@@ -153,20 +141,20 @@ export function continuationWithModes(
   }
   return {
     ...context,
-    allowBeatmatch: capabilities.androidBeatmatch,
-    allowBassHandoff: capabilities.androidBassHandoff,
+    allowBeatmatch: capabilities.nativeBeatmatch,
+    allowBassHandoff: capabilities.nativeBassHandoff,
     allowLongBeatmatch,
     plannerVersion,
   };
 }
 
-export function setAndroidNativeSmartMixCapabilities(
-  capabilities: AndroidNativeSmartMixCapabilities,
+export function setNativeSmartMixCapabilities(
+  capabilities: NativeSmartMixCapabilities,
 ): void {
   setSmartMixCapabilities(capabilities);
 }
 
-export function setAndroidNativeSmartMixKillSwitch(enabled: boolean): void {
+export function setNativeSmartMixKillSwitch(enabled: boolean): void {
   try {
     if (enabled) {
       localStorage.setItem(NATIVE_SMART_MIX_KILL_SWITCH_KEY, "true");
@@ -178,7 +166,7 @@ export function setAndroidNativeSmartMixKillSwitch(enabled: boolean): void {
   }
 }
 
-function isAndroidNativeSmartMixKilled(): boolean {
+function isNativeSmartMixKilled(): boolean {
   try {
     return localStorage.getItem(NATIVE_SMART_MIX_KILL_SWITCH_KEY) === "true";
   } catch {
@@ -187,16 +175,16 @@ function isAndroidNativeSmartMixKilled(): boolean {
 }
 
 function effectiveNativeCrossfadeMs(requestedMs: number): number {
-  if (requestedMs <= 0 || isAndroidNativeSmartMixKilled()) return 0;
+  if (requestedMs <= 0 || isNativeSmartMixKilled()) return 0;
   if (LOCAL_SMART_MIX_TEST_ENABLED) return LOCAL_SMART_MIX_CROSSFADE_MS;
   const capabilities = getSmartMixCapabilities();
-  if (!capabilities.available || !capabilities.androidNativeCrossfade) {
+  if (!capabilities.available || !capabilities.nativeCrossfade) {
     return 0;
   }
   return requestedMs;
 }
 
-export function isAndroidNativeEqEnabled(): boolean {
+export function isNativeEqEnabled(): boolean {
   try {
     return localStorage.getItem(NATIVE_PLAYER_EQ_KEY) !== "false";
   } catch {
@@ -204,7 +192,7 @@ export function isAndroidNativeEqEnabled(): boolean {
   }
 }
 
-export class AndroidNativeEngine implements PlaybackEngine {
+export class NativePlaybackEngine implements PlaybackEngine {
   private readyPromise: Promise<void> | null = null;
   private queueRevision = "";
   private queueGeneration = 0;
@@ -237,7 +225,7 @@ export class AndroidNativeEngine implements PlaybackEngine {
     this.continuationContext = undefined;
     this.continuationCursor = null;
     invalidatePlaybackContinuationToken();
-    if (isAndroidNativePlayerAvailable()) {
+    if (isNativePlayerAvailable()) {
       void Promise.resolve(nativePlayback.setContinuation({ token: "" })).catch(
         (error) => {
           console.warn(
@@ -376,16 +364,8 @@ export class AndroidNativeEngine implements PlaybackEngine {
   private async ensureNotificationPermission(): Promise<void> {
     if (this.notificationPermissionPrompted) return;
     this.notificationPermissionPrompted = true;
-
-    try {
-      const permissions = await nativePlayback.checkPermissions();
-      if (permissions.notifications === "granted") return;
-      await nativePlayback.requestPermissions({
-        permissions: ["notifications"],
-      });
-    } catch {
-      // Notification permission is best-effort; playback must keep working if declined.
-    }
+    if (nativePlayerPlatform() !== "android") return;
+    await requestAndroidPlaybackNotificationPermission(nativePlayback);
   }
 
   async loadQueue(snapshot: EngineQueueSnapshot): Promise<EngineState> {
@@ -749,7 +729,7 @@ export class AndroidNativeEngine implements PlaybackEngine {
     rampMs?: number,
   ): Promise<EngineState> {
     await this.ensureReady();
-    if (!isAndroidNativeEqEnabled()) {
+    if (!isNativeEqEnabled()) {
       return nativePlayback.setEq({ enabled: false, gains: [], rampMs: 0 });
     }
     return nativePlayback.setEq({ enabled, gains, rampMs });
@@ -928,4 +908,4 @@ export class AndroidNativeEngine implements PlaybackEngine {
   }
 }
 
-export const androidNativeEngine = new AndroidNativeEngine();
+export const nativePlaybackEngine = new NativePlaybackEngine();

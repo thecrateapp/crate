@@ -4,6 +4,7 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 
 import { api, apiUrl, getApiAuthHeaders } from "@/lib/api";
 import { isAndroidNative, isIosNative } from "@/lib/capacitor-runtime";
+import { nativePlayerPlatform } from "@/lib/native-playback-runtime";
 import { recordDevLog } from "@/lib/dev-logs";
 import { isOfflineNativeRuntime } from "@/lib/offline-runtime";
 import { isTauriRuntime } from "@/lib/platform";
@@ -691,7 +692,7 @@ export async function clearNativeOfflineAssets(
 export function getNativeOfflinePlaybackUrl(
   track: OfflineTrackIdentityInput,
   storageId?: string | null,
-  options: { target?: "webview" | "android-native" } = {},
+  options: { target?: "webview" | "native" } = {},
 ): string | null {
   if (!isOfflineNativeRuntime) return null;
   const profileKey = getActiveOfflineProfileKey();
@@ -701,7 +702,8 @@ export function getNativeOfflinePlaybackUrl(
     .map((alias) => assets[alias])
     .find(Boolean);
   if (!entry || entry.state === "deleting") return null;
-  return options.target === "android-native"
+  // A native engine opens the file itself; the WebView needs its bridged URL.
+  return options.target === "native" && nativePlayerPlatform() !== null
     ? entry.uri || null
     : entry.playbackUrl || null;
 }

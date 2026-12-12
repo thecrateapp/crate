@@ -6,7 +6,7 @@ import { cancelNativePlaybackRecoveryIntent } from "@/lib/native-playback-intent
 
 const mocks = vi.hoisted(() => ({
   refreshAuthToken: vi.fn(),
-  shouldUseAndroidNativePlayer: vi.fn(() => true),
+  shouldUseNativePlayer: vi.fn(() => true),
   toStartupEngineQueueSnapshot: vi.fn(),
   loadQueue: vi.fn(),
   toastError: vi.fn(),
@@ -16,9 +16,9 @@ vi.mock("@/lib/api", () => ({
   refreshAuthToken: mocks.refreshAuthToken,
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: { loadQueue: mocks.loadQueue },
-  shouldUseAndroidNativePlayer: mocks.shouldUseAndroidNativePlayer,
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: { loadQueue: mocks.loadQueue },
+  shouldUseNativePlayer: mocks.shouldUseNativePlayer,
 }));
 
 vi.mock("@/contexts/player-engine-adapter", () => ({
@@ -60,7 +60,7 @@ describe("useNativeBufferingRecovery", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     mocks.refreshAuthToken.mockResolvedValue(false);
-    mocks.shouldUseAndroidNativePlayer.mockReturnValue(true);
+    mocks.shouldUseNativePlayer.mockReturnValue(true);
   });
 
   it("clears a pending buffering watchdog when playback is cancelled", () => {
@@ -315,7 +315,7 @@ describe("useNativeBufferingRecovery", () => {
         positionMs: 23_000,
         autoplay: false,
         crossfadeMs: 6_000,
-        target: "android-native",
+        target: "native",
       }),
     );
     expect(mocks.loadQueue).toHaveBeenCalledOnce();

@@ -15,9 +15,27 @@ vi.mock("@/lib/api", () => ({
   api: apiMock,
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  isAndroidNativePlayerAvailable: () => true,
-  setAndroidNativeSmartMixCapabilities: setSmartMixCapabilities,
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => true,
+  setNativeSmartMixCapabilities: setSmartMixCapabilities,
+}));
+
+const engineCapabilities = vi.hoisted(() => ({
+  value: {
+    platform: "android" as const,
+    contractVersion: 1,
+    crossfade: true,
+    eq: true,
+    beatmatch: true,
+    bassHandoff: true,
+    streamCache: true,
+    nativePlayReporting: true,
+  },
+}));
+
+vi.mock("@/lib/native-playback-runtime", () => ({
+  loadNativeCapabilities: async () => engineCapabilities.value,
+  nativeCapabilities: () => engineCapabilities.value,
 }));
 
 vi.mock("@/app-shell/AppProviders", () => ({
@@ -88,15 +106,102 @@ describe("AuthenticatedApp", () => {
     });
     expect(setSmartMixCapabilities).toHaveBeenCalledWith({
       available: true,
-      androidNativeCrossfade: true,
-      androidBeatmatch: false,
-      androidBassHandoff: false,
-      androidLongBeatmatch: false,
+      nativeCrossfade: true,
+      nativeBeatmatch: false,
+      nativeBassHandoff: false,
+      nativeLongBeatmatch: false,
       plannerVersion: "smart-mix-v2",
       // An older server lists no planners and recommends none for Listen.
       plannerVersions: [],
       listenPlannerVersion: null,
     });
+  });
+
+  it("prefers the platform-neutral native Smart Mix fields", async () => {
+    apiMock.mockResolvedValue({
+      smart_mix: {
+        available: true,
+        planner_version: "smart-mix-v2",
+        android_native_crossfade: true,
+        android_beatmatch: true,
+        android_bass_handoff: true,
+        native_beatmatch: false,
+        native_bass_handoff: false,
+      },
+    });
+
+    render(<AuthenticatedApp />);
+
+    await waitFor(() => {
+      expect(setSmartMixCapabilities).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nativeCrossfade: true,
+          nativeBeatmatch: false,
+          nativeBassHandoff: false,
+        }),
+      );
+    });
+  });
+
+  it("falls back to the android Smart Mix fields of older servers", async () => {
+    apiMock.mockResolvedValue({
+      smart_mix: {
+        available: true,
+        planner_version: "smart-mix-v2",
+        android_native_crossfade: true,
+        android_beatmatch: true,
+        android_bass_handoff: true,
+      },
+    });
+
+    render(<AuthenticatedApp />);
+
+    await waitFor(() => {
+      expect(setSmartMixCapabilities).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nativeBeatmatch: true,
+          nativeBassHandoff: true,
+        }),
+      );
+    });
+  });
+
+  it("drops Smart Mix modes the native engine does not support", async () => {
+    const supported = engineCapabilities.value;
+    engineCapabilities.value = {
+      ...supported,
+      beatmatch: false,
+      bassHandoff: false,
+    };
+    apiMock.mockResolvedValue({
+      smart_mix: {
+        available: true,
+        planner_version: "smart-mix-v2",
+        android_native_crossfade: true,
+        android_beatmatch: true,
+        android_bass_handoff: true,
+        android_long_beatmatch: true,
+        native_beatmatch: true,
+        native_bass_handoff: true,
+      },
+    });
+
+    try {
+      render(<AuthenticatedApp />);
+
+      await waitFor(() => {
+        expect(setSmartMixCapabilities).toHaveBeenCalledWith(
+          expect.objectContaining({
+            nativeCrossfade: true,
+            nativeBeatmatch: false,
+            nativeBassHandoff: false,
+            nativeLongBeatmatch: false,
+          }),
+        );
+      });
+    } finally {
+      engineCapabilities.value = supported;
+    }
   });
 
   it("reads the planners and the one recommended for Listen", async () => {
@@ -155,7 +260,7 @@ describe("AuthenticatedApp", () => {
 
     await waitFor(() => {
       expect(setSmartMixCapabilities).toHaveBeenCalledWith(
-        expect.objectContaining({ androidLongBeatmatch: true }),
+        expect.objectContaining({ nativeLongBeatmatch: true }),
       );
     });
   });

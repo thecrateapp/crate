@@ -38,10 +38,10 @@ vi.mock("@/lib/gapless-player", () => ({
   stop: vi.fn(),
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: { stop: vi.fn() },
-  isAndroidNativePlayerAvailable: vi.fn(() => false),
-  shouldUseAndroidNativePlayer: vi.fn(() => false),
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: { stop: vi.fn() },
+  isNativePlayerAvailable: vi.fn(() => false),
+  shouldUseNativePlayer: vi.fn(() => false),
 }));
 
 vi.mock("@/lib/offline", () => ({

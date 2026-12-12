@@ -7,9 +7,9 @@ import { toStartupEngineQueueSnapshot } from "@/contexts/player-engine-adapter";
 import { getStreamUrl } from "@/contexts/player-utils";
 import { refreshAuthToken } from "@/lib/api";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 import type { EngineEventMap } from "@/lib/playback-engine";
 import { createQueueRevision } from "@/lib/playback-engine";
 import { recordDevLog } from "@/lib/dev-logs";
@@ -157,7 +157,7 @@ export function useNativeBufferingRecovery({
       index?: number;
       positionMs?: number;
     }) => {
-      if (!shouldUseAndroidNativePlayer()) return false;
+      if (!shouldUseNativePlayer()) return false;
       const intentGeneration =
         options.intentGeneration ?? captureNativePlaybackRecoveryIntent();
       const isCurrentIntent = () =>
@@ -208,18 +208,18 @@ export function useNativeBufferingRecovery({
           volume: lastNonZeroVolumeRef.current,
           playSource: playSourceRef.current,
           shuffle: shuffleRef.current,
-          target: "android-native",
+          target: "native",
         });
         if (!isCurrentIntent()) return false;
-        await androidNativeEngine.loadQueue(snapshot);
+        await nativePlaybackEngine.loadQueue(snapshot);
         const cancellation =
           nativePlaybackRecoveryCancellationSince(intentGeneration);
         if (cancellation === "pause") {
-          await androidNativeEngine.pause();
+          await nativePlaybackEngine.pause();
           return false;
         }
         if (cancellation === "stop") {
-          await androidNativeEngine.stop();
+          await nativePlaybackEngine.stop();
           return false;
         }
         if (cancellation === "superseded") return false;
@@ -354,7 +354,7 @@ export function useNativeBufferingRecovery({
   const retryNativePlaybackAfterAuthError = useCallback(
     (nativeError: EngineEventMap["error"]): boolean => {
       if (nativeError.httpStatus !== 401) return false;
-      if (!shouldUseAndroidNativePlayer()) return false;
+      if (!shouldUseNativePlayer()) return false;
 
       const queueSnapshot = queueRef.current;
       if (queueSnapshot.length === 0) return false;
@@ -397,14 +397,14 @@ export function useNativeBufferingRecovery({
           volume: lastNonZeroVolumeRef.current,
           playSource: playSourceRef.current,
           shuffle: shuffleRef.current,
-          target: "android-native",
+          target: "native",
         });
         if (!isNativePlaybackRecoveryIntentCurrent(intentGeneration)) return;
-        await androidNativeEngine.loadQueue(snapshot);
+        await nativePlaybackEngine.loadQueue(snapshot);
         const cancellation =
           nativePlaybackRecoveryCancellationSince(intentGeneration);
-        if (cancellation === "pause") await androidNativeEngine.pause();
-        if (cancellation === "stop") await androidNativeEngine.stop();
+        if (cancellation === "pause") await nativePlaybackEngine.pause();
+        if (cancellation === "stop") await nativePlaybackEngine.stop();
       })().catch((error) => {
         if (nativeAuthRetryKeyRef.current === retryKey) {
           nativeAuthRetryKeyRef.current = null;

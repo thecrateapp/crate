@@ -2,9 +2,9 @@ import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { notify } from "@crate/ui/lib/notify";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 import { continuationDescriptor } from "@/lib/playback-continuation";
 import { getEffectivePlaybackDeliveryPolicy } from "@/lib/player-playback-prefs";
 import {
@@ -310,13 +310,13 @@ export function usePlayerPlaybackRuntime({
       publishContinuationCursor: (source, authoritative) => {
         const radio = source.radio;
         if (
-          !shouldUseAndroidNativePlayer() ||
+          !shouldUseNativePlayer() ||
           source !== playSourceRef.current ||
           !radio?.continuationSessionId ||
           !queueReadinessRef.current.ready
         )
           return;
-        return androidNativeEngine.setContinuationCursor(
+        return nativePlaybackEngine.setContinuationCursor(
           {
             sessionId: radio.continuationSessionId,
             batchIndex: radio.continuationBatchIndex ?? 0,
@@ -364,10 +364,10 @@ export function usePlayerPlaybackRuntime({
   });
 
   useEffect(() => {
-    if (!shouldUseAndroidNativePlayer() || !queueReadinessRef.current.ready)
+    if (!shouldUseNativePlayer() || !queueReadinessRef.current.ready)
       return;
     const capabilities = getSmartMixCapabilities();
-    void androidNativeEngine
+    void nativePlaybackEngine
       .setContinuationContext({
         source: shuffle
           ? "shuffle"
@@ -375,8 +375,8 @@ export function usePlayerPlaybackRuntime({
             ? "radio"
             : "infinite",
         preferredDurationMs: effectiveCrossfadeMsRef.current,
-        allowBeatmatch: capabilities.androidBeatmatch,
-        allowBassHandoff: capabilities.androidBassHandoff,
+        allowBeatmatch: capabilities.nativeBeatmatch,
+        allowBassHandoff: capabilities.nativeBassHandoff,
         allowLongBeatmatch: continuationLongBeatmatch(capabilities),
         plannerVersion: continuationPlanner(capabilities),
         delivery: getEffectivePlaybackDeliveryPolicy(playbackDeliveryPolicy),

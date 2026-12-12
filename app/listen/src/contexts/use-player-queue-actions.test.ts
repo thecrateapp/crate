@@ -5,7 +5,7 @@ const {
   androidLoadQueueMock,
   androidInsertTrackMock,
   androidRemoveTrackMock,
-  shouldUseAndroidNativePlayerMock,
+  shouldUseNativePlayerMock,
   castPauseMock,
   castPlayMock,
   castQueueNextMock,
@@ -21,7 +21,7 @@ const {
   androidLoadQueueMock: vi.fn(),
   androidInsertTrackMock: vi.fn(),
   androidRemoveTrackMock: vi.fn(),
-  shouldUseAndroidNativePlayerMock: vi.fn(() => false),
+  shouldUseNativePlayerMock: vi.fn(() => false),
   castPauseMock: vi.fn(),
   castPlayMock: vi.fn(),
   castQueueNextMock: vi.fn(),
@@ -55,16 +55,16 @@ vi.mock("@/contexts/player-engine-adapter", () => ({
   ),
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: {
     insertTrack: androidInsertTrackMock,
     loadQueue: androidLoadQueueMock,
     setContinuationContext: vi.fn().mockResolvedValue(undefined),
     removeTrack: androidRemoveTrackMock,
     stop: vi.fn(),
   },
-  isAndroidNativePlayerAvailable: vi.fn(() => false),
-  shouldUseAndroidNativePlayer: shouldUseAndroidNativePlayerMock,
+  isNativePlayerAvailable: vi.fn(() => false),
+  shouldUseNativePlayer: shouldUseNativePlayerMock,
 }));
 
 vi.mock("@/lib/gapless-player", () => ({
@@ -214,7 +214,7 @@ describe("usePlayerQueueActions", () => {
     isCustomCastSessionActiveMock.mockReturnValue(false);
     startCastSessionMock.mockResolvedValue({ ok: true });
     syncCustomCastQueueMock.mockResolvedValue({ ok: true });
-    shouldUseAndroidNativePlayerMock.mockReturnValue(false);
+    shouldUseNativePlayerMock.mockReturnValue(false);
     androidLoadQueueMock.mockResolvedValue(undefined);
     androidInsertTrackMock.mockResolvedValue(undefined);
     androidRemoveTrackMock.mockResolvedValue(undefined);
@@ -597,7 +597,7 @@ describe("usePlayerQueueActions", () => {
   });
 
   it("waits for the native queue ACK before declaring a replacement ready", async () => {
-    shouldUseAndroidNativePlayerMock.mockReturnValue(true);
+    shouldUseNativePlayerMock.mockReturnValue(true);
     let resolveSnapshot!: (
       value: Awaited<ReturnType<typeof toStartupEngineQueueSnapshot>>,
     ) => void;
@@ -745,7 +745,7 @@ describe("usePlayerQueueActions", () => {
   });
 
   it("does not let an older native Jam queue mutation append after a newer snapshot", async () => {
-    shouldUseAndroidNativePlayerMock.mockReturnValue(true);
+    shouldUseNativePlayerMock.mockReturnValue(true);
     const params = createParams();
     const queuedTrack = {
       ...TRACK,

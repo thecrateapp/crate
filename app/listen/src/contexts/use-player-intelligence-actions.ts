@@ -3,9 +3,9 @@ import { useCallback, type MutableRefObject } from "react";
 import type { PlaySource, RepeatMode, Track } from "@/contexts/player-types";
 import { getTrackCacheKey } from "@/contexts/player-utils";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  shouldUseNativePlayer,
+} from "@/lib/native-playback-engine";
 import {
   addTrack as gpAddTrack,
   gotoTrack as gpGotoTrack,
@@ -127,9 +127,9 @@ export function usePlayerIntelligenceActions({
         );
         if (!result.ok)
           throw new Error(result.message || "Cast queue append failed");
-      } else if (shouldUseAndroidNativePlayer()) {
+      } else if (shouldUseNativePlayer()) {
         const engineTracks = await toFreshEngineTracks(unique, undefined, {
-          target: "android-native",
+          target: "native",
         });
         if (!canApply() || queueRef.current !== queue) return 0;
         const reserved = unique.map((track) => ({ ...track }));
@@ -146,7 +146,7 @@ export function usePlayerIntelligenceActions({
             ...reserved,
           ];
         try {
-          await androidNativeEngine.appendTracks(engineTracks);
+          await nativePlaybackEngine.appendTracks(engineTracks);
         } catch (error) {
           if (belongsToQueue()) {
             commitQueue(removeReservation(queueRef.current));
@@ -222,12 +222,12 @@ export function usePlayerIntelligenceActions({
       };
       const nextQueue = [...queue];
       nextQueue.splice(insertionIndex, 0, marked);
-      if (shouldUseAndroidNativePlayer()) {
+      if (shouldUseNativePlayer()) {
         void (async () => {
           const engineTrack = await toFreshEngineTrack(marked, undefined, {
-            target: "android-native",
+            target: "native",
           });
-          return androidNativeEngine.insertTrack(insertionIndex, engineTrack);
+          return nativePlaybackEngine.insertTrack(insertionIndex, engineTrack);
         })().catch((error) => {
           console.error(
             "[native-player] failed to insert suggested track:",
@@ -277,8 +277,8 @@ export function usePlayerIntelligenceActions({
         const result = await castQueueJumpTo(nextIndex, canApply);
         if (!result.ok)
           throw new Error(result.message || "Cast queue advance failed");
-      } else if (shouldUseAndroidNativePlayer()) {
-        await androidNativeEngine.jumpTo(nextIndex, true);
+      } else if (shouldUseNativePlayer()) {
+        await nativePlaybackEngine.jumpTo(nextIndex, true);
       } else gpGotoTrack(nextIndex, true);
       if (!canApply()) return 0;
       const outgoing = nextQueue[currentIndexRef.current];

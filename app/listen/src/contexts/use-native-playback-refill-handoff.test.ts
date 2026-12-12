@@ -23,11 +23,11 @@ const native = vi.hoisted(() => ({
 }));
 const listeners = new Map<EngineEventName, (event: unknown) => void>();
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => true,
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: () => true,
   isNativeOwnedQueueRevision: (revision?: string | null) =>
     typeof revision === "string" && revision.startsWith("native:"),
-  androidNativeEngine: {
+  nativePlaybackEngine: {
     ...native,
     on: async <K extends EngineEventName>(
       event: K,

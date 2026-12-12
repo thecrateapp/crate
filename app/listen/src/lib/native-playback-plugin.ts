@@ -1,4 +1,8 @@
-import type { PermissionState, PluginListenerHandle } from "@capacitor/core";
+import {
+  registerPlugin,
+  type PermissionState,
+  type PluginListenerHandle,
+} from "@capacitor/core";
 
 import type {
   EngineAppendedTrack,
@@ -148,3 +152,11 @@ export type NativePlaybackMethodName = Exclude<
   keyof CrateNativePlaybackPlugin,
   "addListener"
 >;
+
+let plugin: CrateNativePlaybackPlugin | undefined;
+
+/** The plugin proxy, registered on first use so importing this module is free. */
+export function getNativePlaybackPlugin(): CrateNativePlaybackPlugin {
+  plugin ??= registerPlugin<CrateNativePlaybackPlugin>("CrateNativePlayback");
+  return plugin;
+}

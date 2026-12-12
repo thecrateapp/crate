@@ -49,10 +49,10 @@ const SUPPORTED_PLANNERS: readonly SmartMixPlannerIdentifier[] = [
 
 export interface SmartMixCapabilities {
   available: boolean;
-  androidNativeCrossfade: boolean;
-  androidBeatmatch: boolean;
-  androidBassHandoff: boolean;
-  androidLongBeatmatch: boolean;
+  nativeCrossfade: boolean;
+  nativeBeatmatch: boolean;
+  nativeBassHandoff: boolean;
+  nativeLongBeatmatch: boolean;
   plannerVersion?: string | null;
   // Planners the server accepts, and the one it recommends for Listen (LV-D1).
   plannerVersions?: string[];
@@ -61,10 +61,10 @@ export interface SmartMixCapabilities {
 
 const DISABLED_SMART_MIX_CAPABILITIES: SmartMixCapabilities = {
   available: false,
-  androidNativeCrossfade: false,
-  androidBeatmatch: false,
-  androidBassHandoff: false,
-  androidLongBeatmatch: false,
+  nativeCrossfade: false,
+  nativeBeatmatch: false,
+  nativeBassHandoff: false,
+  nativeLongBeatmatch: false,
   plannerVersion: null,
   plannerVersions: [],
   listenPlannerVersion: null,
@@ -113,7 +113,7 @@ export function continuationLongBeatmatch(
   capabilities: SmartMixCapabilities,
 ): boolean {
   return (
-    capabilities.androidLongBeatmatch &&
+    capabilities.nativeLongBeatmatch &&
     continuationPlanner(capabilities) === "smart-mix-v2"
   );
 }
@@ -123,10 +123,10 @@ export function setSmartMixCapabilities(
 ): void {
   smartMixCapabilities = {
     available: capabilities.available === true,
-    androidNativeCrossfade: capabilities.androidNativeCrossfade === true,
-    androidBeatmatch: capabilities.androidBeatmatch === true,
-    androidBassHandoff: capabilities.androidBassHandoff === true,
-    androidLongBeatmatch: capabilities.androidLongBeatmatch === true,
+    nativeCrossfade: capabilities.nativeCrossfade === true,
+    nativeBeatmatch: capabilities.nativeBeatmatch === true,
+    nativeBassHandoff: capabilities.nativeBassHandoff === true,
+    nativeLongBeatmatch: capabilities.nativeLongBeatmatch === true,
     plannerVersion: capabilities.plannerVersion ?? null,
     plannerVersions: [...(capabilities.plannerVersions ?? [])],
     listenPlannerVersion: capabilities.listenPlannerVersion ?? null,
@@ -165,20 +165,20 @@ export function getSmartMixCapabilities(): SmartMixCapabilities {
   const userEnabled =
     !isNativeMixRuntime() || getCrossfadeDurationPreference() > 0;
   const beatmatch =
-    smartMixCapabilities.androidBeatmatch &&
+    smartMixCapabilities.nativeBeatmatch &&
     userEnabled &&
     getNativeBeatmatchPreference();
   return {
     ...smartMixCapabilities,
-    androidNativeCrossfade:
-      smartMixCapabilities.androidNativeCrossfade && userEnabled,
-    androidBeatmatch: beatmatch,
-    androidBassHandoff:
+    nativeCrossfade:
+      smartMixCapabilities.nativeCrossfade && userEnabled,
+    nativeBeatmatch: beatmatch,
+    nativeBassHandoff:
       beatmatch &&
-      smartMixCapabilities.androidBassHandoff &&
+      smartMixCapabilities.nativeBassHandoff &&
       getNativeBassHandoffPreference(),
-    androidLongBeatmatch:
-      beatmatch && smartMixCapabilities.androidLongBeatmatch,
+    nativeLongBeatmatch:
+      beatmatch && smartMixCapabilities.nativeLongBeatmatch,
   };
 }
 
@@ -384,7 +384,7 @@ export class SmartMixTransitionPlanner {
     const plannerVersion = resolvePlannerVersion(input.capabilities);
     const capabilityAvailable =
       input.capabilities.available &&
-      input.capabilities.androidNativeCrossfade &&
+      input.capabilities.nativeCrossfade &&
       plannerVersion !== null;
     if (!capabilityAvailable) {
       for (const edge of unresolved) {
@@ -445,14 +445,14 @@ export class SmartMixTransitionPlanner {
               offline: input.offline,
               preferredDurationMs: clampDuration(input.preferredDurationMs),
               userCueProfile: "default",
-              allowBeatmatch: input.capabilities.androidBeatmatch,
-              allowTempoAdjustment: input.capabilities.androidBeatmatch,
-              ...(input.capabilities.androidBassHandoff
+              allowBeatmatch: input.capabilities.nativeBeatmatch,
+              allowTempoAdjustment: input.capabilities.nativeBeatmatch,
+              ...(input.capabilities.nativeBassHandoff
                 ? { allowBassHandoff: true }
                 : {}),
               // LV-D10: with smart-mix-v3 the user's maximum always wins, so it
               // never asks for long blends; v2 keeps today's request.
-              ...(input.capabilities.androidLongBeatmatch &&
+              ...(input.capabilities.nativeLongBeatmatch &&
               plannerVersion === "smart-mix-v2"
                 ? { allowLongBeatmatch: true }
                 : {}),

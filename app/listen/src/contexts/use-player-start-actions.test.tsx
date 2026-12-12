@@ -13,12 +13,12 @@ vi.mock("@/contexts/player-engine-adapter", () => ({
   toStartupEngineQueueSnapshot: mocks.toStartupEngineQueueSnapshot,
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: {
     loadQueue: mocks.loadQueue,
     setContinuationContext: vi.fn().mockResolvedValue(undefined),
   },
-  shouldUseAndroidNativePlayer: () => true,
+  shouldUseNativePlayer: () => true,
 }));
 
 vi.mock("@/lib/offline", () => ({

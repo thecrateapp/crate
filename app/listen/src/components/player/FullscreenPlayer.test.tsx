@@ -49,11 +49,11 @@ vi.mock("@/lib/api", () => ({
   resolveMaybeApiAssetUrl: (url: string | null | undefined) => url ?? null,
 }));
 
-const androidNativeEngineMock = vi.hoisted(() => ({
-  shouldUseAndroidNativePlayer: vi.fn(() => false),
+const nativePlaybackEngineMock = vi.hoisted(() => ({
+  shouldUseNativePlayer: vi.fn(() => false),
 }));
 
-vi.mock("@/lib/android-native-engine", () => androidNativeEngineMock);
+vi.mock("@/lib/native-playback-engine", () => nativePlaybackEngineMock);
 
 vi.mock("@/components/player/SpinningDisc", () => ({
   SpinningDisc: (props: Record<string, unknown>) => (
@@ -264,7 +264,7 @@ describe("FullscreenPlayer", () => {
     navigateMock.mockReset();
     resolvedArtistMock.value = null;
     localStorage.removeItem("listen-eq-enabled");
-    androidNativeEngineMock.shouldUseAndroidNativePlayer.mockReturnValue(false);
+    nativePlaybackEngineMock.shouldUseNativePlayer.mockReturnValue(false);
   });
 
   // ════════════════════════════════════════════════════════════════════
@@ -595,7 +595,7 @@ describe("FullscreenPlayer", () => {
     });
 
     it("uses commit-only disc jog seeks for Android native playback", async () => {
-      androidNativeEngineMock.shouldUseAndroidNativePlayer.mockReturnValue(
+      nativePlaybackEngineMock.shouldUseNativePlayer.mockReturnValue(
         true,
       );
       const track = makeTrack();

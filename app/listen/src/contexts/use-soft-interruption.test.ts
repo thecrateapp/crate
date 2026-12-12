@@ -26,9 +26,9 @@ vi.mock(import("@/lib/capacitor"), async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: vi.fn(() => false),
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  shouldUseNativePlayer: vi.fn(() => false),
+  nativePlaybackEngine: {
     pause: vi.fn(() => Promise.resolve()),
     play: vi.fn(() => Promise.resolve()),
   },
@@ -36,7 +36,7 @@ vi.mock("@/lib/android-native-engine", () => ({
 
 import * as gaplessPlayer from "@/lib/gapless-player";
 import * as capacitor from "@/lib/capacitor";
-import * as nativeEngine from "@/lib/android-native-engine";
+import * as nativeEngine from "@/lib/native-playback-engine";
 import {
   PLAYBACK_NEEDS_USER_GESTURE_EVENT,
   useSoftInterruption,
@@ -47,9 +47,9 @@ import type { Track } from "./player-types";
 const mockFadeOutAndPause = vi.mocked(gaplessPlayer.fadeOutAndPause);
 const mockIsOnline = vi.mocked(capacitor.isOnline);
 const mockUseNativePlayer = vi.mocked(
-  nativeEngine.shouldUseAndroidNativePlayer,
+  nativeEngine.shouldUseNativePlayer,
 );
-const mockNativePause = vi.mocked(nativeEngine.androidNativeEngine.pause);
+const mockNativePause = vi.mocked(nativeEngine.nativePlaybackEngine.pause);
 
 function serverDown() {
   global.fetch = vi.fn(() =>
@@ -672,7 +672,7 @@ describe("useSoftInterruption", () => {
       });
 
       expect(recoverCurrentTrack).toHaveBeenCalledOnce();
-      expect(nativeEngine.androidNativeEngine.play).not.toHaveBeenCalled();
+      expect(nativeEngine.nativePlaybackEngine.play).not.toHaveBeenCalled();
       expect(result.current.isSoftInterrupted()).toBe(false);
     });
 
