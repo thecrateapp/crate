@@ -2,13 +2,14 @@ import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
-/// Where a deck reads a stream from, with the headers JS sent for that track. It lives only in
-/// memory, inside one loader, and never prints its URL or headers.
+/// Where a deck reads a stream from, with the headers JS sent for that track. The authorization
+/// goes only to a trusted origin (`NativeTrustedOrigin`). It lives only in memory, inside one
+/// loader, and never prints its URL or headers.
 struct NativeStreamSource: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     let url: URL
     let headers: [String: String]
 
-    init?(track: NativeTrack) {
+    init?(track: NativeTrack, allowLoopbackHttp: Bool = NativeTrustedOrigin.allowsLoopbackHttp) {
         guard
             let url = URL(string: track.url),
             let scheme = url.scheme?.lowercased(),
@@ -16,7 +17,8 @@ struct NativeStreamSource: Sendable, CustomStringConvertible, CustomDebugStringC
             url.host != nil
         else { return nil }
         self.url = url
-        headers = track.authorization.isEmpty ? [:] : ["Authorization": track.authorization]
+        let trusted = NativeTrustedOrigin.isTrusted(url, allowLoopbackHttp: allowLoopbackHttp)
+        headers = track.authorization.isEmpty || !trusted ? [:] : ["Authorization": track.authorization]
     }
 
     var description: String { "NativeStreamSource(<redacted>)" }
@@ -197,7 +199,7 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        completionHandler(Self.redirect(request, from: source.url))
+        completionHandler(NativeTrustedOrigin.redirect(request, from: source.url))
     }
 
     // MARK: - Requests
@@ -219,12 +221,7 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
 
     private func urlSession() -> URLSession {
         if let session { return session }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCredentialStorage = nil
+        let configuration = Self.sessionConfiguration()
         let delegateQueue = OperationQueue()
         delegateQueue.underlyingQueue = queue
         delegateQueue.maxConcurrentOperationCount = 1
@@ -255,6 +252,16 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
     }
 
     // MARK: - Pure helpers
+
+    static func sessionConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        return configuration
+    }
 
     static func range(for dataRequest: AVAssetResourceLoadingDataRequest?) -> String {
         guard let dataRequest else { return "bytes=0-1" }
@@ -303,19 +310,5 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
             return type.identifier
         }
         return UTType.audio.identifier
-    }
-
-    /// A redirect to another origin drops the track's Authorization header.
-    static func redirect(_ request: URLRequest, from original: URL) -> URLRequest {
-        guard let target = request.url, !isSameOrigin(target, original) else { return request }
-        var stripped = request
-        stripped.setValue(nil, forHTTPHeaderField: "Authorization")
-        return stripped
-    }
-
-    private static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.scheme?.lowercased() == rhs.scheme?.lowercased()
-            && lhs.host?.lowercased() == rhs.host?.lowercased()
-            && lhs.port == rhs.port
     }
 }

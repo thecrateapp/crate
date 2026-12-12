@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// Serves the spike fixtures over loopback HTTP the way Crate serves streams: a bearer token is
-/// mandatory and byte ranges answer with 206.
+/// mandatory and byte ranges answer with 206. Tests can revoke the token and add redirects.
 final class SpikeHTTPServer: @unchecked Sendable {
     static let authorization = "Bearer spike-token"
 
@@ -17,6 +17,8 @@ final class SpikeHTTPServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "app.cratemusic.spike.http")
     private var log: [Request] = []
+    private var isRevoked = false
+    private var redirects: [String: String] = [:]
 
     init(root: URL) throws {
         self.root = root
@@ -28,6 +30,16 @@ final class SpikeHTTPServer: @unchecked Sendable {
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
     var requests: [Request] { queue.sync { log } }
+
+    /// From now on every request answers 401, as after a revoked session.
+    func revoke() {
+        queue.sync { isRevoked = true }
+    }
+
+    /// Answers `name` with a 302 to `location`, before checking the token.
+    func redirect(_ name: String, to location: String) {
+        queue.sync { redirects[name] = location }
+    }
 
     func start() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -89,7 +101,10 @@ final class SpikeHTTPServer: @unchecked Sendable {
         let name = String(requestLine[1].dropFirst())
         let authorized = headers["authorization"] == Self.authorization
         log.append(Request(method: method, path: name, range: headers["range"], authorized: authorized))
-        guard authorized else {
+        if let location = redirects[name] {
+            return send(connection, status: "302 Found", headers: ["Location": location])
+        }
+        guard authorized, !isRevoked else {
             return send(connection, status: "401 Unauthorized")
         }
         guard !name.contains("/"), let data = try? Data(contentsOf: root.appendingPathComponent(name)) else {

@@ -55,6 +55,33 @@ final class NowPlayingControllerTests: XCTestCase {
         XCTAssertEqual(artwork.requests.count, 1)
     }
 
+    func testArtworkAuthorizationGoesOnlyToATrustedOrigin() {
+        controller.activate { _ in true }
+        controller.update(item(artwork: "http://api.example/api/albums/1/cover"))
+        controller.update(item(artwork: "https://user:pass@api.example/api/albums/2/cover"))
+
+        XCTAssertEqual(artwork.requests.count, 2)
+        XCTAssertTrue(artwork.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+    }
+
+    func testTheArtworkLoaderDropsTheAuthorizationOnACrossOriginRedirect() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NowPlayingControllerTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Self.png().write(to: directory.appendingPathComponent("cover.png"))
+        let server = try SpikeHTTPServer(root: directory)
+        try await server.start()
+        defer { server.stop() }
+        server.redirect("other", to: "http://localhost:\(server.port)/cover.png")
+
+        let data = await load(URLSessionArtworkLoader(), "http://127.0.0.1:\(server.port)/other")
+
+        XCTAssertNil(data)
+        XCTAssertEqual(server.requests.map(\.path), ["other", "cover.png"])
+        XCTAssertEqual(server.requests.map(\.authorized), [true, false])
+    }
+
     func testDeactivatingClearsNowPlayingAndRemovesTheCommands() {
         var received: [NowPlayingCommand] = []
         controller.activate { command in
@@ -97,13 +124,25 @@ final class NowPlayingControllerTests: XCTestCase {
         XCTAssertTrue(host.subviews.isEmpty)
     }
 
-    private func item(isPlaying: Bool = true, isBuffering: Bool = false) -> NowPlayingItem {
+    private func load(_ loader: URLSessionArtworkLoader, _ url: String) async -> Data? {
+        var request = URLRequest(url: URL(string: url)!)
+        request.setValue(SpikeHTTPServer.authorization, forHTTPHeaderField: "Authorization")
+        return await withCheckedContinuation { continuation in
+            loader.load(request) { continuation.resume(returning: $0) }
+        }
+    }
+
+    private func item(
+        isPlaying: Bool = true,
+        isBuffering: Bool = false,
+        artwork: String = "https://api.example/api/albums/1/cover"
+    ) -> NowPlayingItem {
         NowPlayingItem(
             trackId: "t1",
             title: "Title",
             artist: "Artist",
             album: "Album",
-            artwork: "https://api.example/api/albums/1/cover",
+            artwork: artwork,
             artworkAuthorization: "Bearer art",
             durationMs: 180_000,
             positionMs: 12_500,

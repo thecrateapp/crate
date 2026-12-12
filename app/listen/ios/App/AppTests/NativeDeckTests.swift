@@ -89,7 +89,7 @@ final class NativeDeckTests: XCTestCase {
         XCTAssertEqual(deck.positionMs, 200)
     }
 
-    func testAnUnauthorizedStreamFailsWithItsStatusAndIsNeverServedFromCache() async throws {
+    func testAnUnauthorizedStreamFailsWithItsStatusAndTheDeckRecoversWithValidCredentials() async throws {
         let deck = makeDeck()
         deck.load(track(authorization: "Bearer revoked"), startPositionMs: 0)
         try await waitFor { self.failureEvent() != nil }
@@ -97,17 +97,32 @@ final class NativeDeckTests: XCTestCase {
         XCTAssertEqual(failure.httpStatus, 401)
         XCTAssertTrue(failure.isAuthorizationFailure)
         XCTAssertFalse(failure.isConnectivity)
-        let firstCount = server.requests.count
-
-        events.removeAll()
-        deck.load(track(authorization: "Bearer revoked"), startPositionMs: 0)
-        try await waitFor { self.failureEvent() != nil }
-        XCTAssertEqual(try XCTUnwrap(failureEvent()).httpStatus, 401)
-        XCTAssertGreaterThan(server.requests.count, firstCount)
 
         events.removeAll()
         deck.load(track(), startPositionMs: 0)
         try await waitFor { deck.status == .ready }
+    }
+
+    func testARevokedStreamIsNeverServedFromCacheWhenTheSameLoaderReloadsIt() async throws {
+        let loader = NativeStreamLoader(source: try XCTUnwrap(NativeStreamSource(track: track())), retryPolicy: .none)
+        defer { loader.invalidate() }
+        let tracks = try await asset(from: loader).loadTracks(withMediaType: .audio)
+        XCTAssertFalse(tracks.isEmpty)
+        let served = server.requests.count
+
+        server.revoke()
+        do {
+            _ = try await asset(from: loader).loadTracks(withMediaType: .audio)
+            XCTFail("a revoked stream loaded")
+        } catch {}
+
+        XCTAssertEqual(loader.lastFailure, .httpStatus(401))
+        XCTAssertGreaterThan(server.requests.count, served, "the reload asked the server again")
+        let configuration = NativeStreamLoader.sessionConfiguration()
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalAndRemoteCacheData)
+        XCTAssertNil(configuration.urlCredentialStorage)
+        XCTAssertNil(configuration.httpCookieStorage)
     }
 
     func testASeekDuringTheInitialSeekIsWhereTheDeckStarts() async throws {
@@ -193,8 +208,31 @@ final class NativeDeckTests: XCTestCase {
         var otherOrigin = URLRequest(url: URL(string: "https://cdn.example/abc")!)
         otherOrigin.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
 
-        XCTAssertEqual(NativeStreamLoader.redirect(sameOrigin, from: original).value(forHTTPHeaderField: "Authorization"), "Bearer secret")
-        XCTAssertNil(NativeStreamLoader.redirect(otherOrigin, from: original).value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(NativeTrustedOrigin.redirect(sameOrigin, from: original).value(forHTTPHeaderField: "Authorization"), "Bearer secret")
+        XCTAssertNil(NativeTrustedOrigin.redirect(otherOrigin, from: original).value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testCredentialsGoOnlyToTrustedOriginsLikeAndroid() {
+        func origin(_ url: String, loopback: Bool = false) -> String {
+            NativeTrustedOrigin.of(URL(string: url), allowLoopbackHttp: loopback)
+        }
+        XCTAssertEqual(origin("https://api.example/api/tracks/1/stream"), "https://api.example")
+        XCTAssertEqual(origin("https://api.example:8443/x"), "https://api.example:8443")
+        XCTAssertEqual(origin("http://api.example/x", loopback: true), "")
+        XCTAssertEqual(origin("http://127.0.0.1:8585/x", loopback: true), "http://127.0.0.1:8585")
+        XCTAssertEqual(origin("http://localhost/x", loopback: true), "http://localhost")
+        XCTAssertEqual(origin("http://127.0.0.1:8585/x"), "")
+        XCTAssertEqual(origin("https://user:pass@api.example/x"), "")
+        XCTAssertEqual(origin("https://user@api.example/x"), "")
+        XCTAssertEqual(origin("file:///tmp/a.flac", loopback: true), "")
+        XCTAssertEqual(origin("not a url"), "")
+
+        let track = { (url: String) in NativeTrack(id: "t", url: url, authorization: "Bearer secret") }
+        XCTAssertEqual(NativeStreamSource(track: track("https://api.example/x"), allowLoopbackHttp: false)?.headers, ["Authorization": "Bearer secret"])
+        XCTAssertEqual(NativeStreamSource(track: track("http://api.example/x"), allowLoopbackHttp: true)?.headers, [:])
+        XCTAssertEqual(NativeStreamSource(track: track("http://127.0.0.1:1/x"), allowLoopbackHttp: false)?.headers, [:])
+        XCTAssertEqual(NativeStreamSource(track: track("http://127.0.0.1:1/x"), allowLoopbackHttp: true)?.headers, ["Authorization": "Bearer secret"])
+        XCTAssertEqual(NativeStreamSource(track: track("https://u:p@api.example/x"), allowLoopbackHttp: true)?.headers, [:])
     }
 
     func testStreamSourcesNeverPrintTheirUrlOrCredentials() throws {
@@ -222,6 +260,12 @@ final class NativeDeckTests: XCTestCase {
 
     private func track(name: String = "tone.wav", authorization: String = SpikeHTTPServer.authorization) -> NativeTrack {
         NativeTrack(id: name, url: "http://127.0.0.1:\(server.port)/\(name)", authorization: authorization)
+    }
+
+    private func asset(from loader: NativeStreamLoader) -> AVURLAsset {
+        let asset = AVURLAsset(url: loader.assetURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        return asset
     }
 
     private func failureEvent() -> NativeDeckFailure? {

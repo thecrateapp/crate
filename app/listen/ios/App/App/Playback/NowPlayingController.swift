@@ -82,15 +82,35 @@ protocol NowPlayingArtworkLoading: AnyObject {
 }
 
 /// Artwork requests carry the track's artwork authorization only in memory: ephemeral session,
-/// no cache, no cookies.
+/// no cache, no cookies, and no Authorization after a redirect to another origin.
 final class URLSessionArtworkLoader: NowPlayingArtworkLoading {
+    private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let original = task.originalRequest?.url else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(NativeTrustedOrigin.redirect(request, from: original))
+        }
+    }
+
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: RedirectPolicy(), delegateQueue: nil)
     }()
+
+    deinit {
+        session.finishTasksAndInvalidate()
+    }
 
     func load(_ request: URLRequest, completion: @escaping @Sendable (Data?) -> Void) {
         if request.url?.isFileURL == true, let url = request.url {
@@ -205,7 +225,7 @@ final class NowPlayingController {
     private func loadArtwork(for item: NowPlayingItem) {
         guard let request = artworkState.beginRequest(for: item.artwork) else { return }
         var urlRequest = URLRequest(url: request.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        if !request.url.isFileURL, !item.artworkAuthorization.isEmpty {
+        if !item.artworkAuthorization.isEmpty, NativeTrustedOrigin.isTrusted(request.url) {
             urlRequest.setValue(item.artworkAuthorization, forHTTPHeaderField: "Authorization")
         }
         artworkLoader.load(urlRequest) { [weak self] data in
