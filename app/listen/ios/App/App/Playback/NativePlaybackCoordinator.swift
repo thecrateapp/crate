@@ -237,6 +237,12 @@ final class NativePlaybackCoordinator {
         )
     }
 
+    /// Asks JS to re-supply a restored queue it did not start itself.
+    func announcePendingResumeAuthorization() {
+        guard resumeAuthorizationPending, !queue.isNativeOwned else { return }
+        requestResumeAuthorization(currentResumeIntent())
+    }
+
     // MARK: - Queue
 
     func setQueue(_ request: NativeSetQueueRequest) {

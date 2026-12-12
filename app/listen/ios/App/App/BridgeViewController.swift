@@ -8,5 +8,6 @@ class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(CrateSocialSharePlugin())
         bridge?.registerPluginInstance(CrateSecureSessionPlugin())
         bridge?.registerPluginInstance(CrateOfflineIntegrityPlugin())
+        bridge?.registerPluginInstance(CrateNativePlaybackPlugin())
     }
 }

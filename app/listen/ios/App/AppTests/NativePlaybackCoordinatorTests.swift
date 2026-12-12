@@ -336,7 +336,10 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(checkpoints.first?["checkpointMs"] as? Int64, 5000)
 
         var live: [String] = []
-        coordinator.setEventSink { name, _ in live.append(name) }
+        coordinator.setEventSink { name, _ in
+            live.append(name)
+            return true
+        }
         scheduler.advance(byMs: 1000)
         XCTAssertEqual(live.filter { $0 == "positionChanged" }.count, 2, "a listener gets positions every 500 ms")
 
@@ -514,6 +517,7 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
         )
         coordinator.setEventSink { [unowned self] name, payload in
             self.events.append((name, payload))
+            return true
         }
         return coordinator
     }

@@ -38,10 +38,23 @@ final class NativePlaybackTelemetryTests: XCTestCase {
         XCTAssertEqual(telemetry.bufferedEventCount, 0)
 
         var received: [String] = []
-        telemetry.setEventSink { name, _ in received.append(name) }
+        telemetry.setEventSink { name, _ in
+            received.append(name)
+            return true
+        }
         telemetry.emit("positionChanged", payload: [:])
         XCTAssertEqual(received, ["positionChanged"])
         XCTAssertEqual(telemetry.bufferedEventCount, 0)
+    }
+
+    func testEventsTheSinkDeclinesWaitInTheBuffer() {
+        let telemetry = NativePlaybackTelemetry(maxBufferedEvents: 3)
+        telemetry.setEventSink { name, _ in name == "stateChanged" }
+
+        telemetry.emit("stateChanged", payload: [:])
+        telemetry.emit("trackChanged", payload: [:])
+
+        XCTAssertEqual(telemetry.bufferedEventNames, ["trackChanged"])
     }
 
     func testEventSequenceStaysAboveReplayedDurableEvents() {

@@ -10,6 +10,7 @@
 		020B85EE2C14801CC567B657 /* NativeQueueState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1466826E2BCFC1989CFE7FEC /* NativeQueueState.swift */; };
 		033C6A308B915DC17F2182A4 /* CrateMediaSessionPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B57EEC67177C822D4F1CF4AD /* CrateMediaSessionPluginTests.swift */; };
 		03DFFAC10E83F1476D45346F /* NativeDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63C1E7B3C1FAEA2C69849332 /* NativeDeck.swift */; };
+		05E87FAD01FF7232BA5C2546 /* CrateNativePlaybackPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23627C3B512A9CBA7934BE95 /* CrateNativePlaybackPlugin.swift */; };
 		0A3C6671E2CD693A2EAF1F1A /* CrateAtomics.c in Sources */ = {isa = PBXBuildFile; fileRef = 4A71CFD9C72A7A71786CE41A /* CrateAtomics.c */; };
 		11684F9868F4A97B71F3DB05 /* NativeOutputPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC0751F01FED442D1AE2EE5E /* NativeOutputPicker.swift */; };
 		1310DDF948B2A92AB2122967 /* NativePlaybackTelemetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ABDF9228AD4FE48636E2444 /* NativePlaybackTelemetryTests.swift */; };
@@ -41,6 +42,7 @@
 		5F28A4B029045E073BEFF233 /* NativeEventSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BD7B50F78530D80756FE394 /* NativeEventSequence.swift */; };
 		61848B81D7293560714976CB /* NativePlaybackCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2561455CA40F36BFABC3A6C9 /* NativePlaybackCoordinatorTests.swift */; };
 		62DD0D85C199CE52A58C6777 /* NativeDurableEventLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC1D82B6F8B781B8F58BCB5 /* NativeDurableEventLog.swift */; };
+		673D88E2B2E03D5A588BA236 /* CrateNativePlaybackPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41A15FA7AC45724050187733 /* CrateNativePlaybackPluginTests.swift */; };
 		67E02FB07AC4A1ADA6C9D7FF /* NativeTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18A336A4ADF2D2EA503B484 /* NativeTrack.swift */; };
 		6EBC5DFC24ABA6D7BB402AD5 /* NativePlaybackRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E263297123764F65569DB8 /* NativePlaybackRuntime.swift */; };
 		6FAF4A9AB0E445988E2B5E07 /* ArtworkDownsamplerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B016BBD3617EF485BBB1DE5B /* ArtworkDownsamplerTests.swift */; };
@@ -105,6 +107,7 @@
 		1466826E2BCFC1989CFE7FEC /* NativeQueueState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeQueueState.swift; sourceTree = "<group>"; };
 		158775FB13C8B5ACACD93BE4 /* AppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1FC1D82B6F8B781B8F58BCB5 /* NativeDurableEventLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeDurableEventLog.swift; sourceTree = "<group>"; };
+		23627C3B512A9CBA7934BE95 /* CrateNativePlaybackPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateNativePlaybackPlugin.swift; sourceTree = "<group>"; };
 		2561455CA40F36BFABC3A6C9 /* NativePlaybackCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePlaybackCoordinatorTests.swift; sourceTree = "<group>"; };
 		25C1999C666237C814E47009 /* CrateSocialSharePluginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateSocialSharePluginTests.swift; sourceTree = "<group>"; };
 		264EEBD7362ACD4B67D1EEBF /* SpikeHTTPServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpikeHTTPServer.swift; sourceTree = "<group>"; };
@@ -115,6 +118,7 @@
 		398FED013B544D659F9A2C4B /* CrateAtomics.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = CrateAtomics.h; sourceTree = "<group>"; };
 		3B6409DE916BEE3CB381593D /* ResumeAuthorizationIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ResumeAuthorizationIntent.swift; sourceTree = "<group>"; };
 		3BD7B50F78530D80756FE394 /* NativeEventSequence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeEventSequence.swift; sourceTree = "<group>"; };
+		41A15FA7AC45724050187733 /* CrateNativePlaybackPluginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateNativePlaybackPluginTests.swift; sourceTree = "<group>"; };
 		49727DC7F2C7BE2DEE6A5204 /* AudioSessionCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinatorTests.swift; sourceTree = "<group>"; };
 		4A71CFD9C72A7A71786CE41A /* CrateAtomics.c */ = {isa = PBXFileReference; includeInIndex = 1; path = CrateAtomics.c; sourceTree = "<group>"; };
 		4E4261629C10CBB3859F4CED /* MediaSessionArtworkStateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaSessionArtworkStateTests.swift; sourceTree = "<group>"; };
@@ -320,6 +324,7 @@
 				582C5F67EA78A871BB5E4CDD /* NativePlayEventCheckpoints.swift */,
 				3B6409DE916BEE3CB381593D /* ResumeAuthorizationIntent.swift */,
 				F0CA4BB131664E97567DF11E /* NativePlaybackCoordinator.swift */,
+				23627C3B512A9CBA7934BE95 /* CrateNativePlaybackPlugin.swift */,
 			);
 			name = Playback;
 			path = Playback;
@@ -355,6 +360,7 @@
 				989D8D2B9D47FE1DCB9E6D96 /* NowPlayingControllerTests.swift */,
 				7ABDF9228AD4FE48636E2444 /* NativePlaybackTelemetryTests.swift */,
 				2561455CA40F36BFABC3A6C9 /* NativePlaybackCoordinatorTests.swift */,
+				41A15FA7AC45724050187733 /* CrateNativePlaybackPluginTests.swift */,
 			);
 			name = AppTests;
 			path = AppTests;
@@ -597,6 +603,7 @@
 				81CE95C629B8D0095195A755 /* NowPlayingControllerTests.swift in Sources */,
 				1310DDF948B2A92AB2122967 /* NativePlaybackTelemetryTests.swift in Sources */,
 				61848B81D7293560714976CB /* NativePlaybackCoordinatorTests.swift in Sources */,
+				673D88E2B2E03D5A588BA236 /* CrateNativePlaybackPluginTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -644,6 +651,7 @@
 				9345D6600EB81872ABA96AE9 /* NativePlayEventCheckpoints.swift in Sources */,
 				B174E379BA9D0B94F397A8E6 /* ResumeAuthorizationIntent.swift in Sources */,
 				57245F37913938A4223487E7 /* NativePlaybackCoordinator.swift in Sources */,
+				05E87FAD01FF7232BA5C2546 /* CrateNativePlaybackPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

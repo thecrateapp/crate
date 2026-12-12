@@ -1,10 +1,10 @@
 import Foundation
 
-/// Events go straight to the sink while the WebView listens; otherwise they wait for
-/// `drainEvents` in a bounded buffer.
+/// Events go straight to the sink when it accepts them (the WebView listens to that event);
+/// otherwise they wait for `drainEvents` in a bounded buffer.
 @MainActor
 final class NativePlaybackTelemetry {
-    typealias EventSink = (String, [String: Any]) -> Void
+    typealias EventSink = (String, [String: Any]) -> Bool
 
     private struct BufferedEvent {
         let eventName: String
@@ -36,10 +36,7 @@ final class NativePlaybackTelemetry {
     }
 
     func emit(_ eventName: String, payload: [String: Any]) {
-        if let eventSink {
-            eventSink(eventName, payload)
-            return
-        }
+        if let eventSink, eventSink(eventName, payload) { return }
         if eventName == "positionChanged" {
             bufferedEvents.removeAll { $0.eventName == "positionChanged" }
         }
