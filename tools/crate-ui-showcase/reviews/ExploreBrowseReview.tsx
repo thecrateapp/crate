@@ -12,7 +12,7 @@ import {
   ExploreMoodChoices,
 } from "../../../app/listen/src/components/explore/ExploreBrowseViews";
 import { GenreTileView } from "../../../app/listen/src/components/explore/GenreTileView";
-import { GenreHeroView } from "../../../app/listen/src/components/explore/GenreHeroView";
+import { FacetHeroView } from "../../../app/listen/src/components/facet/FacetHeroView";
 import { exploreSelectionLocation } from "../../../app/listen/src/components/explore/explore-navigation";
 import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
 import { FormField } from "@crate/ui/primitives/FormField";
@@ -290,12 +290,11 @@ function Scene() {
       >
         {(props) => (
           <div {...props} role="group" className="overflow-hidden">
-            <GenreHeroView
+            <FacetHeroView
               name="Mathcore"
+              eyebrow="Genre"
               description="Angular hardcore, odd meters and controlled chaos. Descriptions retain their natural case."
-              artistCount={12}
-              albumCount={0}
-              trackCount={84}
+              counts={{ artists: 12, albums: 0, tracks: 84 }}
               renderImage={
                 artwork
                   ? (className) => (
