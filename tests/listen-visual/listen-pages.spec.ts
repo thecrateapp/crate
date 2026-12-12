@@ -64,6 +64,7 @@ test("renders genre cards and badges from the real Explore route", async ({
   page,
 }) => {
   await openListenPage("/explore?genre=hardcore");
+  await expect(page).toHaveURL(/\/genres\/hardcore$/);
   await expect(page.getByRole("heading", { name: "hardcore" })).toBeVisible();
   await expect(page.getByText("High Vis", { exact: true })).toBeVisible();
   await expectStablePage(page, "genre-default-dark");
@@ -101,7 +102,7 @@ test("does not navigate from an artist card with Space", async ({
 
   await target.press("Space");
 
-  await expect(page).toHaveURL(/\/explore\?genre=hardcore$/);
+  await expect(page).toHaveURL(/\/genres\/hardcore$/);
 });
 
 test("keeps artist card actions from triggering navigation", async ({
@@ -117,7 +118,7 @@ test("keeps artist card actions from triggering navigation", async ({
   const unfollow = card.getByRole("button", { name: "Unfollow High Vis" });
   await expect(unfollow).toBeVisible();
   await unfollow.click();
-  await expect(page).toHaveURL(/\/explore\?genre=hardcore$/);
+  await expect(page).toHaveURL(/\/genres\/hardcore$/);
   await expect(
     card.getByRole("button", { name: "Follow High Vis" }),
   ).toBeVisible();
@@ -126,7 +127,7 @@ test("keeps artist card actions from triggering navigation", async ({
   await card
     .getByRole("button", { name: "Play top tracks from High Vis" })
     .click();
-  await expect(page).toHaveURL(/\/explore\?genre=hardcore$/);
+  await expect(page).toHaveURL(/\/genres\/hardcore$/);
   await expect(page.getByText("Mob DLA", { exact: true })).toBeVisible();
 });
 
