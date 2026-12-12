@@ -16,7 +16,8 @@ import UIKit
 ///
 /// `setTransitionPlans` accepts gapless and adaptive plans for the current revision; beatmatch
 /// plans play as adaptive crossfades until phase 6. `setEq` ramps the EQ in both decks' taps.
-/// `getCapabilities` reports exactly that.
+/// Streams read through the stream cache the coordinator prefetches into. `getCapabilities`
+/// reports exactly that.
 @objc(CrateNativePlaybackPlugin)
 class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     nonisolated static let contractVersion = 1
@@ -42,7 +43,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
             "eq": true,
             "beatmatch": false,
             "bassHandoff": false,
-            "streamCache": false,
+            "streamCache": true,
             "nativePlayReporting": false,
         ]
     }

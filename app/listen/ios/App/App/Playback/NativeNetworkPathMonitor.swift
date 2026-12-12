@@ -5,6 +5,9 @@ import Network
 protocol NativeNetworkPathMonitoring: AnyObject {
     var onPathChange: ((Bool) -> Void)? { get set }
     var isSatisfied: Bool { get }
+    /// Neither expensive (cellular, hotspot) nor constrained (Low Data Mode), like Android's
+    /// unmetered network; false while not started.
+    var isUnmetered: Bool { get }
     func start()
     func stop()
 }
@@ -15,6 +18,7 @@ protocol NativeNetworkPathMonitoring: AnyObject {
 final class NativeNetworkPathMonitor: NativeNetworkPathMonitoring {
     var onPathChange: ((Bool) -> Void)?
     private(set) var isSatisfied = true
+    private(set) var isUnmetered = false
     private var monitor: NWPathMonitor?
     private let queue = DispatchQueue(label: "app.cratemusic.crate.network-path")
 
@@ -23,7 +27,11 @@ final class NativeNetworkPathMonitor: NativeNetworkPathMonitoring {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let satisfied = path.status == .satisfied
-            enqueueOnMainActor { self?.update(satisfied) }
+            let unmetered = satisfied && !path.isExpensive && !path.isConstrained
+            enqueueOnMainActor {
+                self?.isUnmetered = unmetered
+                self?.update(satisfied)
+            }
         }
         monitor.start(queue: queue)
         self.monitor = monitor
@@ -32,6 +40,7 @@ final class NativeNetworkPathMonitor: NativeNetworkPathMonitoring {
     func stop() {
         monitor?.cancel()
         monitor = nil
+        isUnmetered = false
     }
 
     private func update(_ satisfied: Bool) {

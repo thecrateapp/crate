@@ -258,6 +258,7 @@ final class FakeNetworkMonitor: NativeNetworkPathMonitoring {
     var onPathChange: ((Bool) -> Void)?
     private(set) var isSatisfied = true
     private(set) var isStarted = false
+    var isUnmetered = false
 
     func start() { isStarted = true }
     func stop() { isStarted = false }
@@ -272,5 +273,19 @@ final class FakeNetworkMonitor: NativeNetworkPathMonitoring {
 func drainMainQueue() async {
     await withCheckedContinuation { continuation in
         DispatchQueue.main.async { continuation.resume() }
+    }
+}
+
+final class FakeStreamPrefetcher: NativeStreamPrefetching {
+    /// Each plan, as the track ids in its URLs' last path component.
+    private(set) var plans: [[String]] = []
+    private(set) var cancels = 0
+
+    func prefetch(_ sources: [NativeStreamSource]) {
+        plans.append(sources.map(\.url.lastPathComponent))
+    }
+
+    func cancel() {
+        cancels += 1
     }
 }

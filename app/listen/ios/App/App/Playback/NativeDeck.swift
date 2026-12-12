@@ -23,6 +23,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     private let retryPolicy: NativeLoadRetryPolicy
     private let credentials: NativeStreamCredentials?
+    private let cache: NativeStreamCache?
     private let recorder: DeckTapRecorder?
     private let player = AVPlayer()
     private let tapParameters: DeckTapParameters
@@ -46,9 +47,11 @@ final class NativeDeck: NativePlaybackDeck {
         retryPolicy: NativeLoadRetryPolicy = .standard,
         credentials: NativeStreamCredentials? = nil,
         recorder: DeckTapRecorder? = nil,
-        eq: NativeEqParameters? = nil
+        eq: NativeEqParameters? = nil,
+        cache: NativeStreamCache? = nil
     ) {
         tapParameters = DeckTapParameters(eq: eq)
+        self.cache = cache
         self.credentials = credentials
         self.recorder = recorder
         self.algorithm = algorithm
@@ -239,7 +242,7 @@ final class NativeDeck: NativePlaybackDeck {
             return AVURLAsset(url: url, options: options)
         }
         guard let source = NativeStreamSource(track: track, credentials: credentials) else { return nil }
-        let loader = NativeStreamLoader(source: source, retryPolicy: retryPolicy) { [weak self] error in
+        let loader = NativeStreamLoader(source: source, retryPolicy: retryPolicy, cache: cache) { [weak self] error in
             enqueueOnMainActor { self?.streamFailed(error, generation: generation) }
         }
         let asset = AVURLAsset(url: loader.assetURL, options: options)

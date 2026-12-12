@@ -46,6 +46,8 @@ final class NativePlaybackCoordinator {
     let streamCredentials: NativeStreamCredentials
     /// The EQ both decks' taps apply; see `applyEqForCurrentTrack`.
     let eqParameters: NativeEqParameters
+    /// Downloads the current and next tracks into the stream cache; nil without a cache.
+    private let streamPrefetcher: NativeStreamPrefetching?
     private let sequence = NativeEventSequence()
     let mixController = NativeMixController()
 
@@ -129,10 +131,12 @@ final class NativePlaybackCoordinator {
         continuationTransport: NativeContinuationTransport = URLSessionContinuationTransport(),
         streamCredentials: NativeStreamCredentials = NativeStreamCredentials(),
         eqParameters: NativeEqParameters = NativeEqParameters(),
+        streamPrefetcher: NativeStreamPrefetching? = nil,
         maxBufferedEvents: Int = maxBufferedEvents
     ) {
         self.streamCredentials = streamCredentials
         self.eqParameters = eqParameters
+        self.streamPrefetcher = streamPrefetcher
         self.deckFactory = deckFactory
         self.checkpointStore = checkpointStore
         self.durableLog = durableLog
@@ -158,8 +162,9 @@ final class NativePlaybackCoordinator {
     static func live() throws -> NativePlaybackCoordinator {
         let credentials = NativeStreamCredentials()
         let eq = NativeEqParameters()
+        let cache = NativeStreamCache.shared
         return NativePlaybackCoordinator(
-            deckFactory: { NativeDeck(credentials: credentials, eq: eq) },
+            deckFactory: { NativeDeck(credentials: credentials, eq: eq, cache: cache) },
             checkpointStore: try PlaybackCheckpointStore.standard(),
             durableLog: try NativeDurableEventLog.standard(maxEntries: maxDurableEvents),
             audioSession: AudioSessionCoordinator(),
@@ -167,7 +172,8 @@ final class NativePlaybackCoordinator {
             networkMonitor: NativeNetworkPathMonitor(),
             scheduler: MainQueuePlaybackScheduler(),
             streamCredentials: credentials,
-            eqParameters: eq
+            eqParameters: eq,
+            streamPrefetcher: cache.map { NativeStreamPrefetcher(cache: $0) }
         )
     }
 
@@ -647,6 +653,7 @@ final class NativePlaybackCoordinator {
         continuationTask?.cancel()
         recoveryTask?.cancel()
         positionTicker?.cancel()
+        streamPrefetcher?.cancel()
         resetDecks()
         releaseSession()
         telemetry.setEventSink(nil)
@@ -813,6 +820,7 @@ final class NativePlaybackCoordinator {
             hasFailed = false
             if networkRecovery.isArmed { disarmNetworkRecovery() }
             preloadNextIfNeeded()
+            schedulePrefetch()
             publishState()
         case .bufferingChanged, .playingChanged:
             if isHandoffScheduled, !active.isPlaying, !activeReachedEnd {
@@ -1354,6 +1362,7 @@ final class NativePlaybackCoordinator {
 
     private func persistCheckpoint() {
         lastPersistUptimeMs = clock.uptimeMs
+        schedulePrefetch()
         guard !queue.isEmpty else {
             try? checkpointStore.clear()
             return
@@ -1368,6 +1377,21 @@ final class NativePlaybackCoordinator {
             playWhenReady: intent?.playWhenReady ?? (playWhenReady && !hasEnded)
         )
         try? checkpointStore.save(checkpoint)
+    }
+
+    /// Downloads the current track, the next one and, on an unmetered network, one more into the
+    /// stream cache, as Android's `schedulePrefetch`. Every queue and cursor change checkpoints,
+    /// so the plan follows the same moments, and a deck becoming ready retries what a lost
+    /// network failed. A restored checkpoint has no stream URLs until JS re-supplies the queue.
+    /// Credentials resolve per request, like the decks'.
+    private func schedulePrefetch() {
+        guard let streamPrefetcher else { return }
+        guard !resumeAuthorizationPending else {
+            streamPrefetcher.cancel()
+            return
+        }
+        let planned = NativeStreamPrefetchPlan.select(queue.tracks, currentIndex: currentIndex, unmetered: networkMonitor.isUnmetered)
+        streamPrefetcher.prefetch(planned.compactMap { NativeStreamSource(track: $0, credentials: streamCredentials) })
     }
 
     // MARK: - Continuation

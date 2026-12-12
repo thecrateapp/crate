@@ -45,7 +45,7 @@ const iosReported = {
   eq: true,
   beatmatch: false,
   bassHandoff: false,
-  streamCache: false,
+  streamCache: true,
   nativePlayReporting: false,
 };
 

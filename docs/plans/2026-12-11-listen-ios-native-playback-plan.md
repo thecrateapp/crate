@@ -1056,6 +1056,91 @@ Riesgos:
   sirve tras 401/403.
 - **Tests:** portar `NativeStreamCacheTest`; caso de revocación.
 
+**Estado (2026-12-12).** Hecha en un commit local.
+
+- **Política de Android.** La caché de Android no es de lectura y escritura del reproductor:
+  - Solo escribe el prefetcher, con pistas enteras: la actual, la siguiente y una más en red no
+    medida (`NativeStreamPrefetchPlan`).
+  - Solo guarda respuestas estables: `X-Crate-Variant-Status` vacío o `ready`
+    (`StableStreamResponseDataSource`), y nunca pistas de más de 250 MiB.
+  - El reproductor lee de la caché lo que hay y pide el resto a la red sin escribirlo.
+  - LRU de 1 GiB en el directorio de caché. Solo entran streams `http(s)`; las descargas offline
+    son ficheros locales.
+
+  iOS hace lo mismo con tres piezas en `Playback/`:
+  - `NativeStreamCache`: entradas completas (fichero de audio y metadatos con longitud y tipo),
+    recencia por la fecha de modificación, que cada lectura renueva. Vive en
+    `Caches/crate-stream-cache`, excluida de la copia de seguridad.
+  - `NativeStreamPrefetcher`: descarga una pista cada vez con un `URLSession` efímero, sin caché,
+    cookies ni almacén de credenciales. Un plan nuevo cancela la descarga en curso salvo que sea
+    el mismo plan. El coordinador lo pide en cada checkpoint (cambio de cola o de cursor) y cuando
+    el deck activo está listo, como `schedulePrefetch`; no lo pide mientras espera la
+    autorización de una cola restaurada.
+  - `NativeStreamLoader`: si la caché tiene la pista entera, sirve los rangos desde disco en
+    bloques de 256 KiB. Nunca escribe en la caché.
+
+- **Claves.** `NativeStreamCacheKeys` es el port de Android: URL sin `token`, `media_ticket`,
+  `access_token`, `exp`, `expires`, `signature` ni `sig`, con los parámetros ordenados y `delivery`
+  incluido. En disco cada entrada se llama por el SHA-256 de la clave, así que ni la URL ni un
+  token llegan al sistema de ficheros. Los metadatos solo guardan longitud y tipo.
+- **401/403 (desviación deliberada).** Android sirve lo cacheado sin preguntar al servidor: una
+  pista revocada que ya está en caché suena, y el 401 solo aparece en los rangos que faltan. Eso
+  incumple el invariante 7 del diseño, así que iOS es más estricto. Antes de servir una entrada,
+  el loader pide `bytes=0-1` con las credenciales de la pista (5 s de plazo):
+  - 2xx: sirve la caché. Si la longitud no coincide, son otros bytes: borra la entrada y sigue por
+    red, el equivalente de «dropsACachedCopyOfDifferentBytes».
+  - 401/403: falla la carga con ese estado, como un stream sin caché, y borra la entrada. Una
+    pista revocada no suena desde la caché.
+  - Servidor inalcanzable u otro estado: sirve la caché. Lo descargado sigue sonando sin red.
+- **Capacidad.** `getCapabilities` devuelve `streamCache: true`, como Android. JS no la usa.
+- **Red no medida.** `NativeNetworkPathMonitor` expone `isUnmetered` (ni cara ni restringida por
+  el modo de datos reducidos); antes de arrancar es `false`, como Android sin red activa.
+
+Tests (`NativeStreamCacheTests`, 22):
+
+- 10 de los 11 de `NativeStreamCacheTest`: claves (3), respuestas estables (2 de cabeceras y 3 con el
+  servidor: variante en preparación, respuesta estable y copia de otra longitud) y el plan (2).
+  `anExplicitKeyWins` no aplica: iOS no tiene `DataSpec.key`.
+- 12 de iOS, casi todos con el servidor local de la fase 1 (`SpikeHTTPServer` gana `setHeaders` y acepta
+  query):
+  - desalojo LRU al llegar al límite, con una entrada usada que sobrevive;
+  - 1 GiB en Caches excluido de la copia;
+  - ni token ni URL en disco;
+  - tope de 250 MiB (con un tope reducido);
+  - una comprobación autorizada y el audio desde disco;
+  - revocación: `revoke()` hace que la carga falle con 401 y borra la entrada;
+  - servidor caído: la pista cacheada carga;
+  - sin caché, streaming como antes y sin escritura;
+  - un `NativeDeck` real suena desde la caché con el servidor parado;
+  - un deck que arranca a 4 s suena con el audio de ese punto: los rangos salen del offset pedido;
+  - el coordinador planifica actual y siguiente (y una más en red no medida), salta ficheros
+    offline y cancela al cerrar;
+  - el coordinador no planifica con una cola restaurada pendiente de autorización.
+
+Comprobado por mutación: 22 mutaciones en Swift, cada una rompe al menos un test. Cubren el 401
+aceptado, la copia revocada que se queda, servir sin comprobar, fallar sin red, la longitud
+distinta, el offset de los bloques, los parámetros volátiles, el orden de la query, la variante
+inestable, el tope de tamaño, el LRU sin renovar, el desalojo, la copia de seguridad, la red no
+medida (plan y coordinador), el plan con autorización pendiente, el plan en el checkpoint, el
+cierre, el deck sin caché, el prefetch sin credenciales y la capacidad. En la primera pasada
+sobrevivieron el offset (se añadió el test del arranque a 4 s) y cada uno de los dos topes de
+tamaño por separado, porque se cubren entre sí (en cabeceras y al escribir); quitarlos juntos
+rompe el test.
+
+Desviaciones respecto a Android:
+
+- La comprobación con el servidor antes de servir la caché (arriba).
+- La caché guarda solo pistas enteras, no tramos sueltos. En Android el reproductor puede
+  aprovechar tramos de una descarga cortada; en iOS una descarga cortada no deja nada.
+- La recencia del LRU es la fecha de modificación del fichero, no el índice de `SimpleCache`.
+
+Riesgos:
+
+- Con una red que responde muy despacio, la comprobación espera hasta 5 s antes de servir la
+  caché.
+- Una revocación a mitad de una pista ya autorizada no corta el audio servido desde disco, igual
+  que el audio ya en el búfer de un stream.
+
 ---
 
 ## Fase 6: beatmatch y bass handoff

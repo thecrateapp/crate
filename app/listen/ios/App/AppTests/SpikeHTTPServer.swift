@@ -19,6 +19,7 @@ final class SpikeHTTPServer: @unchecked Sendable {
     private var log: [Request] = []
     private var isRevoked = false
     private var redirects: [String: (status: String, location: String)] = [:]
+    private var extraHeaders: [String: [String: String]] = [:]
 
     init(root: URL) throws {
         self.root = root
@@ -34,6 +35,11 @@ final class SpikeHTTPServer: @unchecked Sendable {
     /// From now on every request answers 401, as after a revoked session.
     func revoke() {
         queue.sync { isRevoked = true }
+    }
+
+    /// Adds headers to every successful response for `name`.
+    func setHeaders(_ name: String, _ headers: [String: String]) {
+        queue.sync { extraHeaders[name] = headers }
     }
 
     /// Answers `name` with a redirect (302 unless `status` says otherwise) to `location`, before
@@ -108,24 +114,26 @@ final class SpikeHTTPServer: @unchecked Sendable {
         guard authorized, !isRevoked else {
             return send(connection, status: "401 Unauthorized")
         }
-        guard !name.contains("/"), let data = try? Data(contentsOf: root.appendingPathComponent(name)) else {
+        let file = String(name.split(separator: "?").first ?? "")
+        guard !file.contains("/"), let data = try? Data(contentsOf: root.appendingPathComponent(file)) else {
             return send(connection, status: "404 Not Found")
         }
-        let type = Self.contentType(URL(fileURLWithPath: name).pathExtension)
+        let type = Self.contentType(URL(fileURLWithPath: file).pathExtension)
+        let extra = extraHeaders[file] ?? [:]
         let body = method == "HEAD"
         if let header = headers["range"], let range = Self.parse(range: header, count: data.count) {
             send(
                 connection,
                 status: "206 Partial Content",
-                headers: [
+                headers: extra.merging([
                     "Content-Type": type,
                     "Content-Range": "bytes \(range.lowerBound)-\(range.upperBound)/\(data.count)",
-                ],
+                ]) { $1 },
                 body: body ? Data() : data.subdata(in: range.lowerBound..<(range.upperBound + 1)),
                 length: range.count
             )
         } else {
-            send(connection, status: "200 OK", headers: ["Content-Type": type], body: body ? Data() : data, length: data.count)
+            send(connection, status: "200 OK", headers: extra.merging(["Content-Type": type]) { $1 }, body: body ? Data() : data, length: data.count)
         }
     }
 

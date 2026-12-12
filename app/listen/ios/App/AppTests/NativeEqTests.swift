@@ -395,7 +395,7 @@ final class NativeEqTests: XCTestCase {
         var events: [(name: String, payload: [String: Any])] = []
         private var decks: [FakeDeck] = []
 
-        init() throws {
+        init(prefetcher: NativeStreamPrefetching? = nil, networkMonitor: FakeNetworkMonitor? = nil) throws {
             directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("NativeEqTests-\(UUID().uuidString)", isDirectory: true)
             let clock = TestClock()
@@ -410,9 +410,10 @@ final class NativeEqTests: XCTestCase {
                 durableLog: NativeDurableEventLog(fileURL: directory.appendingPathComponent("events.jsonl"), maxEntries: 100),
                 audioSession: AudioSessionCoordinator(session: FakeAudioSession(), notificationCenter: NotificationCenter()),
                 nowPlaying: NowPlayingController(infoCenter: FakeInfoCenter(), commands: FakeRemoteCommands(), artworkLoader: FakeArtworkLoader()),
-                networkMonitor: FakeNetworkMonitor(),
+                networkMonitor: networkMonitor ?? FakeNetworkMonitor(),
                 clock: clock,
-                scheduler: ManualScheduler(clock: clock)
+                scheduler: ManualScheduler(clock: clock),
+                streamPrefetcher: prefetcher
             )
             decks = made
             coordinator.setEventSink { [unowned self] name, payload in
@@ -428,13 +429,13 @@ final class NativeEqTests: XCTestCase {
 
         var lastEq: [String: Any]? { events.last { $0.name == "eqChanged" }?.payload }
 
-        func request(trackGains: [Int: [Double]] = [:]) -> [String: Any] {
+        func request(trackGains: [Int: [Double]] = [:], count: Int = 3, urls: [Int: String] = [:]) -> [String: Any] {
             [
                 "revision": "eq-1",
-                "tracks": (0..<3).map { index -> [String: Any] in
+                "tracks": (0..<count).map { index -> [String: Any] in
                     var track: [String: Any] = [
                         "id": "t\(index + 1)",
-                        "url": "https://api.example/api/tracks/\(index + 1)/stream",
+                        "url": urls[index] ?? "https://api.example/api/tracks/t\(index + 1)",
                         "album": "Album \(index + 1)",
                         "durationMs": 180_000,
                     ]

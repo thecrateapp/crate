@@ -46,11 +46,19 @@ struct NativeStreamSource: Sendable, CustomStringConvertible, CustomDebugStringC
 /// Serves one asset to AVFoundation through a custom scheme: forwards the byte ranges it asks
 /// for, adds the track's headers, and streams the body back as it arrives.
 ///
-/// Nothing is cached or persisted: an ephemeral session without URL cache, cookies or credential
-/// storage, so a 401/403 is never replayed and credentials end with the loader. HTTP statuses
-/// fail the request at once; connectivity failures retry under `NativeLoadRetryPolicy` from the
-/// last byte delivered. All state is confined to `queue`, which is both the resource loader's
-/// and the URL session's delegate queue.
+/// The session is ephemeral, without URL cache, cookies or credential storage, so a 401/403 is
+/// never replayed and credentials end with the loader. HTTP statuses fail the request at once;
+/// connectivity failures retry under `NativeLoadRetryPolicy` from the last byte delivered. All
+/// state is confined to `queue`, which is both the resource loader's and the URL session's
+/// delegate queue.
+///
+/// With a `NativeStreamCache` that holds the whole track (the prefetcher wrote it), the bytes come
+/// from disk, but only after the server authorizes this loader: a 2-byte request with the
+/// track's credentials. A 401/403 fails the load and drops the cached copy, so a revoked track
+/// never plays from cache; a server that cannot be reached (or answers anything else) lets the
+/// cached copy play, so what is downloaded keeps playing without network. A different length
+/// means other bytes: the copy is dropped and the track streams. The loader never writes the
+/// cache.
 final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate, @unchecked Sendable {
     static let scheme = "crate-stream"
 
@@ -64,6 +72,24 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
     private var entries: [ObjectIdentifier: Entry] = [:]
     private var failure: NativeStreamError?
     private var isInvalidated = false
+    private let cache: NativeStreamCache?
+    private let cacheKey: String
+    private var cacheState = CacheState.unchecked
+    private var authorizationCheck: URLSessionDataTask?
+    private var waitingForCheck: [Entry] = []
+
+    static let authorizationCheckTimeout: TimeInterval = 5
+    static let cacheChunkBytes = 256 * 1024
+
+    private enum CacheState {
+        /// The cache has not been looked at yet.
+        case unchecked
+        /// A cached copy exists and the server is being asked whether this loader may use it.
+        case checking(NativeStreamCache.Entry)
+        case cached(NativeStreamCache.Entry)
+        /// Everything streams from the network.
+        case network
+    }
 
     private final class Entry {
         let request: AVAssetResourceLoadingRequest
@@ -80,10 +106,13 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
     init(
         source: NativeStreamSource,
         retryPolicy: NativeLoadRetryPolicy = .standard,
+        cache: NativeStreamCache? = nil,
         onFailure: @escaping @Sendable (NativeStreamError) -> Void = { _ in }
     ) {
         self.source = source
         self.retryPolicy = retryPolicy
+        self.cache = cache
+        cacheKey = NativeStreamCacheKeys.key(for: source.url)
         self.onFailure = onFailure
         assetURL = URL(string: "\(Self.scheme)://stream/\(UUID().uuidString)")!
         super.init()
@@ -102,6 +131,9 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
                 entry.task?.cancel()
             }
             self.entries.removeAll()
+            self.waitingForCheck.removeAll()
+            self.authorizationCheck?.cancel()
+            self.authorizationCheck = nil
             self.session?.invalidateAndCancel()
             self.session = nil
         }
@@ -116,7 +148,7 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
         guard !isInvalidated, loadingRequest.request.url == assetURL else { return false }
         let entry = Entry(request: loadingRequest)
         entries[ObjectIdentifier(loadingRequest)] = entry
-        start(entry)
+        route(entry)
         return true
     }
 
@@ -134,6 +166,11 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
+        if dataTask === authorizationCheck {
+            authorizationChecked(response as? HTTPURLResponse)
+            completionHandler(.cancel)
+            return
+        }
         guard let entry = entry(for: dataTask) else {
             completionHandler(.cancel)
             return
@@ -188,6 +225,10 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if task === authorizationCheck {
+            authorizationChecked(nil)
+            return
+        }
         guard let entry = entry(for: task) else { return }
         entry.task = nil
         guard let error else {
@@ -221,6 +262,119 @@ final class NativeStreamLoader: NSObject, AVAssetResourceLoaderDelegate, URLSess
             return
         }
         completionHandler(NativeTrustedOrigin.redirect(request, from: original))
+    }
+
+    // MARK: - Cache
+
+    /// Sends a loading request to the cache or the network, checking the cached copy with the
+    /// server first.
+    private func route(_ entry: Entry) {
+        switch cacheState {
+        case .unchecked:
+            guard let cached = cache?.entry(forKey: cacheKey) else {
+                cacheState = .network
+                start(entry)
+                return
+            }
+            cacheState = .checking(cached)
+            waitingForCheck.append(entry)
+            checkAuthorization()
+        case .checking:
+            waitingForCheck.append(entry)
+        case .cached(let cached):
+            serve(entry, from: cached, offset: nil)
+        case .network:
+            start(entry)
+        }
+    }
+
+    private func checkAuthorization() {
+        var request = URLRequest(url: source.url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: Self.authorizationCheckTimeout)
+        for (field, value) in source.headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        let task = urlSession().dataTask(with: request)
+        authorizationCheck = task
+        task.resume()
+    }
+
+    /// The server's answer to the check, or nil when it could not be reached.
+    private func authorizationChecked(_ response: HTTPURLResponse?) {
+        guard case .checking(let cached) = cacheState else { return }
+        authorizationCheck?.cancel()
+        authorizationCheck = nil
+        let waiting = waitingForCheck
+        waitingForCheck = []
+        let status = response?.statusCode ?? 0
+        if status == 401 || status == 403 {
+            cache?.remove(cacheKey)
+            cacheState = .network
+            waiting.forEach { fail($0, .httpStatus(status)) }
+            return
+        }
+        if let response, (200...299).contains(status) {
+            let length = Self.totalLength(response) ?? (status == 200 ? response.expectedContentLength : -1)
+            if length >= 0, length != cached.length {
+                cache?.remove(cacheKey)
+                cacheState = .network
+                waiting.forEach(start)
+                return
+            }
+        }
+        cache?.touch(cacheKey)
+        cacheState = .cached(cached)
+        waiting.forEach { serve($0, from: cached, offset: nil) }
+    }
+
+    /// Answers a loading request from the cached file, a chunk per turn of the queue.
+    private func serve(_ entry: Entry, from cached: NativeStreamCache.Entry, offset: Int64?) {
+        guard !isInvalidated, entries[ObjectIdentifier(entry.request)] === entry, !entry.request.isCancelled, !entry.request.isFinished else {
+            entries[ObjectIdentifier(entry.request)] = nil
+            return
+        }
+        if offset == nil, let info = entry.request.contentInformationRequest {
+            info.contentType = cached.contentType
+            info.contentLength = cached.length
+            info.isByteRangeAccessSupported = true
+        }
+        guard let data = entry.request.dataRequest else {
+            finish(entry)
+            return
+        }
+        let position = offset ?? max(data.currentOffset, data.requestedOffset)
+        let end = data.requestsAllDataToEndOfResource
+            ? cached.length
+            : min(cached.length, data.requestedOffset + Int64(data.requestedLength))
+        guard position < end else {
+            finish(entry)
+            return
+        }
+        let count = Int(min(Int64(Self.cacheChunkBytes), end - position))
+        guard let chunk = Self.read(cached.fileURL, offset: position, count: count), chunk.count == count else {
+            cache?.remove(cacheKey)
+            cacheState = .network
+            start(entry)
+            return
+        }
+        data.respond(with: chunk)
+        let next = position + Int64(count)
+        guard next < end else {
+            finish(entry)
+            return
+        }
+        queue.async { [weak self] in self?.serve(entry, from: cached, offset: next) }
+    }
+
+    private static func read(_ url: URL, offset: Int64, count: Int) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: UInt64(offset))
+            return try handle.read(upToCount: count)
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Requests
