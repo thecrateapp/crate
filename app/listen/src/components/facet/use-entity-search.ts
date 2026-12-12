@@ -45,7 +45,11 @@ async function searchEntities(
       undefined,
       { signal },
     );
-    return Array.isArray(response?.items) ? response.items : [];
+    if (!Array.isArray(response?.items)) return [];
+    // An entity with no artists opens an empty page: leave it out.
+    return response.items.filter(
+      (item) => typeof item?.artist_count === "number" && item.artist_count > 0,
+    );
   } catch {
     // The section is additive: a failed lookup shows nothing, never an error.
     return [];

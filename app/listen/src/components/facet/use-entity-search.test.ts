@@ -48,6 +48,33 @@ describe("useEntitySearch", () => {
     expect(paths).toHaveLength(2);
   });
 
+  it("drops entities with no artists", async () => {
+    const empty = { slug: "ghost", name: "Ghost", artist_count: 0 };
+    const missing = { slug: "none", name: "None" };
+    vi.mocked(api).mockImplementation(async (path) => {
+      const items = [
+        empty,
+        missing,
+        path.startsWith("/api/scenes?") ? SCENE : LABEL,
+      ];
+      return { items, total: items.length } as never;
+    });
+    const { result } = renderHook(() => useEntitySearch("mad"));
+    await waitFor(() => expect(result.current.settled).toBe(true));
+    expect(result.current.scenes).toEqual([SCENE]);
+    expect(result.current.labels).toEqual([LABEL]);
+  });
+
+  it("settles with empty lists when every entity is empty", async () => {
+    vi.mocked(api).mockImplementation(async () => {
+      const items = [{ slug: "ghost", name: "Ghost", artist_count: 0 }];
+      return { items, total: 1 } as never;
+    });
+    const { result } = renderHook(() => useEntitySearch("mad"));
+    await waitFor(() => expect(result.current.settled).toBe(true));
+    expect(result.current).toMatchObject({ scenes: [], labels: [] });
+  });
+
   it("encodes the query once", async () => {
     renderHook(() => useEntitySearch("r&s /records"));
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
