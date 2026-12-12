@@ -415,7 +415,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         getContext().bindService(intent, connection, Context.BIND_AUTO_CREATE);
     }
 
-    private List<NativeTrack> parseTracks(JSArray tracks)
+    static List<NativeTrack> parseTracks(JSONArray tracks)
         throws JSONException {
         List<NativeTrack> parsed = new ArrayList<>();
         if (tracks == null) return parsed;
@@ -425,7 +425,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         return parsed;
     }
 
-    private List<JSONObject> parseTransitionPlans(JSArray plans)
+    static List<JSONObject> parseTransitionPlans(JSONArray plans)
         throws JSONException {
         List<JSONObject> parsed = new ArrayList<>();
         if (plans == null) return parsed;
@@ -437,7 +437,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         return parsed;
     }
 
-    private NativeTrack parseTrack(JSONObject track)
+    static NativeTrack parseTrack(JSONObject track)
         throws JSONException {
         if (track == null) throw new JSONException("Missing track");
         return new NativeTrack(
@@ -455,11 +455,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         );
     }
 
-    private float[] parseGains(JSArray gains) throws JSONException {
-        return parseGains((JSONArray) gains);
-    }
-
-    private float[] parseGains(JSONArray gains) throws JSONException {
+    static float[] parseGains(JSONArray gains) throws JSONException {
         if (gains == null) return null;
         float[] parsed = new float[10];
         int limit = Math.min(10, gains.length());

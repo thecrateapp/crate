@@ -1,8 +1,4 @@
-import {
-  registerPlugin,
-  type PermissionState,
-  type PluginListenerHandle,
-} from "@capacitor/core";
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
 import { isAndroidNative } from "@/lib/capacitor-runtime";
 import type {
@@ -18,6 +14,10 @@ import type {
   EngineTransitionPlan,
   PlaybackEngine,
 } from "@/lib/playback-engine";
+import type {
+  CrateNativePlaybackPlugin,
+  NativeQueueTrack,
+} from "@/lib/native-playback-plugin";
 import {
   beginNativePlaybackIntent,
   cancelNativePlaybackRecoveryIntent,
@@ -34,7 +34,6 @@ import {
   setSmartMixCapabilities,
   subscribeSmartMixCapabilities,
   type SmartMixCapabilities,
-  type SmartMixPlannerIdentifier,
 } from "@/lib/smart-mix";
 import {
   getCrossfadeDurationPreference,
@@ -60,121 +59,12 @@ const LOCAL_SMART_MIX_CROSSFADE_MS = (() => {
 })();
 
 export type AndroidNativeSmartMixCapabilities = SmartMixCapabilities;
-
-type NativeEventEnvelope = {
-  event?: EngineEventName;
-  payload?: EngineEventMap[EngineEventName];
-};
-
-type NativePlaybackPermissionStatus = {
-  notifications?: PermissionState;
-};
-
-/** A track of a queue native started itself, as getQueue lists it. */
-export type NativeQueueTrack = {
-  id: string;
-  entityUid?: string;
-  title?: string;
-  artist?: string;
-  album?: string;
-  artwork?: string;
-  durationMs?: number;
-};
+export type { NativeQueueTrack };
 
 /** A native-owned queue (a car started it) with what JS needs to adopt it. */
 export type NativeOwnedQueueSnapshot = EngineState & {
   tracks: NativeQueueTrack[];
   appendedSequence: number;
-};
-
-type CrateNativePlaybackPlugin = {
-  checkPermissions(): Promise<NativePlaybackPermissionStatus>;
-  getQueue(): Promise<
-    EngineState & { tracks?: NativeQueueTrack[]; appendedSequence?: number }
-  >;
-  requestPermissions(options?: {
-    permissions?: string[];
-  }): Promise<NativePlaybackPermissionStatus>;
-  getState(): Promise<EngineState>;
-  drainEvents(): Promise<{ events?: NativeEventEnvelope[] }>;
-  getDurableEvents(): Promise<{ events?: NativeEventEnvelope[] }>;
-  ackEvents(options: { sequence: number }): Promise<void>;
-  setQueue(options: EngineQueueSnapshot): Promise<EngineState>;
-  setTransitionPlans(options: {
-    revision: string;
-    transitionPlans: EngineTransitionPlan[];
-  }): Promise<{ accepted: boolean }>;
-  setContinuation(
-    options:
-      | { token: "" }
-      | {
-          token: string;
-          apiBase: string;
-          expiresAtMs: number;
-          source: string;
-          preferredDurationMs: number;
-          allowBeatmatch: boolean;
-          allowBassHandoff: boolean;
-          allowLongBeatmatch: boolean;
-          delivery: string;
-          refill: boolean;
-          plannerVersion: SmartMixPlannerIdentifier;
-          sessionId?: string;
-          batchIndex?: number;
-          authoritativeCursor?: boolean;
-        },
-  ): Promise<void>;
-  getAppendedTracks(options: {
-    revision: string;
-    afterSequence: number;
-  }): Promise<{
-    revision: string;
-    tracks?: EngineAppendedTrack[];
-    continuationSessionId?: string;
-    continuationBatchIndex?: number;
-  }>;
-  appendTracks(options: {
-    revision: string;
-    tracks: EngineTrack[];
-  }): Promise<EngineState>;
-  insertTrack(options: {
-    revision: string;
-    index: number;
-    track: EngineTrack;
-  }): Promise<EngineState>;
-  removeTrack(options: {
-    revision: string;
-    index: number;
-  }): Promise<EngineState>;
-  reorderTrack(options: {
-    revision: string;
-    fromIndex: number;
-    toIndex: number;
-  }): Promise<EngineState>;
-  play(): Promise<EngineState>;
-  pause(): Promise<EngineState>;
-  stop(): Promise<EngineState>;
-  seekTo(options: { positionMs: number }): Promise<EngineState>;
-  jumpTo(options: { index: number; autoplay: boolean }): Promise<EngineState>;
-  next(): Promise<EngineState>;
-  previous(): Promise<EngineState>;
-  setRepeat(options: { repeat: EngineRepeatMode }): Promise<EngineState>;
-  setCrossfadeMs(options: { crossfadeMs: number }): Promise<EngineState>;
-  setVolume(options: { volume: number }): Promise<EngineState>;
-  setPlaybackRate(options: { rate: number }): Promise<EngineState>;
-  setEq(options: {
-    enabled: boolean;
-    gains: number[];
-    rampMs?: number;
-  }): Promise<EngineState>;
-  addListener(
-    event: "continuationAuthorizationRequired",
-    listener: (event: { revision: string }) => void,
-  ): Promise<PluginListenerHandle>;
-  addListener<K extends EngineEventName>(
-    event: K,
-    listener: EngineEventListener<K>,
-  ): Promise<PluginListenerHandle>;
 };
 
 /**
