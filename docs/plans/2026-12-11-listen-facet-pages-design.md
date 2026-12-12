@@ -1,6 +1,7 @@
 # Listen genre, scene and label pages, Home and Explore rails, listening history
 
-Status: design for review. Nothing here is implemented. The visual reference is the standalone
+Status: implemented in phase 1 on branch `feat/listen-facet-pages` (PR pending); phases 2 and 3 are
+not implemented. The visual reference is the standalone
 mockup `tools/design-system-preview/review-1bf-facet-pages.html` (scene and label, desktop and mobile).
 This continues "phase 2" of `2026-12-08-scene-label-entities-design.md`.
 
@@ -50,7 +51,7 @@ not store links in the old format. `?decade` and `?playlistCategory` stay as the
 A single `FacetPage` layout with three data adapters, so the three kinds cannot drift:
 
 1. Hero (`PageHero` editorial). Generalise `GenreHeroView` into `FacetHeroView` with `eyebrow` and
-   `subtitle` (place and years). Play, Radio; Share on desktop; on mobile Share moves into the menu.
+   `subtitle` (place and years). A single Play, which starts the facet radio (see 7.1); Share on desktop; on mobile Share moves into the menu.
 2. Facet pills. Genre pills link to `/genres/:slug`; origin and "also known as" stay plain.
 3. Context tiles: scenes show "Part of", "Inside" and "Label"; labels show "Scene"; genres keep
    their related genres. Reuse `GenreTileView`.
@@ -62,7 +63,7 @@ Sparse data hides sections instead of leaving empty ones (no description, no til
 
 1. Admin cover, when one exists.
 2. Otherwise a 2 by 2 mosaic of the top artists' photos, built on the client from member artist ids.
-   The same mosaic, dimmed, backs each context tile.
+   Context tiles carry no artwork (see 7.1).
 3. Otherwise no image.
 
 ### 3.4 Links into the new pages
@@ -167,6 +168,14 @@ and privacy controls already defined for the other `user_*_stats` tables.
 - The hero meta shows only the artist count.
 - The genre page hero carries a "Genre" eyebrow, like the scene and label eyebrows.
 - The listening line and the Heard filter are phase 3 and are not in the phase 1 review.
+
+Known limits:
+
+- The page loads up to 50 members (`limit=50`), so a large label shows "N artists" in the hero but
+  lists 50 (12 on phones), and Top albums are built from those 50.
+- The 2 by 2 mosaic leaves empty quadrants when a page has one to three artists.
+- Context and search tiles are buttons, so there is no open in new tab, like the genre page.
+- Search lists non-empty scenes and labels regardless of review status.
 
 ## 8. Risks
 
