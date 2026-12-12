@@ -998,8 +998,10 @@ Riesgos:
   y `PlaybackSection`) y no depende de WebAudio. Había un fallo: `useEqualizerRuntime` solo
   enviaba la curva al montar o al cambiar la EQ. En iOS la capacidad llega después, con
   `getCapabilities`, así que la EQ guardada no se aplicaba hasta tocarla. Ahora el efecto depende
-  de `useNativeCapabilities().eq`. `ExtendedPlayer` (escritorio) sigue con `canUseWebAudioEffects`,
-  igual que en Android.
+  de `useNativeCapabilities().eq`. `ExtendedPlayer` se monta con `useIsDesktop` (ancho ≥ 768 px, así que
+  también en iPad, en un iPhone en horizontal y en tablets Android) y sigue con
+  `canUseWebAudioEffects`: ahí el botón de la EQ no aparece con el motor nativo, ni en iOS ni en
+  Android. Queda como hueco conocido; arreglarlo cambia Android.
 - **Contrato.** Sin métodos ni eventos nuevos: `setEq` y `eqChanged` ya estaban en los fixtures.
   `getCapabilities` devuelve `eq: true`.
 
@@ -1182,7 +1184,9 @@ Comprobaciones (suite completa, una vez al final):
 4. **Caché.** Reproducir un álbum online al menos hasta la mitad de la primera pista (el
    prefetcher descarga la actual y la siguiente). Activar el perfil «100% Loss» de Network Link
    Conditioner y volver a reproducir la primera pista desde el principio; después la segunda.
-   - Esperado: las dos suenan enteras sin red, como en Android.
+   - Esperado: las dos suenan enteras sin red, como en Android. Con «100% Loss» la ruta de red
+     sigue activa, así que cada pista arranca tras unos 5 s, el plazo de la comprobación con el
+     servidor.
    - Esperado: en una red no medida (la Wi-Fi del Mac) también se precarga la tercera; la cuarta
      falla como cualquier stream sin red.
    - Esperado: con la red de vuelta, revocar la sesión en el servidor y reproducir de nuevo la
