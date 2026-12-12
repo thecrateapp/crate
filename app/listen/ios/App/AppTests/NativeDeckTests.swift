@@ -1,0 +1,243 @@
+import AVFoundation
+import XCTest
+@testable import App
+
+/// Real AVPlayer decks against the loopback server of the phase 1 spike, with a short WAV
+/// written at set-up. Each test plays at most about a second.
+@MainActor
+final class NativeDeckTests: XCTestCase {
+    private var directory: URL!
+    private var server: SpikeHTTPServer!
+    private var deck: NativeDeck?
+    private var events: [NativeDeckEvent] = []
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NativeDeckTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Self.writeTone(to: directory.appendingPathComponent("tone.wav"), seconds: 1.5)
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        try AVAudioSession.sharedInstance().setActive(true)
+        server = try SpikeHTTPServer(root: directory)
+        try await server.start()
+    }
+
+    override func tearDown() async throws {
+        deck?.unload()
+        deck = nil
+        server?.stop()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testLoadsThroughTheLoaderWithTheTrackAuthorizationAndRendersThroughTheTap() async throws {
+        let deck = makeDeck()
+        deck.gain = 0.5
+        deck.load(track(), startPositionMs: 0)
+        try await waitFor { deck.status == .ready }
+
+        XCTAssertEqual(deck.durationMs, 1500)
+        XCTAssertEqual(deck.gain, 0.5)
+        deck.play()
+        try await waitFor { deck.isPlaying && deck.renderedFrames > 0 }
+        try await waitFor { (deck.renderedItemTime ?? 0) > 0.1 }
+        deck.pause()
+
+        XCTAssertTrue(events.contains(.ready))
+        XCTAssertTrue(events.contains(.playingChanged(true)))
+        let requests = server.requests
+        XCTAssertFalse(requests.isEmpty)
+        XCTAssertTrue(requests.allSatisfy { $0.authorized && $0.range != nil && $0.path == "tone.wav" })
+    }
+
+    func testAScheduledStartSoundsAtTheRequestedHostTime() async throws {
+        let deck = makeDeck()
+        deck.load(track(), startPositionMs: 0)
+        try await waitFor { deck.status == .ready }
+
+        let planned = NativeStartSchedule.hostTime(seconds: NativeStartSchedule.hostNow().seconds + 0.4)
+        XCTAssertTrue(deck.scheduleStart(atHostTime: planned))
+        try await waitFor { deck.isPlaying }
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        let error = try XCTUnwrap(deck.startError(itemMs: 0, plannedHostTime: planned))
+        XCTAssertLessThan(abs(error), 0.02)
+        let endHost = try XCTUnwrap(deck.hostTime(ofItemMs: deck.durationMs))
+        XCTAssertEqual((endHost - planned).seconds, 1.5, accuracy: 0.02)
+    }
+
+    func testACancelledScheduledStartRewindsAndDoesNotPlay() async throws {
+        let deck = makeDeck()
+        deck.load(track(), startPositionMs: 0)
+        try await waitFor { deck.status == .ready }
+
+        XCTAssertTrue(deck.scheduleStart(atHostTime: NativeStartSchedule.hostTime(seconds: NativeStartSchedule.hostNow().seconds + 0.3)))
+        deck.cancelScheduledStart()
+        try await Task.sleep(nanoseconds: 500_000_000)
+
+        XCTAssertFalse(deck.isPlaying)
+        XCTAssertEqual(deck.positionMs, 0)
+    }
+
+    func testStartsAtTheRequestedPositionAndSeeks() async throws {
+        let deck = makeDeck()
+        deck.load(track(), startPositionMs: 700)
+        try await waitFor { deck.status == .ready }
+        XCTAssertEqual(deck.positionMs, 700)
+
+        deck.seek(toMs: 200)
+        try await waitFor { self.events.contains(.seekCompleted) }
+        XCTAssertEqual(deck.positionMs, 200)
+    }
+
+    func testAnUnauthorizedStreamFailsWithItsStatusAndIsNeverServedFromCache() async throws {
+        let deck = makeDeck()
+        deck.load(track(authorization: "Bearer revoked"), startPositionMs: 0)
+        try await waitFor { self.failureEvent() != nil }
+        let failure = try XCTUnwrap(failureEvent())
+        XCTAssertEqual(failure.httpStatus, 401)
+        XCTAssertTrue(failure.isAuthorizationFailure)
+        XCTAssertFalse(failure.isConnectivity)
+        let firstCount = server.requests.count
+
+        events.removeAll()
+        deck.load(track(authorization: "Bearer revoked"), startPositionMs: 0)
+        try await waitFor { self.failureEvent() != nil }
+        XCTAssertEqual(try XCTUnwrap(failureEvent()).httpStatus, 401)
+        XCTAssertGreaterThan(server.requests.count, firstCount)
+
+        events.removeAll()
+        deck.load(track(), startPositionMs: 0)
+        try await waitFor { deck.status == .ready }
+    }
+
+    func testAMissingFileFailsWithTheHttpStatus() async throws {
+        let deck = makeDeck()
+        deck.load(track(name: "missing.wav"), startPositionMs: 0)
+        try await waitFor { self.failureEvent() != nil }
+        XCTAssertEqual(try XCTUnwrap(failureEvent()).httpStatus, 404)
+    }
+
+    func testALostNetworkFailsAsConnectivityOnceRetriesRunOut() async throws {
+        let port = server.port
+        server.stop()
+        let deck = makeDeck(retryPolicy: NativeLoadRetryPolicy(maxConnectivityRetries: 1, stepSeconds: 0.05, maxDelaySeconds: 0.05))
+        deck.load(NativeTrack(id: "offline", url: "http://127.0.0.1:\(port)/tone.wav", authorization: SpikeHTTPServer.authorization), startPositionMs: 0)
+        try await waitFor(timeout: 15) { self.failureEvent() != nil }
+
+        let failure = try XCTUnwrap(failureEvent())
+        XCTAssertTrue(failure.isConnectivity)
+        XCTAssertNil(failure.httpStatus)
+    }
+
+    func testATrackWithoutAPlayableUrlFailsWithoutLoading() async throws {
+        let deck = makeDeck()
+        deck.load(NativeTrack(id: "restored"), startPositionMs: 0)
+        try await waitFor { self.failureEvent() != nil }
+        XCTAssertEqual(try XCTUnwrap(failureEvent()).streamError, .missingSource)
+    }
+
+    func testPlaysOfflineFilesWithoutTheLoader() async throws {
+        let deck = makeDeck()
+        deck.load(NativeTrack(id: "local", url: directory.appendingPathComponent("tone.wav").absoluteString), startPositionMs: 0)
+        try await waitFor { deck.status == .ready }
+        XCTAssertEqual(deck.durationMs, 1500)
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    // MARK: - Loader helpers
+
+    func testRangesResumeFromTheLastDeliveredByte() {
+        XCTAssertEqual(NativeStreamLoader.range(offset: 0, requestedOffset: 0, requestedLength: 2, toEnd: false), "bytes=0-1")
+        XCTAssertEqual(NativeStreamLoader.range(offset: 500, requestedOffset: 100, requestedLength: 1000, toEnd: false), "bytes=500-1099")
+        XCTAssertEqual(NativeStreamLoader.range(offset: 4096, requestedOffset: 0, requestedLength: 0, toEnd: true), "bytes=4096-")
+        XCTAssertEqual(NativeStreamLoader.range(for: nil), "bytes=0-1")
+    }
+
+    func testContentTypesComeFromTheMimeTypeThenTheExtension() {
+        let stream = URL(string: "https://api.example/api/tracks/1/stream")!
+        XCTAssertEqual(NativeStreamLoader.contentType(mimeType: "audio/flac", url: stream), "org.xiph.flac")
+        XCTAssertEqual(NativeStreamLoader.contentType(mimeType: "audio/mpeg", url: stream), "public.mp3")
+        XCTAssertEqual(NativeStreamLoader.contentType(mimeType: "audio/mp4", url: stream), "public.mpeg-4-audio")
+        XCTAssertEqual(
+            NativeStreamLoader.contentType(mimeType: "application/octet-stream", url: URL(string: "https://x/a.wav")!),
+            "com.microsoft.waveform-audio"
+        )
+        XCTAssertEqual(NativeStreamLoader.contentType(mimeType: nil, url: stream), "public.audio")
+    }
+
+    func testCrossOriginRedirectsDropTheAuthorizationHeader() {
+        let original = URL(string: "https://api.example/api/tracks/1/stream")!
+        var sameOrigin = URLRequest(url: URL(string: "https://api.example/api/stream/abc")!)
+        sameOrigin.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+        var otherOrigin = URLRequest(url: URL(string: "https://cdn.example/abc")!)
+        otherOrigin.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+
+        XCTAssertEqual(NativeStreamLoader.redirect(sameOrigin, from: original).value(forHTTPHeaderField: "Authorization"), "Bearer secret")
+        XCTAssertNil(NativeStreamLoader.redirect(otherOrigin, from: original).value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testStreamSourcesNeverPrintTheirUrlOrCredentials() throws {
+        let source = try XCTUnwrap(NativeStreamSource(track: NativeTrack(
+            id: "t",
+            url: "https://api.example/api/tracks/1/stream?media_ticket=secret",
+            authorization: "Bearer secret"
+        )))
+        XCTAssertEqual(source.headers, ["Authorization": "Bearer secret"])
+        for text in [String(describing: source), String(reflecting: source), "\(Mirror(reflecting: source).children.map(\.value))"] {
+            XCTAssertFalse(text.contains("secret"), text)
+        }
+        XCTAssertNil(NativeStreamSource(track: NativeTrack(id: "f", url: "file:///tmp/a.flac")))
+        XCTAssertTrue(NativeStreamSource(track: NativeTrack(id: "n", url: "https://api.example/x"))?.headers.isEmpty ?? false)
+    }
+
+    // MARK: - Helpers
+
+    private func makeDeck(retryPolicy: NativeLoadRetryPolicy = .none) -> NativeDeck {
+        let deck = NativeDeck(retryPolicy: retryPolicy)
+        deck.onEvent = { [weak self] event in self?.events.append(event) }
+        self.deck = deck
+        return deck
+    }
+
+    private func track(name: String = "tone.wav", authorization: String = SpikeHTTPServer.authorization) -> NativeTrack {
+        NativeTrack(id: name, url: "http://127.0.0.1:\(server.port)/\(name)", authorization: authorization)
+    }
+
+    private func failureEvent() -> NativeDeckFailure? {
+        for event in events {
+            if case .failed(let failure) = event { return failure }
+        }
+        return nil
+    }
+
+    private func waitFor(timeout: TimeInterval = 8, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline {
+                XCTFail("condition not met after \(timeout) s; events: \(events)")
+                throw XCTSkip("timed out")
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    static func writeTone(to url: URL, seconds: Double, frequency: Double = 440) throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let frames = AVAudioFrameCount(seconds * 44_100)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for index in 0..<Int(frames) {
+            samples[index] = Float(0.5 * sin(2 * Double.pi * frequency * Double(index) / 44_100))
+        }
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ])
+        try file.write(from: buffer)
+    }
+}

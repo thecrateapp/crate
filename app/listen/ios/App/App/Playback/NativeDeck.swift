@@ -1,0 +1,394 @@
+import AVFoundation
+import Foundation
+
+/// One AVPlayer with one AVPlayerItem and its tap. Two of them hand off at a host time for
+/// gapless and transitions; `AVQueuePlayer` leaves a 272 ms gap between tapped items.
+///
+/// Durations are always precise (`AVURLAssetPreferPreciseDurationAndTimingKey`): estimated ones
+/// open 34–60 ms gaps at the hand-off. Everything here runs on the main actor except the tap.
+@MainActor
+final class NativeDeck: NativePlaybackDeck {
+    var onEvent: ((NativeDeckEvent) -> Void)?
+    private(set) var track: NativeTrack?
+    private(set) var status = NativeDeckStatus.empty
+    private(set) var isBuffering = false
+    private(set) var isPlaying = false
+
+    let algorithm: AVAudioTimePitchAlgorithm
+    let approachingEndLeadMs: Int64
+    var rate: Float = 1
+
+    private let retryPolicy: NativeLoadRetryPolicy
+    private let player = AVPlayer()
+    private let tapParameters = DeckTapParameters()
+    private var item: AVPlayerItem?
+    private var tap: DeckAudioTap?
+    private var loader: NativeStreamLoader?
+    private var loadTask: Task<Void, Never>?
+    private var generation = 0
+    private var startPositionMs: Int64 = 0
+    private var wantsPlay = false
+    private var isStalled = false
+    private var streamFailure: NativeStreamError?
+    private var itemObservations: [NSKeyValueObservation] = []
+    private var notificationTokens: [NSObjectProtocol] = []
+    private var boundaryObserver: Any?
+    private var playerObservation: NSKeyValueObservation?
+
+    init(
+        algorithm: AVAudioTimePitchAlgorithm = .timeDomain,
+        approachingEndLeadMs: Int64 = 2000,
+        retryPolicy: NativeLoadRetryPolicy = .standard
+    ) {
+        self.algorithm = algorithm
+        self.approachingEndLeadMs = approachingEndLeadMs
+        self.retryPolicy = retryPolicy
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.actionAtItemEnd = .pause
+        playerObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            enqueueOnMainActor { self?.updatePlaybackFlags() }
+        }
+    }
+
+    deinit {
+        loader?.invalidate()
+    }
+
+    var gain: Float {
+        get { tapParameters.gain.load() }
+        set { tapParameters.gain.store(max(0, newValue.isFinite ? newValue : 1)) }
+    }
+
+    var positionMs: Int64 {
+        guard status == .ready else { return startPositionMs }
+        let time = player.currentTime()
+        guard time.isNumeric else { return startPositionMs }
+        return max(0, Int64((time.seconds * 1000).rounded()))
+    }
+
+    var durationMs: Int64 {
+        if let duration = item?.duration, duration.isNumeric, duration.seconds > 0 {
+            return Int64((duration.seconds * 1000).rounded())
+        }
+        return track?.durationMs ?? 0
+    }
+
+    /// Item time of the last block the tap rendered, in seconds.
+    var renderedItemTime: Double? {
+        guard let time = tap?.renderedItemTime.load(), time.isFinite else { return nil }
+        return time
+    }
+
+    var renderedFrames: UInt64 { tap?.renderedFrames.load() ?? 0 }
+
+    func load(_ track: NativeTrack, startPositionMs: Int64) {
+        unload()
+        generation += 1
+        let generation = generation
+        self.track = track
+        self.startPositionMs = max(0, startPositionMs)
+        status = .loading
+        guard let asset = makeAsset(for: track, generation: generation) else {
+            fail(NativeDeckFailure(error: nil, streamError: .missingSource), generation: generation)
+            return
+        }
+        loadTask = Task { [weak self] in
+            do {
+                let tracks = try await asset.loadTracks(withMediaType: .audio)
+                guard let audioTrack = tracks.first else { throw NativeDeckError.noAudioTrack }
+                self?.install(asset: asset, audioTrack: audioTrack, generation: generation)
+            } catch {
+                self?.failLoading(error, generation: generation)
+            }
+        }
+    }
+
+    func play() {
+        wantsPlay = true
+        guard status == .ready else { return }
+        player.automaticallyWaitsToMinimizeStalling = true
+        player.play()
+    }
+
+    func pause() {
+        wantsPlay = false
+        player.pause()
+        updatePlaybackFlags()
+    }
+
+    func seek(toMs positionMs: Int64) {
+        let target = max(0, positionMs)
+        guard status == .ready else {
+            startPositionMs = target
+            return
+        }
+        let generation = generation
+        player.seek(to: Self.time(ms: target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            enqueueOnMainActor {
+                guard let self, finished, self.generation == generation else { return }
+                self.onEvent?(.seekCompleted)
+            }
+        }
+    }
+
+    func scheduleStart(atHostTime hostTime: CMTime) -> Bool {
+        guard status == .ready, player.status == .readyToPlay, let item, hostTime.isNumeric else { return false }
+        wantsPlay = true
+        player.automaticallyWaitsToMinimizeStalling = false
+        let requested = NativeStartSchedule.requestedHostSeconds(
+            target: hostTime.seconds,
+            now: NativeStartSchedule.hostNow().seconds,
+            rate: rate,
+            algorithm: algorithm
+        )
+        player.setRate(rate, time: item.currentTime(), atHostTime: NativeStartSchedule.hostTime(seconds: requested))
+        return true
+    }
+
+    func cancelScheduledStart() {
+        wantsPlay = false
+        player.pause()
+        player.automaticallyWaitsToMinimizeStalling = true
+        guard status == .ready else { return }
+        player.seek(to: Self.time(ms: startPositionMs), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func hostTime(ofItemMs itemMs: Int64) -> CMTime? {
+        guard let timebase = item?.timebase, CMTimebaseGetRate(timebase) != 0 else { return nil }
+        let host = CMSyncConvertTime(Self.time(ms: itemMs), from: timebase, to: CMClockGetHostTimeClock())
+        return host.isNumeric ? host : nil
+    }
+
+    /// Seconds between when item time `itemMs` actually sounds and `plannedHostTime`, read from
+    /// the item timebase once playback has started.
+    func startError(itemMs: Int64, plannedHostTime: CMTime) -> Double? {
+        hostTime(ofItemMs: itemMs).map { ($0 - plannedHostTime).seconds }
+    }
+
+    func unload() {
+        generation += 1
+        loadTask?.cancel()
+        loadTask = nil
+        removeItemObservers()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        player.automaticallyWaitsToMinimizeStalling = true
+        loader?.invalidate()
+        loader = nil
+        item = nil
+        tap = nil
+        track = nil
+        status = .empty
+        wantsPlay = false
+        isStalled = false
+        isBuffering = false
+        isPlaying = false
+        streamFailure = nil
+        startPositionMs = 0
+    }
+
+    // MARK: - Loading
+
+    private func makeAsset(for track: NativeTrack, generation: Int) -> AVURLAsset? {
+        let options = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        guard let url = URL(string: track.url), let scheme = url.scheme?.lowercased() else { return nil }
+        if scheme == "file" {
+            return AVURLAsset(url: url, options: options)
+        }
+        guard let source = NativeStreamSource(track: track) else { return nil }
+        let loader = NativeStreamLoader(source: source, retryPolicy: retryPolicy) { [weak self] error in
+            enqueueOnMainActor { self?.streamFailed(error, generation: generation) }
+        }
+        let asset = AVURLAsset(url: loader.assetURL, options: options)
+        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        self.loader = loader
+        return asset
+    }
+
+    private func install(asset: AVURLAsset, audioTrack: AVAssetTrack, generation: Int) {
+        guard generation == self.generation else { return }
+        let tap = DeckAudioTap(parameters: tapParameters)
+        let processingTap: MTAudioProcessingTap
+        do {
+            processingTap = try tap.makeProcessingTap()
+        } catch {
+            fail(NativeDeckFailure(error: error, streamError: nil), generation: generation)
+            return
+        }
+        let parameters = AVMutableAudioMixInputParameters(track: audioTrack)
+        parameters.audioTapProcessor = processingTap
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [parameters]
+        let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = algorithm
+        item.audioMix = mix
+        self.item = item
+        self.tap = tap
+        observe(item, generation: generation)
+        player.replaceCurrentItem(with: item)
+    }
+
+    private func observe(_ item: AVPlayerItem, generation: Int) {
+        itemObservations = [
+            item.observe(\.status, options: [.new]) { [weak self] _, _ in
+                enqueueOnMainActor { self?.itemStatusChanged(generation: generation) }
+            },
+            item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] _, _ in
+                enqueueOnMainActor { self?.bufferChanged(generation: generation) }
+            },
+            item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] _, _ in
+                enqueueOnMainActor { self?.bufferChanged(generation: generation) }
+            },
+        ]
+        let center = NotificationCenter.default
+        notificationTokens = [
+            center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: nil) { [weak self] _ in
+                enqueueOnMainActor { self?.itemEnded(generation: generation) }
+            },
+            center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: nil) { [weak self] notification in
+                let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+                enqueueOnMainActor { self?.failLoading(error, generation: generation) }
+            },
+            center.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: item, queue: nil) { [weak self] _ in
+                enqueueOnMainActor { self?.stalled(generation: generation) }
+            },
+        ]
+    }
+
+    private func removeItemObservers() {
+        itemObservations.forEach { $0.invalidate() }
+        itemObservations.removeAll()
+        notificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        notificationTokens.removeAll()
+        if let boundaryObserver {
+            player.removeTimeObserver(boundaryObserver)
+        }
+        boundaryObserver = nil
+    }
+
+    private func itemStatusChanged(generation: Int) {
+        guard generation == self.generation, let item, status == .loading else { return }
+        switch item.status {
+        case .readyToPlay:
+            becomeReady(generation: generation)
+        case .failed:
+            failLoading(item.error, generation: generation)
+        default:
+            break
+        }
+    }
+
+    private func becomeReady(generation: Int) {
+        guard startPositionMs > 0 else {
+            finishReady()
+            return
+        }
+        player.seek(to: Self.time(ms: startPositionMs), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            enqueueOnMainActor {
+                guard let self, self.generation == generation, self.status == .loading else { return }
+                self.finishReady()
+            }
+        }
+    }
+
+    private func finishReady() {
+        status = .ready
+        installBoundaryObserver()
+        if wantsPlay {
+            player.play()
+        } else if player.rate == 0 {
+            player.preroll(atRate: rate)
+        }
+        onEvent?(.ready)
+        updatePlaybackFlags()
+    }
+
+    private func installBoundaryObserver() {
+        let boundaryMs = max(0, durationMs - approachingEndLeadMs)
+        guard durationMs > 0 else { return }
+        let generation = generation
+        boundaryObserver = player.addBoundaryTimeObserver(
+            forTimes: [NSValue(time: Self.time(ms: boundaryMs))],
+            queue: .main
+        ) { [weak self] in
+            enqueueOnMainActor {
+                guard let self, self.generation == generation else { return }
+                self.onEvent?(.approachingEnd)
+            }
+        }
+    }
+
+    private func bufferChanged(generation: Int) {
+        guard generation == self.generation, let item else { return }
+        if item.isPlaybackLikelyToKeepUp {
+            isStalled = false
+        }
+        updatePlaybackFlags()
+    }
+
+    private func stalled(generation: Int) {
+        guard generation == self.generation else { return }
+        isStalled = true
+        updatePlaybackFlags()
+    }
+
+    private func itemEnded(generation: Int) {
+        guard generation == self.generation else { return }
+        wantsPlay = false
+        updatePlaybackFlags()
+        onEvent?(.ended)
+    }
+
+    private func updatePlaybackFlags() {
+        guard status == .ready else { return }
+        let playing = player.timeControlStatus == .playing
+        if playing {
+            isStalled = false
+            if !player.automaticallyWaitsToMinimizeStalling {
+                player.automaticallyWaitsToMinimizeStalling = true
+            }
+        }
+        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            && player.reasonForWaitingToPlay != .noItemToPlay
+        let buffering = wantsPlay && (isStalled || waiting) && !playing
+        if buffering != isBuffering {
+            isBuffering = buffering
+            onEvent?(.bufferingChanged(buffering))
+        }
+        if playing != isPlaying {
+            isPlaying = playing
+            onEvent?(.playingChanged(playing))
+        }
+    }
+
+    // MARK: - Failures
+
+    private func streamFailed(_ error: NativeStreamError, generation: Int) {
+        guard generation == self.generation else { return }
+        streamFailure = error
+        fail(NativeDeckFailure(error: nil, streamError: error), generation: generation)
+    }
+
+    private func failLoading(_ error: Error?, generation: Int) {
+        guard generation == self.generation, !(error is CancellationError) else { return }
+        let streamError = streamFailure ?? loader?.lastFailure
+        fail(NativeDeckFailure(error: error, streamError: streamError), generation: generation)
+    }
+
+    private func fail(_ failure: NativeDeckFailure, generation: Int) {
+        guard generation == self.generation, status != .failed else { return }
+        status = .failed
+        wantsPlay = false
+        isBuffering = false
+        isPlaying = false
+        player.pause()
+        enqueueOnMainActor { [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.onEvent?(.failed(failure))
+        }
+    }
+
+    private static func time(ms: Int64) -> CMTime {
+        CMTime(value: ms, timescale: 1000)
+    }
+}

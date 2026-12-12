@@ -1,0 +1,79 @@
+import AVFoundation
+import Foundation
+
+enum NativeDeckStatus: Equatable, Sendable {
+    case empty
+    case loading
+    case ready
+    case failed
+}
+
+enum NativeDeckError: Error, Equatable {
+    case tapCreation(OSStatus)
+    case noAudioTrack
+}
+
+/// Why a deck could not play, without URLs or credentials.
+struct NativeDeckFailure: Error, Equatable, Sendable {
+    let streamError: NativeStreamError?
+    let domain: String
+    let code: Int
+    let message: String
+    let isConnectivity: Bool
+
+    init(error: Error?, streamError: NativeStreamError?) {
+        let nsError = error.map { $0 as NSError } ?? streamError?.nsError ?? NSError(domain: NativeStreamError.domain, code: -1)
+        self.streamError = streamError
+        domain = nsError.domain
+        code = nsError.code
+        message = nsError.localizedDescription
+        if let streamError {
+            if case .connectivity = streamError {
+                isConnectivity = true
+            } else {
+                isConnectivity = false
+            }
+        } else {
+            isConnectivity = NativeNetworkErrors.isConnectivityFailure(error)
+        }
+    }
+
+    var httpStatus: Int? { streamError?.httpStatus }
+
+    var isAuthorizationFailure: Bool { streamError?.isAuthorizationFailure ?? false }
+}
+
+enum NativeDeckEvent: Equatable, Sendable {
+    case ready
+    case bufferingChanged(Bool)
+    case playingChanged(Bool)
+    case approachingEnd
+    case seekCompleted
+    case ended
+    case failed(NativeDeckFailure)
+}
+
+/// One playback deck as the coordinator sees it. `NativeDeck` is the AVFoundation one; tests
+/// drive the coordinator with a fake.
+@MainActor
+protocol NativePlaybackDeck: AnyObject {
+    var onEvent: ((NativeDeckEvent) -> Void)? { get set }
+    var track: NativeTrack? { get }
+    var status: NativeDeckStatus { get }
+    var isBuffering: Bool { get }
+    var isPlaying: Bool { get }
+    var positionMs: Int64 { get }
+    var durationMs: Int64 { get }
+    var gain: Float { get set }
+
+    func load(_ track: NativeTrack, startPositionMs: Int64)
+    func play()
+    func pause()
+    func seek(toMs positionMs: Int64)
+    /// Starts at the current item time so it sounds at `hostTime`; false when not ready.
+    func scheduleStart(atHostTime hostTime: CMTime) -> Bool
+    func cancelScheduledStart()
+    /// Host time at which the playing item reaches `itemMs`, or nil while it is not running.
+    func hostTime(ofItemMs itemMs: Int64) -> CMTime?
+    func unload()
+}
