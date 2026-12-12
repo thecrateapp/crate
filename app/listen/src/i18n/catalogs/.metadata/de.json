@@ -4543,6 +4543,10 @@
     "sourceHash": "sha256:41386a143671cdf1daf4690f9b28aec3a93323e985b40be5ff8dd5e000a68e69",
     "reviewedAt": "2026-10-20T22:25:47.949Z"
   },
+  "player.output.systemPicker": {
+    "sourceHash": "sha256:cb70e6b4db8815cd4c1f4908efbca57703424447344725082263317c599f588b",
+    "reviewedAt": "2026-12-12T11:30:01.151Z"
+  },
   "player.output.targets": {
     "sourceHash": "sha256:b173dbeffa53a39d06c0de38b45078aad84e98769681ee142bb05969574416dc",
     "reviewedAt": "2026-07-07T15:39:22.141Z"

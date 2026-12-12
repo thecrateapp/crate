@@ -302,6 +302,7 @@
   "player.output.cast.stop": "Detener envío",
   "player.output.cast.stopDescription": "Detiene la reproducción en la TV",
   "player.output.cast.actionFailed": "No se pudo actualizar la sesión de Cast.",
+  "player.output.systemPicker": "AirPlay y salidas de audio",
   "player.radio.moreLikeThis": "Más como esto",
   "player.radio.lessLikeThis": "Menos como esto",
   "player.continue.playingOn": "Reproduciendo en {device}",

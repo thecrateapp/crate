@@ -302,6 +302,7 @@
   "player.output.cast.stop": "Stop casting",
   "player.output.cast.stopDescription": "Stop playback on the TV",
   "player.output.cast.actionFailed": "Could not update the Cast session.",
+  "player.output.systemPicker": "AirPlay and audio outputs",
   "player.radio.moreLikeThis": "More like this",
   "player.radio.lessLikeThis": "Less like this",
   "player.continue.playingOn": "Playing on {device}",

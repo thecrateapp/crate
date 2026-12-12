@@ -1,6 +1,6 @@
 import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SmartMixSettings } from "@/components/settings/SmartMixSettings";
 import {
@@ -12,6 +12,11 @@ import {
 } from "@/lib/player-playback-prefs";
 import { setSmartMixCapabilities } from "@/lib/smart-mix";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
+
+vi.mock("@/lib/capacitor-runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/capacitor-runtime")>()),
+  isAndroidNative: true,
+}));
 
 const runtime = { nativePlayer: true };
 registerNativeMixRuntime(() => runtime.nativePlayer);

@@ -257,6 +257,53 @@ describe("PlaybackTargetMenu", () => {
     );
   });
 
+  it("sends the translated picker label to the system output target", async () => {
+    selectTargetMock.mockResolvedValue({ ok: true });
+    loadGroupsMock.mockResolvedValue([
+      {
+        providerId: "native-output",
+        label: "System routes",
+        targets: [
+          {
+            id: "native-output:system",
+            providerId: "native-output",
+            kind: "airplay",
+            name: "AirPlay and Bluetooth",
+            subtitle: "Open AirPlay route picker",
+            active: false,
+            available: true,
+            capabilities: {
+              canPlay: true,
+              canSeek: false,
+              canSetVolume: false,
+              canShowSystemPicker: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const targetContext = { currentTime: 4 };
+
+    renderWithListenProviders(
+      <PlaybackTargetMenu targetContext={targetContext} />,
+      { locale: "es" },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Salida" }));
+    fireEvent.click(
+      (await screen.findByText("AirPlay and Bluetooth")).closest("button")!,
+    );
+
+    await waitFor(() =>
+      expect(selectTargetMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "native-output:system" }),
+        {
+          currentTime: 4,
+          outputPickerAccessibilityLabel: "AirPlay y salidas de audio",
+        },
+      ),
+    );
+  });
+
   it("localizes the output menu chrome", async () => {
     renderWithListenProviders(<PlaybackTargetMenu />, { locale: "es" });
 

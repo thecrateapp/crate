@@ -294,6 +294,7 @@
   "player.output.cast.stop": "Übertragung stoppen",
   "player.output.cast.stopDescription": "Wiedergabe auf dem TV stoppen",
   "player.output.cast.actionFailed": "Die Cast-Sitzung konnte nicht aktualisiert werden.",
+  "player.output.systemPicker": "AirPlay und Audioausgänge",
   "player.radio.moreLikeThis": "Mehr davon",
   "player.radio.lessLikeThis": "Weniger davon",
   "player.continue.playingOn": "Wiedergabe auf {device}",

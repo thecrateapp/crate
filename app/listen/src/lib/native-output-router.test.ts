@@ -7,7 +7,11 @@ const { pluginMock } = vi.hoisted(() => ({
     getOutputCapabilities: vi.fn(),
     presentRoutePicker: vi.fn(),
     showSystemOutputSwitcher: vi.fn(),
+    showOutputPicker: vi.fn(),
   },
+}));
+const engine = vi.hoisted(() => ({
+  platform: null as "android" | "ios" | null,
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -20,6 +24,9 @@ async function loadRouter(runtime: {
   isIosNative: boolean;
 }) {
   vi.doMock("@/lib/capacitor-runtime", () => runtime);
+  vi.doMock("@/lib/native-playback-runtime", () => ({
+    nativePlayerPlatform: () => engine.platform,
+  }));
   return import("@/lib/native-output-router");
 }
 
@@ -27,6 +34,7 @@ describe("native-output-router", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    engine.platform = null;
     pluginMock.getOutputCapabilities.mockResolvedValue({
       platform: "android",
       canShowSystemOutputSwitcher: true,
@@ -43,6 +51,7 @@ describe("native-output-router", () => {
     });
     pluginMock.showSystemOutputSwitcher.mockResolvedValue({ shown: true });
     pluginMock.presentRoutePicker.mockResolvedValue({ shown: true });
+    pluginMock.showOutputPicker.mockResolvedValue({ shown: true });
   });
 
   it("no-ops outside native Android/iOS shells", async () => {
@@ -88,5 +97,22 @@ describe("native-output-router", () => {
 
     expect(await router.showNativeOutputPicker()).toEqual({ shown: true });
     expect(pluginMock.presentRoutePicker).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the picker through the native engine with the translated label while it plays on iOS", async () => {
+    engine.platform = "ios";
+    const router = await loadRouter({
+      isNative: true,
+      isAndroidNative: false,
+      isIosNative: true,
+    });
+
+    expect(
+      await router.showNativeOutputPicker({ accessibilityLabel: "Outputs" }),
+    ).toEqual({ shown: true });
+    expect(pluginMock.showOutputPicker).toHaveBeenCalledWith({
+      accessibilityLabel: "Outputs",
+    });
+    expect(pluginMock.presentRoutePicker).not.toHaveBeenCalled();
   });
 });

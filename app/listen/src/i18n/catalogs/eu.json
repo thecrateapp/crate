@@ -294,6 +294,7 @@
   "player.output.cast.stop": "Gelditu transmisioa",
   "player.output.cast.stopDescription": "Gelditu erreprodukzioa telebistan",
   "player.output.cast.actionFailed": "Ezin izan da Cast saioa eguneratu.",
+  "player.output.systemPicker": "AirPlay eta audio-irteerak",
   "player.radio.moreLikeThis": "Honen antzeko gehiago",
   "player.radio.lessLikeThis": "Honen antzeko gutxiago",
   "player.continue.playingOn": "Erreproduzitzen {device} gailuan",

@@ -148,10 +148,14 @@ export function PlaybackTargetMenu({
       actionBusyRef.current = true;
       setPendingTargetId(target.id);
       try {
-        const result = await selectPlaybackTarget(
-          target,
-          targetContextRef.current,
-        );
+        const context =
+          target.providerId === "native-output"
+            ? {
+                ...targetContextRef.current,
+                outputPickerAccessibilityLabel: t("player.output.systemPicker"),
+              }
+            : targetContextRef.current;
+        const result = await selectPlaybackTarget(target, context);
         if (!result.ok) {
           notify.info(result.message || t("player.output.unavailableToast"));
           return false;

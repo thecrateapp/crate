@@ -294,6 +294,7 @@
   "player.output.cast.stop": "Interrompi trasmissione",
   "player.output.cast.stopDescription": "Arresta la riproduzione sulla TV",
   "player.output.cast.actionFailed": "Impossibile aggiornare la sessione Cast.",
+  "player.output.systemPicker": "AirPlay e uscite audio",
   "player.radio.moreLikeThis": "Più brani così",
   "player.radio.lessLikeThis": "Meno brani così",
   "player.continue.playingOn": "In riproduzione su {device}",

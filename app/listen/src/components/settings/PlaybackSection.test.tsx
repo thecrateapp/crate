@@ -10,6 +10,12 @@ import { PlaybackSection } from "./PlaybackSection";
 import { EqualizerPanel } from "../player/EqualizerPanel";
 
 const runtime = vi.hoisted(() => ({ android: false }));
+vi.mock("@/lib/capacitor-runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/capacitor-runtime")>()),
+  get isAndroidNative() {
+    return runtime.android;
+  },
+}));
 vi.mock("@/lib/native-playback-engine", () => ({
   isNativePlayerAvailable: () => runtime.android,
 }));

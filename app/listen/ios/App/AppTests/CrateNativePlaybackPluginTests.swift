@@ -51,18 +51,18 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
     // MARK: - Methods
 
     func testThePluginExposesEveryContractMethodPlusTheOutputPicker() throws {
-        let methods = try XCTUnwrap(fixtures["methods"] as? [String: Any])
+        let methods = try contractMethods()
 
         XCTAssertEqual(plugin.jsName, "CrateNativePlayback")
         let names = plugin.pluginMethods.compactMap(\.name)
-        XCTAssertEqual(Set(names), Set(methods.keys).union(["showOutputPicker"]))
+        XCTAssertEqual(Set(names), Set(methods.keys))
         for name in names {
             XCTAssertTrue(plugin.responds(to: NSSelectorFromString("\(name):")), name)
         }
     }
 
     func testEveryFixtureRequestResolvesOnTheMainThreadWithTheContractShape() async throws {
-        let methods = try XCTUnwrap(fixtures["methods"] as? [String: Any])
+        let methods = try contractMethods()
         let names = ["setQueue"] + methods.keys.filter { $0 != "setQueue" }.sorted()
 
         for name in names {
@@ -328,6 +328,13 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         await drainMainQueue()
         await drainMainQueue()
         XCTAssertTrue(call.keepAlive)
+    }
+
+    /// The shared methods plus the iOS-only ones (`iosMethods`).
+    private func contractMethods() throws -> [String: Any] {
+        let shared = try XCTUnwrap(fixtures["methods"] as? [String: Any])
+        let iosOnly = try XCTUnwrap(fixtures["iosMethods"] as? [String: Any])
+        return shared.merging(iosOnly) { current, _ in current }
     }
 
     private func request(_ name: String, _ index: Int = 0) throws -> [String: Any] {

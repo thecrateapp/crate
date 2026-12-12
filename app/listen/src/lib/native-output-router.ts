@@ -3,6 +3,8 @@ import {
   isIosNative,
   isNative,
 } from "@/lib/capacitor-runtime";
+import { getNativePlaybackPlugin } from "@/lib/native-playback-plugin";
+import { nativePlayerPlatform } from "@/lib/native-playback-runtime";
 import {
   getNativeMediaSessionBridge,
   type NativeOutputCapabilities,
@@ -50,11 +52,17 @@ export async function getNativeCurrentOutputRoute(): Promise<NativeOutputRoute |
   }
 }
 
-export async function showNativeOutputPicker(): Promise<NativeOutputPickerResult> {
+export async function showNativeOutputPicker(
+  options: { accessibilityLabel?: string } = {},
+): Promise<NativeOutputPickerResult> {
   if (!isNativeOutputRoutingAvailable()) {
     return { shown: false, reason: "Native output routing is unavailable." };
   }
   try {
+    // The iOS native engine owns the audio session, so its plugin opens the picker.
+    if (nativePlayerPlatform() === "ios") {
+      return await getNativePlaybackPlugin().showOutputPicker(options);
+    }
     if (isAndroidNative) {
       return await getNativeMediaSessionBridge().showSystemOutputSwitcher();
     }

@@ -569,6 +569,12 @@
       }
     }
   },
+  "iosMethods": {
+    "showOutputPicker": {
+      "requests": [{ "accessibilityLabel": "AirPlay and audio outputs" }],
+      "response": { "shown": true }
+    }
+  },
   "events": {
     "ready": {
       "revision": "",

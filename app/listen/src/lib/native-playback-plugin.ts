@@ -142,15 +142,22 @@ export type CrateNativePlaybackPlugin = {
     gains: number[];
     rampMs?: number;
   }): Promise<EngineState>;
+  /** iOS: opens the system AirPlay and output picker. */
+  showOutputPicker(options: {
+    accessibilityLabel?: string;
+  }): Promise<{ shown: boolean }>;
   addListener<K extends EngineEventName>(
     event: K,
     listener: EngineEventListener<K>,
   ): Promise<PluginListenerHandle>;
 };
 
+/** Methods only the iOS plugin implements (`iosMethods` in the fixtures). */
+export type IosNativePlaybackMethodName = "showOutputPicker";
+
 export type NativePlaybackMethodName = Exclude<
   keyof CrateNativePlaybackPlugin,
-  "addListener"
+  "addListener" | IosNativePlaybackMethodName
 >;
 
 let plugin: CrateNativePlaybackPlugin | undefined;

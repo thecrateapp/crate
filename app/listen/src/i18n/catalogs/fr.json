@@ -294,6 +294,7 @@
   "player.output.cast.stop": "Arrêter la diffusion",
   "player.output.cast.stopDescription": "Arrêter la lecture sur la TV",
   "player.output.cast.actionFailed": "Impossible de mettre à jour la session Cast.",
+  "player.output.systemPicker": "AirPlay et sorties audio",
   "player.radio.moreLikeThis": "Plus comme ça",
   "player.radio.lessLikeThis": "Moins comme ça",
   "player.continue.playingOn": "Lecture sur {device}",

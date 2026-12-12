@@ -294,6 +294,7 @@
   "player.output.cast.stop": "Atura l’emissió",
   "player.output.cast.stopDescription": "Atura la reproducció a la TV",
   "player.output.cast.actionFailed": "No s’ha pogut actualitzar la sessió de Cast.",
+  "player.output.systemPicker": "AirPlay i sortides d’àudio",
   "player.radio.moreLikeThis": "Més com això",
   "player.radio.lessLikeThis": "Menys com això",
   "player.continue.playingOn": "Reproduint a {device}",

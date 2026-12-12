@@ -78,7 +78,10 @@ describe("android native engine flags", () => {
   });
 
   it("never defers plays to native outside the Android native player", async () => {
-    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
+    vi.doMock("@/lib/capacitor-runtime", () => ({
+      isAndroidNative: false,
+      isIosNative: false,
+    }));
     const { nativePlaybackEngine, isPlayReportedNatively } =
       await import("@/lib/native-playback-engine");
 
@@ -88,7 +91,10 @@ describe("android native engine flags", () => {
   });
 
   it("ignores the flag outside Android native runtime", async () => {
-    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
+    vi.doMock("@/lib/capacitor-runtime", () => ({
+      isAndroidNative: false,
+      isIosNative: false,
+    }));
     const { isNativePlayerAvailable } =
       await import("@/lib/native-playback-engine");
 
