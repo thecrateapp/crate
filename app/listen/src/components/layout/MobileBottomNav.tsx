@@ -16,7 +16,7 @@ export function MobileBottomNav({
   const location = useLocation();
   return (
     <MobileNavigationView
-      items={listenNavigationItems(t, true)}
+      items={listenNavigationItems(t, true, location.pathname)}
       sections={collectionNavigationItems(t, true, location)}
       collectionActive={collectionActive}
       hasTrack={hasTrack}

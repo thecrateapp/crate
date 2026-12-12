@@ -18,7 +18,7 @@ export function SidebarNavigation({
     <SidebarNavigationView
       expanded={expanded}
       onToggleExpanded={onToggleExpanded}
-      items={listenNavigationItems(t, false)}
+      items={listenNavigationItems(t, false, location.pathname)}
       sections={collectionNavigationItems(t, false, location)}
       collectionLabel={t("nav.collection")}
       expandLabel={t("nav.sidebar.expand")}
