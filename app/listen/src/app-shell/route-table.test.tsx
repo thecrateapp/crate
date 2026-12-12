@@ -12,6 +12,12 @@ describe("protected app routes", () => {
     expect(paths.filter((path) => path.startsWith("remote/"))).toEqual([]);
   });
 
+  it("serves the genre page from its own hero route", () => {
+    const paths = protectedAppRoutes.map((route) => route.path);
+
+    expect(paths).toContain("genres/:slug");
+  });
+
   it("keeps Jam Rooms behind the temporary disabled-access route", () => {
     const paths = protectedAppRoutes
       .map((route) => route.path)

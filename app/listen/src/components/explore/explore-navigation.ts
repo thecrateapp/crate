@@ -1,4 +1,9 @@
-export type ExploreSelection = "genre" | "decade" | "playlistCategory";
+import { genrePagePath } from "@/components/actions/genre-actions";
+
+export type ExploreSelection = "decade" | "playlistCategory";
+
+const SELECTION_PARAMS = ["genre", "decade", "playlistCategory"];
+
 /** Browse selections are exclusive; unrelated state, duplicate params and the hash survive. */
 export function exploreSelectionLocation(
   location: { pathname: string; search: string; hash: string },
@@ -6,12 +11,28 @@ export function exploreSelectionLocation(
   value?: string,
 ) {
   const search = new URLSearchParams(location.search);
-  for (const name of ["genre", "decade", "playlistCategory"])
-    search.delete(name);
+  for (const name of SELECTION_PARAMS) search.delete(name);
   if (key && value) search.set(key, value);
   return {
     pathname: location.pathname,
     search: search.toString() ? `?${search}` : "",
     hash: location.hash,
   };
+}
+
+/**
+ * Old `/explore?genre=` links now live at `/genres/:slug`. Returns the target
+ * (selection params dropped, unrelated params and hash kept) or null when the
+ * location carries no usable genre.
+ */
+export function legacyGenreRedirect(location: {
+  search: string;
+  hash: string;
+}): string | null {
+  const search = new URLSearchParams(location.search);
+  const genre = search.get("genre");
+  if (!genre?.trim()) return null;
+  for (const name of SELECTION_PARAMS) search.delete(name);
+  const rest = search.toString();
+  return `${genrePagePath(genre)}${rest ? `?${rest}` : ""}${location.hash}`;
 }
