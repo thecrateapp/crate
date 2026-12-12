@@ -12,6 +12,7 @@ import {
   SearchErrorState,
   SearchResultsContent,
 } from "./SearchResultSections";
+import { searchDataIsEmpty } from "./search-network-model";
 import { buildTrackRowData, searchErrorHint } from "./search-results-model";
 import { useSearchResults } from "./use-search-results";
 
@@ -73,9 +74,14 @@ export function SearchResults() {
   }
 
   const pending = searching || result?.query !== currentQuery;
+  // Nothing to show yet, but scenes or labels may still match: keep loading
+  // rather than claiming there is no music. Real results are never hidden.
+  const waitingForEntities = !entities.settled && searchDataIsEmpty(data);
   return (
     <div aria-busy={pending} className="space-y-6">
-      {pending ? <CrateLoader label={t("search.loadingResults")} /> : null}
+      {pending || waitingForEntities ? (
+        <CrateLoader label={t("search.loadingResults")} />
+      ) : null}
       <SearchResultsContent
         data={data}
         entities={entities}

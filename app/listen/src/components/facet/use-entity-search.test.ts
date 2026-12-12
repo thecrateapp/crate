@@ -31,7 +31,7 @@ describe("useEntitySearch", () => {
   it("makes no request for a query shorter than two characters", () => {
     const { result } = renderHook(() => useEntitySearch(" m "));
     expect(api).not.toHaveBeenCalled();
-    expect(result.current).toEqual({ scenes: [], labels: [] });
+    expect(result.current).toMatchObject({ scenes: [], labels: [] });
   });
 
   it("requests scenes and labels with limit 8 and returns the items", async () => {
@@ -71,7 +71,7 @@ describe("useEntitySearch", () => {
     vi.mocked(api).mockResolvedValue({ artists: [], albums: [] } as never);
     const { result } = renderHook(() => useEntitySearch("mad"));
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
-    expect(result.current).toEqual({ scenes: [], labels: [] });
+    expect(result.current).toMatchObject({ scenes: [], labels: [] });
   });
 
   it("aborts the previous request when the query changes or on unmount", async () => {
@@ -103,6 +103,47 @@ describe("useEntitySearch", () => {
     await waitFor(() => expect(result.current.scenes).toEqual([SCENE]));
     vi.mocked(api).mockImplementation(() => new Promise(() => undefined));
     rerender({ query: "m" });
-    expect(result.current).toEqual({ scenes: [], labels: [] });
+    expect(result.current).toMatchObject({ scenes: [], labels: [] });
+  });
+
+  it("reports settled only once both requests have finished", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(api).mockImplementation(async (path) => {
+      await gate;
+      return answer(path) as never;
+    });
+    const { result, rerender } = renderHook(
+      ({ query }) => useEntitySearch(query),
+      { initialProps: { query: "mad" } },
+    );
+    expect(result.current.settled).toBe(false);
+    release();
+    await waitFor(() => expect(result.current.settled).toBe(true));
+    expect(result.current.scenes).toEqual([SCENE]);
+
+    vi.mocked(api).mockImplementation(() => new Promise(() => undefined));
+    rerender({ query: "manc" });
+    expect(result.current.settled).toBe(false);
+  });
+
+  it("settles after a failed request", async () => {
+    vi.mocked(api).mockRejectedValue(new Error("boom"));
+    const { result } = renderHook(() => useEntitySearch("mad"));
+    expect(result.current.settled).toBe(false);
+    await waitFor(() => expect(result.current.settled).toBe(true));
+    expect(result.current).toMatchObject({ scenes: [], labels: [] });
+  });
+
+  it("is settled for a query too short to search", () => {
+    const { result, rerender } = renderHook(
+      ({ query }) => useEntitySearch(query),
+      { initialProps: { query: "" } },
+    );
+    expect(result.current.settled).toBe(true);
+    rerender({ query: " m " });
+    expect(result.current.settled).toBe(true);
   });
 });

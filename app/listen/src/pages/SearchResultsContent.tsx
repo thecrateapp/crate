@@ -31,8 +31,11 @@ export function SearchResultsContent({
   onSearchNetworkAgain,
 }: {
   data: SearchData;
-  /** Scenes and labels matching the query; they count as results. */
-  entities?: EntitySearchResults;
+  /**
+   * Scenes and labels matching the query; they count as results. While
+   * `settled` is false the empty state is held back; absent means settled.
+   */
+  entities?: EntitySearchResults & { settled?: boolean };
   query: string;
   trackRowData: TrackRowData[];
   playAll: PlayerActionsValue["playAll"];
@@ -43,6 +46,7 @@ export function SearchResultsContent({
   const hasEntities =
     (entities?.scenes.length ?? 0) + (entities?.labels.length ?? 0) > 0;
   const noLocalResults = searchDataIsEmpty(data) && !hasEntities;
+  const entitiesSettled = entities?.settled ?? true;
   const withNetwork = networkSearchInvolved(network) ? network : null;
   // Between the local results and the server's fan-out decision, an empty
   // local result is not yet the final answer.
@@ -89,10 +93,10 @@ export function SearchResultsContent({
           onSearchAgain={searchAgain}
         />
       ) : null}
-      {noLocalResults && !withNetwork && !networkDeciding ? (
+      {noLocalResults && entitiesSettled && !withNetwork && !networkDeciding ? (
         <SearchNoResultsState />
       ) : null}
-      {noLocalResults && networkEmptyAndDone ? (
+      {noLocalResults && entitiesSettled && networkEmptyAndDone ? (
         <SearchNoResultsState
           message={networkCoverageSummary(withNetwork, t)}
           onSearchAgain={

@@ -16,9 +16,20 @@ export interface EntitySearchResults {
   labels: EntityListItem[];
 }
 
+export interface EntitySearchState extends EntitySearchResults {
+  /**
+   * False from the moment a new searchable query is given until both requests
+   * have finished (a failure counts as finished); true when there is nothing
+   * to search for. Callers hold their "no results" state back while it is false.
+   */
+  settled: boolean;
+}
+
 const MIN_QUERY_LENGTH = 2;
 const ENTITY_SEARCH_LIMIT = 8;
 const NO_ENTITIES: EntitySearchResults = { scenes: [], labels: [] };
+const SETTLED_EMPTY: EntitySearchState = { ...NO_ENTITIES, settled: true };
+const PENDING_EMPTY: EntitySearchState = { ...NO_ENTITIES, settled: false };
 
 async function searchEntities(
   kind: "scenes" | "labels",
@@ -46,7 +57,7 @@ async function searchEntities(
  * query of two or more characters, aborts when the query changes, and never
  * reports a failure.
  */
-export function useEntitySearch(query: string): EntitySearchResults {
+export function useEntitySearch(query: string): EntitySearchState {
   const trimmed = query.trim();
   const eligible = trimmed.length >= MIN_QUERY_LENGTH;
   const [state, setState] = useState<{
@@ -68,8 +79,9 @@ export function useEntitySearch(query: string): EntitySearchResults {
     return () => controller.abort();
   }, [trimmed, eligible]);
 
-  return useMemo(
-    () => (eligible && state.query === trimmed ? state.results : NO_ENTITIES),
-    [eligible, state, trimmed],
-  );
+  return useMemo(() => {
+    if (!eligible) return SETTLED_EMPTY;
+    if (state.query !== trimmed) return PENDING_EMPTY;
+    return { ...state.results, settled: true };
+  }, [eligible, state, trimmed]);
 }
