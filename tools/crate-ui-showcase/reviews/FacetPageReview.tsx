@@ -1,0 +1,424 @@
+import "../../../app/listen/src/components/layout/listen-shell-metrics.css";
+import { useMemo, useState } from "react";
+import { MemoryRouter } from "react-router";
+import i18next from "i18next";
+import ICU from "i18next-icu";
+import {
+  I18nextProvider,
+  initReactI18next,
+  useTranslation,
+} from "react-i18next";
+import english from "../../../app/listen/src/i18n/catalogs/en.json";
+import { GenreTileView } from "../../../app/listen/src/components/explore/GenreTileView";
+import { FacetBackdropView } from "../../../app/listen/src/components/facet/FacetBackdropView";
+import { FacetHeroView } from "../../../app/listen/src/components/facet/FacetHeroView";
+import { buildFacetPageModel } from "../../../app/listen/src/components/facet/facet-page-model";
+import type {
+  EntityKind,
+  EntityMember,
+  FacetPageModel,
+  LabelDetail,
+  SceneDetail,
+} from "../../../app/listen/src/components/facet/facet-types";
+import { action } from "@crate/ui/domain/actions";
+import { EntityCard } from "@crate/ui/domain/entity/EntityCard";
+import { FacetPillRow } from "@crate/ui/domain/genres/FacetPill";
+import { HeroActionBar } from "@crate/ui/domain/hero";
+import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
+import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
+import { CRATE_ICON_SIZE, Copy, Play, Share2, Tag } from "@crate/ui/icons";
+import { FormField } from "@crate/ui/primitives/FormField";
+import { SegmentedControl } from "@crate/ui/primitives/SegmentedControl";
+import { useIsDesktop } from "@crate/ui/lib/use-breakpoint";
+import { IMAGE_SAMPLES } from "../fixtures/image-identity";
+
+const i18n = i18next.createInstance();
+void i18n
+  .use(new ICU())
+  .use(initReactI18next)
+  .init({
+    resources: { en: { translation: english } },
+    lng: "en",
+    fallbackLng: "en",
+    keySeparator: false,
+    interpolation: { escapeValue: false },
+  });
+
+type Data = "full" | "sparse";
+type Artwork = "cover" | "mosaic" | "none";
+
+const MOBILE_GRID_LIMIT = 12;
+
+function member(
+  artist_id: number,
+  name: string,
+  album_count: number,
+  top_albums: [string, string][] = [],
+): EntityMember {
+  return {
+    artist_id,
+    name,
+    slug: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    album_count,
+    top_albums: top_albums.map(([albumName, year], index) => ({
+      id: artist_id * 100 + index,
+      name: albumName,
+      year,
+    })),
+  };
+}
+
+/** Fixture shaped like `GET /api/scenes/madchester`; never fetched. */
+const SCENE: SceneDetail = {
+  slug: "madchester",
+  name: "Madchester",
+  kind: "city",
+  place: "Manchester",
+  country: "United Kingdom",
+  genre_slug: "indie-dance",
+  first_year: 1988,
+  last_year: 1992,
+  description:
+    "Dance-leaning indie from Manchester that borrowed acid house rhythms and psychedelic guitars. It grew around a handful of clubs and one label.",
+  artist_count: 23,
+  aliases: ["Baggy"],
+  broader: { slug: "british-indie", name: "British indie" },
+  narrower: [{ slug: "rave-indie", name: "Rave indie" }],
+  anchors: [
+    { slug: "factory-records", name: "Factory Records" },
+    { slug: "heavenly", name: "Heavenly" },
+  ],
+  members: [
+    member(1, "Happy Mondays", 5, [
+      ["Pills 'n' Thrills and Bellyaches", "1990"],
+    ]),
+    member(2, "The Stone Roses", 3, [["The Stone Roses", "1989"]]),
+    member(3, "Inspiral Carpets", 4, [["Life", "1990"]]),
+    member(4, "808 State", 7, [["Ninety", "1989"]]),
+    member(5, "The Charlatans", 12, [["Some Friendly", "1990"]]),
+    member(6, "James", 14, [["Gold Mother", "1990"]]),
+    member(7, "Northside", 2),
+    member(8, "World of Twist", 1),
+  ],
+};
+
+/** Fixture shaped like `GET /api/labels/factory-records`; never fetched. */
+const LABEL: LabelDetail = {
+  slug: "factory-records",
+  name: "Factory Records",
+  country: "United Kingdom",
+  description:
+    "Independent label that released Joy Division, New Order and Happy Mondays, and owned the club that gave a city its sound.",
+  artist_count: 9,
+  aliases: ["FAC"],
+  anchored_scenes: [
+    { slug: "madchester", name: "Madchester" },
+    { slug: "post-punk-revival", name: "Post-punk revival" },
+  ],
+  members: [
+    member(11, "Joy Division", 4, [
+      ["Unknown Pleasures", "1979"],
+      ["Closer", "1980"],
+    ]),
+    member(12, "New Order", 9, [["Power, Corruption and Lies", "1983"]]),
+    member(1, "Happy Mondays", 5, [["Bummed", "1988"]]),
+    member(13, "A Certain Ratio", 11),
+    member(14, "Durutti Column", 14),
+    member(15, "Section 25", 6),
+  ],
+};
+
+/** A young entity: no description, origin, aliases or relations yet. */
+function sparse<T extends SceneDetail | LabelDetail>(detail: T): T {
+  return {
+    ...detail,
+    description: "",
+    country: null,
+    aliases: [],
+    artist_count: 3,
+    members: detail.members
+      .slice(0, 3)
+      .map((entry) => ({ ...entry, top_albums: [] })),
+    ...("kind" in detail
+      ? { genre_slug: null, broader: null, narrower: [], anchors: [] }
+      : { anchored_scenes: [] }),
+  };
+}
+
+function FacetReviewPage({
+  model,
+  artwork,
+  onEvent,
+}: {
+  model: FacetPageModel;
+  artwork: Artwork;
+  onEvent: (event: string) => void;
+}) {
+  const { t } = useTranslation();
+  const isDesktop = useIsDesktop();
+  const { kind } = model;
+  const members = isDesktop
+    ? model.members
+    : model.members.slice(0, MOBILE_GRID_LIMIT);
+  const albums = isDesktop
+    ? model.albums
+    : model.albums.slice(0, MOBILE_GRID_LIMIT);
+  // Local stand-ins for useFacetPageActions: no radio, share sheet or clipboard.
+  const share = () => onEvent(`Share ${model.name} requested`);
+  const menuActions = [
+    ...(isDesktop
+      ? []
+      : [
+          action({
+            key: "share",
+            label: t("facet.actions.share", { kind }),
+            icon: Share2,
+            onSelect: share,
+          }),
+        ]),
+    action({
+      key: "copy-link",
+      label: t("share.copyLink"),
+      icon: Copy,
+      onSelect: () => onEvent(`Copy ${model.name} link`),
+    }),
+  ];
+
+  return (
+    <div className="space-y-6">
+      <FacetHeroView
+        name={model.name}
+        eyebrow={model.eyebrow}
+        subtitle={model.subtitle}
+        description={model.description}
+        counts={{ artists: model.artistCount }}
+        renderImage={(className) => (
+          <FacetBackdropView
+            coverUrl={model.coverUrl}
+            photoUrls={
+              artwork === "none"
+                ? []
+                : model.mosaicArtistIds.map(
+                    (_, index) => IMAGE_SAMPLES[index % IMAGE_SAMPLES.length]!,
+                  )
+            }
+            alt={t("facet.coverAlt", { name: model.name })}
+            className={className}
+            renderImage={({ src, alt, className: imageClassName }) => (
+              <img src={src} alt={alt} className={imageClassName} />
+            )}
+          />
+        )}
+        actions={
+          <HeroActionBar
+            moreLabel={t("common.more")}
+            primaryLabel={t("facet.actions.primaryGroup", { kind })}
+            secondaryLabel={
+              isDesktop
+                ? t("facet.actions.secondaryGroup", { kind })
+                : undefined
+            }
+            primaryActions={[
+              {
+                key: "radio",
+                label: t("player.play"),
+                icon: <Play size={CRATE_ICON_SIZE.md} fill="currentColor" />,
+                onClick: () => onEvent(`${model.name} radio requested`),
+                ariaLabel: t("facet.actions.playRadio", { kind }),
+              },
+            ]}
+            secondaryActions={
+              isDesktop
+                ? [
+                    {
+                      key: "share",
+                      label: t("common.share"),
+                      icon: <Share2 size={CRATE_ICON_SIZE.lg} />,
+                      onClick: share,
+                      ariaLabel: t("facet.actions.share", { kind }),
+                    },
+                  ]
+                : []
+            }
+            menu={{
+              actions: menuActions,
+              sheetLabel: t("actions.menu.sheetLabel"),
+              header: {
+                type: "media",
+                title: model.name,
+                subtitle: model.eyebrow,
+                detail: t("facet.menu.detail", { artists: model.artistCount }),
+                imageUrl: model.coverUrl,
+                imageAlt: model.name,
+                imageShape: "square",
+                fallbackIcon: Tag,
+              },
+            }}
+          />
+        }
+      />
+
+      {model.facets.length ? <FacetPillRow items={model.facets} /> : null}
+
+      {model.context.tiles.length ? (
+        <section className="space-y-3">
+          <SectionHeader
+            title={model.context.title}
+            subtitle={model.context.subtitle}
+          />
+          <MediaGrid>
+            {model.context.tiles.map((tile) => (
+              <GenreTileView
+                key={`${tile.kind}-${tile.slug}`}
+                variant="related"
+                name={tile.name}
+                kicker={tile.relation}
+                onOpen={() => onEvent(`Open ${tile.href}`)}
+              />
+            ))}
+          </MediaGrid>
+        </section>
+      ) : null}
+
+      {members.length ? (
+        <section className="space-y-3">
+          <SectionHeader title={model.membersTitle} />
+          <MediaGrid density="compact">
+            {members.map((entry, index) => (
+              <EntityCard
+                key={entry.artistId}
+                title={entry.name}
+                subtitle={
+                  entry.albumCount != null
+                    ? t("common.albumCountLabel", { count: entry.albumCount })
+                    : undefined
+                }
+                shape="circle"
+                compact
+                layout="grid"
+                cover={{ src: IMAGE_SAMPLES[index % IMAGE_SAMPLES.length] }}
+                openLabel={`Open ${entry.name}`}
+                onOpen={() => onEvent(`Open ${entry.name}`)}
+              />
+            ))}
+          </MediaGrid>
+        </section>
+      ) : null}
+
+      {albums.length ? (
+        <section className="space-y-3">
+          <SectionHeader title={model.albumsTitle} />
+          <MediaGrid>
+            {albums.map((album, index) => (
+              <EntityCard
+                key={album.albumId}
+                title={album.name}
+                subtitle={album.artist}
+                meta={album.year ?? undefined}
+                layout="grid"
+                cover={{
+                  src: IMAGE_SAMPLES[(index + 2) % IMAGE_SAMPLES.length],
+                }}
+                openLabel={`Open ${album.name}`}
+                onOpen={() => onEvent(`Open ${album.name}`)}
+              />
+            ))}
+          </MediaGrid>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function Scene() {
+  const { t } = useTranslation();
+  const [kind, setKind] = useState<EntityKind>("scene");
+  const [data, setData] = useState<Data>("full");
+  const [artwork, setArtwork] = useState<Artwork>("cover");
+  const [event, setEvent] = useState("No action yet");
+
+  const model = useMemo(() => {
+    const base = kind === "scene" ? SCENE : LABEL;
+    const detail = data === "sparse" ? sparse(base) : base;
+    return buildFacetPageModel(
+      kind,
+      {
+        ...detail,
+        cover_url: artwork === "cover" ? IMAGE_SAMPLES[1] : null,
+      },
+      t,
+    );
+  }, [artwork, data, kind, t]);
+
+  return (
+    <main className="mx-auto grid max-w-6xl gap-8 p-4 sm:p-6">
+      <PageHeader
+        title="Scene and label pages"
+        eyebrow="1BF · Facet pages"
+        subtitle="Actual FacetHeroView, FacetBackdropView, GenreTileView and page model with fixture data. Local actions, no API calls. The listening line and heard filter are phase 3 and not shown."
+      />
+      <div className="flex flex-wrap items-end gap-4">
+        <FormField label="Page">
+          {(props) => (
+            <SegmentedControl
+              {...props}
+              label="Page"
+              as="radio"
+              value={kind}
+              onValueChange={(value) => setKind(value as EntityKind)}
+              items={[
+                { value: "scene", label: "Scene" },
+                { value: "label", label: "Label" },
+              ]}
+            />
+          )}
+        </FormField>
+        <FormField label="Data">
+          {(props) => (
+            <SegmentedControl
+              {...props}
+              label="Data"
+              as="radio"
+              value={data}
+              onValueChange={(value) => setData(value as Data)}
+              items={[
+                { value: "full", label: "Full" },
+                { value: "sparse", label: "Sparse" },
+              ]}
+            />
+          )}
+        </FormField>
+        <FormField label="Artwork">
+          {(props) => (
+            <SegmentedControl
+              {...props}
+              label="Artwork"
+              as="radio"
+              value={artwork}
+              onValueChange={(value) => setArtwork(value as Artwork)}
+              items={[
+                { value: "cover", label: "Admin cover" },
+                { value: "mosaic", label: "Mosaic" },
+                { value: "none", label: "None" },
+              ]}
+            />
+          )}
+        </FormField>
+      </div>
+      <output aria-live="polite" aria-label="Fixture event">
+        {event}
+      </output>
+      <FacetReviewPage model={model} artwork={artwork} onEvent={setEvent} />
+    </main>
+  );
+}
+
+export function FacetPageReview() {
+  return (
+    <MemoryRouter>
+      <I18nextProvider i18n={i18n}>
+        <Scene />
+      </I18nextProvider>
+    </MemoryRouter>
+  );
+}

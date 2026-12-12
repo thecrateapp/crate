@@ -654,3 +654,23 @@ Observability checkpoint: [Collection integrity](http://127.0.0.1:5186/review-ob
 The actual System Health page has six fixture states: observed, Redis unavailable,
 empty, partial, stale and legacy. The scene is shared with Storybook and issues no
 backend requests. See `docs/technical/evidence/observability/pr1a-checkpoint-2.md`.
+
+### 1BF Facet pages
+
+`Reviews/1BF/Facet pages` and `review-1bf-facet-pages.html` share FacetPageReview. The scene
+renders the actual Listen-local FacetHeroView, FacetBackdropView, GenreTileView and
+`buildFacetPageModel` from scene and label fixtures shaped like `GET /api/scenes/{slug}` and
+`GET /api/labels/{slug}`, plus the shared FacetPillRow, HeroActionBar, MediaGrid and EntityCard.
+Like the 1BC adapters, these components are Listen-local: no catalogue entry or hash is needed.
+
+| Surface        | Production adoption                                                                                           | Review contract                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Hero           | FacetHeroView with the scene or label eyebrow, place/country/years subtitle and only the artist count as meta | One primary Play (facet radio); Share visible on desktop, inside the menu sheet on mobile; Copy link |
+| Artwork        | FacetBackdrop wraps FacetBackdropView with CrateImage and artist photo URLs                                   | Admin cover, 2x2 mosaic of fixture images, or none; the view is the same, only image loading differs |
+| Pills, context | FacetPillRow; GenreTileView tiles with kicker and name only                                                   | Sparse data hides the pill row, the context section and top albums                                   |
+| Members        | FacetPage uses ArtistCard and AlbumCard                                                                       | The review uses EntityCard: the real cards need the player provider and `/api` artwork               |
+
+The FacetPage layout itself is mirrored in the scene, not imported: it depends on `@/` modules that
+neither review host resolves for Listen. The listening line and the Heard filter are phase 3 and are
+not shown. Fixture actions report to the event line; no API, audio, share sheet or clipboard calls.
+Browser checks: `facet-pages-review.spec.ts`, both hosts at 375/1200 px.

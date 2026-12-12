@@ -67,9 +67,12 @@ Sparse data hides sections instead of leaving empty ones (no description, no til
 
 ### 3.4 Links into the new pages
 
-- Artist pills (`facet_profile`): Listen maps `scene` and `label` to `/scenes/:slug` and
-  `/labels/:slug`, and genres to `/genres/:slug`. No backend change.
-- Search results: `fields=entities` already returns `scenes` and `labels`; add result rows.
+- Artist pills: Listen builds the scene and label pills from the artist response's `scenes` and
+  `labels` and links them to `/scenes/:slug` and `/labels/:slug`; genres link to `/genres/:slug`.
+  No backend change.
+- Search results: Listen queries `/api/scenes?q=` and `/api/labels?q=` and adds result rows. The
+  `fields=entities` option of the search endpoint only works for local scope, not for the network
+  stream, so the pages do not rely on it.
 - Explore: a "Scenes" and a "Labels" section under the genre grid (phase 2).
 
 ### 3.5 Backend
@@ -77,11 +80,17 @@ Sparse data hides sections instead of leaving empty ones (no description, no til
 No schema change. Confirm that `GET /api/scenes/{slug}` honours the `library.view` permission used by
 Listen and is cacheable (scope `scene:<slug>`). The genre detail has no server cache today; leave it.
 
+Confirmed during implementation: `library.view` is in the default `user` role, and Play and Radio use
+the existing `facet` radio seed (`facet` with `scene:<slug>` or `label:<slug>`), because
+`artist_facet_assignments` is a view that already includes scenes and labels. The only backend change
+is the test that pins those seeds (`app/tests/test_entity_radio_seeds.py`).
+
 ### 3.6 Tests and showcase
 
 - Vitest: route table, redirect, the three adapters, sparse data, mosaic fallback order.
-- Storybook review story that shares the `FacetPageReview` scene, a catalogue entry for
-  `FacetHeroView`, and `design-system:showcase:check`.
+- Storybook review story (`Reviews/1BF/Facet pages`) and the standalone `review-1bf-facet-pages.html`
+  page share the `FacetPageReview` scene; `design-system:showcase:check` passes unchanged. The facet
+  components are Listen-local, so, as with the 1BC precedent, they need no catalogue entry or hash.
 - i18n: all new strings in the seven catalogs, with plural forms.
 
 ## 4. Phase 2: Home and Explore rails
@@ -108,15 +117,11 @@ number of artists appear; the section hides itself when empty.
 plays (90 days) and keep the current limit. Facet mixes appear among the generic mixes today and
 Listen has no type for them; the new rail links to the same mixes.
 
-## 5. Open point: admin cover for scenes and labels
+## 5. Admin cover for scenes and labels (resolved)
 
-On `main`, `scenes` and `labels` have no cover column, no upload route and no admin field. The API
-schema (`api/schemas/entities.py`) and the admin client (`app/ui/src/lib/entities-api.ts`) carry none.
-
-Proposal: a small step 1b, after the pages ship: nullable cover path on both tables, upload and
-delete routes beside the genre ones (reusing `deliver_artwork`), a field in the admin entity editor,
-and `cover_url` in the read API. Phase 1 already works without it because the mosaic is the fallback.
-Decision needed: do it in phase 1 or as its own PR.
+Admin covers for scenes and labels shipped in PR #513: a cover per scene and label, managed from the
+admin entity editor, and `cover_url` in the read API. The pages read `cover_url` and fall back to the
+artist mosaic when it is absent or fails to load.
 
 ## 6. Phase 3: crossing with listening history
 
@@ -154,6 +159,14 @@ and privacy controls already defined for the other `user_*_stats` tables.
 3. Redirect the old genre URL now; remove it later.
 4. Cover: admin cover if present, else the artist mosaic.
 5. Mobile Share goes to the menu; short captions; listening summary on one line.
+
+## 7.1 Implemented deviations from the approved mockup
+
+- One primary action, "Play", which starts the facet radio; there is no separate Radio button.
+- Context tiles show the relation kicker and the name only: no count line and no mosaic backdrop.
+- The hero meta shows only the artist count.
+- The genre page hero carries a "Genre" eyebrow, like the scene and label eyebrows.
+- The listening line and the Heard filter are phase 3 and are not in the phase 1 review.
 
 ## 8. Risks
 
