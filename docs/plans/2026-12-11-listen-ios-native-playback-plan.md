@@ -78,6 +78,7 @@ y un resultado vacío hasta que se ejecute.
 | D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                 | Ajustes > Desarrollador > Restablecer servicios multimedia sonando        |           |
 | D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                      | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3    |           |
 | D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida             | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas      |           |
+| D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente      | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla        |           |
 
 ---
 
@@ -831,6 +832,131 @@ Resultado:
 - **Tests:** portar `NativeTransitionPlanTest`, `NativeMixControllerTest` y los casos sin tempo de
   `NativeMixLifecycleTest`; XCTest de integración con la captura de PCM comparando la envolvente con
   el plan.
+
+**Estado (2026-12-12).** Hecha en commits locales; JS ya activaba Smart Mix por capacidades.
+
+- **Piezas.** En `Playback/`:
+  - `NativeTransitionPlan` (completo): valida como Android y `forCurrentEngine()` convierte un
+    `beatmatch` en el crossfade `adaptive` de la misma ventana (ratio 1, sin bass handoff) con
+    `fallbackReason: "beatmatch_unsupported"`. No es un fallback de cliente, así que
+    `serverPlannedEdgesAhead` lo sigue contando. `resolve` descarta, plan a plan, los de aristas
+    no adyacentes y los inválidos.
+  - `MixEnvelope`: equal-power, dj-blend y staging con la misma matemática que
+    `NativeMixAudioProcessor`. Como en Android, dj-blend solo se aplica a un beatmatch
+    enganchado, así que hasta la fase 6 no suena.
+  - `NativeMixTrigger` y `NativeMixState`: portados sin el preroll de beatmatch.
+  - `NativeMixController`: la ejecución de una transición (envolventes, relevo en
+    `handoffProgress`, completado, cancelación, estancamiento de 3 s, fallos y falta de búfer de un
+    deck). Deja siempre un único deck audible sin envolvente.
+- **Envolvente en el tap.** `DeckTapParameters` publica la envolvente con un seqlock sobre
+  atómicos C: el tap la toma solo si lee la misma secuencia par antes y después, y si no, espera
+  al bloque siguiente. No reserva memoria ni usa locks. El progreso vuelve etiquetado con su
+  secuencia, para que el 1 de una envolvente anterior no complete la nueva.
+  - La envolvente empieza en un tiempo de item. Se ancla en el primer bloque con `timeRange`
+    válido y después avanza por frames de salida, así que el jitter de ±6 ms solo afecta al ancla.
+    Solo vale a rate 1; la fase 6 tiene que escalarlo por el rate.
+  - Hallazgo de la prueba de integración: un deck arrancado con `atHostTime` renderiza primero un
+    bloque de cebado y después unos 260 ms de audio anterior a su cue. El tap mantiene el progreso
+    en 0 hasta su tiempo de inicio, así que ese audio queda en silencio en el deck entrante. La
+    primera versión anclaba el cebado en 0 y adelantaba 340 ms la mezcla; la prueba lo detectó.
+  - Al quitar la envolvente, el tap mantiene el nivel y vuelve a la ganancia en el bloque
+    siguiente.
+- **Coordinador.** Un ticker (20 ms durante la mezcla, hasta 1 s antes) evalúa el plan de la
+  arista actual con `NativeMixTrigger`. Si no hay plan, usa un crossfade de `crossfadeMs` con
+  `missing_plan`.
+  - Antes de la mezcla, el standby se coloca en el `incomingCueMs` del plan. La mezcla no
+    empieza hasta que termina ese seek.
+  - El entrante arranca por `atHostTime` 500 ms después (`mixStartLeadMs`). La envolvente
+    saliente empieza en el tiempo de item que el saliente tiene en ese instante.
+  - El relevo cambia de deck activo y emite un `trackChanged` `auto`. Se emiten
+    `transitionStarted`, `transitionProgress` (cada 250 ms), `transitionEnded`,
+    `transitionCancelled` y `mixStateChanged`, y `getState` devuelve `mixState`.
+  - Un plan solo se aplica a la arista y la revisión para las que se hizo:
+    `setTransitionPlans` con una revisión antigua devuelve `accepted: false`, y una cola nueva
+    o una edición que rompe la arista borra los planes.
+  - Next, previous, jumpTo, seek, pause, stop, repeat one y `setCrossfadeMs(0)` cancelan la
+    mezcla. Un next con el standby colocado en un cue vuelve a 0.
+  - Un álbum en orden (mismo álbum y artista, la regla de Android), repeat one y una arista que
+    cayó a gapless siguen con el relevo gapless. Si el plan ya no cabe, el standby vuelve a 0
+    antes de armar ese relevo.
+  - Se fusionan los planes que trae el relleno de la continuación.
+- **Plugin.** `setTransitionPlans` responde `{accepted}`. `getCapabilities` devuelve
+  `crossfade: true` y el resto sigue en `false`.
+- **JS.** Sin cambios de lógica: `selectNativeSmartMixCapabilities` ya cruzaba
+  `android_native_crossfade` con `engine.crossfade`, y `isNativeMixRuntime` leía la capacidad.
+  Se actualizan los tests (iOS informa `crossfade: true` y el runtime de mezcla se activa tras
+  `getCapabilities`) y el comentario. Decisión: no hay un `native_crossfade` neutro;
+  `android_native_crossfade` sigue siendo el único flag de servidor para todos los motores.
+  `ios_beatmatch` no cambia.
+- **Contrato.** No hay métodos ni eventos nuevos: los fixtures ya tenían los eventos de
+  transición. XCTest valida contra ellos los planes de `setQueue` y `setTransitionPlans`, el
+  `mixState` y las claves de los eventos de transición. Sin cambios en JUnit.
+
+Tests:
+
+- `NativeTransitionPlanTests` (11): los 7 de Android, con el fixture compartido
+  `transition_plans_v2.json`, más 4 de iOS.
+- `MixEnvelopeTests` (14): los 7 de `NativeMixEnvelopeTest` sobre el tap a 1 kHz, más el ancla,
+  el seqlock, la etiqueta del progreso y el grabador.
+- `NativeMixControllerTests` (25): los casos de ejecución de `NativeMixControllerTest` y los
+  casos sin tempo de `NativeMixLifecycleTest`.
+- `NativeMixCoordinatorTests` (19): los casos de cola y standby de Android, más el álbum en orden,
+  el transporte manual y las revisiones.
+- `NativePlaybackContractFixturesTests` (+2): los planes de los fixtures y el `mixState`.
+- `NativeMixIntegrationTests` (1, unos 7 s): dos `NativeDeck` reales con `DeckTapRecorder`
+  ejecutan un plan de 3 s con cue entrante de 1 s. Los tiempos salen del contenido, situado en
+  host time con la regresión del spike. Umbrales y medidas:
+
+  | Medida                                         | Umbral   | Medido       | Justificación                                                                      |
+  | ---------------------------------------------- | -------- | ------------ | ---------------------------------------------------------------------------------- |
+  | Arranque relativo entre decks (cruces a −3 dB) | ≤ 10 ms  | −1,7 ms      | Umbral del diseño (§3); el spike midió 0,31 ms y el ancla tiene ±6 ms              |
+  | Curva de cada deck frente a `MixEnvelope`      | ≤ 0,5 dB | 0,02/0,06 dB | Ventanas de 100 ms donde la ganancia esperada supera 0,1; el spike midió ≤ 0,45 dB |
+  | Potencia sumada                                | ≤ 0,5 dB | 0,005 dB     | Mismo umbral del spike                                                             |
+
+  Además comprueba el silencio antes del cue entrante, el silencio de los extremos, un relevo
+  `auto` y `transitionEnded`.
+
+Comprobado por mutación: 23 mutaciones en Swift y una en JS, cada una rompe al menos un test.
+Cubren el álbum en orden, la revisión antigua, la arista ajena, next/seek/pause, el cue al
+saltar, el rebobinado del fallback y antes del gapless, el beatmatch, repeat one, el relevo
+único, la ejecución cancelada, el búfer antes del arranque, el seqlock, la etiqueta del
+progreso, el nivel al quitar la envolvente, el ancla del cebado, la capacidad, el
+estancamiento, las ediciones de cola, el arranque por host time y, en JS, que el runtime de
+mezcla dependa de la capacidad y no de la plataforma. En la primera pasada sobrevivieron cuatro
+mutantes; se cerraron con tres tests nuevos (Smart Mix apagado con el standby colocado, repeat
+one sin fallback y ediciones de cola detrás de la arista).
+
+| Comprobación                             | Resultado                             |
+| ---------------------------------------- | ------------------------------------- |
+| XCTest (`xcodebuild test`, suite entera) | 348 tests (276 antes)                 |
+| Vitest afectados                         | 88 tests en 5 ficheros                |
+| typecheck y lint de Listen               | En verde                              |
+| JUnit                                    | Sin cambios en Android ni en fixtures |
+
+Desviaciones respecto a Android:
+
+- **Standby.** El coordinador prepara el standby y la cola, y el controlador solo ejecuta la
+  mezcla, porque en iOS el mismo standby sirve para el gapless. Los casos de cola y standby de
+  Android están en `NativeMixCoordinatorTests`.
+- **Sin equivalente en iOS.** No hay margen de búfer de 1 s (AVPlayer no expone el búfer por
+  delante del cue; se exige el seek completado). Tampoco hay backoff de 10 s del standby fallido
+  (iOS lo recarga en la siguiente preparación) ni ducking por foco: las interrupciones pausan y
+  cancelan la mezcla.
+- **Falta de búfer.** Es un `bufferingChanged(true)` de un deck que ya sonaba; antes de su
+  `atHostTime` no cuenta.
+- **Arranque.** El entrante arranca a un host time 500 ms por delante y no con `play()`
+  inmediato.
+- **Rampa al quitar la envolvente.** Dura un bloque del tap (unos 86 ms), no 50 frames.
+- **Planes en segundo plano.** Todavía no se piden con `fetchPlans`; solo se instalan los que
+  trae el relleno.
+
+Riesgos:
+
+- **Lead de 500 ms.** Si en el dispositivo el tap renderiza más de 500 ms por delante, el saliente
+  recogería la envolvente tarde y daría un pequeño salto (D-16).
+- **Relevo y completado.** Dependen del progreso que publica el tap entrante, que va por delante
+  de lo audible; el saliente se descarga cuando su tap también ha llegado al final.
+- **CPU y clics.** Los clics audibles y la CPU con dos decks mezclando siguen en D-05 y D-16.
 
 ### Tarea 5.2: EQ
 
