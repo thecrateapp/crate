@@ -551,6 +551,25 @@ Comprobaciones:
 - **Tests:** portar `NativePlayReporterTest`, `NativePlayOutboxTest` y `NativePlayReportingTest`;
   caso de kill entre `getDurableEvents` y `ackEvents`.
 
+**Estado (2026-12-12).** Cerrada sin reporter nativo en iOS (opción A, decidida por Diego).
+
+- **Por qué.** Sigue el invariante 4 del diseño: reporta quien es dueño de la revisión. En Android,
+  `NativePlayReporter` solo reporta colas `native:`, que crean Android Auto y la voz a través del
+  perfil de dispositivo (`DeviceProfileStore` con token `crv_`, `DeviceApiClient`). iOS no tiene
+  ninguna fuente de colas `native:` ni perfil de dispositivo, así que un port literal no reportaría
+  nada. Las colas que carga JS las sigue reportando el tracker de JS, como en Android.
+- **Cuándo llega.** Con CarPlay o Siri, que son las primeras fuentes de colas `native:` en iOS.
+- **Contrato.** `getCapabilities` sigue con `nativePlayReporting: false`. Un test de Vitest fija que
+  `isPlayReportedNatively()` es `false` en iOS para colas de JS y `true` solo con revisiones
+  `native:` (falla por mutación si deja de mirar la revisión). Sin cambios en servidor: el evento de
+  escucha no tiene campo `source` y `app_platform` es texto libre.
+- **Riesgo.** Con JS suspendido en segundo plano, las escuchas se reportan tarde, al volver la app a
+  primer plano. No se pierden: `trackChanged` y `playEventCheckpoint` quedan como eventos durables y
+  se reenvían con `getDurableEvents`; el kill entre `getDurableEvents` y `ackEvents` ya lo cubre
+  `NativePlaybackIntegrationTests` (tarea 3.4). Lo comprueba D-08.
+
+Comprobaciones: `native-playback-engine.test.ts` con 50 tests en verde.
+
 ### Tarea 4.2: continuación
 
 - `NativeContinuationClient` con token `crv_`, `getAppendedTracks`, `nearQueueEnd`,

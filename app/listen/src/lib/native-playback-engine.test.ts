@@ -29,6 +29,7 @@ const nativePlaybackMock = vi.hoisted(() => ({
 
 vi.mock("@capacitor/core", () => ({
   registerPlugin: () => nativePlaybackMock,
+  Capacitor: { isPluginAvailable: () => true },
 }));
 
 const continuationTokenMock = vi.hoisted(() => vi.fn());
@@ -74,6 +75,25 @@ describe("android native engine flags", () => {
     nativePlaybackEngine.adoptPersistedQueueRevision("js-rev");
     expect(isPlayReportedNatively()).toBe(false);
     nativePlaybackEngine.adoptNativeOwnedQueue("native:car");
+    expect(isPlayReportedNatively()).toBe(true);
+  });
+
+  it("leaves JS queues to the JS tracker on the iOS native engine", async () => {
+    vi.stubEnv("VITE_IOS_NATIVE_PLAYER", "true");
+    vi.doMock("@/lib/capacitor-runtime", () => ({
+      isAndroidNative: false,
+      isIosNative: true,
+    }));
+    const {
+      nativePlaybackEngine,
+      isNativePlayerAvailable,
+      isPlayReportedNatively,
+    } = await import("@/lib/native-playback-engine");
+
+    expect(isNativePlayerAvailable()).toBe(true);
+    nativePlaybackEngine.adoptPersistedQueueRevision("js-rev");
+    expect(isPlayReportedNatively()).toBe(false);
+    nativePlaybackEngine.adoptNativeOwnedQueue("native:carplay");
     expect(isPlayReportedNatively()).toBe(true);
   });
 
