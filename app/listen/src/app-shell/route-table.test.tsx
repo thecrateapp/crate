@@ -18,6 +18,13 @@ describe("protected app routes", () => {
     expect(paths).toContain("genres/:slug");
   });
 
+  it("serves scene and label pages from their own hero routes", () => {
+    const paths = protectedAppRoutes.map((route) => route.path);
+
+    expect(paths).toContain("scenes/:slug");
+    expect(paths).toContain("labels/:slug");
+  });
+
   it("keeps Jam Rooms behind the temporary disabled-access route", () => {
     const paths = protectedAppRoutes
       .map((route) => route.path)

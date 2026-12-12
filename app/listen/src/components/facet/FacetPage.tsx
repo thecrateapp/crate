@@ -1,0 +1,188 @@
+import { useNavigate } from "react-router";
+import { useTranslation } from "react-i18next";
+import { FacetPillRow } from "@crate/ui/domain/genres/FacetPill";
+import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
+import { CRATE_ICON_SIZE, Play, Share2, Tag } from "@crate/ui/icons";
+import { useIsDesktop } from "@crate/ui/lib/use-breakpoint";
+
+import { AlbumCard } from "@/components/cards/AlbumCard";
+import { ArtistCard } from "@/components/cards/ArtistCard";
+import { GenreTileView } from "@/components/explore/GenreTileView";
+import { ListenHeroActionBar } from "@/components/hero/ListenHeroActionBar";
+
+import { FacetBackdrop } from "./FacetBackdrop";
+import { FacetHeroView } from "./FacetHeroView";
+import type { FacetPageModel } from "./facet-types";
+import type { useFacetPageActions } from "./use-facet-page-actions";
+
+const MOBILE_GRID_LIMIT = 12;
+
+type FacetPageActions = ReturnType<typeof useFacetPageActions>;
+
+function FacetActionBar({
+  model,
+  actions,
+  isDesktop,
+}: {
+  model: FacetPageModel;
+  actions: FacetPageActions;
+  isDesktop: boolean;
+}) {
+  const { t } = useTranslation();
+  const { kind } = model;
+
+  return (
+    <ListenHeroActionBar
+      primaryLabel={t("facet.actions.primaryGroup", { kind })}
+      secondaryLabel={
+        isDesktop ? t("facet.actions.secondaryGroup", { kind }) : undefined
+      }
+      primaryActions={[
+        {
+          key: "radio",
+          label: t("player.play"),
+          icon: <Play size={CRATE_ICON_SIZE.md} fill="currentColor" />,
+          onClick: () => void actions.playRadio(),
+          loading: actions.startingRadio,
+          ariaLabel: t("facet.actions.playRadio", { kind }),
+        },
+      ]}
+      secondaryActions={
+        isDesktop
+          ? [
+              {
+                key: "share",
+                label: t("common.share"),
+                icon: <Share2 size={CRATE_ICON_SIZE.lg} />,
+                onClick: actions.share,
+                ariaLabel: t("facet.actions.share", { kind }),
+              },
+            ]
+          : []
+      }
+      menu={{
+        actions: actions.menuActions,
+        header: {
+          type: "media",
+          title: model.name,
+          subtitle: model.eyebrow,
+          detail: t("facet.menu.detail", { artists: model.artistCount }),
+          imageUrl: model.coverUrl,
+          imageAlt: model.name,
+          imageShape: "square",
+          fallbackIcon: Tag,
+        },
+      }}
+    />
+  );
+}
+
+/** The scene and label page body, from hero to top albums. */
+export function FacetPage({
+  model,
+  actions,
+}: {
+  model: FacetPageModel;
+  actions: FacetPageActions;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const isDesktop = useIsDesktop();
+  const members = isDesktop
+    ? model.members
+    : model.members.slice(0, MOBILE_GRID_LIMIT);
+  const albums = isDesktop
+    ? model.albums
+    : model.albums.slice(0, MOBILE_GRID_LIMIT);
+
+  return (
+    <div className="space-y-6">
+      <FacetHeroView
+        name={model.name}
+        eyebrow={model.eyebrow}
+        subtitle={model.subtitle}
+        description={model.description}
+        counts={{ artists: model.artistCount }}
+        renderImage={(className) => (
+          <FacetBackdrop
+            coverUrl={model.coverUrl}
+            artistIds={model.mosaicArtistIds}
+            alt={t("facet.coverAlt", { name: model.name })}
+            className={className}
+          />
+        )}
+        actions={
+          <FacetActionBar
+            model={model}
+            actions={actions}
+            isDesktop={isDesktop}
+          />
+        }
+      />
+
+      {model.facets.length ? <FacetPillRow items={model.facets} /> : null}
+
+      {model.context.tiles.length ? (
+        <section className="space-y-3">
+          <SectionHeader
+            title={model.context.title}
+            subtitle={model.context.subtitle}
+          />
+          <MediaGrid>
+            {model.context.tiles.map((tile) => (
+              <GenreTileView
+                key={`${tile.kind}-${tile.slug}`}
+                variant="related"
+                name={tile.name}
+                kicker={tile.relation}
+                onOpen={() => navigate(tile.href)}
+              />
+            ))}
+          </MediaGrid>
+        </section>
+      ) : null}
+
+      {members.length ? (
+        <section className="space-y-3">
+          <SectionHeader title={model.membersTitle} />
+          <MediaGrid density="compact">
+            {members.map((member) => (
+              <ArtistCard
+                key={member.artistId}
+                name={member.name}
+                artistId={member.artistId}
+                artistSlug={member.slug ?? undefined}
+                subtitle={
+                  member.albumCount != null
+                    ? t("common.albumCountLabel", { count: member.albumCount })
+                    : undefined
+                }
+                compact
+                layout="grid"
+              />
+            ))}
+          </MediaGrid>
+        </section>
+      ) : null}
+
+      {albums.length ? (
+        <section className="space-y-3">
+          <SectionHeader title={model.albumsTitle} />
+          <MediaGrid>
+            {albums.map((album) => (
+              <AlbumCard
+                key={album.albumId}
+                artist={album.artist}
+                album={album.name}
+                albumId={album.albumId}
+                albumSlug={album.slug ?? undefined}
+                year={album.year ?? undefined}
+                layout="grid"
+              />
+            ))}
+          </MediaGrid>
+        </section>
+      ) : null}
+    </div>
+  );
+}
