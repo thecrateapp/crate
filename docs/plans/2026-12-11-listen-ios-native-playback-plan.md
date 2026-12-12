@@ -78,6 +78,7 @@ y un resultado vacío hasta que se ejecute.
 | D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`              | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone    |           |
 | D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                 | Ajustes > Desarrollador > Restablecer servicios multimedia sonando        |           |
 | D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                      | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3    |           |
+| D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida             | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas      |           |
 
 ---
 
@@ -393,6 +394,46 @@ Rama `feat/listen-ios-native-engine`. Estructura de §4 del diseño en `ios/App/
   `VITE_IOS_NATIVE_PLAYER=true`. Sirve para comparar con el motor web hasta el corte;
   `scripts/assert-release-mobile-config.mjs` falla si el flag aparece en un build de release.
 - `use-media-session.ts` no publica nada con el player nativo activo.
+
+**Estado (2026-12-12).** Hecha en tres commits locales:
+
+- **Plugin.** `CrateNativePlaybackPlugin` se registra en `BridgeViewController.capacitorDidLoad`
+  como el resto de plugins propios. Todos los métodos y `addListener`/`removeListener`/
+  `removeAllListeners` saltan a main.
+  - Eventos: un evento llega a JS solo si escucha ese nombre; si no, queda en el buffer de
+    `drainEvents`. Capacitor no retiene ninguno. El sink del coordinador devuelve ahora si entregó
+    el evento.
+  - Al arrancar se restaura el checkpoint. `resumeAuthorizationRequired` se emite cuando JS se
+    suscribe a ese evento, igual que Android al conectar su sink.
+  - `getCapabilities`: `{platform:"ios", contractVersion:1}` con las seis capacidades a `false`.
+- **Gating.** `VITE_IOS_NATIVE_PLAYER=true` y el plugin presente
+  (`Capacitor.isPluginAvailable`). `assert-release-mobile-config.mjs` rechaza el flag, también si
+  llega desde los `.env` del modo `capacitor`.
+- **Selector de salida.** `showOutputPicker` va en `iosMethods` de los fixtures, no en `methods`,
+  para que el contrato de Android no cambie. Etiqueta: `player.output.systemPicker`.
+- **Offline.** iOS recibe el `file://` local, como Android: `NativeDeck` abre ficheros locales
+  sin el loader.
+- **Hallazgos de la fase 2.**
+  - Capacidades reactivas con `useNativeCapabilities`, `false` por defecto fuera de Android y
+    sin aceptar la respuesta de otra plataforma.
+  - Flags por plataforma en `selectNativeSmartMixCapabilities`.
+  - Test de iOS sin plugin con el proxy real.
+- **Crossfade en iOS.** Usa el mismo flag de servidor (`android_native_crossfade`) y queda apagado
+  por la capacidad del motor. La fase 5 decide si hace falta un `native_crossfade` neutro.
+- **Media session.** `use-media-session.ts` ya no publicaba ni se suscribía a `control` con el
+  motor nativo; ahora lo fija un test. Los targets remotos de `CrateMediaSessionPlugin` siguen
+  registrados hasta el corte; sus `control` no tienen listener y se descartan (D-14).
+
+Comprobaciones: XCTest 181 en verde (168 antes; 12 del plugin y 1 de telemetría), Vitest de
+Listen 4.610 (4 se saltan), escritorio 95, JUnit 530, test del guard de release (7), typecheck, lint,
+i18n y Prettier en verde.
+
+Desviaciones:
+
+- Los tests de Vitest que simulaban Android solo con `isNativePlayerAvailable` declaran ahora
+  también `isAndroidNative`. Sin cambios en las aserciones.
+- El stub de `@capacitor/core` del escritorio añade `isPluginAvailable`.
+- La telemetría (`engine: "media3"`, `android_native`) no distingue iOS todavía.
 
 ### Tarea 3.4: pruebas de integración en simulador
 
