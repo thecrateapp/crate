@@ -293,7 +293,7 @@ final class OfflineDownloadManagerTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 1)
     }
 
-    func testAnUnreadableStoreIsNeitherCleanedNorOverwritten() async throws {
+    func testACorruptStoreIsSetAsideAndTheManagerStartsAfresh() async throws {
         try Data("not json".utf8).write(to: storeURL)
         let manager = makeManager()
         try FileManager.default.createDirectory(at: manager.heldDirectory, withIntermediateDirectories: true)
@@ -303,8 +303,64 @@ final class OfflineDownloadManagerTests: XCTestCase {
         let result = await download(manager, request())
 
         XCTAssertEqual(result, .success(.init(path: "offline-media/profile/.a.v1.part.bin", size: Int64(payload.count))))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: held.path))
-        XCTAssertEqual(try String(contentsOf: storeURL, encoding: .utf8), "not json")
+        XCTAssertEqual(try String(contentsOf: storeURL.appendingPathExtension("corrupt"), encoding: .utf8), "not json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: held.path), "a held file no record names is an orphan")
+        XCTAssertNotEqual(try String(contentsOf: storeURL, encoding: .utf8), "not json", "a new store is written")
+    }
+
+    func testARecordThatDoesNotDecodeCostsOnlyItself() throws {
+        let good = OfflineDownloadRecord(key: "profile|a", state: .completed, expectedBytes: 4, size: 4, attempts: 0, updatedAt: Date(timeIntervalSince1970: 0))
+        let encoded = try JSONEncoder().encode([good])
+        var rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [Any])
+        rows.append(["key": "profile|b", "state": "exploded"])
+        try JSONSerialization.data(withJSONObject: rows).write(to: storeURL)
+
+        XCTAssertEqual(OfflineDownloadStore(url: storeURL).load(), .records(["profile|a": good]))
+    }
+
+    func testAProtectedStoreIsReadOnlyFromProtectedDataAvailabilityOn() throws {
+        try Data("[]".utf8).write(to: storeURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: storeURL.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: self.storeURL.path) }
+
+        XCTAssertEqual(OfflineDownloadStore(url: storeURL, protectedDataAvailable: { false }).load(), .protected)
+        XCTAssertEqual(OfflineDownloadStore(url: storeURL, protectedDataAvailable: { true }).load(), .corrupt)
+    }
+
+    /// Before the first unlock the store cannot be read: requests wait instead of starting keys
+    /// it may hold as completed, and nothing is cleaned or overwritten until it can.
+    func testRequestsWaitForAProtectedStoreAndAHeldResultIsDeliveredWithoutTheNetwork() async throws {
+        let seed = makeManager()
+        seed.enqueue([request()])
+        try await waitForState(seed, "profile|a", .completed)
+        seed.invalidate()
+        let stored = try Data(contentsOf: storeURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: storeURL.path)
+        var available = false
+        let center = NotificationCenter()
+        let manager = OfflineDownloadManager(
+            configuration: .ephemeral,
+            root: root,
+            store: OfflineDownloadStore(url: storeURL, protectedDataAvailable: { available }),
+            allowLoopbackHttp: true,
+            notificationCenter: center
+        )
+        managers.append(manager)
+        var result: Result<OfflineDownloadManager.Delivery, OfflineDownloadFailure>?
+        manager.download(request(), to: "offline-media/profile/.a.v3.part.bin") { result = $0 }
+        for _ in 0..<10 { await drainMainQueue() }
+
+        XCTAssertNil(result, "it waits while the store is protected")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manager.heldFile(for: "profile|a").path))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: storeURL.path)
+        XCTAssertEqual(try Data(contentsOf: storeURL), stored, "never overwritten while locked")
+        available = true
+        center.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        for _ in 0..<50 where result == nil { await drainMainQueue() }
+
+        XCTAssertEqual(result, .success(.init(path: "offline-media/profile/.a.v3.part.bin", size: Int64(payload.count))))
+        XCTAssertEqual(server.requests.count, 1, "the held result is claimed, not downloaded again")
     }
 
     // MARK: - Events before the launch reconciliation

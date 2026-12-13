@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UIKit
 
 /// Offline downloads that keep running while the app is suspended or not running.
 ///
@@ -51,6 +52,12 @@ final class OfflineDownloadManager: NSObject {
     private let store: OfflineDownloadStore
     private let allowLoopbackHttp: Bool
     private let now: () -> Date
+    private let notificationCenter: NotificationCenter
+    private var protectedDataObserver: NSObjectProtocol?
+    /// The store exists but is still locked (before the first unlock after a reboot): requests
+    /// wait in `pending` until it can be read, so a completed key is never started again.
+    private var storeProtected = false
+    private var deferredLiveTasks: [URLSessionDownloadTask] = []
     private var session: URLSession?
     private var isReady = false
     private var pending: [() -> Void] = []
@@ -67,13 +74,15 @@ final class OfflineDownloadManager: NSObject {
         root: URL,
         store: OfflineDownloadStore,
         allowLoopbackHttp: Bool = NativeTrustedOrigin.allowsLoopbackHttp,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        notificationCenter: NotificationCenter = .default
     ) {
         self.configuration = configuration
         self.root = root
         self.store = store
         self.allowLoopbackHttp = allowLoopbackHttp
         self.now = now
+        self.notificationCenter = notificationCenter
         super.init()
     }
 
@@ -92,11 +101,7 @@ final class OfflineDownloadManager: NSObject {
     /// process, and reconciles the store with them. Requests wait until that is done.
     func activate() {
         guard session == nil else { return }
-        if let loaded = store.load() {
-            records = loaded
-        } else {
-            storeReadable = false
-        }
+        loadStore()
         let queue = OperationQueue.main
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
         self.session = session
@@ -116,7 +121,61 @@ final class OfflineDownloadManager: NSObject {
         return true
     }
 
+    /// A protected store waits for `protectedDataDidBecomeAvailable`; a corrupt one is moved
+    /// aside and the manager starts empty (its held files go with the orphan cleanup). Records
+    /// changed in memory meanwhile win over the ones read.
+    private func loadStore() {
+        switch store.load() {
+        case .records(let loaded):
+            records = loaded.merging(records) { _, inMemory in inMemory }
+            storeProtected = false
+            storeReadable = true
+        case .protected:
+            storeProtected = true
+            storeReadable = false
+            observeProtectedData()
+        case .corrupt:
+            store.quarantine()
+            storeProtected = false
+            storeReadable = true
+        }
+    }
+
+    private func observeProtectedData() {
+        guard protectedDataObserver == nil else { return }
+        protectedDataObserver = notificationCenter.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.protectedDataBecameAvailable() }
+        }
+    }
+
+    private func protectedDataBecameAvailable() {
+        guard storeProtected else { return }
+        loadStore()
+        guard !storeProtected else { return }
+        if let protectedDataObserver {
+            notificationCenter.removeObserver(protectedDataObserver)
+            self.protectedDataObserver = nil
+        }
+        guard session != nil, !isReady else { return }
+        let live = deferredLiveTasks
+        deferredLiveTasks = []
+        reconcile(live)
+    }
+
     private func reconcile(_ live: [URLSessionDownloadTask]) {
+        guard !storeProtected else {
+            deferredLiveTasks = live
+            for task in live where task.state == .running || task.state == .suspended {
+                if let descriptor = OfflineDownloadDescriptor.decode(task.taskDescription), tasks[descriptor.key] == nil {
+                    tasks[descriptor.key] = task
+                }
+            }
+            return
+        }
         var descriptors: [OfflineDownloadDescriptor] = []
         for task in live where task.state == .running || task.state == .suspended {
             guard let descriptor = OfflineDownloadDescriptor.decode(task.taskDescription) else {
@@ -276,7 +335,12 @@ final class OfflineDownloadManager: NSObject {
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: location.path))?[.size] as? NSNumber)?.int64Value ?? 0
         let status = (task.response as? HTTPURLResponse)?.statusCode
-        var outcome = OfflineDownloadMachine.finish(status: status, size: size, expectedBytes: descriptor.expectedBytes)
+        var outcome = OfflineDownloadMachine.finish(
+            status: status,
+            size: size,
+            expectedBytes: descriptor.expectedBytes,
+            relaunched: (records[descriptor.key]?.attempts ?? 0) > 0
+        )
         if case .hold = outcome {
             let held = heldFile(for: descriptor.key)
             do {
