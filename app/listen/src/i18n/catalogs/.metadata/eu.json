@@ -5699,6 +5699,30 @@
     "sourceHash": "sha256:4a28ca2a153e646ca4cc8281eec2da3bdf55c8cd45fdeeb7474ba8bf2ecec6cf",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "secureSession.clear": {
+    "sourceHash": "sha256:743a29680b2b89c468198f37ec24e0b912fd9c4043fe8f3d2ee8f0be46b1f09e",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.clearFailed": {
+    "sourceHash": "sha256:374f0d85917528c3ad8c7f9331d0d9b7f7e6d782deaf09026ab94cf577ab896c",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.corruptMessage": {
+    "sourceHash": "sha256:22db2bbde43fdd3a3363ac233816e2ecd3539d4f41d5ef2b2f7260b01f020466",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.message": {
+    "sourceHash": "sha256:2e4f72df678b600e1de8a6b41195400e18d40acb5844caec54c84886c517ee79",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.retry": {
+    "sourceHash": "sha256:6cf9f777c78683aa2b0fb60d2615d1e54dd13b94b7ce87609e27cca78e3222d8",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.title": {
+    "sourceHash": "sha256:514e68056070c48347824fe08399a55fccc12f5f1b2a78b5be80693807be2472",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
   "serverSetup.checking": {
     "sourceHash": "sha256:8f88f30330189be62c99359f88e0f496faa0d5c2f2d498fbed498d2ffd09fee4",
     "reviewedAt": "2026-07-07T15:39:22.141Z"

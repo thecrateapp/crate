@@ -70,6 +70,29 @@ html {
   background: var(--accent-action-hover);
 }
 
+.listen-secure-session-error__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.listen-secure-session-error__clear {
+  border: 1px solid var(--border-control);
+  border-radius: 9999px;
+  padding: 0.625rem 1.125rem;
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.listen-secure-session-error__retry:disabled,
+.listen-secure-session-error__clear:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 @media (min-width: 768px) {
   html {
     scrollbar-gutter: stable;

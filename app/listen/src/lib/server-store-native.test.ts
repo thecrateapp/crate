@@ -779,4 +779,61 @@ describe("native server credential migration", () => {
       ).resolves.toBeUndefined();
     });
   });
+
+  describe("corrupt secure session records", () => {
+    it.each([
+      ["not JSON", "{corrupt vault data"],
+      ["not a session", "[]"],
+    ])("names the server whose record is %s", async (_label, raw) => {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([
+          { id: "server-ok", label: "Ok", url: "https://ok.example" },
+          { id: "server-bad", label: "Bad", url: "https://bad.example" },
+        ]),
+      );
+      secureGet.mockImplementation(async (key: string) =>
+        key === "crate.session.server-bad"
+          ? raw
+          : JSON.stringify({ token: "a", refreshToken: "r", generation: 1 }),
+      );
+      const store = await import("./server-store");
+
+      const error = await store.bootstrapNativeSessionStore().then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+
+      expect(store.findSecureSessionCorruptError(error)?.serverId).toBe(
+        "server-bad",
+      );
+    });
+
+    it("does not mistake other failures for a corrupt record", async () => {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([{ id: "s1", label: "S", url: "https://s.example" }]),
+      );
+      secureGet.mockRejectedValue(new Error("keychain locked"));
+      const store = await import("./server-store");
+
+      const error = await store.bootstrapNativeSessionStore().then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+
+      expect(error).not.toBeNull();
+      expect(store.findSecureSessionCorruptError(error)).toBeNull();
+    });
+
+    it("clears only the damaged server record", async () => {
+      const store = await import("./server-store");
+
+      await store.clearCorruptSecureSession("server-bad");
+
+      expect(secureRemove).toHaveBeenCalledTimes(1);
+      expect(secureRemove).toHaveBeenCalledWith("crate.session.server-bad");
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+    });
+  });
 });

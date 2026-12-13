@@ -34,7 +34,11 @@ import {
   usesSecureSessionStore,
 } from "@/lib/platform";
 
-export { waitForPendingSecureSessionWrites } from "@/lib/server-store-secrets";
+export {
+  clearCorruptSecureSession,
+  findSecureSessionCorruptError,
+  waitForPendingSecureSessionWrites,
+} from "@/lib/server-store-secrets";
 
 const SERVERS_KEY = "crate-servers";
 const CURRENT_KEY = "crate-current-server";
