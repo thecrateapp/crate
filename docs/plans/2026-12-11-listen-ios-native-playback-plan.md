@@ -1626,7 +1626,8 @@ XCTest completo: 465 tests en verde, 1 omitido (457 antes de la revisión).
 
 ### Estado de la fase 7
 
-**Hecha (2026-12-13)** en commits locales: `bfeb56e39`, `1dae9ee79` y `e2405da32`.
+**Hecha (2026-12-13)** en commits locales: `bfeb56e39`, `1dae9ee79`, `e2405da32` y `d58dd5cb2`
+(aborto al ocultar la app, abajo).
 
 Piezas nativas (`ios/App/App/OfflineDownloads/`):
 
@@ -1668,6 +1669,13 @@ Consumidor JS:
   tendría dos en vuelo. El bucle por pista las reclama al volver a primer plano.
 - Abortar la sincronización cancela esas claves. Borrar el perfil cancela las suyas, y revocar la
   sesión las cancela todas, porque llevan el token antiguo.
+- `use-offline-synchronization.ts` abortaba la transferencia tras 10 s con la app oculta, y ese
+  aborto habría cancelado el lote. Con el plugin de iOS ya no aborta; en Android, web y Tauri
+  sigue igual.
+- Al relanzar, la sincronización rehidrata los elementos en `downloading` y vuelve a pedir sus
+  pistas con la misma clave: lo que terminó sin JS se reclama sin transferirse de nuevo.
+- Revocar la sesión cancela las descargas de todos los servidores, no solo las del revocado. Solo
+  ocurre cuando falla el refresco (`onSessionRejected`), no en cada 401.
 
 Credenciales y redirecciones:
 
@@ -1693,8 +1701,13 @@ Riesgos:
 
 - **Pistas que acaban a la vez.** Con la app suspendida, el sistema despierta la app para
   entregar los ficheros, pero el WebView no avanza el índice hasta volver a primer plano.
-- **Cierre forzado.** Forzar el cierre desde el selector cancela las tareas por diseño de iOS. Se
-  reanudan al relanzar con la resume data del sistema.
+- **Cierre forzado.** Forzar el cierre desde el selector cancela las tareas por diseño de iOS. El
+  gestor las reanuda al relanzar si el sistema entrega resume data; sin verificar en simulador
+  ni en dispositivo (paso 3 de la prueba manual y D-11).
+- **Transferencia duplicada al relanzar.** Una tarea que terminó en `nsurlsessiond` con sus
+  eventos aún pendientes no cuenta como viva en la reconciliación y pasa a `interrupted`. Si JS
+  la pide en esa ventana, se descarga otra vez y los eventos tardíos se descartan. Cuesta una
+  descarga, no corrompe nada.
 - **Resultados sin reclamar.** Si el presupuesto falla por pista después de encolar el lote, el
   resultado queda retenido hasta reclamarlo o hasta que caduque.
 
@@ -1708,11 +1721,12 @@ Comprobaciones (suite completa, una vez al final):
 | Comprobación                           | Resultado                                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------- |
 | XCTest (`xcodebuild test`, iOS 18.2)   | 490 tests en verde, 1 omitido (465 antes; +9 de la máquina, +16 de gestor) |
-| Vitest de Listen                       | 4.624 tests pasan, 4 se saltan (563 ficheros)                              |
+| Vitest de Listen                       | 4.625 tests pasan, 4 se saltan (563 ficheros)                              |
 | typecheck, lint e i18n:check de Listen | En verde                                                                   |
-| `build` y `check:bundle`               | 229.284 bytes gzip de JS inicial (presupuesto 307.200)                     |
+| `build` y `check:bundle`               | 229.286 bytes gzip de JS inicial (presupuesto 307.200)                     |
 | Escritorio (typecheck y Vitest)        | 95 tests                                                                   |
 | JUnit                                  | No se ejecuta: ni Android ni las fixtures de contrato cambian              |
+| Build de simulador Debug               | En verde (lo compila `xcodebuild test`)                                    |
 
 Tests nuevos:
 
@@ -1741,7 +1755,7 @@ Tests nuevos:
   - `offline-identity-downloads.test.ts`;
   - dos casos nuevos en `use-offline-manifest-sync.test.ts`.
 
-Comprobado por mutación: 19 mutaciones en Swift y 11 en JS.
+Comprobado por mutación: 19 mutaciones en Swift y 12 en JS.
 
 - En la primera pasada sobrevivieron cuatro en Swift:
   - las dos de la verificación al entregar, que se cerraron con el test del fichero retenido
@@ -1761,8 +1775,9 @@ Comprobado por mutación: 19 mutaciones en Swift y 11 en JS.
   - URL en el almacén;
   - ruta fuera de la raíz.
 - En JS, todas detectadas: entre otras, el consumidor de vuelta a `Filesystem`, la sincronización
-  sin encolar o sin cancelar al abortar, la clave inestable, el gating sin plugin y la espera en
-  Android.
+  sin encolar o sin cancelar al abortar, la clave inestable, el gating sin plugin, el encolado sin
+  comprobar el plugin (en Android esperaría y estimaría el presupuesto) y el aborto al ocultar la
+  app.
 
 **Prueba manual en simulador (pendiente, Diego).**
 
