@@ -1,3 +1,8 @@
+import {
+  cancelNativeBackgroundDownloads,
+  nativeBackgroundDownloadsAvailable,
+} from "@/lib/offline-native-downloads";
+
 const OFFLINE_IDENTITY_SCHEMA_VERSION = 1;
 const OFFLINE_IDENTITY_STORAGE_PREFIX = "listen-offline-identity:v1:";
 
@@ -161,6 +166,10 @@ export function getOfflineIdentityForServer(
 export function revokeOfflineIdentityForServer(serverId: string): boolean {
   const normalizedServerId = serverId.trim();
   if (!normalizedServerId) return false;
+  // Queued iOS background downloads carry the revoked session's token.
+  if (nativeBackgroundDownloadsAvailable()) {
+    void cancelNativeBackgroundDownloads().catch(() => undefined);
+  }
   const generation = (readRecord(normalizedServerId)?.generation ?? 0) + 1;
   const record: RevokedIdentityRecord = {
     schemaVersion: 1,

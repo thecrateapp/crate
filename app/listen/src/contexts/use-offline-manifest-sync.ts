@@ -16,12 +16,14 @@ import type {
 import {
   buildAssetUsage,
   cacheTrackAsset,
+  cancelBackgroundTrackDownloads,
   deleteCachedTrackAsset,
   ensureOfflineStorageBudget,
   getOfflineAssetsNeedingRefresh,
   getOfflineItemKey,
   getOfflineTrackAssetKey,
   hasCachedTrackAssets,
+  startBackgroundTrackDownloads,
 } from "@/lib/offline";
 import {
   runBoundedOfflineTasks,
@@ -159,7 +161,28 @@ export function useOfflineManifestSync({
       transferAbortRef.current?.abort();
       const transferController = new AbortController();
       transferAbortRef.current = transferController;
+      let backgroundKeys: string[] = [];
+      const cancelBackgroundDownloads = () => {
+        void cancelBackgroundTrackDownloads(backgroundKeys).catch(
+          () => undefined,
+        );
+      };
+      transferController.signal.addEventListener(
+        "abort",
+        cancelBackgroundDownloads,
+        { once: true },
+      );
       try {
+        try {
+          backgroundKeys = await startBackgroundTrackDownloads(
+            profileKey,
+            pendingTracks,
+            transferController.signal,
+          );
+          if (transferController.signal.aborted) cancelBackgroundDownloads();
+        } catch {
+          // Each track still transfers on its own below.
+        }
         const runResult = await runBoundedOfflineTasks(
           pendingTracks,
           async (track) => {

@@ -16,6 +16,14 @@ import {
 import type { PlaybackResolution } from "@/lib/track-playback";
 import { downloadTauriOfflineAsset } from "@/lib/offline-tauri-transfer";
 import {
+  cancelNativeBackgroundDownloads,
+  downloadWithNativeBackgroundSession,
+  enqueueNativeBackgroundDownloads,
+  getNativeBackgroundDownloads,
+  nativeBackgroundDownloadsAvailable,
+  type NativeBackgroundDownload,
+} from "@/lib/offline-native-downloads";
+import {
   getOfflineTrackAssetAliases,
   getOfflineTrackAssetKey,
   normalizeIdentityValue,
@@ -362,6 +370,70 @@ async function resolveNativeOfflineDownloadTarget(
   };
 }
 
+/**
+ * The background download key: stable across launches for the same asset, source and
+ * delivery, so iOS claims a download that finished while JS was not running.
+ */
+function nativeBackgroundDownloadKey(
+  profileKey: string,
+  assetKey: string,
+  track: OfflineManifestTrack,
+  target: NativeOfflineDownloadTarget,
+): string {
+  return [
+    profileKey,
+    assetKey,
+    target.effectivePolicy,
+    target.streamUrl,
+    offlineSourceFingerprint(track),
+  ].join("|");
+}
+
+function nativeBackgroundDownload(
+  profileKey: string,
+  assetKey: string,
+  track: OfflineManifestTrack,
+  target: NativeOfflineDownloadTarget,
+): NativeBackgroundDownload {
+  return {
+    key: nativeBackgroundDownloadKey(profileKey, assetKey, track, target),
+    url: apiUrl(target.streamUrl),
+    headers: getApiAuthHeaders(),
+    expectedBytes: target.expectedBytes ?? 0,
+  };
+}
+
+/**
+ * On iOS, starts the background downloads of every pending track up front: JS stops starting
+ * transfers while the app is hidden, and these keep going until `cacheNativeTrackAsset` claims
+ * them. Returns their keys so an aborted sync can cancel them. Elsewhere it does nothing.
+ */
+export async function enqueueNativeTrackDownloads(
+  profileKey: string,
+  tracks: OfflineManifestTrack[],
+): Promise<string[]> {
+  if (!isOfflineNativeRuntime || !nativeBackgroundDownloadsAvailable())
+    return [];
+  const downloads: NativeBackgroundDownload[] = [];
+  for (const track of tracks) {
+    const assetKey = getOfflineTrackAssetKey(track);
+    if (!assetKey || !track.stream_url) continue;
+    const target = await resolveNativeOfflineDownloadTarget(track);
+    downloads.push(
+      nativeBackgroundDownload(profileKey, assetKey, track, target),
+    );
+  }
+  await enqueueNativeBackgroundDownloads(downloads);
+  return downloads.map(({ key }) => key);
+}
+
+export async function cancelNativeTrackDownloads(
+  keys: string[],
+): Promise<void> {
+  if (!keys.length || !nativeBackgroundDownloadsAvailable()) return;
+  await cancelNativeBackgroundDownloads(keys);
+}
+
 export function cacheNativeTrackAsset(
   profileKey: string,
   track: OfflineManifestTrack,
@@ -447,7 +519,20 @@ async function cacheNativeAsset(
     });
     throwIfOfflineTransferAborted(signal);
 
-    if (isTauriRuntime) {
+    if (nativeBackgroundDownloadsAvailable()) {
+      await downloadWithNativeBackgroundSession(
+        {
+          ...nativeBackgroundDownload(
+            profileKey,
+            assetKey,
+            track,
+            downloadTarget,
+          ),
+          path: stagePath,
+        },
+        signal,
+      );
+    } else if (isTauriRuntime) {
       await downloadTauriOfflineAsset({
         profileKey,
         assetKey,
@@ -638,6 +723,13 @@ export async function clearNativeOfflineAssets(
   profileKey: string,
 ): Promise<void> {
   if (!isOfflineNativeRuntime) return;
+  if (nativeBackgroundDownloadsAvailable()) {
+    const prefix = `${profileKey}|`;
+    const keys = (await getNativeBackgroundDownloads())
+      .map(({ key }) => key)
+      .filter((key) => key.startsWith(prefix));
+    await cancelNativeBackgroundDownloads(keys);
+  }
   const failures: unknown[] = [];
   let markedAssets: Record<string, OfflineNativeAssetRecord> = {};
   await updateOfflineNativeAssetIndex(profileKey, (assets) => {

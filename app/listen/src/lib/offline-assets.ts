@@ -14,7 +14,9 @@ import {
 } from "@/lib/offline-web";
 import {
   cacheNativeTrackAsset,
+  cancelNativeTrackDownloads,
   clearNativeOfflineAssets,
+  enqueueNativeTrackDownloads,
   deleteNativeCachedTrackAsset,
   estimateNativeOfflineBytes,
   getNativeOfflineAssetsNeedingRefresh,
@@ -24,6 +26,8 @@ import {
 } from "@/lib/offline-native-assets";
 import type { OfflineItemState, OfflineManifestTrack } from "./offline-model";
 import { getOfflineCacheName } from "./offline-storage";
+import { nativeBackgroundDownloadsAvailable } from "@/lib/offline-native-downloads";
+import { waitForOfflineTransferPermission } from "@/lib/offline-scheduler";
 import type { OfflineTrackIdentityInput } from "./offline-track-identity";
 
 const OFFLINE_STORAGE_HEADROOM_BYTES = 5 * 1024 * 1024;
@@ -134,6 +138,40 @@ export async function ensureOfflineStorageBudget(
   if (pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES > available) {
     throw new Error("Not enough browser storage available for offline copy");
   }
+}
+
+/**
+ * Starts the transfers of a whole sync up front where the platform can finish them while the
+ * app is suspended (iOS background downloads), within the storage budget. Returns the keys to
+ * cancel if the sync is aborted; elsewhere it returns none and changes nothing.
+ */
+export async function startBackgroundTrackDownloads(
+  profileKey: string,
+  tracks: OfflineManifestTrack[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (
+    !isOfflineNativeRuntime ||
+    !tracks.length ||
+    !nativeBackgroundDownloadsAvailable()
+  )
+    return [];
+  try {
+    await waitForOfflineTransferPermission(signal);
+    if (signal?.aborted) return [];
+    await ensureOfflineStorageBudget(profileKey, tracks, {
+      assumeMissing: true,
+    });
+  } catch {
+    return [];
+  }
+  return enqueueNativeTrackDownloads(profileKey, tracks);
+}
+
+export async function cancelBackgroundTrackDownloads(
+  keys: string[],
+): Promise<void> {
+  await cancelNativeTrackDownloads(keys);
 }
 
 export async function cacheTrackAsset(
