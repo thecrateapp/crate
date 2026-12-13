@@ -5,6 +5,7 @@ import { toasterConfig } from "@crate/ui/lib/toaster-config";
 import { installFocusRingMotion } from "@crate/ui/lib/focus-ring-motion";
 import { App } from "./App";
 import { I18nProvider } from "./i18n/I18nProvider";
+import { applyDocumentLocale, resolveBootLocale } from "./i18n/boot-locale";
 import { startMediaAccessTicketRefresh } from "./lib/api";
 import { initCapacitor } from "./lib/capacitor";
 import { isAndroidNative } from "./lib/capacitor-runtime";
@@ -126,6 +127,7 @@ async function bootstrap(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  applyDocumentLocale(resolveBootLocale());
   installStaleChunkReload();
   await initRuntimeSentry().catch(() => undefined);
 
