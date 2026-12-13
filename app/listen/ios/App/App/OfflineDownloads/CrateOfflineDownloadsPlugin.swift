@@ -8,6 +8,8 @@ import Foundation
 /// - `download({key, url, headers, expectedBytes, path})` resolves `{path, size}` once the file is
 ///   at `path` and valid, or rejects with an `OfflineDownloadFailure` code (and `status` for an
 ///   HTTP failure).
+/// - `detach({key})` stops waiting for a download without cancelling it (JS went offline); the
+///   next `download` of the key claims it.
 /// - `cancel({keys?})` and `getDownloads()` cancel and report state; JS reads what finished while
 ///   it was not running here instead of from retained events.
 ///
@@ -17,7 +19,7 @@ import Foundation
 class CrateOfflineDownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CrateOfflineDownloadsPlugin"
     let jsName = "CrateOfflineDownloads"
-    let pluginMethods: [CAPPluginMethod] = ["enqueue", "download", "cancel", "getDownloads"]
+    let pluginMethods: [CAPPluginMethod] = ["enqueue", "download", "detach", "cancel", "getDownloads"]
         .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let resolveManager: @MainActor () -> OfflineDownloadManager
@@ -72,6 +74,19 @@ class CrateOfflineDownloadsPlugin: CAPPlugin, CAPBridgedPlugin {
                         call.reject("Offline download failed: \(failure.rawValue)", failure.rawValue)
                     }
                 }
+            }
+        }
+    }
+
+    @objc func detach(_ call: CAPPluginCall) {
+        guard let key = call.getString("key"), !key.isEmpty else {
+            call.reject("Offline download key is invalid", OfflineDownloadFailure.invalidRequest.rawValue)
+            return
+        }
+        performOnMain {
+            MainActor.assumeIsolated {
+                self.resolveManager().detach(key)
+                call.resolve()
             }
         }
     }

@@ -175,6 +175,22 @@ enum OfflineDownloadMachine {
         }
     }
 
+    /// The tasks alive at reconciliation: the session's, plus any a retry relaunched before
+    /// `getAllTasks` answered (it is not in that snapshot).
+    static func liveTasks(
+        session: [OfflineDownloadDescriptor],
+        tracked: [OfflineDownloadDescriptor]
+    ) -> [OfflineDownloadDescriptor] {
+        let keys = Set(session.map(\.key))
+        return session + tracked.filter { !keys.contains($0.key) }
+    }
+
+    /// Keys whose held file must survive the orphan cleanup: completed records, and tasks whose
+    /// file was moved in `didFinishDownloadingTo` but whose completion has not run yet.
+    static func heldKeys(_ records: [String: OfflineDownloadRecord], pendingHolds: [String]) -> Set<String> {
+        Set(records.values.filter { $0.state == .completed }.map(\.key)).union(pendingHolds)
+    }
+
     /// Matches the store with the session's tasks after a launch. A running record without a
     /// task was lost with the process; a task without a record is adopted. Unclaimed results
     /// older than `unclaimedLifetime` expire, and their held files go with them.

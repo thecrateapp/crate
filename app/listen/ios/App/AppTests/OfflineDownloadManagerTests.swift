@@ -155,6 +155,9 @@ final class OfflineDownloadManagerTests: XCTestCase {
 
     // MARK: - Redirects
 
+    // TEST_GAP: the redirect tests run the delegate on a `default` session. A background session
+    // follows redirects without calling `willPerformHTTPRedirection`, and the offline stream
+    // route does not redirect today; a redirecting route would need a device check first.
     func testASameOriginRedirectKeepsTheAuthorization() async {
         server.redirect("r.bin", to: "/a.bin", status: "307 Temporary Redirect")
         let manager = makeManager()
@@ -220,9 +223,11 @@ final class OfflineDownloadManagerTests: XCTestCase {
         assertNothingLeft(manager, at: "offline-media/profile/.a.v1.part.bin")
     }
 
-    func testADownloadInFlightIsAttachedNotRestarted() async {
+    func testADownloadInFlightIsAttachedNotRestarted() async throws {
+        server.setBehavior("a.bin", .delay(seconds: 0.5))
         let manager = makeManager()
         manager.enqueue([request()])
+        try await waitForState(manager, "profile|a", .running)
 
         let result = await download(manager, request())
 
@@ -271,7 +276,99 @@ final class OfflineDownloadManagerTests: XCTestCase {
         XCTAssertFalse(stored.contains("127.0.0.1"))
     }
 
+    func testADetachedDownloadKeepsGoingAndIsClaimedByTheNextRequest() async throws {
+        server.setBehavior("a.bin", .delay(seconds: 0.3))
+        let manager = makeManager()
+        var firstResult: Result<OfflineDownloadManager.Delivery, OfflineDownloadFailure>?
+        manager.download(request(), to: "offline-media/profile/.a.v1.part.bin") { firstResult = $0 }
+        try await waitForState(manager, "profile|a", .running)
+
+        manager.detach("profile|a")
+        try await waitForState(manager, "profile|a", .completed)
+        let result = await download(manager, request(), to: "offline-media/profile/.a.v2.part.bin")
+
+        XCTAssertNil(firstResult)
+        XCTAssertEqual(result, .success(.init(path: "offline-media/profile/.a.v2.part.bin", size: Int64(payload.count))))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file("offline-media/profile/.a.v1.part.bin").path))
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
+    func testAnUnreadableStoreIsNeitherCleanedNorOverwritten() async throws {
+        try Data("not json".utf8).write(to: storeURL)
+        let manager = makeManager()
+        try FileManager.default.createDirectory(at: manager.heldDirectory, withIntermediateDirectories: true)
+        let held = manager.heldFile(for: "profile|earlier")
+        try payload.write(to: held)
+
+        let result = await download(manager, request())
+
+        XCTAssertEqual(result, .success(.init(path: "offline-media/profile/.a.v1.part.bin", size: Int64(payload.count))))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: held.path))
+        XCTAssertEqual(try String(contentsOf: storeURL, encoding: .utf8), "not json")
+    }
+
+    // MARK: - Events before the launch reconciliation
+
+    func testAFileMovedBeforeTheReconciliationSurvivesItsOrphanCleanup() async throws {
+        let manager = makeManager()
+        let location = directory.appendingPathComponent("early.tmp")
+        try payload.write(to: location)
+        let early = FinishedDownloadTask(
+            identifier: 9_001,
+            description: request().descriptor.encoded,
+            response: HTTPURLResponse(url: request().url, statusCode: 200, httpVersion: nil, headerFields: nil)
+        )
+
+        manager.activate()
+        manager.urlSession(URLSession.shared, downloadTask: early, didFinishDownloadingTo: location)
+        _ = await records(manager)
+
+        XCTAssertEqual(heldFiles(manager), [manager.heldFile(for: "profile|a").lastPathComponent])
+    }
+
+    func testATaskRetriedBeforeTheReconciliationIsNotInterrupted() async throws {
+        server.setBehavior("a.bin", .hang)
+        let manager = makeManager()
+        let failed = FinishedDownloadTask(
+            identifier: 9_002,
+            description: request().descriptor.encoded,
+            response: nil,
+            request: request().urlRequest
+        )
+
+        manager.activate()
+        manager.urlSession(
+            URLSession.shared,
+            task: failed,
+            didCompleteWithError: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
+        )
+        let state = await records(manager)
+
+        XCTAssertEqual(state.map(\.state), [.running])
+        XCTAssertEqual(state.map(\.failure), [nil])
+    }
+
     // MARK: - Cancellation
+
+    func testAFinishedFileOfACancelledTaskIsNotHeld() async throws {
+        server.setBehavior("a.bin", .hang)
+        let manager = makeManager()
+        manager.enqueue([request()])
+        try await waitForState(manager, "profile|a", .running)
+        let task = try XCTUnwrap(manager.trackedTask(for: "profile|a"))
+        let location = directory.appendingPathComponent("finished.tmp")
+        try payload.write(to: location)
+        let late = FinishedDownloadTask(
+            identifier: task.taskIdentifier,
+            description: task.taskDescription,
+            response: HTTPURLResponse(url: task.originalRequest!.url!, statusCode: 200, httpVersion: nil, headerFields: nil)
+        )
+
+        manager.cancel(["profile|a"])
+        manager.urlSession(URLSession.shared, downloadTask: late, didFinishDownloadingTo: location)
+
+        XCTAssertEqual(heldFiles(manager), [])
+    }
 
     func testCancellingFailsTheWaiterAndRemovesEverything() async throws {
         server.setBehavior("a.bin", .hang)
@@ -302,6 +399,24 @@ final class OfflineDownloadManagerTests: XCTestCase {
 
     // MARK: - Background events
 
+    func testEveryPendingBackgroundCompletionIsCalled() async {
+        let identifier = "app.cratemusic.crate.tests.\(UUID().uuidString)"
+        let manager = OfflineDownloadManager(
+            configuration: .background(withIdentifier: identifier),
+            root: root,
+            store: OfflineDownloadStore(url: storeURL)
+        )
+        managers.append(manager)
+        let first = expectation(description: "first wake")
+        let second = expectation(description: "second wake")
+        _ = manager.handleEvents(forBackgroundURLSession: identifier) { first.fulfill() }
+        _ = manager.handleEvents(forBackgroundURLSession: identifier) { second.fulfill() }
+
+        manager.urlSessionDidFinishEvents(forBackgroundURLSession: URLSession.shared)
+
+        await fulfillment(of: [first, second], timeout: 2)
+    }
+
     func testBackgroundEventsCompleteOnMainAfterTheSessionFinishes() async {
         let identifier = "app.cratemusic.crate.tests.\(UUID().uuidString)"
         let manager = OfflineDownloadManager(
@@ -320,5 +435,30 @@ final class OfflineDownloadManagerTests: XCTestCase {
         DispatchQueue.global().async { manager.urlSessionDidFinishEvents(forBackgroundURLSession: URLSession.shared) }
 
         await fulfillment(of: [finished], timeout: 2)
+    }
+}
+
+/// A download task as `didFinishDownloadingTo` sees it, for the late-delivery race.
+private final class FinishedDownloadTask: URLSessionDownloadTask, @unchecked Sendable {
+    private let identifier: Int
+    private let finishedResponse: URLResponse?
+    private var finishedDescription: String?
+
+    private let request: URLRequest?
+
+    init(identifier: Int, description: String?, response: URLResponse?, request: URLRequest? = nil) {
+        self.identifier = identifier
+        finishedResponse = response
+        finishedDescription = description
+        self.request = request
+        super.init()
+    }
+
+    override var taskIdentifier: Int { identifier }
+    override var originalRequest: URLRequest? { request }
+    override var response: URLResponse? { finishedResponse }
+    override var taskDescription: String? {
+        get { finishedDescription }
+        set { finishedDescription = newValue }
     }
 }

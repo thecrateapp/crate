@@ -22,6 +22,12 @@ final class OfflineDownloadManager: NSObject {
             configuration.sessionSendsLaunchEvents = true
             configuration.isDiscretionary = false
             configuration.httpMaximumConnectionsPerHost = 2
+            // Listen has no mobile-data preference, and WebKit has no `navigator.connection`, so
+            // `waitForOfflineTransferPermission` only gates on visibility and `onLine` on iOS,
+            // the same as the `Filesystem.downloadFile` path: cellular and Low Data Mode stay
+            // allowed for downloads the user asked for.
+            configuration.allowsExpensiveNetworkAccess = true
+            configuration.allowsConstrainedNetworkAccess = true
             return configuration
         }(),
         root: CrateOfflineIntegrityPlugin.dataRoot,
@@ -50,10 +56,11 @@ final class OfflineDownloadManager: NSObject {
     private var pending: [() -> Void] = []
     private var records: [String: OfflineDownloadRecord] = [:]
     private var tasks: [String: URLSessionDownloadTask] = [:]
-    private var finished: [Int: OfflineDownloadMachine.Finish] = [:]
+    private var finished: [Int: (key: String, outcome: OfflineDownloadMachine.Finish)] = [:]
+    private var storeReadable = true
     private var cancelledTasks: Set<Int> = []
     private var waiters: [String: Waiter] = [:]
-    private var backgroundCompletion: (() -> Void)?
+    private var backgroundCompletions: [() -> Void] = []
 
     init(
         configuration: URLSessionConfiguration,
@@ -85,7 +92,11 @@ final class OfflineDownloadManager: NSObject {
     /// process, and reconciles the store with them. Requests wait until that is done.
     func activate() {
         guard session == nil else { return }
-        records = store.load()
+        if let loaded = store.load() {
+            records = loaded
+        } else {
+            storeReadable = false
+        }
         let queue = OperationQueue.main
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
         self.session = session
@@ -100,7 +111,7 @@ final class OfflineDownloadManager: NSObject {
     /// `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
     func handleEvents(forBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) -> Bool {
         guard identifier == configuration.identifier else { return false }
-        backgroundCompletion = completionHandler
+        backgroundCompletions.append(completionHandler)
         activate()
         return true
     }
@@ -115,11 +126,18 @@ final class OfflineDownloadManager: NSObject {
             if tasks[descriptor.key] == nil { tasks[descriptor.key] = task }
             descriptors.append(descriptor)
         }
-        let result = OfflineDownloadMachine.reconcile(records, liveTasks: descriptors, now: now())
+        let tracked = tasks.map { key, task in
+            OfflineDownloadDescriptor.decode(task.taskDescription)
+                ?? OfflineDownloadDescriptor(key: key, expectedBytes: records[key]?.expectedBytes ?? 0)
+        }
+        let live = OfflineDownloadMachine.liveTasks(session: descriptors, tracked: tracked)
+        let result = OfflineDownloadMachine.reconcile(records, liveTasks: live, now: now())
         records = result.records
-        result.expired.forEach { try? FileManager.default.removeItem(at: heldFile(for: $0)) }
-        removeOrphanedHeldFiles()
-        store.save(records)
+        if storeReadable {
+            result.expired.forEach { try? FileManager.default.removeItem(at: heldFile(for: $0)) }
+            removeOrphanedHeldFiles()
+        }
+        save()
         isReady = true
         let queued = pending
         pending = []
@@ -132,7 +150,11 @@ final class OfflineDownloadManager: NSObject {
     }
 
     private func removeOrphanedHeldFiles() {
-        let kept = Set(records.values.filter { $0.state == .completed }.map { heldFile(for: $0.key).lastPathComponent })
+        let held = finished.values.compactMap { entry -> String? in
+            if case .hold = entry.outcome { return entry.key }
+            return nil
+        }
+        let kept = Set(OfflineDownloadMachine.heldKeys(records, pendingHolds: held).map { heldFile(for: $0).lastPathComponent })
         let files = (try? FileManager.default.contentsOfDirectory(at: heldDirectory, includingPropertiesForKeys: nil)) ?? []
         for file in files where !kept.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
@@ -150,7 +172,7 @@ final class OfflineDownloadManager: NSObject {
                 case .attach, .deliver: break
                 }
             }
-            self.store.save(self.records)
+            self.save()
         }
     }
 
@@ -171,8 +193,14 @@ final class OfflineDownloadManager: NSObject {
             case .attach: break
             case .start: self.start(request, attempts: 0)
             }
-            self.store.save(self.records)
+            self.save()
         }
+    }
+
+    /// Stops waiting for `key` without cancelling its task: the result stays held for the next
+    /// `download` of the same key. JS detaches a transfer that cannot finish now (offline).
+    func detach(_ key: String) {
+        whenReady { self.waiters[key] = nil }
     }
 
     /// Cancels `keys`, or every download when nil: tasks stop, held files go and waiters fail.
@@ -188,7 +216,7 @@ final class OfflineDownloadManager: NSObject {
                 try? FileManager.default.removeItem(at: self.heldFile(for: key))
                 self.waiters.removeValue(forKey: key)?.completion(.failure(.cancelled))
             }
-            self.store.save(self.records)
+            self.save()
             completion(targets.count)
         }
     }
@@ -241,7 +269,9 @@ final class OfflineDownloadManager: NSObject {
 
     /// Runs inside `didFinishDownloadingTo`: the system deletes `location` when it returns.
     private func finishDownload(_ task: URLSessionDownloadTask, at location: URL) {
-        guard let descriptor = OfflineDownloadDescriptor.decode(task.taskDescription), owns(task, key: descriptor.key) else {
+        guard !cancelledTasks.contains(task.taskIdentifier),
+              let descriptor = OfflineDownloadDescriptor.decode(task.taskDescription),
+              owns(task, key: descriptor.key) else {
             return
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: location.path))?[.size] as? NSNumber)?.int64Value ?? 0
@@ -259,11 +289,11 @@ final class OfflineDownloadManager: NSObject {
             }
         }
         if case .fail = outcome, let status { records[descriptor.key]?.status = status }
-        finished[task.taskIdentifier] = outcome
+        finished[task.taskIdentifier] = (descriptor.key, outcome)
     }
 
     private func completeTask(_ task: URLSessionTask, error: Error?) {
-        let outcome = finished.removeValue(forKey: task.taskIdentifier)
+        let outcome = finished.removeValue(forKey: task.taskIdentifier)?.outcome
         if cancelledTasks.remove(task.taskIdentifier) != nil { return }
         guard let task = task as? URLSessionDownloadTask,
               let descriptor = OfflineDownloadDescriptor.decode(task.taskDescription),
@@ -295,7 +325,7 @@ final class OfflineDownloadManager: NSObject {
             case .resume:
                 if let resumeData, let session {
                     launch(session.downloadTask(withResumeData: resumeData), descriptor: descriptor, attempts: record.attempts + 1)
-                    store.save(records)
+                    save()
                     return
                 }
                 record.state = .failed
@@ -303,7 +333,7 @@ final class OfflineDownloadManager: NSObject {
             case .restart:
                 if let original = task.originalRequest, let session {
                     launch(session.downloadTask(with: original), descriptor: descriptor, attempts: record.attempts + 1)
-                    store.save(records)
+                    save()
                     return
                 }
                 record.state = .failed
@@ -319,7 +349,7 @@ final class OfflineDownloadManager: NSObject {
         } else {
             waiters.removeValue(forKey: key)?.completion(.failure(record.failure ?? .network))
         }
-        store.save(records)
+        save()
     }
 
     /// A task belongs to its key while it is the tracked one, or while nothing is tracked yet
@@ -343,20 +373,31 @@ final class OfflineDownloadManager: NSObject {
         } catch {
             try? FileManager.default.removeItem(at: held)
             try? FileManager.default.removeItem(at: destination)
-            store.save(records)
+            save()
             waiter.completion(.failure(.storage))
             return
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? NSNumber)?.int64Value ?? 0
         guard OfflineAssetIntegrity.isValid(size: size, expected: record.expectedBytes) else {
             try? FileManager.default.removeItem(at: destination)
-            store.save(records)
+            save()
             waiter.completion(.failure(.integrity))
             return
         }
         try? OfflineAssetIntegrity.excludeFromBackup(url: destination)
-        store.save(records)
+        save()
         waiter.completion(.success(Delivery(path: waiter.path, size: size)))
+    }
+
+    /// The task tracked for `key`, for tests that drive the delegate directly.
+    func trackedTask(for key: String) -> URLSessionDownloadTask? {
+        tasks[key]
+    }
+
+    /// An unreadable store is never overwritten: its records may still name held files.
+    private func save() {
+        guard storeReadable else { return }
+        store.save(records)
     }
 
     /// Tests end their default session here; the background one lives as long as the app.
@@ -365,9 +406,9 @@ final class OfflineDownloadManager: NSObject {
     }
 
     private func finishBackgroundEvents() {
-        let completion = backgroundCompletion
-        backgroundCompletion = nil
-        completion?()
+        let completions = backgroundCompletions
+        backgroundCompletions = []
+        completions.forEach { $0() }
     }
 }
 

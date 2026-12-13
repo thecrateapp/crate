@@ -35,6 +35,8 @@ final class SpikeHTTPServer: @unchecked Sendable {
         /// The first full response announces the whole length, sends only `bytes` of the body
         /// and closes, as a dropped connection does. Later requests answer normally.
         case truncateOnce(bytes: Int)
+        /// Answers normally after `seconds`.
+        case delay(seconds: Double)
     }
 
     init(root: URL) throws {
@@ -116,7 +118,7 @@ final class SpikeHTTPServer: @unchecked Sendable {
         }
     }
 
-    private func respond(_ connection: NWConnection, head: String) {
+    private func respond(_ connection: NWConnection, head: String, delayed: Bool = false) {
         let lines = head.components(separatedBy: "\r\n")
         let requestLine = lines.first?.split(separator: " ").map(String.init) ?? []
         var headers: [String: String] = [:]
@@ -131,6 +133,12 @@ final class SpikeHTTPServer: @unchecked Sendable {
         let method = requestLine[0]
         let name = String(requestLine[1].dropFirst())
         let authorized = headers["authorization"] == Self.authorization
+        if !delayed, case .delay(let seconds)? = behaviors[String(name.split(separator: "?").first ?? "")] {
+            queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                self?.respond(connection, head: head, delayed: true)
+            }
+            return
+        }
         log.append(Request(method: method, path: name, range: headers["range"], authorized: authorized))
         if let redirect = redirects[name] {
             return send(connection, status: redirect.status, headers: ["Location": redirect.location])

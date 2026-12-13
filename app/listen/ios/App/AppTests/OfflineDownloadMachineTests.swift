@@ -93,6 +93,25 @@ final class OfflineDownloadMachineTests: XCTestCase {
         XCTAssertEqual(result.expired, ["stale", "staleFailure"])
     }
 
+    func testATaskRelaunchedBeforeGetAllTasksAnsweredIsLive() {
+        let session = [OfflineDownloadDescriptor(key: "a", expectedBytes: 1)]
+        let tracked = [
+            OfflineDownloadDescriptor(key: "a", expectedBytes: 1),
+            OfflineDownloadDescriptor(key: "retried", expectedBytes: 2),
+        ]
+        let live = OfflineDownloadMachine.liveTasks(session: session, tracked: tracked)
+        XCTAssertEqual(live.map(\.key), ["a", "retried"])
+
+        let result = OfflineDownloadMachine.reconcile(["retried": record("retried", .running)], liveTasks: live, now: now)
+        XCTAssertEqual(result.records["retried"]?.state, .running)
+        XCTAssertNil(result.records["retried"]?.failure)
+    }
+
+    func testAFileMovedBeforeItsCompletionRanIsKeptByTheOrphanCleanup() {
+        let records = ["done": record("done", .completed), "running": record("running", .running)]
+        XCTAssertEqual(OfflineDownloadMachine.heldKeys(records, pendingHolds: ["moved"]), ["done", "moved"])
+    }
+
     func testAuthorizationIsKeptOnlyForATrustedOrigin() {
         let headers = ["Authorization": "Bearer t", "X-Crate-App": "listen"]
         let https = OfflineDownloadRequest(key: "k", url: "https://api.example.test/a", headers: headers, expectedBytes: 1, allowLoopbackHttp: false)

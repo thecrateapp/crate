@@ -10,9 +10,13 @@ struct OfflineDownloadStore {
         return OfflineDownloadStore(url: support.appendingPathComponent("crate-offline-downloads.json"))
     }
 
-    func load() -> [String: OfflineDownloadRecord] {
+    /// Empty when there is no store yet, nil when it exists but cannot be read (corrupt, or still
+    /// protected before the first unlock after a reboot). The caller must not overwrite or clean
+    /// up from an unreadable store.
+    func load() -> [String: OfflineDownloadRecord]? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         guard let data = try? Data(contentsOf: url),
-              let records = try? JSONDecoder().decode([OfflineDownloadRecord].self, from: data) else { return [:] }
+              let records = try? JSONDecoder().decode([OfflineDownloadRecord].self, from: data) else { return nil }
         return Dictionary(records.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
     }
 
