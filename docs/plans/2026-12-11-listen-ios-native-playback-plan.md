@@ -1674,7 +1674,7 @@ Consumidor JS:
   sigue igual.
 - Al relanzar, la sincronización rehidrata los elementos en `downloading` y vuelve a pedir sus
   pistas con la misma clave: lo que terminó sin JS se reclama sin transferirse de nuevo.
-- Revocar la sesión cancela las descargas de todos los servidores, no solo las del revocado. Solo
+- Revocar la sesión cancela solo las descargas del perfil de ese servidor (revisión, abajo). Solo
   ocurre cuando falla el refresco (`onSessionRejected`), no en cada 401.
 
 Credenciales y redirecciones:
@@ -1807,6 +1807,67 @@ Comprobado por mutación: 19 mutaciones en Swift y 12 en JS.
 6. Anotar aquí el resultado (fecha, build y desviaciones).
 
 Resultado:
+
+**Revisión de la fase 7 (2026-12-13).** Una revisión independiente encontró los puntos de abajo.
+Se comprobaron todos en el código y ninguno resultó falso. Arreglos en `61060e54a` (JS) y
+`83d00bf21` (Swift). Cada arreglo tiene un test que falla sin él: 22 mutaciones, todas detectadas.
+Dos, el cableado de los helpers puros en el gestor, sobrevivieron en la primera pasada y se
+cerraron con dos tests que llaman al delegado antes de la reconciliación.
+
+- **Medio: una sincronización se colgaba sin red.** Una sesión background espera conectividad
+  (`timeoutIntervalForResource` de 7 días, que no se baja), y la cola serie de offline quedaba
+  bloqueada.
+  - Ahora JS deja de esperar con el evento `offline`, si empieza sin red o tras 30 min
+    (`NATIVE_DOWNLOAD_DETACH_MS`), y rechaza con `detached`.
+  - El nuevo `detach` nativo quita la espera sin cancelar la tarea. La siguiente sincronización
+    la reclama, y la sincronización no cancela las claves desvinculadas.
+- **Medio: pista repetida en una playlist.** El manifiesto no deduplica por `position`, y el
+  segundo `download()` de la misma clave dejaba el primero en `superseded`. Con el plugin, la
+  sincronización transfiere una vez por asset y `enqueueNativeTrackDownloads` deduplica. Android
+  no cambia.
+  - Fuera de alcance, ya existía: con pistas repetidas, `readyCount` (claves únicas) nunca
+    iguala `manifestTracks.length` y el elemento no pasa a `ready`.
+- **Medio: reconciliación.** Una tarea relanzada por un reintento antes de que respondiera
+  `getAllTasks` pasaba a `interrupted`. Ahora cuentan como vivas también las seguidas por el
+  gestor (`OfflineDownloadMachine.liveTasks`).
+- **Medio: revocación.** Cancelaba las descargas de todos los servidores. Ahora solo las del
+  `profileKey` de la identidad revocada (`cancelNativeBackgroundDownloadsForProfile`, la misma
+  que usa `clearNativeOfflineAssets`). Una cancelación nativa llega a JS como `AbortError`.
+- **Bajo: carrera en el relanzamiento.** La limpieza de huérfanos podía borrar un fichero movido
+  cuya finalización aún no había corrido. Ahora conserva esas claves
+  (`OfflineDownloadMachine.heldKeys`).
+- **Bajo: fichero tardío de una tarea cancelada.** Ya no se retiene.
+- **Bajo: claves sin reclamar.** Al terminar la sincronización se cancelan las encoladas que no
+  se reclamaron, por ejemplo por el presupuesto, salvo las desvinculadas.
+- **Bajo: red móvil y modo de datos reducidos.** Listen no tiene preferencia de datos móviles, y
+  WebKit no expone `navigator.connection`. En iOS, `waitForOfflineTransferPermission` solo
+  mira visibilidad y `onLine`, igual que el camino de `Filesystem.downloadFile`. La sesión fija
+  `allowsExpensiveNetworkAccess` y `allowsConstrainedNetworkAccess` a `true` de forma explícita,
+  documentado. No hay test: la configuración de la sesión background no se ejercita.
+- **Bajo: completion handlers.** Se llaman todos los pendientes, no solo el último.
+- **Especulativo, aceptado: almacén ilegible.** Por corrupción, o antes del primer desbloqueo
+  tras un reinicio. Ahora `load()` distingue «no existe» de «no legible». Si no es legible, el
+  gestor sigue en memoria sin limpiar ficheros retenidos ni sobrescribir el almacén. La clase de
+  protección se mantiene en `completeUntilFirstUserAuthentication`, la de los ficheros de la app.
+- **Tests.**
+  - Los de redirect llevan un `TEST_GAP:` explícito: solo ejercitan la sesión `default`.
+  - `testADownloadInFlightIsAttachedNotRestarted` demuestra ahora `.attach`: el servidor
+    retrasa la respuesta (`SpikeHTTPServer.Behavior.delay`), y la mutación `attach → start` lo
+    rompe.
+
+Tras la revisión:
+
+- XCTest completo: 498 tests en verde, 1 omitido.
+- Vitest de Listen: 4.634 pasan, 4 se saltan (563 ficheros).
+- lint en verde; `check:bundle` en 229.459 bytes gzip; escritorio con 95 tests.
+
+**Inestabilidad ajena a la fase 7.** La batería de beatmatch
+(`testTheReferenceBatteryStaysInPhaseAndHandsTheBassOver`) falló en una de dos ejecuciones
+completas: potencia de graves de 1,62 dB con umbral 1,5, caso `120-120-unity-offset20-bass`.
+
+- Aislada falla de forma intermitente con y sin `OfflineDownloadManager.shared.activate()` en
+  `AppDelegate`: 3 de 6 con la activación y 2 de 7 sin ella. No depende de esta fase.
+- No se relaja ningún umbral; queda para revisar en la fase 6.
 
 ---
 
