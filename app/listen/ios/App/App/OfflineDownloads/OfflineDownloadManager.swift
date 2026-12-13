@@ -317,7 +317,6 @@ final class OfflineDownloadManager: NSObject {
         if record.state == .completed {
             deliver(key)
         } else {
-            try? FileManager.default.removeItem(at: heldFile(for: key))
             waiters.removeValue(forKey: key)?.completion(.failure(record.failure ?? .network))
         }
         store.save(records)

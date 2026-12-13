@@ -207,6 +207,19 @@ final class OfflineDownloadManagerTests: XCTestCase {
         XCTAssertEqual(heldFiles(manager), [])
     }
 
+    func testAHeldFileDamagedBeforeItIsClaimedIsRejectedAndRemoved() async throws {
+        let manager = makeManager()
+        manager.enqueue([request()])
+        try await waitForState(manager, "profile|a", .completed)
+        let held = manager.heldFile(for: "profile|a")
+        try payload.prefix(1024).write(to: held)
+
+        let result = await download(manager, request())
+
+        XCTAssertEqual(result, .failure(.integrity))
+        assertNothingLeft(manager, at: "offline-media/profile/.a.v1.part.bin")
+    }
+
     func testADownloadInFlightIsAttachedNotRestarted() async {
         let manager = makeManager()
         manager.enqueue([request()])
