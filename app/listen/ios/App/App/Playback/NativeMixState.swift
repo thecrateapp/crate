@@ -12,13 +12,21 @@ struct NativeMixState: Equatable, Sendable {
     let incomingTrackId: String
     let durationMs: Int64
 
-    static func mixing(revision: String, executionId: Int64, plan: NativeTransitionPlan) -> NativeMixState {
+    /// A running mix: `beatmatch` only when the engine engaged it, never just because the plan
+    /// asked for one.
+    static func mixing(
+        revision: String,
+        executionId: Int64,
+        plan: NativeTransitionPlan,
+        beatmatchEngaged: Bool = false,
+        bassHandoffEngaged: Bool = false
+    ) -> NativeMixState {
         NativeMixState(
             revision: revision,
             executionId: executionId,
-            mode: "crossfade",
+            mode: beatmatchEngaged ? "beatmatch" : "crossfade",
             phase: "mixing",
-            bassHandoff: false,
+            bassHandoff: beatmatchEngaged && bassHandoffEngaged,
             outgoingTrackId: plan.outgoingTrackId,
             incomingTrackId: plan.incomingTrackId,
             durationMs: plan.durationMs

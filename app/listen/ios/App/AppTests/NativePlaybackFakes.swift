@@ -20,10 +20,12 @@ final class FakeDeck: NativePlaybackDeck {
     private(set) var seeks: [Int64] = []
     let hostOffsetSeconds: Double = 1000
     /// What the mix asked of the deck, in order: `envelope:<role>:<startMs>:<durationMs>:<dB>`,
-    /// `clear-envelope`, `gain:<value>`, `unload`.
+    /// `clear-envelope`, `gain:<value>`, `speed:<rate>`, `unload`.
     private(set) var calls: [String] = []
     private(set) var envelopeRole: MixEnvelope.Role?
     private(set) var envelopeDjBlend = false
+    private(set) var envelopeBassAt: Float = .nan
+    private(set) var rate: Float = 1
     var envelopeProgress: Float = 0
     var gain: Float = 1 {
         didSet { calls.append("gain:\(gain)") }
@@ -84,10 +86,23 @@ final class FakeDeck: NativePlaybackDeck {
         return positionMs + Int64(((hostTime.seconds - hostOffsetSeconds) * 1000).rounded())
     }
 
-    func startEnvelope(role: MixEnvelope.Role, startItemMs: Int64, durationMs: Int64, stagingGainDb: Float, djBlend: Bool) {
+    func setRate(_ rate: Float) {
+        self.rate = rate
+        calls.append("speed:\(rate)")
+    }
+
+    func startEnvelope(
+        role: MixEnvelope.Role,
+        startItemMs: Int64,
+        durationMs: Int64,
+        stagingGainDb: Float,
+        djBlend: Bool,
+        bassHandoffAt: Float
+    ) {
         calls.append("envelope:\(role):\(startItemMs):\(durationMs):\(stagingGainDb)")
         envelopeRole = role
         envelopeDjBlend = djBlend
+        envelopeBassAt = bassHandoffAt
         envelopeProgress = 0
     }
 
@@ -98,6 +113,7 @@ final class FakeDeck: NativePlaybackDeck {
 
     func unload() {
         calls.append("unload")
+        rate = 1
         envelopeRole = nil
         track = nil
         status = .empty

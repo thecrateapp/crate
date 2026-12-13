@@ -14,8 +14,9 @@ import UIKit
 /// `setContinuation` refills the queue natively while the app is in the background, as Android
 /// does between `handleOnStop` and `handleOnStart`.
 ///
-/// `setTransitionPlans` accepts gapless and adaptive plans for the current revision; beatmatch
-/// plans play as adaptive crossfades until phase 6. `setEq` ramps the EQ in both decks' taps.
+/// `setTransitionPlans` accepts the plans of the current revision: gapless, adaptive and
+/// beatmatch (tempo, phase-aligned start and bass handoff). JS asks the planner for beatmatch
+/// only with the server's `ios_beatmatch` capability. `setEq` ramps the EQ in both decks' taps.
 /// Streams read through the stream cache the coordinator prefetches into. `getCapabilities`
 /// reports exactly that.
 @objc(CrateNativePlaybackPlugin)
@@ -46,8 +47,8 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
             "contractVersion": contractVersion,
             "crossfade": true,
             "eq": true,
-            "beatmatch": false,
-            "bassHandoff": false,
+            "beatmatch": NativeTransitionPlan.engineSupportsBeatmatch,
+            "bassHandoff": NativeTransitionPlan.engineSupportsBeatmatch,
             "streamCache": streamCacheAvailable,
             "nativePlayReporting": false,
         ]

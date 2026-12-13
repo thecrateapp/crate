@@ -113,7 +113,7 @@ final class NativeTransitionPlanTests: XCTestCase {
 
     // MARK: - iOS engine
 
-    func testABeatmatchPlanPlaysAsTheAdaptiveCrossfadeOfTheSameWindow() throws {
+    func testAnEngineWithoutBeatmatchPlaysItAsTheAdaptiveCrossfadeOfTheSameWindow() throws {
         var json = planJSON("outgoing", "incoming")
         json["mode"] = "beatmatch"
         json["incomingCueMs"] = 8000
@@ -123,7 +123,7 @@ final class NativeTransitionPlanTests: XCTestCase {
         json["curve"] = "dj-blend"
         json["outgoingGainDb"] = -2
 
-        let plan = try parse(json).forCurrentEngine()
+        let plan = try parse(json).forCurrentEngine(supportsBeatmatch: false)
 
         XCTAssertEqual(plan.mode, .adaptive)
         XCTAssertEqual(plan.fallbackReason, NativeTransitionPlan.beatmatchUnsupportedReason)
@@ -135,6 +135,51 @@ final class NativeTransitionPlanTests: XCTestCase {
         XCTAssertEqual(plan.outgoingCueMs, 170_000)
         XCTAssertEqual(plan.incomingCueMs, 8000)
         XCTAssertEqual(plan.outgoingGainDb, -2)
+    }
+
+    func testTheIosEngineKeepsBeatmatchPlans() throws {
+        var json = planJSON("outgoing", "incoming")
+        json["mode"] = "beatmatch"
+        json["incomingTempoRatio"] = 1.04
+        json["bassHandoff"] = "balanced"
+        let plan = try parse(json)
+
+        XCTAssertTrue(NativeTransitionPlan.engineSupportsBeatmatch)
+        XCTAssertEqual(plan.forCurrentEngine(), plan)
+    }
+
+    // MARK: - Beatmatch cues (NativeMixLifecycleTest)
+
+    func testBeatmatchPreparesAPrerollBeforeThePhaseAlignedCue() throws {
+        XCTAssertEqual(try beatmatch().startIncomingCueMs, 8104)
+        XCTAssertEqual(try beatmatch().prepareIncomingCueMs, 8104 - 1040)
+        let adaptive = NativeTransitionPlan.safeFallback(outgoingTrackId: "outgoing", incomingTrackId: "incoming", durationMs: 4000, reason: "test")
+        XCTAssertEqual(adaptive.startIncomingCueMs, 0)
+        XCTAssertEqual(adaptive.prepareIncomingCueMs, 0)
+    }
+
+    func testAPlanWithoutPrerollRoomIsShiftedLaterKeepingItsPhase() throws {
+        let early = try beatmatch().withTiming(outgoingCueMs: 170_000, incomingCueMs: 0, durationMs: 4000)
+
+        let shifted = early.withPrerollRoom(outgoingDurationMs: 240_000)
+
+        let roomMs = Int64((104.0 / Double(Float(1.04))).rounded())
+        let shiftMs = NativeMixController.prerollLeadMs - roomMs
+        XCTAssertEqual(shifted.outgoingCueMs, 170_000 + shiftMs)
+        XCTAssertEqual(shifted.incomingCueMs, Int64((Double(shiftMs) * Double(Float(1.04))).rounded()))
+        let roomy = try beatmatch()
+        XCTAssertEqual(roomy.withPrerollRoom(outgoingDurationMs: 240_000), roomy)
+        XCTAssertEqual(early.withPrerollRoom(outgoingDurationMs: 174_000).outgoingCueMs, 170_000)
+    }
+
+    private func beatmatch() throws -> NativeTransitionPlan {
+        var json = planJSON("outgoing", "incoming")
+        json["mode"] = "beatmatch"
+        json["durationMs"] = 4000
+        json["incomingCueMs"] = 8000
+        json["incomingTempoRatio"] = 1.04
+        json["beatPhaseOffsetMs"] = 100
+        return try parse(json)
     }
 
     func testGaplessAndAdaptivePlansAreKeptAsTheyAre() throws {
@@ -162,7 +207,7 @@ final class NativeTransitionPlanTests: XCTestCase {
         )
 
         XCTAssertEqual(plans.map(\.outgoingTrackId), ["two"])
-        XCTAssertEqual(plans.first?.mode, .adaptive)
+        XCTAssertEqual(plans.first?.mode, .beatmatch)
         XCTAssertEqual(NativeTransitionPlan.resolve([planJSON("one", "two")], tracks: [], fallbackDurationMs: 0), [])
     }
 

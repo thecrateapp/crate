@@ -43,8 +43,8 @@ const iosReported = {
   contractVersion: 1,
   crossfade: true,
   eq: true,
-  beatmatch: false,
-  bassHandoff: false,
+  beatmatch: true,
+  bassHandoff: true,
   streamCache: true,
   nativePlayReporting: false,
 };

@@ -67,6 +67,8 @@ protocol NativePlaybackDeck: AnyObject {
     var positionMs: Int64 { get }
     var durationMs: Int64 { get }
     var gain: Float { get set }
+    /// Playback rate (tempo) without changing pitch; 1 after `load` and `unload`.
+    var rate: Float { get }
 
     func load(_ track: NativeTrack, startPositionMs: Int64)
     func play()
@@ -75,14 +77,25 @@ protocol NativePlaybackDeck: AnyObject {
     /// Starts at the current item time so it sounds at `hostTime`; false when not ready.
     func scheduleStart(atHostTime hostTime: CMTime) -> Bool
     func cancelScheduledStart()
-    /// Host time at which the playing item reaches `itemMs`, or nil while it is not running.
+    /// Sets the tempo: live while playing, otherwise for the next start.
+    func setRate(_ rate: Float)
+    /// Host time at which the content at `itemMs` sounds, or nil while the item is not running.
     func hostTime(ofItemMs itemMs: Int64) -> CMTime?
-    /// Item time the playing item reaches at `hostTime`, or nil while it is not running.
+    /// Item time of the content sounding at `hostTime`, or nil while the item is not running.
     func itemMs(atHostTime hostTime: CMTime) -> Int64?
     /// Progress (0…1) of the mix envelope as the tap last rendered it.
     var envelopeProgress: Float { get }
-    /// Shapes the deck's output with a Smart Mix envelope from item time `startItemMs`.
-    func startEnvelope(role: MixEnvelope.Role, startItemMs: Int64, durationMs: Int64, stagingGainDb: Float, djBlend: Bool)
+    /// Shapes the deck's output with a Smart Mix envelope from item time `startItemMs` over
+    /// `durationMs` of item time at the deck's rate; `bassHandoffAt` (NaN for none) swaps the
+    /// bass at that progress.
+    func startEnvelope(
+        role: MixEnvelope.Role,
+        startItemMs: Int64,
+        durationMs: Int64,
+        stagingGainDb: Float,
+        djBlend: Bool,
+        bassHandoffAt: Float
+    )
     /// Drops the envelope keeping the current level, then ramps back to `gain`.
     func clearEnvelope()
     func unload()

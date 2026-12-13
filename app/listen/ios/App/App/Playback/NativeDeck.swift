@@ -19,7 +19,7 @@ final class NativeDeck: NativePlaybackDeck {
 
     let algorithm: AVAudioTimePitchAlgorithm
     let approachingEndLeadMs: Int64
-    var rate: Float = 1
+    private(set) var rate: Float = 1
 
     private let retryPolicy: NativeLoadRetryPolicy
     private let credentials: NativeStreamCredentials?
@@ -42,7 +42,7 @@ final class NativeDeck: NativePlaybackDeck {
     private var playerObservation: NSKeyValueObservation?
 
     init(
-        algorithm: AVAudioTimePitchAlgorithm = .timeDomain,
+        algorithm: AVAudioTimePitchAlgorithm = NativeStartSchedule.stretchAlgorithm,
         approachingEndLeadMs: Int64 = 2000,
         retryPolicy: NativeLoadRetryPolicy = .standard,
         credentials: NativeStreamCredentials? = nil,
@@ -165,6 +165,18 @@ final class NativeDeck: NativePlaybackDeck {
         return true
     }
 
+    /// `play()` starts at `defaultRate`, so both follow the tempo; a running item changes rate
+    /// live. A pending scheduled start keeps the rate it was scheduled with.
+    func setRate(_ requested: Float) {
+        let value = requested.isFinite && requested > 0 ? requested : 1
+        guard value != rate else { return }
+        rate = value
+        player.defaultRate = value
+        if player.rate != 0, !hasScheduledStart {
+            player.rate = value
+        }
+    }
+
     func cancelScheduledStart() {
         wantsPlay = false
         hasScheduledStart = false
@@ -174,27 +186,45 @@ final class NativeDeck: NativePlaybackDeck {
         player.seek(to: Self.time(ms: startPositionMs), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    /// Content time, not timebase time: the time-domain stretcher's content runs
+    /// `NativeStartSchedule.contentLeadSeconds` ahead of the item timebase at rate ≠ 1.
     func hostTime(ofItemMs itemMs: Int64) -> CMTime? {
         guard let timebase = item?.timebase, CMTimebaseGetRate(timebase) != 0 else { return nil }
         let host = CMSyncConvertTime(Self.time(ms: itemMs), from: timebase, to: CMClockGetHostTimeClock())
-        return host.isNumeric ? host : nil
+        guard host.isNumeric else { return nil }
+        return host - NativeStartSchedule.hostTime(seconds: contentLeadSeconds)
     }
 
     func itemMs(atHostTime hostTime: CMTime) -> Int64? {
         guard let timebase = item?.timebase, CMTimebaseGetRate(timebase) != 0, hostTime.isNumeric else { return nil }
-        let itemTime = CMSyncConvertTime(hostTime, from: CMClockGetHostTimeClock(), to: timebase)
+        let shifted = hostTime + NativeStartSchedule.hostTime(seconds: contentLeadSeconds)
+        let itemTime = CMSyncConvertTime(shifted, from: CMClockGetHostTimeClock(), to: timebase)
         return itemTime.isNumeric ? Int64((itemTime.seconds * 1000).rounded()) : nil
+    }
+
+    private var contentLeadSeconds: Double {
+        guard let timebase = item?.timebase else { return 0 }
+        return NativeStartSchedule.contentLeadSeconds(rate: Float(CMTimebaseGetRate(timebase)), algorithm: algorithm)
     }
 
     var envelopeProgress: Float { tapParameters.envelopeProgressValue }
 
-    func startEnvelope(role: MixEnvelope.Role, startItemMs: Int64, durationMs: Int64, stagingGainDb: Float, djBlend: Bool) {
+    func startEnvelope(
+        role: MixEnvelope.Role,
+        startItemMs: Int64,
+        durationMs: Int64,
+        stagingGainDb: Float,
+        djBlend: Bool,
+        bassHandoffAt: Float
+    ) {
         tapParameters.startEnvelope(
             role: role,
             startSeconds: Double(startItemMs) / 1000,
             durationSeconds: Double(max(1, durationMs)) / 1000,
             stagingGain: MixEnvelope.stagingGain(db: stagingGainDb),
-            djBlend: djBlend
+            djBlend: djBlend,
+            rate: Double(rate),
+            bassHandoffAt: bassHandoffAt
         )
     }
 
@@ -217,6 +247,8 @@ final class NativeDeck: NativePlaybackDeck {
         player.pause()
         player.replaceCurrentItem(with: nil)
         player.automaticallyWaitsToMinimizeStalling = true
+        rate = 1
+        player.defaultRate = 1
         loader?.invalidate()
         loader = nil
         item = nil

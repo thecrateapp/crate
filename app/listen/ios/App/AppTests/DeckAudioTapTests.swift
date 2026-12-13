@@ -113,6 +113,22 @@ final class DeckAudioTapTests: XCTestCase {
         XCTAssertEqual((uncorrected - 12) * 1000, 89, accuracy: 1)
     }
 
+    /// The time-domain stretcher's content runs 8 ms of host time ahead of the item timebase at
+    /// rate ≠ 1 (spike §4.3); the phase measurement reads content through this.
+    func testContentLeadsTheTimebaseOnlyForTheTimeDomainStretcherAwayFromRateOne() {
+        XCTAssertEqual(NativeStartSchedule.contentLeadSeconds(rate: 0.952, algorithm: .timeDomain), 0.008)
+        XCTAssertEqual(NativeStartSchedule.contentLeadSeconds(rate: 1.06, algorithm: .timeDomain), 0.008)
+        XCTAssertEqual(NativeStartSchedule.contentLeadSeconds(rate: 1, algorithm: .timeDomain), 0)
+        XCTAssertEqual(NativeStartSchedule.contentLeadSeconds(rate: 0.952, algorithm: .spectral), 0)
+        XCTAssertEqual(NativeStartSchedule.contentLeadSeconds(rate: 0, algorithm: .timeDomain), 0)
+    }
+
+    @MainActor
+    func testEveryDeckUsesTheEngineStretchAlgorithm() {
+        XCTAssertEqual(NativeDeck().algorithm, NativeStartSchedule.stretchAlgorithm)
+        XCTAssertEqual(NativeStartSchedule.stretchAlgorithm, .spectral, "D-05: switch here if the iPhone cannot afford it")
+    }
+
     private static func format(interleaved: Bool) -> AudioStreamBasicDescription {
         AudioStreamBasicDescription(
             mSampleRate: 44_100,

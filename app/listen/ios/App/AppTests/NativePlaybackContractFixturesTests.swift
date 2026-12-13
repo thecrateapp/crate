@@ -72,10 +72,10 @@ final class NativePlaybackContractFixturesTests: XCTestCase {
             fallbackDurationMs: 0
         )
         XCTAssertEqual(plans.count, 1)
-        XCTAssertEqual(plans[0].mode, .adaptive, "beatmatch plays as a crossfade until phase 6")
-        XCTAssertEqual(plans[0].fallbackReason, NativeTransitionPlan.beatmatchUnsupportedReason)
-        XCTAssertEqual(plans[0].incomingTempoRatio, 1)
-        XCTAssertFalse(plans[0].hasBassHandoff)
+        XCTAssertEqual(plans[0].mode, .beatmatch, "the engine beatmatches since phase 6")
+        XCTAssertNil(plans[0].fallbackReason)
+        XCTAssertEqual(plans[0].incomingTempoRatio, 1.02, accuracy: 0.0001)
+        XCTAssertTrue(plans[0].hasBassHandoff)
         XCTAssertEqual(plans[0].incomingCueMs, 1200)
 
         var state = NativeQueueState()

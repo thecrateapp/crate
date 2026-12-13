@@ -16,6 +16,12 @@ import Foundation
 /// `mixStartLeadMs` ahead. An album in order, repeat one and an edge that fell back stay
 /// gapless; manual next, seek, pause and stop cancel a running mix.
 ///
+/// Beatmatch: before a beatmatch plan's cue the standby waits at the plan's prepare cue; from
+/// `NativeMixController.prerollMs` before the cue it prerolls muted at the tempo ratio, the ticker
+/// runs every 20 ms to measure the phase, and the mix engages the beatmatch only when the phase
+/// is within the controller's limit. After the mix the new track ramps back to rate 1 over
+/// `tempoRestoreMs`, as Android's service does.
+///
 /// It owns the audio session, Now Playing and the remote commands only while native playback is
 /// in use (from a non-empty `setQueue` or `play` until `stop`, an empty queue or `shutdown`).
 @MainActor
@@ -32,6 +38,8 @@ final class NativePlaybackCoordinator {
     nonisolated static let maxAppendedLog = 200
     nonisolated static let mixStartLeadMs: Int64 = 500
     nonisolated static let mixProgressEventIntervalMs: Int64 = 250
+    nonisolated static let tempoRestoreMs: Int64 = 4000
+    nonisolated static let tempoRestoreStepMs: Int64 = 500
 
     private let deckFactory: () -> NativePlaybackDeck
     private let checkpointStore: PlaybackCheckpointStore
@@ -96,6 +104,7 @@ final class NativePlaybackCoordinator {
     private var appendedLogRevision = ""
 
     private var mixTicker: NativeCancellable?
+    private var tempoRestore: NativeCancellable?
     private var fallenBackEdge = ""
     /// Item time the standby deck is (or is seeking to) at; 0 is where a gapless start needs it.
     private(set) var standbyCueMs: Int64 = 0
@@ -752,6 +761,7 @@ final class NativePlaybackCoordinator {
         let next = nextIndex()
         let expected = next.flatMap { queue.track(at: $0) }
         if standbyIndex != next || standby.track?.id != expected?.id {
+            cancelPreroll(refreshStandby: false)
             cancelHandoff()
             standby.unload()
             standbyIndex = nil
@@ -857,6 +867,7 @@ final class NativePlaybackCoordinator {
             armHandoffIfNeeded()
             syncMixTicker()
         case .failed:
+            mixController.cancelPreroll()
             isHandoffScheduled = false
             standby.unload()
             standbyIndex = nil
@@ -898,6 +909,7 @@ final class NativePlaybackCoordinator {
     }
 
     private func advanceAfterEnd() {
+        cancelPreroll(refreshStandby: false)
         lastKnownPositionMs = active.durationMs
         guard let next = nextIndex(), playWhenReady else {
             finishQueue()
@@ -945,6 +957,7 @@ final class NativePlaybackCoordinator {
 
     private func activeFailed(_ failure: NativeDeckFailure) {
         if active.status != .empty { lastKnownPositionMs = max(lastKnownPositionMs, active.positionMs) }
+        cancelPreroll(refreshStandby: false)
         cancelHandoff()
         hasFailed = true
         var payload = basePayload()
@@ -968,10 +981,21 @@ final class NativePlaybackCoordinator {
     /// Cancels a running mix, leaving one audible deck; `refreshStandby` preloads the next track
     /// again unless the caller replaces the decks right after.
     private func cancelTransition(_ reason: String, refreshStandby: Bool = true) {
+        cancelPreroll(refreshStandby: refreshStandby)
         guard mixController.isTransitionActive else { return }
         suppressMixRefresh = !refreshStandby
         mixController.cancel(reason)
         suppressMixRefresh = false
+    }
+
+    /// Stops a beatmatch preroll: the standby is released and, unless the caller replaces the
+    /// decks right after, prepared again from 0.
+    private func cancelPreroll(refreshStandby: Bool = true) {
+        guard mixController.cancelPreroll() else { return }
+        standbyIndex = nil
+        standbyCueMs = 0
+        standbySeekPending = false
+        if refreshStandby { preloadNextIfNeeded() }
     }
 
     /// A queue edit keeps a running mix only while its edge stays adjacent, as Android's
@@ -1008,13 +1032,28 @@ final class NativePlaybackCoordinator {
             let incoming = queue.track(at: currentIndex + 1),
             fallenBackEdge != edgeKey(outgoing.id, incoming.id)
         else { return nil }
-        return queue.transitionPlan(from: outgoing.id, to: incoming.id)
+        let plan = queue.transitionPlan(from: outgoing.id, to: incoming.id)
             ?? NativeTransitionPlan.safeFallback(
                 outgoingTrackId: outgoing.id,
                 incomingTrackId: incoming.id,
                 durationMs: Int64(crossfadeMs),
                 reason: "missing_plan"
             )
+        return plan.withPrerollRoom(outgoingDurationMs: active.durationMs)
+    }
+
+    /// Where the standby must be for `plan`: the start cue once prerolling, the prepare cue of a
+    /// beatmatch before it, the incoming cue otherwise (Android's `readinessCueMs`).
+    private func readinessCueMs(_ plan: NativeTransitionPlan) -> Int64 {
+        mixController.isPrerolling ? plan.startIncomingCueMs : plan.prepareIncomingCueMs
+    }
+
+    /// A prerolling standby runs on its own; otherwise it must be still at the cue.
+    private func isStandbyReady(for plan: NativeTransitionPlan) -> Bool {
+        if mixController.isPrerolling {
+            return mixController.isPrerolling(for: plan) && standbyIndex == currentIndex + 1
+        }
+        return isStandbyReady(at: readinessCueMs(plan))
     }
 
     private func isStandbyReady(at cueMs: Int64) -> Bool {
@@ -1032,14 +1071,20 @@ final class NativePlaybackCoordinator {
             positionMs: active.positionMs + Self.mixStartLeadMs,
             outgoingDurationMs: active.durationMs,
             plan: plan,
-            standbyReady: isStandbyReady(at: plan.incomingCueMs)
+            standbyReady: isStandbyReady(for: plan)
         )
     }
 
     /// Moves a prepared standby to `cueMs`; it reports ready for a mix or a gapless start once
     /// its seek completes.
     private func cueStandby(at cueMs: Int64) {
-        guard standby.status == .ready, standbyCueMs != cueMs, !standby.isPlaying, !isHandoffScheduled else { return }
+        guard
+            !mixController.isPrerolling,
+            standby.status == .ready,
+            standbyCueMs != cueMs,
+            !standby.isPlaying,
+            !isHandoffScheduled
+        else { return }
         standbyCueMs = cueMs
         standbySeekPending = true
         standby.seek(toMs: cueMs)
@@ -1049,7 +1094,7 @@ final class NativePlaybackCoordinator {
         mixTicker?.cancel()
         mixTicker = nil
         let delayMs: Int64
-        if mixController.isTransitionActive {
+        if mixController.isTransitionActive || mixController.isPrerolling {
             delayMs = NativeMixTrigger.activeCheckMs
         } else if let plan = pendingMixPlan(), playWhenReady, active.isPlaying {
             delayMs = mixDecision(plan).nextCheckDelayMs
@@ -1071,17 +1116,24 @@ final class NativePlaybackCoordinator {
                 lastTransitionProgressEventMs = now
                 emit("transitionProgress", transitionPayload(progress: progress))
             }
+            if mixController.isBeatmatching { mixController.measurePhase(now: hostNow()) }
             mixController.observeProgress(executionId: mixController.executionId, progress: progress, nowMs: now)
             return
         }
         guard let plan = pendingMixPlan(), playWhenReady, active.isPlaying else { return }
-        if standbyIndex == currentIndex + 1 { cueStandby(at: plan.incomingCueMs) }
+        if mixController.isPrerolling {
+            mixController.measurePhase(now: hostNow())
+        } else if standbyIndex == currentIndex + 1 {
+            cueStandby(at: readinessCueMs(plan))
+        }
+        maybeBeginPreroll(plan)
         let decision = mixDecision(plan)
         switch decision.action {
         case .wait:
             return
         case .fallBack:
             fallenBackEdge = edgeKey(plan.outgoingTrackId, plan.incomingTrackId)
+            cancelPreroll()
             cueStandby(at: 0)
             publishMixState()
             armHandoffIfNeeded()
@@ -1095,11 +1147,26 @@ final class NativePlaybackCoordinator {
         }
     }
 
+    /// Android's `maybeBeginPreroll`: a beatmatch preroll starts once the outgoing deck is within
+    /// `prerollMs` of the cue and the standby waits at the prepare cue.
+    private func maybeBeginPreroll(_ plan: NativeTransitionPlan) {
+        guard plan.isBeatmatch, !mixController.isPrerolling, active.isPlaying else { return }
+        let cueMs = NativeMixTrigger.effectiveCueMs(plan, outgoingDurationMs: active.durationMs)
+        let positionMs = max(0, active.positionMs)
+        guard
+            positionMs >= cueMs - NativeMixController.prerollMs,
+            positionMs < cueMs - NativeMixTrigger.startSafetyLeadMs,
+            isStandbyReady(at: plan.prepareIncomingCueMs)
+        else { return }
+        _ = mixController.beginPreroll(plan, outgoing: active, incoming: standby, now: hostNow())
+    }
+
     private func beginTransition(_ plan: NativeTransitionPlan, durationMs: Int64) {
         let startHostTime = hostNow()
             + CMTime(value: Self.mixStartLeadMs, timescale: 1000)
         let outgoingStartMs = active.itemMs(atHostTime: startHostTime) ?? active.positionMs + Self.mixStartLeadMs
-        let bounded = plan.withTiming(outgoingCueMs: outgoingStartMs, incomingCueMs: standbyCueMs, durationMs: durationMs)
+        let incomingCueMs = mixController.isPrerolling(for: plan) ? plan.startIncomingCueMs : standbyCueMs
+        let bounded = plan.withTiming(outgoingCueMs: outgoingStartMs, incomingCueMs: incomingCueMs, durationMs: durationMs)
         transitionOutgoingIndex = currentIndex
         mixIncomingStarted = false
         guard mixController.beginTransition(
@@ -1748,6 +1815,35 @@ extension NativePlaybackCoordinator: AudioSessionCoordinatorDelegate {
     }
 }
 
+extension NativePlaybackCoordinator {
+    /// Android's `startTempoRestore`: the deck a beatmatch left at its ratio returns to rate 1
+    /// linearly over `tempoRestoreMs`, in `tempoRestoreStepMs` steps. It stops if that deck stops
+    /// being the active one for this track (iOS reuses deck objects).
+    func startTempoRestore() {
+        let from = mixController.pendingTempoRestoreSpeed
+        guard from != 1 else { return }
+        mixController.clearPendingTempoRestore()
+        tempoRestore?.cancel()
+        let deck = active
+        let trackId = deck.track?.id
+        let startedAtMs = clock.uptimeMs
+        func step() {
+            guard deck === active, deck.track?.id == trackId, trackId != nil else {
+                tempoRestore = nil
+                return
+            }
+            let progress = min(1, Float(clock.uptimeMs - startedAtMs) / Float(Self.tempoRestoreMs))
+            deck.setRate(from + (1 - from) * progress)
+            guard progress < 1 else {
+                tempoRestore = nil
+                return
+            }
+            tempoRestore = scheduler.schedule(after: Double(Self.tempoRestoreStepMs) / 1000) { step() }
+        }
+        step()
+    }
+}
+
 extension NativePlaybackCoordinator: NativeMixControllerListener {
     /// The incoming deck is now the audible one: it becomes the active deck and the queue
     /// advances once, as an automatic track change.
@@ -1759,6 +1855,7 @@ extension NativePlaybackCoordinator: NativeMixControllerListener {
     }
 
     func mixCompleted(executionId: Int64) {
+        startTempoRestore()
         standbyIndex = nil
         mixIncomingStarted = false
         var payload = transitionPayload(progress: 1)
@@ -1771,6 +1868,7 @@ extension NativePlaybackCoordinator: NativeMixControllerListener {
     }
 
     func mixCancelled(executionId: Int64, reason: String, afterHandoff: Bool) {
+        startTempoRestore()
         standbyIndex = nil
         standbyCueMs = 0
         standbySeekPending = false

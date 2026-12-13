@@ -329,9 +329,9 @@ final class NativeMixControllerTests: XCTestCase {
             expectedOutgoing: "one",
             expectedIncoming: "two",
             fallbackDurationMs: 4000
-        ).forCurrentEngine()
+        )
 
-        XCTAssertTrue(begin(beatmatch))
+        XCTAssertTrue(begin(beatmatch), "without a preroll it mixes as a crossfade")
 
         XCTAssertTrue(deckB.calls.contains("envelope:incoming:0:4000:0.0"))
         XCTAssertFalse(deckA.envelopeDjBlend)

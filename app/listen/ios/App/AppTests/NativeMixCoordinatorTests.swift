@@ -115,19 +115,123 @@ final class NativeMixCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.activeTransitionPlan?.incomingCueMs, 8000)
     }
 
-    func testABeatmatchPlanPlaysAsACrossfadeOfItsWindow() throws {
-        var beatmatch = plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 0)
-        beatmatch["mode"] = "beatmatch"
-        beatmatch["incomingTempoRatio"] = 1.04
-        beatmatch["bassHandoff"] = "balanced"
-        let (outgoing, _) = try playingQueue(count: 3, plans: [beatmatch])
+    // MARK: - Beatmatch
 
+    func testABeatmatchTooLateForItsPrerollMixesAsACrossfadeFromThePrepareCue() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [beatmatchPlan()])
         outgoing.positionMs = 169_450
         scheduler.advance(byMs: 1000)
+        XCTAssertEqual(incoming.seeks, [7064], "a beatmatch waits at its prepare cue")
 
-        XCTAssertEqual(coordinator.activeTransitionPlan?.mode, .adaptive)
-        XCTAssertEqual(coordinator.activeTransitionPlan?.fallbackReason, NativeTransitionPlan.beatmatchUnsupportedReason)
-        XCTAssertEqual((coordinator.snapshot()["mixState"] as? [String: Any])?["bassHandoff"] as? Bool, false)
+        incoming.send(.seekCompleted)
+        scheduler.advance(byMs: 20)
+
+        XCTAssertFalse(coordinator.mixController.isPrerolling)
+        XCTAssertEqual(coordinator.activeTransitionPlan?.mode, .beatmatch)
+        XCTAssertEqual(coordinator.activeTransitionPlan?.incomingCueMs, 7064)
+        XCTAssertEqual(incoming.calls.filter { $0.hasPrefix("envelope:") }, ["envelope:incoming:7064:6000:0.0"])
+        XCTAssertFalse(incoming.calls.contains { $0.hasPrefix("speed:") })
+        let mixState = try XCTUnwrap(coordinator.snapshot()["mixState"] as? [String: Any])
+        XCTAssertEqual(mixState["mode"] as? String, "crossfade")
+        XCTAssertEqual(mixState["bassHandoff"] as? Bool, false)
+        XCTAssertTrue(incoming.envelopeBassAt.isNaN)
+    }
+
+    func testAnInPhasePrerollEngagesTheBeatmatchAndTheTempoReturnsToOneAfterIt() throws {
+        let (outgoing, incoming) = try prerolledQueue()
+        XCTAssertEqual(try XCTUnwrap(incoming.scheduledHostTime).seconds, 1000 + 2.4 - 1.0, accuracy: 1e-6)
+        XCTAssertEqual(incoming.rate, 1.04, accuracy: 0.0001)
+        XCTAssertEqual(incoming.gain, 0)
+
+        incoming.startScheduledPlayback()
+        align(outgoing, incoming, outgoingMs: 169_200)
+        scheduler.advance(byMs: 60)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive, "the preroll ticks every 20 ms")
+        XCTAssertEqual(coordinator.mixController.phaseSamples, 3)
+
+        align(outgoing, incoming, outgoingMs: 169_450)
+        scheduler.advance(byMs: 20)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(coordinator.activeTransitionPlan?.incomingCueMs, 8104)
+        XCTAssertEqual(incoming.calls.filter { $0.hasPrefix("envelope:") }, ["envelope:incoming:8032:6240:0.0"], "from where it is at the mix's start host time")
+        XCTAssertEqual(incoming.playCalls, 0, "the prerolled deck already runs")
+        XCTAssertEqual(incoming.gain, 1)
+        XCTAssertEqual(outgoing.envelopeBassAt, 0.5)
+        let mixState = try XCTUnwrap(coordinator.snapshot()["mixState"] as? [String: Any])
+        XCTAssertEqual(mixState["mode"] as? String, "beatmatch")
+        XCTAssertEqual(mixState["bassHandoff"] as? Bool, true)
+        XCTAssertEqual(events.last { $0.name == "transitionStarted" }?.payload["type"] as? String, "crossfade")
+
+        incoming.envelopeProgress = 1
+        scheduler.advance(byMs: 40)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.rate, 1.04, accuracy: 0.0001, "the new track keeps the ratio after the mix")
+
+        scheduler.advance(byMs: 2000)
+        XCTAssertEqual(incoming.rate, 1.02, accuracy: 0.0001, "halfway through the 4 s restore")
+        scheduler.advance(byMs: 2500)
+        XCTAssertEqual(incoming.rate, 1)
+    }
+
+    func testTheTempoRestoreStopsWhenThatTrackStopsPlaying() throws {
+        let (outgoing, incoming) = try prerolledQueue()
+        incoming.startScheduledPlayback()
+        align(outgoing, incoming, outgoingMs: 169_200)
+        scheduler.advance(byMs: 60)
+        align(outgoing, incoming, outgoingMs: 169_450)
+        scheduler.advance(byMs: 20)
+        incoming.envelopeProgress = 1
+        scheduler.advance(byMs: 40)
+        XCTAssertNotEqual(incoming.rate, 1)
+
+        coordinator.previous()
+        let speeds = incoming.calls.filter { $0.hasPrefix("speed:") }.count
+        scheduler.advance(byMs: 5000)
+
+        XCTAssertEqual(incoming.calls.filter { $0.hasPrefix("speed:") }.count, speeds)
+    }
+
+    /// Android's `withPrerollRoom`: a start cue with less than 1 s of incoming audio before it
+    /// moves both cues later, keeping the phase.
+    func testABeatmatchWithoutPrerollRoomPrerollsAtTheShiftedCues() throws {
+        var early = beatmatchPlan()
+        early["incomingCueMs"] = 0
+        early["beatPhaseOffsetMs"] = 0
+        let (outgoing, _) = try playingQueue(count: 3, plans: [early])
+        scheduler.advance(byMs: 1000)
+        outgoing.positionMs = 168_600
+        scheduler.advance(byMs: 1000)
+
+        let preroll = try XCTUnwrap(coordinator.mixController.prerollPlan)
+        XCTAssertEqual(preroll.outgoingCueMs, 171_000)
+        XCTAssertEqual(preroll.incomingCueMs, 1040)
+        XCTAssertEqual(preroll.prepareIncomingCueMs, 0)
+    }
+
+    func testAPauseDuringThePrerollReleasesTheStandbyAndPreparesItAgain() throws {
+        let (_, incoming) = try prerolledQueue()
+
+        coordinator.pause()
+
+        XCTAssertFalse(coordinator.mixController.isPrerolling)
+        XCTAssertEqual(incoming.rate, 1)
+        XCTAssertFalse(incoming.hasScheduledStart)
+        XCTAssertEqual(deck(holding: "t2")?.loads.last, "t2@0")
+    }
+
+    func testAnOutOfPhasePrerollMixesTheSameWindowAsACrossfade() throws {
+        let (outgoing, incoming) = try prerolledQueue()
+        incoming.startScheduledPlayback()
+        align(outgoing, incoming, outgoingMs: 169_200, incomingLagMs: 40)
+        scheduler.advance(byMs: 60)
+        align(outgoing, incoming, outgoingMs: 169_450, incomingLagMs: 40)
+        scheduler.advance(byMs: 20)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.rate, 1)
+        XCTAssertEqual((coordinator.snapshot()["mixState"] as? [String: Any])?["mode"] as? String, "crossfade")
+        XCTAssertTrue(incoming.calls.contains { $0.hasPrefix("envelope:incoming:") && $0.hasSuffix(":6000:0.0") })
     }
 
     // MARK: - What never mixes
@@ -518,6 +622,34 @@ final class NativeMixCoordinatorTests: XCTestCase {
         XCTAssertNil(outgoing.envelopeRole, line: line)
         XCTAssertFalse(incoming.isPlaying, line: line)
         XCTAssertEqual(coordinator.currentIndex, 0, line: line)
+    }
+
+    /// t1 → t2 with a beatmatch plan, the standby at its prepare cue and the preroll begun.
+    private func prerolledQueue() throws -> (FakeDeck, FakeDeck) {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [beatmatchPlan()])
+        scheduler.advance(byMs: 1000)
+        incoming.send(.seekCompleted)
+        outgoing.positionMs = 167_600
+        scheduler.advance(byMs: 1000)
+        XCTAssertTrue(coordinator.mixController.isPrerolling)
+        return (outgoing, incoming)
+    }
+
+    /// Places both decks where an in-phase beatmatch has them, the incoming one `incomingLagMs`
+    /// of outgoing time behind.
+    private func align(_ outgoing: FakeDeck, _ incoming: FakeDeck, outgoingMs: Int64, incomingLagMs: Int64 = 0) {
+        outgoing.positionMs = outgoingMs
+        incoming.positionMs = 8104 + Int64((Double(outgoingMs - 170_000 - incomingLagMs) * 1.04).rounded())
+    }
+
+    private func beatmatchPlan() -> [String: Any] {
+        var beatmatch = plan("t1", "t2", outgoingCueMs: 170_000, incomingCueMs: 8000)
+        beatmatch["mode"] = "beatmatch"
+        beatmatch["incomingTempoRatio"] = 1.04
+        beatmatch["beatPhaseOffsetMs"] = 100
+        beatmatch["incomingGainDb"] = 0
+        beatmatch["bassHandoff"] = "balanced"
+        return beatmatch
     }
 
     private func playingQueue(

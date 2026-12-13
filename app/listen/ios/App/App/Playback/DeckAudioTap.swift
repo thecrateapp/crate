@@ -20,6 +20,11 @@ final class DeckTapParameters: @unchecked Sendable {
     let envelopeStart = NativeAtomicDouble(0)
     let envelopeDuration = NativeAtomicDouble(1)
     let envelopeStaging = NativeAtomicFloat(1)
+    /// The deck's rate while the envelope runs: item time advances `rate / sampleRate` per
+    /// output frame, because the tap runs after the time-pitch stage.
+    let envelopeRate = NativeAtomicDouble(1)
+    /// Progress at which the bass swaps (`DeckBassHandoff`); NaN for no bass handoff.
+    let envelopeBassAt = NativeAtomicFloat(.nan)
     /// Written by the render thread: the low 32 bits are the progress, the high ones the
     /// sequence of the envelope it belongs to.
     let envelopeProgress = NativeAtomicWord()
@@ -32,20 +37,30 @@ final class DeckTapParameters: @unchecked Sendable {
     }
 
     /// Starts an envelope whose progress is 0 at item time `startSeconds` and 1 after
-    /// `durationSeconds` of audio. Main actor only.
-    func startEnvelope(role: MixEnvelope.Role, startSeconds: Double, durationSeconds: Double, stagingGain: Float, djBlend: Bool) {
+    /// `durationSeconds` of item time, played at `rate`. Main actor only.
+    func startEnvelope(
+        role: MixEnvelope.Role,
+        startSeconds: Double,
+        durationSeconds: Double,
+        stagingGain: Float,
+        djBlend: Bool,
+        rate: Double = 1,
+        bassHandoffAt: Float = .nan
+    ) {
         publishEnvelope(
             shape: role.rawValue | (djBlend ? Self.djBlendFlag : 0),
             start: startSeconds,
             duration: max(0.001, durationSeconds),
-            staging: stagingGain
+            staging: stagingGain,
+            rate: rate.isFinite && rate > 0 ? rate : 1,
+            bassAt: bassHandoffAt
         )
     }
 
     /// Drops the envelope; the tap keeps its current level and ramps back to `gain`.
     func clearEnvelope() {
         guard envelopeShape.load() != 0 else { return }
-        publishEnvelope(shape: 0, start: 0, duration: 1, staging: 1)
+        publishEnvelope(shape: 0, start: 0, duration: 1, staging: 1, rate: 1, bassAt: .nan)
     }
 
     var hasEnvelope: Bool { envelopeShape.load() != 0 }
@@ -57,12 +72,14 @@ final class DeckTapParameters: @unchecked Sendable {
         return Float(bitPattern: UInt32(truncatingIfNeeded: word))
     }
 
-    private func publishEnvelope(shape: UInt64, start: Double, duration: Double, staging: Float) {
+    private func publishEnvelope(shape: UInt64, start: Double, duration: Double, staging: Float, rate: Double, bassAt: Float) {
         envelopeSequence.increment()
         envelopeShape.store(shape)
         envelopeStart.store(start)
         envelopeDuration.store(duration)
         envelopeStaging.store(staging)
+        envelopeRate.store(rate)
+        envelopeBassAt.store(bassAt)
         envelopeSequence.increment()
     }
 }
@@ -161,6 +178,8 @@ struct DeckTapRenderState {
     let envelopeStart: OpaquePointer
     let envelopeDuration: OpaquePointer
     let envelopeStaging: OpaquePointer
+    let envelopeRate: OpaquePointer
+    let envelopeBassAt: OpaquePointer
     let envelopeProgress: OpaquePointer
     let recording: UnsafeMutablePointer<DeckTapRecording>?
     var appliedGain: Float
@@ -170,17 +189,21 @@ struct DeckTapRenderState {
     var appliedSequence: UInt64 = 0
     var envelope = DeckTapEnvelope()
     var eq: DeckEqRenderState
+    var bass = DeckBassRenderState()
 }
 
 /// The envelope as the render thread runs it. `position` is the item time elapsed since the
 /// envelope's start, in seconds; it is anchored on the first block with a valid item time and
-/// then advances by output frames, so the jitter of `timeRange` never reaches the curve.
+/// then advances `rate / sampleRate` per output frame, so the jitter of `timeRange` never reaches
+/// the curve.
 struct DeckTapEnvelope {
     var role: MixEnvelope.Role?
     var djBlend = false
     var start = 0.0
     var duration = 1.0
     var staging: Float = 1
+    var rate = 1.0
+    var bassAt: Float = .nan
     var position = 0.0
     var isAnchored = false
     var lastFactor: Float = 1
@@ -193,7 +216,7 @@ struct DeckTapEnvelope {
 }
 
 /// The per-item MTAudioProcessingTap of a deck: the EQ biquads (`DeckEqualizer`), then a
-/// per-sample gain stage and the Smart Mix envelope. The tap runs after the time-pitch stage,
+/// per-sample gain stage and the Smart Mix envelope, then the bass handoff (`DeckBassHandoff`). The tap runs after the time-pitch stage,
 /// so its frames are output frames and item time advances by `timeRange.duration / frames` per
 /// frame; blocks with an invalid range (priming, flush) carry no item time.
 ///
@@ -201,8 +224,8 @@ struct DeckTapEnvelope {
 /// which is the processing tap's storage. The main actor communicates through `parameters` and
 /// reads `renderedItemTime`, `renderedFrames` and the envelope progress, which are atomic.
 ///
-/// The envelope advances one output frame per `1 / sampleRate` seconds of item time, which holds
-/// at rate 1; phase 6 (tempo) must scale it by the deck's rate.
+/// An output frame is `rate / sampleRate` seconds of item time, so the envelope advances by the
+/// rate published with it (Android's envelope counts input frames, before its speed stage).
 final class DeckAudioTap: @unchecked Sendable {
     struct BlockTime: Equatable {
         let start: Double
@@ -242,6 +265,8 @@ final class DeckAudioTap: @unchecked Sendable {
             envelopeStart: parameters.envelopeStart.word.word,
             envelopeDuration: parameters.envelopeDuration.word.word,
             envelopeStaging: parameters.envelopeStaging.word.word,
+            envelopeRate: parameters.envelopeRate.word.word,
+            envelopeBassAt: parameters.envelopeBassAt.word.word,
             envelopeProgress: parameters.envelopeProgress.word,
             recording: recorder?.recording,
             appliedGain: parameters.gain.load(),
@@ -251,6 +276,7 @@ final class DeckAudioTap: @unchecked Sendable {
 
     deinit {
         renderState.pointee.eq.deallocate()
+        renderState.pointee.bass.deallocate()
         renderState.deinitialize(count: 1)
         renderState.deallocate()
     }
@@ -269,6 +295,7 @@ final class DeckAudioTap: @unchecked Sendable {
         state.pointee.sampleRate = format.mSampleRate > 0 ? format.mSampleRate : 44_100
         state.pointee.appliedGain = loadFloat(state.pointee.gain)
         DeckEqualizer.prepare(&state.pointee.eq, sampleRate: state.pointee.sampleRate)
+        DeckBassHandoff.configure(&state.pointee.bass, sampleRate: state.pointee.sampleRate)
     }
 
     static func process(
@@ -292,9 +319,9 @@ final class DeckAudioTap: @unchecked Sendable {
         let target = loadFloat(state.pointee.gain)
         let from = state.pointee.appliedGain
         state.pointee.appliedGain = target
-        let frameSeconds = 1 / state.pointee.sampleRate
         let envelopeActive = anchorEnvelope(state, time: time)
         let envelope = state.pointee.envelope
+        let frameSeconds = envelope.rate / state.pointee.sampleRate
         if state.pointee.isFloat {
             let interleaved = state.pointee.isInterleaved
             let buffers = UnsafeMutableAudioBufferListPointer(list)
@@ -316,6 +343,22 @@ final class DeckAudioTap: @unchecked Sendable {
                         frameSeconds: envelopeActive ? frameSeconds : 0
                     )
                 }
+            }
+        }
+        if state.pointee.isFloat {
+            if let role = envelope.role, !envelope.bassAt.isNaN {
+                DeckBassHandoff.process(
+                    &state.pointee.bass,
+                    list,
+                    frames: frames,
+                    interleaved: state.pointee.isInterleaved,
+                    role: role,
+                    handoffAt: envelope.bassAt,
+                    progress: envelope.position / envelope.duration,
+                    progressPerFrame: envelopeActive ? frameSeconds / envelope.duration : 0
+                )
+            } else if state.pointee.bass.isReleasing {
+                DeckBassHandoff.processRelease(&state.pointee.bass, list, frames: frames, interleaved: state.pointee.isInterleaved)
             }
         }
         if envelope.role != nil {
@@ -341,6 +384,8 @@ final class DeckAudioTap: @unchecked Sendable {
         let start = loadDouble(state.pointee.envelopeStart)
         let duration = loadDouble(state.pointee.envelopeDuration)
         let staging = loadFloat(state.pointee.envelopeStaging)
+        let rate = loadDouble(state.pointee.envelopeRate)
+        let bassAt = loadFloat(state.pointee.envelopeBassAt)
         guard crate_atomic_word_load(state.pointee.envelopeSequence) == sequence else { return }
         state.pointee.appliedSequence = sequence
         let previous = state.pointee.envelope
@@ -349,14 +394,18 @@ final class DeckAudioTap: @unchecked Sendable {
                 state.pointee.appliedGain *= previous.lastFactor
             }
             state.pointee.envelope = DeckTapEnvelope()
+            DeckBassHandoff.release(&state.pointee.bass)
             return
         }
+        DeckBassHandoff.reset(&state.pointee.bass)
         var envelope = DeckTapEnvelope()
         envelope.role = role
         envelope.djBlend = shape & DeckTapParameters.djBlendFlag != 0
         envelope.start = start
         envelope.duration = duration > 0 && duration.isFinite ? duration : 1
         envelope.staging = staging.isFinite ? staging : 1
+        envelope.rate = rate > 0 && rate.isFinite ? rate : 1
+        envelope.bassAt = bassAt.isFinite ? max(0, min(1, bassAt)) : .nan
         envelope.lastFactor = envelope.factor(at: 0)
         state.pointee.envelope = envelope
         publishProgress(state, 0)

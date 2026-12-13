@@ -96,9 +96,9 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         XCTAssertEqual(payload["crossfade"] as? Bool, true)
         XCTAssertEqual(payload["eq"] as? Bool, true)
         XCTAssertEqual(payload["streamCache"] as? Bool, true)
-        for flag in ["beatmatch", "bassHandoff", "nativePlayReporting"] {
-            XCTAssertEqual(payload[flag] as? Bool, false, flag)
-        }
+        XCTAssertEqual(payload["beatmatch"] as? Bool, true)
+        XCTAssertEqual(payload["bassHandoff"] as? Bool, true)
+        XCTAssertEqual(payload["nativePlayReporting"] as? Bool, false)
     }
 
     func testTransitionPlansAreAcceptedForTheCurrentRevisionOnlyAndContinuationKeepsNoState() async throws {
@@ -107,8 +107,8 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         let plans = await invoke("setTransitionPlans", try request("setTransitionPlans"))
         XCTAssertEqual(plans.data?["accepted"] as? Bool, true)
         let plan = try XCTUnwrap(plugin.coordinator?.queue.transitionPlan(from: "track-1", to: "track-2"))
-        XCTAssertEqual(plan.mode, .adaptive, "the fixture's beatmatch plays as a crossfade until phase 6")
-        XCTAssertEqual(plan.fallbackReason, NativeTransitionPlan.beatmatchUnsupportedReason)
+        XCTAssertEqual(plan.mode, .beatmatch, "the engine beatmatches since phase 6")
+        XCTAssertNil(plan.fallbackReason)
         var stale = try request("setTransitionPlans")
         stale["revision"] = "queue-rev-0"
         let rejected = await invoke("setTransitionPlans", stale)

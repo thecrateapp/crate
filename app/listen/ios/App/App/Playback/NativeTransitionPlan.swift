@@ -6,9 +6,9 @@ enum NativeTransitionPlanError: Error, Equatable {
 
 /// One Smart Mix plan for an adjacent queue edge, validated as Android's `NativeTransitionPlan`.
 ///
-/// The iOS engine has no tempo or bass handoff yet (phase 6): `forCurrentEngine()` turns a
-/// `beatmatch` plan into the `adaptive` crossfade Android mixes when its beatmatch does not engage,
-/// with an explicit `fallbackReason`.
+/// An engine without tempo or bass handoff turns a `beatmatch` plan into the `adaptive` crossfade
+/// Android mixes when its beatmatch does not engage, with an explicit `fallbackReason`
+/// (`forCurrentEngine`). The iOS engine beatmatches since phase 6, so it keeps them.
 struct NativeTransitionPlan: Equatable, Sendable {
     enum Mode: String, Sendable {
         case gapless
@@ -21,6 +21,9 @@ struct NativeTransitionPlan: Equatable, Sendable {
     static let maxTempoRatio: Float = 1.06
     static let djBlendCurve = "dj-blend"
     static let beatmatchUnsupportedReason = "beatmatch_unsupported"
+    /// Whether this engine runs tempo, phase-aligned starts and bass handoff; `getCapabilities`
+    /// reports it as `beatmatch` and `bassHandoff`.
+    static let engineSupportsBeatmatch = true
 
     let plannerVersion: Int
     let outgoingTrackId: String
@@ -121,10 +124,45 @@ struct NativeTransitionPlan: Equatable, Sendable {
     var isDjBlend: Bool { curve == Self.djBlendCurve }
     var hasBassHandoff: Bool { bassHandoff == "balanced" }
 
-    /// What this engine can play: a beatmatch becomes the adaptive crossfade over the same window,
-    /// at the incoming track's own tempo and without bass handoff.
-    func forCurrentEngine() -> NativeTransitionPlan {
-        guard isBeatmatch else { return self }
+    /// Where the incoming deck must be when the outgoing one reaches its cue: the phase offset
+    /// is wall time, so it covers `ratio` times as much incoming audio (Android's
+    /// `startIncomingCueMs`).
+    var startIncomingCueMs: Int64 {
+        guard isBeatmatch else { return incomingCueMs }
+        return incomingCueMs + Int64((Double(beatPhaseOffsetMs) * Double(incomingTempoRatio)).rounded())
+    }
+
+    /// Where the standby waits before a beatmatch preroll: `prerollLeadMs` of wall time before
+    /// the start cue, at the incoming tempo.
+    var prepareIncomingCueMs: Int64 {
+        guard isBeatmatch else { return incomingCueMs }
+        let leadMs = Int64((Double(NativeMixController.prerollLeadMs) * Double(incomingTempoRatio)).rounded())
+        return max(0, startIncomingCueMs - leadMs)
+    }
+
+    /// A beatmatch whose start cue leaves less than `prerollLeadMs` of incoming audio before it
+    /// moves both cues later by the missing time, keeping the phase, if the outgoing track still
+    /// has room for the whole mix.
+    func withPrerollRoom(outgoingDurationMs: Int64) -> NativeTransitionPlan {
+        guard isBeatmatch, incomingTempoRatio > 0 else { return self }
+        let roomMs = Int64((Double(startIncomingCueMs) / Double(incomingTempoRatio)).rounded())
+        guard roomMs < NativeMixController.prerollLeadMs else { return self }
+        let shiftMs = NativeMixController.prerollLeadMs - roomMs
+        if outgoingDurationMs > 0,
+           outgoingCueMs + shiftMs + durationMs + NativeMixTrigger.startSafetyLeadMs > outgoingDurationMs {
+            return self
+        }
+        return withTiming(
+            outgoingCueMs: outgoingCueMs + shiftMs,
+            incomingCueMs: incomingCueMs + Int64((Double(shiftMs) * Double(incomingTempoRatio)).rounded()),
+            durationMs: durationMs
+        )
+    }
+
+    /// What an engine can play: one without beatmatch plays a beatmatch as the adaptive
+    /// crossfade over the same window, at the incoming track's own tempo and without bass handoff.
+    func forCurrentEngine(supportsBeatmatch: Bool = engineSupportsBeatmatch) -> NativeTransitionPlan {
+        guard isBeatmatch, !supportsBeatmatch else { return self }
         return NativeTransitionPlan(
             plannerVersion: plannerVersion,
             outgoingTrackId: outgoingTrackId,
