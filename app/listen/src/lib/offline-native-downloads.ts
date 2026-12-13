@@ -31,7 +31,8 @@ export type NativeBackgroundDownloadFailure =
   | "storage"
   | "interrupted"
   | "superseded"
-  | "invalid_request";
+  | "invalid_request"
+  | "detached";
 
 export interface NativeBackgroundDownloadRecord {
   key: string;
@@ -48,11 +49,18 @@ interface CrateOfflineDownloadsPlugin {
   download(
     options: NativeBackgroundDownload & { path: string },
   ): Promise<{ path: string; size: number }>;
+  detach(options: { key: string }): Promise<void>;
   cancel(options: { keys?: string[] }): Promise<{ cancelled: number }>;
   getDownloads(): Promise<{ downloads: NativeBackgroundDownloadRecord[] }>;
 }
 
 const PLUGIN_NAME = "CrateOfflineDownloads";
+
+/**
+ * A background session waits for connectivity for days, so JS stops waiting when the device
+ * goes offline or after this long. The native download keeps going and the next sync claims it.
+ */
+export const NATIVE_DOWNLOAD_DETACH_MS = 30 * 60 * 1000;
 
 let plugin: CrateOfflineDownloadsPlugin | null = null;
 
@@ -89,6 +97,9 @@ function downloadError(error: unknown): Error {
     error && typeof error === "object" && "code" in error
       ? String(error.code)
       : "network";
+  // A native cancellation (abort, profile clear, revoked session) is a cancelled transfer, not a
+  // failed item.
+  if (code === "cancelled") return abortError();
   return new NativeBackgroundDownloadError(
     code as NativeBackgroundDownloadFailure,
   );
@@ -104,22 +115,40 @@ export async function enqueueNativeBackgroundDownloads(
 
 /**
  * Resolves once `path` (relative to `Directory.Data`) holds the downloaded, size-checked file.
- * Aborting cancels the native download and removes its partial data.
+ * Aborting cancels the native download and removes its partial data. Going offline, or waiting
+ * longer than `NATIVE_DOWNLOAD_DETACH_MS`, rejects with `detached` and leaves the native download
+ * running for the next sync to claim.
  */
 export async function downloadWithNativeBackgroundSession(
   download: NativeBackgroundDownload & { path: string },
   signal?: AbortSignal,
 ): Promise<{ path: string; size: number }> {
   if (signal?.aborted) throw abortError();
-  let onAbort: (() => void) | null = null;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => {
+  const cleanups: Array<() => void> = [];
+  const interrupted = new Promise<never>((_, reject) => {
+    const onAbort = () => {
       void cancelNativeBackgroundDownloads([download.key]).catch(
         () => undefined,
       );
       reject(abortError());
     };
+    const detach = () => {
+      void getPlugin()
+        .detach({ key: download.key })
+        .catch(() => undefined);
+      reject(new NativeBackgroundDownloadError("detached"));
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
+    cleanups.push(() => signal?.removeEventListener("abort", onAbort));
+    if (typeof window !== "undefined") {
+      window.addEventListener("offline", detach, { once: true });
+      cleanups.push(() => window.removeEventListener("offline", detach));
+    }
+    const timer = setTimeout(detach, NATIVE_DOWNLOAD_DETACH_MS);
+    cleanups.push(() => clearTimeout(timer));
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      detach();
+    }
   });
   try {
     return await Promise.race([
@@ -128,10 +157,10 @@ export async function downloadWithNativeBackgroundSession(
         .catch((error: unknown) => {
           throw downloadError(error);
         }),
-      aborted,
+      interrupted,
     ]);
   } finally {
-    if (onAbort) signal?.removeEventListener("abort", onAbort);
+    cleanups.forEach((cleanup) => cleanup());
   }
 }
 
@@ -141,6 +170,17 @@ export async function cancelNativeBackgroundDownloads(
 ): Promise<void> {
   if (keys && !keys.length) return;
   await getPlugin().cancel(keys ? { keys } : {});
+}
+
+/** Cancels the background downloads of one offline profile (clear, revoked session). */
+export async function cancelNativeBackgroundDownloadsForProfile(
+  profileKey: string,
+): Promise<void> {
+  const prefix = `${profileKey}|`;
+  const keys = (await getNativeBackgroundDownloads())
+    .map(({ key }) => key)
+    .filter((key) => key.startsWith(prefix));
+  await cancelNativeBackgroundDownloads(keys);
 }
 
 export async function getNativeBackgroundDownloads(): Promise<

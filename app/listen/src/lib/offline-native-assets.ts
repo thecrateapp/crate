@@ -19,7 +19,7 @@ import {
   cancelNativeBackgroundDownloads,
   downloadWithNativeBackgroundSession,
   enqueueNativeBackgroundDownloads,
-  getNativeBackgroundDownloads,
+  cancelNativeBackgroundDownloadsForProfile,
   nativeBackgroundDownloadsAvailable,
   type NativeBackgroundDownload,
 } from "@/lib/offline-native-downloads";
@@ -403,28 +403,41 @@ function nativeBackgroundDownload(
   };
 }
 
+export interface NativeTrackDownloadKey {
+  assetKey: string;
+  key: string;
+}
+
 /**
  * On iOS, starts the background downloads of every pending track up front: JS stops starting
  * transfers while the app is hidden, and these keep going until `cacheNativeTrackAsset` claims
- * them. Returns their keys so an aborted sync can cancel them. Elsewhere it does nothing.
+ * them. Returns their keys so the sync can cancel what it did not claim. Elsewhere it does nothing.
  */
 export async function enqueueNativeTrackDownloads(
   profileKey: string,
   tracks: OfflineManifestTrack[],
-): Promise<string[]> {
+): Promise<NativeTrackDownloadKey[]> {
   if (!isOfflineNativeRuntime || !nativeBackgroundDownloadsAvailable())
     return [];
   const downloads: NativeBackgroundDownload[] = [];
+  const keys: NativeTrackDownloadKey[] = [];
+  const seen = new Set<string>();
   for (const track of tracks) {
     const assetKey = getOfflineTrackAssetKey(track);
-    if (!assetKey || !track.stream_url) continue;
+    if (!assetKey || !track.stream_url || seen.has(assetKey)) continue;
+    seen.add(assetKey);
     const target = await resolveNativeOfflineDownloadTarget(track);
-    downloads.push(
-      nativeBackgroundDownload(profileKey, assetKey, track, target),
+    const download = nativeBackgroundDownload(
+      profileKey,
+      assetKey,
+      track,
+      target,
     );
+    downloads.push(download);
+    keys.push({ assetKey, key: download.key });
   }
   await enqueueNativeBackgroundDownloads(downloads);
-  return downloads.map(({ key }) => key);
+  return keys;
 }
 
 export async function cancelNativeTrackDownloads(
@@ -724,11 +737,7 @@ export async function clearNativeOfflineAssets(
 ): Promise<void> {
   if (!isOfflineNativeRuntime) return;
   if (nativeBackgroundDownloadsAvailable()) {
-    const prefix = `${profileKey}|`;
-    const keys = (await getNativeBackgroundDownloads())
-      .map(({ key }) => key)
-      .filter((key) => key.startsWith(prefix));
-    await cancelNativeBackgroundDownloads(keys);
+    await cancelNativeBackgroundDownloadsForProfile(profileKey);
   }
   const failures: unknown[] = [];
   let markedAssets: Record<string, OfflineNativeAssetRecord> = {};

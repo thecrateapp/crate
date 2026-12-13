@@ -17,6 +17,7 @@ import {
   cancelNativeTrackDownloads,
   clearNativeOfflineAssets,
   enqueueNativeTrackDownloads,
+  type NativeTrackDownloadKey,
   deleteNativeCachedTrackAsset,
   estimateNativeOfflineBytes,
   getNativeOfflineAssetsNeedingRefresh,
@@ -142,14 +143,14 @@ export async function ensureOfflineStorageBudget(
 
 /**
  * Starts the transfers of a whole sync up front where the platform can finish them while the
- * app is suspended (iOS background downloads), within the storage budget. Returns the keys to
- * cancel if the sync is aborted; elsewhere it returns none and changes nothing.
+ * app is suspended (iOS background downloads), within the storage budget. Returns their keys,
+ * one per asset, for the sync to cancel what it does not claim; elsewhere it returns none.
  */
 export async function startBackgroundTrackDownloads(
   profileKey: string,
   tracks: OfflineManifestTrack[],
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<NativeTrackDownloadKey[]> {
   if (
     !isOfflineNativeRuntime ||
     !tracks.length ||

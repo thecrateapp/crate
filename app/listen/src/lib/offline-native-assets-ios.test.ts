@@ -20,7 +20,7 @@ const {
     download: vi.fn(),
     enqueue: vi.fn(async () => {}),
     cancel: vi.fn(async () => {}),
-    list: vi.fn(async () => [] as Array<{ key: string }>),
+    cancelProfile: vi.fn(async () => {}),
   },
 }));
 
@@ -72,7 +72,7 @@ vi.mock("@/lib/offline-native-downloads", () => ({
   downloadWithNativeBackgroundSession: background.download,
   enqueueNativeBackgroundDownloads: background.enqueue,
   cancelNativeBackgroundDownloads: background.cancel,
-  getNativeBackgroundDownloads: background.list,
+  cancelNativeBackgroundDownloadsForProfile: background.cancelProfile,
 }));
 
 import {
@@ -137,9 +137,10 @@ describe("iOS background offline downloads", () => {
     await cacheNativeTrackAsset("profile", track);
 
     expect(background.enqueue).toHaveBeenCalledWith([
-      expect.objectContaining({ key: keys[0], expectedBytes: 4096 }),
+      expect.objectContaining({ key: keys[0]!.key, expectedBytes: 4096 }),
     ]);
-    expect(background.download.mock.calls[0]![0].key).toBe(keys[0]);
+    expect(keys).toEqual([{ assetKey: "track-1", key: keys[0]!.key }]);
+    expect(background.download.mock.calls[0]![0].key).toBe(keys[0]!.key);
   });
 
   it("publishes nothing when the native download fails", async () => {
@@ -175,15 +176,18 @@ describe("iOS background offline downloads", () => {
   });
 
   it("cancels only the cleared profile's background downloads", async () => {
-    background.list.mockResolvedValue([
-      { key: "profile|track-1|original|a|b" },
-      { key: "profile-2|track-1|original|a|b" },
-    ]);
-
     await clearNativeOfflineAssets("profile");
 
-    expect(background.cancel).toHaveBeenCalledWith([
-      "profile|track-1|original|a|b",
+    expect(background.cancelProfile).toHaveBeenCalledWith("profile");
+    expect(background.cancel).not.toHaveBeenCalled();
+  });
+
+  it("enqueues one download per asset when a playlist repeats a track", async () => {
+    const keys = await enqueueNativeTrackDownloads("profile", [track, track]);
+
+    expect(keys).toHaveLength(1);
+    expect(background.enqueue).toHaveBeenCalledWith([
+      expect.objectContaining({ key: keys[0]!.key }),
     ]);
   });
 });

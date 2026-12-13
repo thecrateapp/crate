@@ -4,6 +4,7 @@ const { plugin, runtime } = vi.hoisted(() => ({
   plugin: {
     enqueue: vi.fn(),
     download: vi.fn(),
+    detach: vi.fn(),
     cancel: vi.fn(),
     getDownloads: vi.fn(),
   },
@@ -45,6 +46,11 @@ describe("offline native downloads", () => {
     runtime.platform = "ios";
     runtime.pluginAvailable = true;
     plugin.cancel.mockResolvedValue({ cancelled: 1 });
+    plugin.detach.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      value: true,
+    });
   });
 
   it("is available only on iOS with the native plugin", async () => {
@@ -124,5 +130,78 @@ describe("offline native downloads", () => {
     expect(plugin.cancel).toHaveBeenCalledOnce();
     expect(plugin.cancel).toHaveBeenCalledWith({});
     expect(plugin.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("detaches without cancelling when the device goes offline", async () => {
+    plugin.download.mockReturnValue(new Promise(() => {}));
+    const { downloadWithNativeBackgroundSession } = await load();
+
+    const pending = downloadWithNativeBackgroundSession(download);
+    window.dispatchEvent(new Event("offline"));
+
+    await expect(pending).rejects.toMatchObject({ code: "detached" });
+    expect(plugin.detach).toHaveBeenCalledWith({ key: download.key });
+    expect(plugin.cancel).not.toHaveBeenCalled();
+  });
+
+  it("detaches at once when it starts offline", async () => {
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    plugin.download.mockReturnValue(new Promise(() => {}));
+    const { downloadWithNativeBackgroundSession } = await load();
+
+    await expect(
+      downloadWithNativeBackgroundSession(download),
+    ).rejects.toMatchObject({ code: "detached" });
+    expect(plugin.detach).toHaveBeenCalledOnce();
+  });
+
+  it("detaches a download that waits too long", async () => {
+    vi.useFakeTimers();
+    try {
+      plugin.download.mockReturnValue(new Promise(() => {}));
+      const { downloadWithNativeBackgroundSession, NATIVE_DOWNLOAD_DETACH_MS } =
+        await load();
+
+      const pending = downloadWithNativeBackgroundSession(download);
+      const outcome = pending.catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(NATIVE_DOWNLOAD_DETACH_MS - 1);
+      expect(plugin.detach).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(outcome).resolves.toMatchObject({ code: "detached" });
+      expect(plugin.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a native cancellation as an aborted transfer", async () => {
+    plugin.download.mockRejectedValue(
+      Object.assign(new Error("Offline download failed: cancelled"), {
+        code: "cancelled",
+      }),
+    );
+    const { downloadWithNativeBackgroundSession } = await load();
+
+    await expect(
+      downloadWithNativeBackgroundSession(download),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("cancels only one profile's downloads", async () => {
+    plugin.getDownloads.mockResolvedValue({
+      downloads: [
+        { key: "profile|a", state: "running" },
+        { key: "profile-2|a", state: "running" },
+      ],
+    });
+    const { cancelNativeBackgroundDownloadsForProfile } = await load();
+
+    await cancelNativeBackgroundDownloadsForProfile("profile");
+
+    expect(plugin.cancel).toHaveBeenCalledWith({ keys: ["profile|a"] });
   });
 });

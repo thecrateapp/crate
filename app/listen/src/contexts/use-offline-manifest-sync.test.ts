@@ -1,6 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const getKeyMock = vi.hoisted(() =>
+  vi.fn<(track: unknown) => string>(() => "track-1"),
+);
+
 const artworkMocks = vi.hoisted(() => ({
   cache: vi.fn(async () => {}),
   prune: vi.fn(async () => {}),
@@ -17,8 +21,12 @@ const {
   snapshotRef,
   startBackgroundMock,
   cancelBackgroundMock,
+  backgroundAvailableMock,
 } = vi.hoisted(() => ({
-  startBackgroundMock: vi.fn(async (): Promise<string[]> => []),
+  startBackgroundMock: vi.fn<
+    (...args: unknown[]) => Promise<Array<{ assetKey: string; key: string }>>
+  >(async () => []),
+  backgroundAvailableMock: vi.fn(() => false),
   cancelBackgroundMock: vi.fn(async () => {}),
   apiMock: vi.fn(),
   cacheTrackAssetMock: vi.fn(),
@@ -36,9 +44,13 @@ vi.mock("@/lib/offline", () => ({
   ensureOfflineStorageBudget: vi.fn(),
   getOfflineAssetsNeedingRefresh: vi.fn(async () => new Set(["track-1"])),
   getOfflineItemKey: () => "album:1",
-  getOfflineTrackAssetKey: () => "track-1",
+  getOfflineTrackAssetKey: getKeyMock,
   hasCachedTrackAssets: vi.fn(async () => new Set(["track-1"])),
   startBackgroundTrackDownloads: startBackgroundMock,
+}));
+
+vi.mock("@/lib/offline-native-downloads", () => ({
+  nativeBackgroundDownloadsAvailable: backgroundAvailableMock,
 }));
 
 vi.mock("@/lib/offline-scheduler", () => ({
@@ -57,6 +69,9 @@ import { useOfflineManifestSync } from "@/contexts/use-offline-manifest-sync";
 describe("useOfflineManifestSync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    backgroundAvailableMock.mockReturnValue(false);
+    cacheTrackAssetMock.mockReset();
+    getKeyMock.mockImplementation(() => "track-1");
     snapshotRef.current = {
       items: {
         "album:1": {
@@ -130,7 +145,7 @@ describe("useOfflineManifestSync", () => {
     const calls: string[] = [];
     startBackgroundMock.mockImplementationOnce(async () => {
       calls.push("start");
-      return ["key-1"];
+      return [{ assetKey: "track-1", key: "key-1" }];
     });
     cacheTrackAssetMock.mockImplementationOnce(async () => {
       calls.push("cache");
@@ -155,11 +170,13 @@ describe("useOfflineManifestSync", () => {
       [expect.objectContaining({ entity_uid: "track-1" })],
       expect.any(AbortSignal),
     );
-    expect(cancelBackgroundMock).not.toHaveBeenCalled();
+    expect(cancelBackgroundMock).toHaveBeenCalledOnce();
   });
 
   it("cancels the background downloads it started when the sync is aborted", async () => {
-    startBackgroundMock.mockResolvedValueOnce(["key-1"]);
+    startBackgroundMock.mockResolvedValueOnce([
+      { assetKey: "track-1", key: "key-1" },
+    ]);
     const transferAbortRef: { current: AbortController | null } = {
       current: null,
     };
@@ -181,6 +198,71 @@ describe("useOfflineManifestSync", () => {
     });
 
     expect(cancelBackgroundMock).toHaveBeenCalledWith(["key-1"]);
+  });
+
+  it("cancels unclaimed background downloads at the end but keeps detached ones", async () => {
+    backgroundAvailableMock.mockReturnValue(true);
+    const manifest = await apiMock();
+    apiMock.mockResolvedValue({
+      ...manifest,
+      tracks: [
+        { ...manifest.tracks[0], entity_uid: "track-1" },
+        { ...manifest.tracks[0], entity_uid: "track-2" },
+      ],
+    });
+    getKeyMock.mockImplementation(
+      (track) => (track as { entity_uid: string }).entity_uid,
+    );
+    startBackgroundMock.mockResolvedValueOnce([
+      { assetKey: "track-1", key: "key-1" },
+      { assetKey: "track-2", key: "key-2" },
+    ]);
+    cacheTrackAssetMock.mockImplementation(async (_profile, track) => {
+      if (track.entity_uid === "track-1") {
+        throw Object.assign(new Error("offline"), { code: "detached" });
+      }
+      throw new Error("budget");
+    });
+    const { result } = renderHook(() =>
+      useOfflineManifestSync({
+        supported: true,
+        profileKey: "profile",
+        snapshotRef: snapshotRef as never,
+        transferAbortRef: { current: null },
+        commitSnapshot: commitSnapshotMock,
+      }),
+    );
+
+    await act(async () => {
+      await result.current("album", 1, "/manifest");
+    });
+
+    expect(cancelBackgroundMock).toHaveBeenCalledWith(["key-2"]);
+  });
+
+  it("transfers a repeated track once with background downloads", async () => {
+    backgroundAvailableMock.mockReturnValue(true);
+    const manifest = await apiMock();
+    apiMock.mockResolvedValue({
+      ...manifest,
+      tracks: [manifest.tracks[0], manifest.tracks[0]],
+    });
+    const { result } = renderHook(() =>
+      useOfflineManifestSync({
+        supported: true,
+        profileKey: "profile",
+        snapshotRef: snapshotRef as never,
+        transferAbortRef: { current: null },
+        commitSnapshot: commitSnapshotMock,
+      }),
+    );
+
+    await act(async () => {
+      await result.current("album", 1, "/manifest");
+    });
+
+    expect(cacheTrackAssetMock).toHaveBeenCalledOnce();
+    expect(startBackgroundMock.mock.calls[0]![1]).toHaveLength(1);
   });
 
   it("keeps the old manifest version if refreshing its cached asset fails", async () => {

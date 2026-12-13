@@ -25,6 +25,8 @@ import {
   hasCachedTrackAssets,
   startBackgroundTrackDownloads,
 } from "@/lib/offline";
+import type { NativeTrackDownloadKey } from "@/lib/offline-native-assets";
+import { nativeBackgroundDownloadsAvailable } from "@/lib/offline-native-downloads";
 import {
   runBoundedOfflineTasks,
   waitForOfflineTransferPermission,
@@ -161,22 +163,36 @@ export function useOfflineManifestSync({
       transferAbortRef.current?.abort();
       const transferController = new AbortController();
       transferAbortRef.current = transferController;
-      let backgroundKeys: string[] = [];
-      const cancelBackgroundDownloads = () => {
-        void cancelBackgroundTrackDownloads(backgroundKeys).catch(
+      let backgroundKeys: NativeTrackDownloadKey[] = [];
+      const detachedAssetKeys = new Set<string>();
+      const cancelBackgroundDownloads = (
+        keys: NativeTrackDownloadKey[] = backgroundKeys,
+      ) => {
+        void cancelBackgroundTrackDownloads(keys.map(({ key }) => key)).catch(
           () => undefined,
         );
       };
-      transferController.signal.addEventListener(
-        "abort",
-        cancelBackgroundDownloads,
-        { once: true },
-      );
+      const onTransferAbort = () => cancelBackgroundDownloads();
+      transferController.signal.addEventListener("abort", onTransferAbort, {
+        once: true,
+      });
+      // One native download per asset: a playlist can repeat a track, and a second claim of the
+      // same key would supersede the first.
+      const transferTracks = nativeBackgroundDownloadsAvailable()
+        ? pendingTracks.filter(
+            (track, index) =>
+              pendingTracks.findIndex(
+                (other) =>
+                  getOfflineTrackAssetKey(other) ===
+                  getOfflineTrackAssetKey(track),
+              ) === index,
+          )
+        : pendingTracks;
       try {
         try {
           backgroundKeys = await startBackgroundTrackDownloads(
             profileKey,
-            pendingTracks,
+            transferTracks,
             transferController.signal,
           );
           if (transferController.signal.aborted) cancelBackgroundDownloads();
@@ -184,7 +200,7 @@ export function useOfflineManifestSync({
           // Each track still transfers on its own below.
         }
         const runResult = await runBoundedOfflineTasks(
-          pendingTracks,
+          transferTracks,
           async (track) => {
             const assetKey = getOfflineTrackAssetKey(track);
             if (!assetKey) return;
@@ -201,6 +217,10 @@ export function useOfflineManifestSync({
               );
             } catch (error) {
               if (transferController.signal.aborted) return;
+              // A detached iOS download keeps going natively; the next sync claims it.
+              if ((error as { code?: unknown }).code === "detached") {
+                detachedAssetKeys.add(assetKey);
+              }
               failureCount += 1;
               failureMessage =
                 (error as Error).message ||
@@ -247,6 +267,17 @@ export function useOfflineManifestSync({
         }
         if (transferController.signal.aborted) return;
       } finally {
+        transferController.signal.removeEventListener("abort", onTransferAbort);
+        // Downloads this sync enqueued but did not claim (a track that failed before its
+        // transfer, such as on the storage budget) would sit outside the budget until they
+        // expire. Detached ones stay for the next sync.
+        if (!transferController.signal.aborted) {
+          cancelBackgroundDownloads(
+            backgroundKeys.filter(
+              ({ assetKey }) => !detachedAssetKeys.has(assetKey),
+            ),
+          );
+        }
         if (transferAbortRef.current === transferController) {
           transferAbortRef.current = null;
         }
