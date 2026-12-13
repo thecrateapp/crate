@@ -101,17 +101,17 @@ likely route.
 
 `.github/workflows/build-ios.yml`:
 
-- tests the TypeScript Cast, MediaSession, secure-store and callback contracts;
-- builds and syncs the local Capacitor bundle;
+- prueba los contratos TypeScript de Cast, MediaSession, almacén seguro y callbacks;
+- construye y sincroniza el bundle local de Capacitor;
 - instala el grafo bloqueado de CocoaPods con la versión que escribió
   `Podfile.lock` (`COCOAPODS_VERSION`, 1.17.0);
 - ejecuta XCTest en un simulador de iPhone 13 (`scripts/test-ios.sh`), que
   incluye el contrato del Keychain de `CrateSecureSessionStore` y las
   comprobaciones del bundle de `AppConfigurationTests` (privacy manifest,
   Bonjour, declaración de cifrado, cadenas en español);
-- builds `App.xcworkspace` for a generic iOS simulator with signing disabled;
-- maps the stable `MAJOR.MINOR.PATCH` portion of a tag to
-  `MARKETING_VERSION`, using the run number for `CURRENT_PROJECT_VERSION`.
+- compila `App.xcworkspace` para un simulador iOS genérico sin firma;
+- traduce la parte estable `MAJOR.MINOR.PATCH` del tag a `MARKETING_VERSION` y
+  usa el número de ejecución como `CURRENT_PROJECT_VERSION`.
 
 Cada action está fijada al SHA de un commit, con su versión en un comentario. El
 workflow es de solo lectura (`permissions: contents: read`); solo
@@ -159,8 +159,8 @@ ID. The `sidestore-ipa` job in `build-ios.yml` produces them.
   still unpublished and would only work on registered test devices; the Android APK
   ships with the default receiver for the same reason. Remove the flag when the custom
   receiver goes live.
-- The job runs on pull requests that touch the workflow and uploads the IPA as an
-  artifact; it attaches to the release only on `v*` tags. Como todas las subidas
+- El job se ejecuta en los pull requests que tocan el workflow y sube la IPA como
+  artefacto; solo la adjunta a la release en los tags `v*`. Como todas las subidas
   a la release, lee el cuerpo de `docs/releases/<tag>.md` (`body_path`), así que
   los jobs nunca discrepan en las notas
   (`app/tests/test_release_notes_workflows.py`).

@@ -9,7 +9,8 @@
   - UserDefaults CA92.1: the install marker of CrateSecureSessionStore, and Google Cast's own
     use. GoogleCast is a static framework whose PrivacyInfo.xcprivacy does not reach the app
     bundle, so its declarations (CA92.1, device id, diagnostics, product interaction) are merged
-    here. Capacitor and Sentry Cocoa ship their own manifests.
+    here. Its C56D.1 reason is left out: it is reserved for third-party SDK wrappers, not apps.
+    Capacitor and Sentry Cocoa ship their own manifests.
   Collected data: Sentry crash and performance diagnostics and failed-request diagnostics, linked
   to the Crate user id that Listen sets on the Sentry scope. Nothing is used for tracking.
 -->

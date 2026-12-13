@@ -219,7 +219,6 @@ jobs:
           if ! npx --no-install sentry-cli debug-files upload \
             --org "$SENTRY_ORG" \
             --project "$SENTRY_PROJECT" \
-            --include-sources \
             --wait-for 120 \
             "$dsyms"; then
             echo "::warning title=iOS debug symbols::Sentry did not accept the dSYMs. The IPA is still published; native crashes from this build will not be symbolicated."

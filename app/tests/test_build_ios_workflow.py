@@ -56,6 +56,7 @@ def test_ios_release_uploads_native_debug_symbols_without_blocking_it() -> None:
     assert upload["env"]["SENTRY_PROJECT"] == "crate-listen"
     assert 'if [ -z "$SENTRY_AUTH_TOKEN" ]' in upload["run"]
     assert "sentry-cli debug-files upload" in upload["run"]
+    assert "--include-sources" not in upload["run"]
     assert "$RUNNER_TEMP/Crate.xcarchive/dSYMs" in upload["run"]
     assert "::warning" in upload["run"]
     assert "continue-on-error" not in upload
