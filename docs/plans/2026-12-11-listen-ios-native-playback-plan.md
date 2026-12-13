@@ -1254,6 +1254,264 @@ Resultado:
 - **Tests:** portar los casos de beatmatch de `NativeMixControllerTest` y `NativeMixLifecycleTest`;
   batería de transiciones de referencia en simulador con los umbrales del diseño. Añadir D-10.
 
+### Estado de la fase 6
+
+**Estado (2026-12-13).** Hecha en commits locales. `getCapabilities` de iOS devuelve `beatmatch` y
+`bassHandoff` a `true`; solo `nativePlayReporting` sigue a `false`.
+
+- **Semántica de Android.** El controlador porta el beatmatch de `NativeMixController.java`:
+  - **Cues** (`NativeTransitionPlan`): `startIncomingCueMs = incomingCueMs + round(beatPhaseOffsetMs × ratio)`;
+    `prepareIncomingCueMs` queda 1.000 ms de reloj antes, a la velocidad del entrante;
+    `withPrerollRoom` retrasa los dos cues si no cabe ese margen. El coordinador aplica
+    `withPrerollRoom` a cada plan pendiente, como `pendingTransitionPlan`.
+  - **Preroll.** Entre 2,5 s y 50 ms antes del cue, con el standby en el cue de preparación, el
+    entrante arranca muteado a `incomingTempoRatio` en el host time en que su cue de inicio
+    coincide con el cue saliente. Mientras dura, el ticker va cada 20 ms y mide la fase.
+  - **Enganche.** Al llegar el trigger, el beatmatch se engancha solo con 3 muestras o más y la
+    mediana de las 9 últimas dentro de 10 ms. Enganchado: tempo, dj-blend si el plan lo pide y
+    bass handoff si es `balanced`; la envolvente entrante dura `round(durationMs × ratio)` de
+    tiempo de item. Si no engancha, el entrante vuelve a rate 1 y la misma ventana suena como
+    crossfade equal-power, sin graves ni dj-blend. `mixState` dice `beatmatch` solo enganchado.
+  - **Tempo.** La mezcla no toca el rate. Al completar, o al cancelar tras el relevo, la pista
+    nueva se queda en el ratio y el coordinador lo lleva a 1 en 4 s, con pasos de 500 ms
+    (`startTempoRestore`). Cancelar antes del relevo descarga el entrante.
+  - **Bass handoff** (`DeckBassHandoff`, port de `BassHandoffFilter`): low shelf RBJ a 150 Hz con
+    S = 1 y −24 dB. Los dos decks cruzan sus cortes en el 12,5 % de la mezcla centrado en
+    `handoffProgress`, con coseno alzado, y los coeficientes se recalculan cada 10 ms. Al quitar
+    la envolvente a mitad de corte, el corte vuelve a 0 dB en 100 ms, el filtro sigue 50 ms y se
+    salta. En el tap va después de la EQ, la ganancia y la envolvente, con estado por canal
+    reservado al crear el tap. Sus parámetros (`handoffAt`, NaN para ninguno, y el rate) viajan
+    en el seqlock de la envolvente. El tap no reserva memoria ni usa locks.
+  - **Fallbacks.** Un plan `beatmatch` que no engancha no lleva `fallbackReason` nativo, como en
+    Android: solo cambia `mixState`. `forCurrentEngine(supportsBeatmatch: false)` conserva la
+    conversión a `adaptive` con `beatmatch_unsupported` para un motor sin tempo, pero iOS ya no
+    la usa (`engineSupportsBeatmatch`).
+- **Envolvente y rate.** El tap avanza la envolvente `rate / sampleRate` de tiempo de item por frame
+  de salida (el rate se publica con la envolvente), así que la duración se expresa en tiempo de
+  item como en Android, cuyo procesador cuenta frames de entrada antes de Sonic. Cierra la nota
+  de la tarea 5.1.
+- **Arranque y fase.**
+  - `NativeDeck.setRate` mueve `defaultRate` y, si suena, `rate`. `unload` vuelve a 1.
+  - El arranque usa la corrección de `NativeStartSchedule` (fase 1).
+  - `hostTime(ofItemMs:)` e `itemMs(atHostTime:)` devuelven tiempo de contenido: con
+    `.timeDomain` a rate ≠ 1 restan el adelanto de 8 ms del contenido sobre el timebase. A rate
+    1 y con `.spectral` no cambian.
+  - La fase se mide con los dos timebases en el mismo host time.
+- **Algoritmo de time-stretch (D-05): `.spectral`.** Es una sola constante,
+  `NativeStartSchedule.stretchAlgorithm`, que usan todos los decks. Motivo, con la batería de
+  abajo:
+  - `.timeDomain` queda dentro del umbral, pero con 1,6 ms de margen a 0,952 (medianas de −8,2 y
+    −8,4 ms, máximo 10,3 ms).
+  - `.timeDomain` además pierde 1,2–1,7 dB a 55 Hz en el deck estirado.
+  - `.spectral` deja la fase en ±4 ms (máximo 5,4 ms) y no cambia el nivel.
+  - Contra: `.spectral` procesa también a rate 1, así que añade CPU y unos 7 ms de latencia,
+    iguales en los dos decks, a toda la reproducción. Las pruebas de integración de gapless, EQ,
+    crossfade y caché pasan igual con él.
+  - Si D-05 muestra que el iPhone 13 no lo aguanta, se cambia la constante a `.timeDomain`; la
+    batería sigue en verde con él.
+- **Gating.** Sin cambios en JS:
+  - `selectNativeSmartMixCapabilities` ya exigía en iOS `ios_beatmatch` (de
+    `CRATE_IOS_BEATMATCH_ENABLED`) más la capacidad del motor, y `native_bass_handoff` para los
+    graves.
+  - La continuación nativa recibe `allowBeatmatch` desde JS con el mismo cálculo.
+  - Android no cambia.
+  - Se actualiza el fixture de capacidades de iOS en `native-playback-runtime.test.ts`.
+- **Contrato.** Sin métodos ni eventos nuevos; JUnit no se toca.
+
+Tests:
+
+- `NativeBeatmatchControllerTests` (26): los casos de beatmatch de `NativeMixLifecycleTest`
+  (`NativeMixControllerTest` no tiene ninguno) más los de iOS. Sin equivalente:
+  - `theHeldStartUsesTheMedianOfItsEstimates`: iOS programa una vez desde el timebase.
+  - `aPrerollRebuffersTheHeldDeckAtItsTempoRatio`: son ticks de ExoPlayer; se cubre el orden
+    mute, tempo y arranque.
+  - `aDeckThatCannotChangeSpeedDoesNotPreroll`: el rate de AVPlayer no falla; la negativa de iOS
+    es no poder programar el arranque.
+- `NativeTransitionPlanTests` (+3): cues, `withPrerollRoom` y el motor que conserva el beatmatch.
+- `NativeMixCoordinatorTests` (+5: seis de beatmatch, uno de ellos reescrito): preroll en el cue de preparación, enganche
+  con ticks de 20 ms, rampa de tempo y su corte al cambiar de pista, pausa durante el preroll,
+  preroll desfasado, beatmatch sin margen y cues desplazados por `withPrerollRoom`.
+- `DeckBassHandoffTests` (15): los 8 de `BassHandoffFilterTest`, el caso de graves de
+  `NativeMixAudioProcessorTest` y 6 de iOS (envolvente sin graves, liberación al quitarla, canales
+  entrelazados, envolvente a rate 1,04, límites del cruce y corte que sigue la mezcla dentro de un
+  bloque largo).
+- `DeckAudioTapTests` (+2): adelanto del contenido y algoritmo de todos los decks.
+- Ajustados a la fase 6: plugin, fixtures de contrato y el test del controlador que ya no pasa
+  por `forCurrentEngine()`.
+- `NativeBeatmatchIntegrationTests` (1 + 1 opcional, unos 45 s): la batería de abajo.
+
+**Batería de transiciones de referencia** (simulador `Crate iPhone 13 iOS 18.2`, Xcode 27.2,
+M4 Pro). Cuatro transiciones por el coordinador y dos `NativeDeck` reales contra el servidor local
+de la fase 1. Pistas generadas en el test, de 14 s: clics de 5 ms a 3 kHz en cada pulso sobre
+55 Hz y 700 Hz. Planes de 4 s con cue saliente a 6 s y entrante a 2 s:
+
+| Caso      | Ratio | Offset | Curva       | Graves             |
+| --------- | ----- | ------ | ----------- | ------------------ |
+| 120 → 126 | 0,952 | 0 ms   | equal-power | `balanced` en 0,5  |
+| 126 → 120 | 1,05  | 40 ms  | dj-blend    | `balanced` en 0,5  |
+| 120 → 120 | 1     | 20 ms  | equal-power | sin graves         |
+| 120 → 126 | 0,952 | 100 ms | dj-blend    | `balanced` en 0,35 |
+
+Método, basado en el contenido como en el spike (§2):
+
+- Clics detectados en la captura de cada tap, filtrada con un paso alto a 1,5 kHz y situada en
+  host time con la regresión de los callbacks.
+- Fase: cada clic entrante contra donde lo pone el plan. El ítem `startIncomingCueMs` suena con el
+  ítem `outgoingCueMs` saliente y el entrante avanza `ratio` veces más rápido; los clics salientes
+  sitúan su ítem en host time.
+- Envolvente y graves: nivel a 700 Hz y 55 Hz (Goertzel, ventanas de 100 y 200 ms) frente a
+  `MixEnvelope` y frente a la envolvente por la ganancia analítica del shelf al corte del plan.
+  - Cada curva se cuadra antes con el desplazamiento (±100 ms) que mejor la ajusta.
+  - El deck estirado se mide contra su propio nivel justo después de la mezcla.
+  - Los decks a rate 1 se comprueban en todas las ventanas; el estirado, en la mediana.
+
+Resultados con `.spectral` (dos ejecuciones; el peor valor de las dos):
+
+| Medida                                   | Umbral              | 120→126          | 126→120          | 120→120        | 120→126 dj       |
+| ---------------------------------------- | ------------------- | ---------------- | ---------------- | -------------- | ---------------- |
+| Beatmatch enganchado                     | sí                  | sí               | sí               | sí             | sí               |
+| Fase, mediana                            | ≤ 10 ms (diseño §3) | −3,6 ms          | 3,5 ms           | 0,5 ms         | −4,0 ms          |
+| Fase, máximo                             | informativo         | 4,7 ms           | 4,8 ms           | 0,8 ms         | 5,4 ms           |
+| Fase según los timebases (preroll)       | informativo         | −3,0 ms          | 2,9 ms           | 0,0 ms         | −3,0 ms          |
+| Envolvente saliente, peor ventana        | ≤ 1 dB              | 0,20 dB          | 0,14 dB          | 0,12 dB        | 0,18 dB          |
+| Envolvente entrante, mediana (peor)      | ≤ 0,5 dB            | 0,03 (0,64) dB   | 0,19 (0,95) dB   | 0,01 (0,07) dB | 0,09 (0,14) dB   |
+| Potencia sumada a 700 Hz, mediana (peor) | ≤ 0,25 dB           | 0,02 (0,07) dB   | 0,08 (0,39) dB   | 0,01 (0,03) dB | 0,04 (0,10) dB   |
+| Graves saliente, peor ventana            | ≤ 2,5 dB            | 1,29 dB          | 0,56 dB          | 0,15 dB        | 0,94 dB          |
+| Graves entrante, mediana (peor)          | ≤ 1,25 dB           | 0,03 (2,42) dB   | 0,07 (1,26) dB   | 0,03 (0,18) dB | 0,04 (0,79) dB   |
+| Potencia de graves, mediana (peor)       | ≤ 0,5 dB            | 0,04 (1,90) dB   | 0,05 (0,31) dB   | 0,03 (0,05) dB | 0,06 (0,34) dB   |
+| Corte antes / después del cruce          | ≤ −15 dB            | −22,6 / −23,0 dB | −22,8 / −22,9 dB | —              | −22,5 / −22,8 dB |
+
+Las peores ventanas de los graves están en el propio cruce, donde la ventana de 200 ms promedia
+un corte que cambia cada 10 ms.
+
+Con `.timeDomain` (`TEST_RUNNER_CRATE_BEATMATCH_BOTH_ALGORITHMS=1`, una ejecución):
+
+| Caso       | Mediana | Máximo  | Pérdida a 55 Hz |
+| ---------- | ------- | ------- | --------------- |
+| 120→126    | −8,2 ms | 9,0 ms  | −1,3 dB         |
+| 126→120    | −3,5 ms | 4,2 ms  | −1,2 dB         |
+| 120→120    | 1,1 ms  | 1,5 ms  | —               |
+| 120→126 dj | −8,4 ms | 10,3 ms | −1,3 dB         |
+
+- La medida por timebase se separaba del contenido unos 11 ms a 0,952.
+- En otra ejecución las medianas fueron −7,3, −0,6, 2,0 y −6,3 ms.
+
+Hallazgos:
+
+- **Adelanto del `timeRange`.** A rate 1, el `timeRange` del tap va unos 29 ms por delante del
+  contenido (±4 ms), y a 0,952 con `.timeDomain` unos 18 ms. Como la envolvente se ancla en él,
+  empieza entre 0 y 50 ms antes de lo que marca la rejilla de pulsos. Entre decks queda en unos
+  10–30 ms con el deck estirado. Al estar ancladas las dos en el mismo host time, la potencia
+  sumada no lo nota (≤ 0,1 dB de mediana). No se corrige: no hay umbral de diseño para la
+  posición absoluta de la envolvente, y la fase de los pulsos no depende de ella.
+- **El estirador cambia el nivel.** `.timeDomain` pierde 1,2–1,7 dB a 55 Hz en el deck estirado y
+  hace caer un tono puro unos dB en ventanas sueltas.
+
+Comprobado por mutación: 27 mutaciones en Swift, cada una rompe al menos un test. Cubren:
+
+- **Controlador:** umbral y número de muestras del enganche, duración por el ratio, graves y
+  dj-blend solo enganchados, rate 1 al no enganchar, fase con la velocidad y sin medir antes de
+  moverse, antelación del arranque y su mínimo, tempo al completar y al cancelar tras el relevo,
+  deck en marcha no rearrancado y `mixState`.
+- **Tap:** rate de la envolvente, liberación de los graves, graves aplicados, roles del cruce y
+  coeficientes cada 10 ms.
+- **Coordinador:** rampa de tempo, cancelación del preroll, ticks de 20 ms, cue de preparación y
+  `withPrerollRoom`.
+- **Plan y plugin:** capacidad, cue de inicio con el ratio y motor que conserva el beatmatch.
+
+En la primera pasada sobrevivieron dos: coeficientes una vez por bloque (los tests usaban bloques
+de 10 ms) y `withPrerollRoom` en el coordinador. Se cerraron con dos tests nuevos.
+
+Desviaciones respecto a Android:
+
+- **Arranque programado.** El entrante se programa una vez con `setRate(_:time:atHostTime:)` desde
+  el timebase saliente. Android re-estima un frame del bus en cada tick y usa la mediana de 15;
+  aquí no hay ticks de rebuffer.
+- **Fase.** Se mide con los timebases de los dos decks en el mismo host time, no con las
+  posiciones.
+- **Preroll.** Los ticks van cada 20 ms durante el preroll; en Android solo los que caen hasta el
+  trigger. Un preroll cuyo arranque quedaría a menos de 400 ms no empieza: es el ancla de c (fase
+  1); la transición suena como crossfade.
+- **Cancelación del preroll.** Cualquier cancelación de la mezcla cancela también el preroll y
+  vuelve a preparar el standby en 0. También lo hacen el fin de la pista activa, un fallo de
+  cualquiera de los dos decks y una edición que cambia el standby. Android solo lo cancela en
+  `cancelNativeTransition`.
+- **Inicio de la envolvente entrante.** Empieza en el tiempo de item que el deck ya en marcha
+  tiene en el host time del inicio de la mezcla.
+- **Bass handoff en Float32.** El tap de iOS es Float32, así que se aplica siempre. Android solo
+  lo aplica a PCM16 y en float lo salta (`bass=unsupported`).
+- **Rampa de tempo.** Se para si ese deck deja de ser el activo con esa pista, porque iOS reutiliza
+  los decks.
+- **Time-stretch.** `.spectral` de AVFoundation en lugar de Sonic.
+
+Riesgos:
+
+- **CPU de `.spectral`.** Corre siempre en los dos decks (D-05). La alternativa probada es
+  `.timeDomain`, con menos margen de fase.
+- **Constante c.** Y la latencia del estirador en el dispositivo (D-12). Si c cambia, el preroll
+  arranca desfasado: el enganche lo detecta (mediana de 10 ms) y la transición suena como
+  crossfade. No hay corrección en bucle cerrado durante la mezcla, como en Android; es una
+  diferencia con la condición 4 del spike, no con Android.
+- **Sin prueba con deck real del adelanto de 8 ms.** El adelanto de `.timeDomain` en
+  `NativeDeck` no tiene prueba con deck real mientras la constante sea `.spectral`; solo el test
+  unitario de `NativeStartSchedule`.
+- **Audibilidad.** Clics, estabilidad y tempo audibles quedan en D-10.
+
+### Cierre de la fase 6
+
+**Estado (2026-12-13).** Hecha en commits locales. Queda la prueba manual en simulador, que hace
+Diego, y las filas de dispositivo D-05 (CPU con `.spectral`), D-10 (beatmatch audible) y D-12
+(constante c).
+
+Comprobaciones (suite completa, una vez al final):
+
+| Comprobación                           | Resultado                                                                   |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| XCTest (`xcodebuild test`, iOS 18.2)   | 457 tests en verde, 1 omitido (la batería con el otro algoritmo); 404 antes |
+| Batería en la suite completa           | Medianas −3,0, 3,2, 0,5 y −1,9 ms; máximo 3,9 ms                            |
+| Vitest de Listen                       | 4.606 tests pasan, 4 se saltan (559 ficheros)                               |
+| typecheck, lint e i18n:check de Listen | En verde                                                                    |
+| `build` y `check:bundle`               | 228.333 bytes gzip de JS inicial (presupuesto 307.200)                      |
+| Escritorio (typecheck y Vitest)        | 95 tests                                                                    |
+| JUnit                                  | Sin cambios en Android ni en fixtures; no se ejecuta                        |
+| Build de simulador Debug               | En verde                                                                    |
+
+D-10 ya estaba en la tabla y sigue siendo la comprobación de dispositivo de esta fase. D-05 decide
+`NativeStartSchedule.stretchAlgorithm`. No hacen falta filas nuevas.
+
+**Prueba manual en simulador (pendiente, Diego).**
+
+1. **Servidor.** `ios_beatmatch` exige el beatmatch nativo: activar
+   `CRATE_ANDROID_BEATMATCH_ENABLED` y `CRATE_IOS_BEATMATCH_ENABLED`, y
+   `CRATE_ANDROID_BASS_HANDOFF_ENABLED` para los graves. Comprobar que `/api/capabilities`
+   devuelve `smart_mix.ios_beatmatch: true` y `native_bass_handoff: true`.
+2. **Build.** `cd app/listen && npm run build:cap:debug`, `npm run cap:ios`. En Xcode: esquema
+   `App`, Debug, `Crate iPhone 13 iOS 18.2`. Iniciar sesión.
+3. **Ajustes.** En Ajustes > Reproducción, con Smart Mix y un crossfade de 6–8 s, deben aparecer
+   y activarse Beatmatch y Bass handoff. Sin el flag del servidor no aparecen.
+4. **Beatmatch.** Lanzar una radio de artista con pistas de tempo parecido (electrónica o
+   house). En Safari > Desarrollo > Simulador > Listen, comprobar que los planes llegan con
+   `mode: "beatmatch"`.
+   - Esperado: en las transiciones con beatmatch los pulsos de las dos pistas coinciden durante
+     toda la mezcla, sin flanger ni ecos de bombo. `mixStateChanged` lleva `mode: "beatmatch"`.
+   - Esperado: con bass handoff, durante la mezcla solo suena un bajo, el de la saliente hasta la
+     mitad y el de la entrante después, sin hueco ni suma de graves.
+   - Esperado: después de la mezcla, la pista nueva vuelve a su tempo en unos 4 s, sin saltos de
+     tono.
+   - Esperado: pausa, seek o siguiente durante los 2,5 s previos a la mezcla o durante ella dejan
+     una sola pista sonando a su tempo.
+5. **Sin el flag.** Desactivar `CRATE_IOS_BEATMATCH_ENABLED` y reiniciar la app.
+   - Esperado: las mezclas son crossfades a tempo original y `mixState` dice `crossfade`.
+6. Anotar aquí el resultado (fecha, build y desviaciones).
+
+Resultado:
+
+**Pendiente para Diego:**
+
+- La prueba manual de arriba y las de las fases 3 a 5.
+- Las filas de dispositivo D-05 (CPU de `.spectral`; si no cabe, cambiar
+  `NativeStartSchedule.stretchAlgorithm` a `.timeDomain`), D-10 y D-12.
+
 ---
 
 ## Fase 7: descargas offline en segundo plano
