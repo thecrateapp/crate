@@ -61,26 +61,26 @@ capacidades.
 Se rellena durante el plan. Cada fila tiene un procedimiento ejecutable en un iPhone 13 con iOS 18
 y un resultado vacío hasta que se ejecute.
 
-| ID   | Fase | Comprobación                                                                                                                                                               | Procedimiento                                                                                                                          | Resultado |
-| ---- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                                                                                              | Chromecast en la misma red; checklist de `ios-release-and-cast.md`                                                                     |           |
-| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada                                                                   | Llamada entrante y Siri con música sonando                                                                                             |           |
-| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                                                                                     | EarPods y auriculares Bluetooth                                                                                                        |           |
-| D-04 | 3    | Desconectar auriculares pausa                                                                                                                                              | Quitar auriculares con música sonando                                                                                                  |           |
-| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ, con `.spectral` y con `.timeDomain`                                                                              | Instruments (Time Profiler) durante la batería de transiciones del spike                                                               |           |
-| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                                                                                      | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono                                                                           |           |
-| D-07 | 3    | AirPlay                                                                                                                                                                    | Enviar a un receptor AirPlay y volver                                                                                                  |           |
-| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                                                                                           | Radio de artista; comparar escuchas en el servidor con las pistas sonadas                                                              |           |
-| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                                                                                       | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                                                                                     |           |
-| D-10 | 6    | Beatmatch audible y estable                                                                                                                                                | Batería de transiciones de referencia con beatmatch                                                                                    |           |
-| D-11 | 7    | Descarga de un álbum con la app suspendida                                                                                                                                 | Iniciar descarga y bloquear el teléfono 10 min                                                                                         |           |
-| D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`                                                                                | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone                                                                 |           |
-| D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                                                                                   | Ajustes > Desarrollador > Restablecer servicios multimedia sonando                                                                     |           |
-| D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                                                                                        | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3                                                                 |           |
-| D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida                                                                               | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas                                                                   |           |
-| D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente                                                                        | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla                                                                     |           |
-| D-17 | 5    | EQ sin clics audibles al mover bandas, al aplicar un preset y al activarla o desactivarla                                                                                  | Arrastrar bandas y cambiar presets con un tono y con música sonando                                                                    |           |
-| D-18 | 5    | Android: una pista revocada en caché falla; en modo avión la pista cacheada suena; latencia de arranque desde caché con red lenta (la comprobación se repite en cada seek) | Precargar un álbum, revocar la sesión en el servidor y reproducir; modo avión y reproducir; perfil de red lenta, arrancar y hacer seek |           |
+| ID   | Fase | Comprobación                                                                                                                                                               | Procedimiento                                                                                                                                                                                                                               | Resultado |
+| ---- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| D-01 | 0    | Cast: conectar, cola, saltos, desconexión sin cuelgues ni promesas pendientes                                                                                              | Chromecast en la misma red; checklist de `ios-release-and-cast.md`                                                                                                                                                                          |           |
+| D-02 | 0    | Interrupción por llamada y por Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada                                                                   | Llamada entrante y Siri con música sonando                                                                                                                                                                                                  |           |
+| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                                                                                     | EarPods y auriculares Bluetooth                                                                                                                                                                                                             |           |
+| D-04 | 3    | Desconectar auriculares pausa                                                                                                                                              | Quitar auriculares con música sonando                                                                                                                                                                                                       |           |
+| D-05 | 1    | Mezcla sin clics audibles; CPU < 10 % con dos decks y EQ, con `.spectral` y con `.timeDomain`                                                                              | Instruments (Time Profiler) durante la batería de transiciones del spike                                                                                                                                                                    |           |
+| D-06 | 3    | Álbum completo con pantalla bloqueada                                                                                                                                      | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono                                                                                                                                                                                |           |
+| D-07 | 3    | AirPlay                                                                                                                                                                    | Enviar a un receptor AirPlay y volver                                                                                                                                                                                                       |           |
+| D-08 | 4    | Radio de 2 h con pantalla bloqueada sin parar ni perder escuchas                                                                                                           | Radio de artista; comparar escuchas en el servidor con las pistas sonadas                                                                                                                                                                   |           |
+| D-09 | 4    | Cambio Wi-Fi → datos y túnel sin red                                                                                                                                       | Desactivar Wi-Fi a mitad de pista; modo avión 30 s                                                                                                                                                                                          |           |
+| D-10 | 6    | Beatmatch audible y estable                                                                                                                                                | Batería de transiciones de referencia con beatmatch                                                                                                                                                                                         |           |
+| D-11 | 7    | Descarga de un álbum con la app suspendida y tras matarla: las pistas terminadas se reclaman sin volver a transferirse                                                     | Álbum de ≥ 10 pistas: iniciar la descarga y bloquear el teléfono 10 min; repetir saliendo a otra app pesada hasta que iOS mate Listen, y forzando el cierre desde el selector; reabrir y comparar pistas listas y peticiones en el servidor |           |
+| D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`                                                                                | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone                                                                                                                                                                      |           |
+| D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                                                                                   | Ajustes > Desarrollador > Restablecer servicios multimedia sonando                                                                                                                                                                          |           |
+| D-14 | 3    | Con el motor nativo activo, un solo Now Playing y cada comando remoto actúa una vez                                                                                        | Pantalla de bloqueo, Centro de control y auriculares tras la tarea 3.3                                                                                                                                                                      |           |
+| D-15 | 3    | El selector de salida abre AirPlay con el motor nativo y VoiceOver lee su etiqueta traducida                                                                               | Menú Salida > rutas del sistema con VoiceOver activo, en dos idiomas                                                                                                                                                                        |           |
+| D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente                                                                        | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla                                                                                                                                                                          |           |
+| D-17 | 5    | EQ sin clics audibles al mover bandas, al aplicar un preset y al activarla o desactivarla                                                                                  | Arrastrar bandas y cambiar presets con un tono y con música sonando                                                                                                                                                                         |           |
+| D-18 | 5    | Android: una pista revocada en caché falla; en modo avión la pista cacheada suena; latencia de arranque desde caché con red lenta (la comprobación se repite en cada seek) | Precargar un álbum, revocar la sesión en el servidor y reproducir; modo avión y reproducir; perfil de red lenta, arrancar y hacer seek                                                                                                      |           |
 
 ---
 
@@ -1623,6 +1623,175 @@ XCTest completo: 465 tests en verde, 1 omitido (457 antes de la revisión).
   `handleEventsForBackgroundURLSession` en `AppDelegate`.
 - **Tests:** XCTest de la máquina de estados de descarga; Vitest del consumidor. Prueba en
   simulador con la app en segundo plano. Añadir D-11.
+
+### Estado de la fase 7
+
+**Hecha (2026-12-13)** en commits locales: `bfeb56e39`, `1dae9ee79` y `e2405da32`.
+
+Piezas nativas (`ios/App/App/OfflineDownloads/`):
+
+- **`OfflineDownloadManager`.** Una `URLSession` de configuración `background` con el
+  identificador `app.cratemusic.crate.offline-downloads`. No pertenece al plugin: el sistema
+  puede relanzar la app por eventos de la sesión antes de que el bridge registre los plugins.
+  `AppDelegate` la activa al arrancar. `handleEventsForBackgroundURLSession` guarda el completion
+  handler, y `urlSessionDidFinishEvents` lo llama en main.
+- **Cada descarga tiene una clave estable:** perfil, asset, política, `stream_url` y huella del
+  origen. La clave viaja en el `taskDescription` de la tarea, que el sistema conserva entre
+  relanzamientos.
+- **`didFinishDownloadingTo`.** Comprueba el status (solo 2xx) y el tamaño con
+  `OfflineAssetIntegrity`. Mueve el fichero de forma síncrona a un fichero retenido en
+  `offline-media/.downloads/`, excluido de la copia de seguridad.
+- **Entrega.** `download` reclama ese fichero, lo mueve a la ruta de staging que pide
+  `offline-native-assets.ts` (la misma que usaba `Filesystem.downloadFile`) y lo vuelve a
+  verificar allí. El renombrado, la verificación final y el índice siguen en JS sin cambios.
+- **Fallos tipados hacia JS:** `unauthorized`, `forbidden`, `not_found`, `server_error`,
+  `http_error`, `integrity`, `network`, `cancelled`, `storage`, `interrupted`, `superseded` e
+  `invalid_request`. Un no-2xx o un tamaño erróneo no deja fichero ni en la ruta ni retenido.
+- **Reanudación.** Un error de transporte se reanuda con resume data o se reinicia si es
+  transitorio, hasta 3 intentos. Una cancelación del sistema (cierre forzado, segundo plano
+  desactivado) también se reanuda. La resume data vive solo en memoria.
+- **Reconciliación.** Al relanzar, la sesión se recrea con el mismo identificador y `getAllTasks`
+  se cruza con el estado persistido. Un registro en marcha sin tarea pasa a `interrupted`, una
+  tarea sin registro se adopta y un resultado sin reclamar caduca a los 7 días con su fichero.
+  Las peticiones esperan a que termine la reconciliación.
+- **Sin eventos retenidos.** Lo que terminó o falló sin JS se consulta con `getDownloads`, o se
+  reclama al pedir la misma clave. `PluginEventRetention` no cambia.
+
+Consumidor JS:
+
+- `offline-native-downloads.ts` envuelve el plugin `CrateOfflineDownloads`.
+- Gating: `isIosNative`, fuera de Tauri y con `Capacitor.isPluginAvailable`. Sin el plugin, y en
+  Android, web y Tauri, el camino es el de antes.
+- La sincronización encola todas las pistas pendientes al empezar
+  (`startBackgroundTrackDownloads`, dentro del presupuesto de almacenamiento). JS deja de iniciar
+  transferencias con la app oculta (`offlineTransfersAllowed`) y la cola de concurrencia 2 solo
+  tendría dos en vuelo. El bucle por pista las reclama al volver a primer plano.
+- Abortar la sincronización cancela esas claves. Borrar el perfil cancela las suyas, y revocar la
+  sesión las cancela todas, porque llevan el token antiguo.
+
+Credenciales y redirecciones:
+
+- **Mismos headers que hoy.** La petición lleva los de `getApiAuthHeaders()`, `Authorization`
+  incluido, igual que `Filesystem.downloadFile`. La postura no empeora.
+- **Lo que guarda el sistema.** `nsurlsessiond` guarda la petición mientras la tarea vive. El
+  token de acceso de Listen dura 1 h (`LISTEN_ACCESS_TOKEN_EXPIRY_HOURS`); el refresh token
+  nunca viaja.
+- **Lo que guarda el plugin.** Su almacén (`crate-offline-downloads.json` en Application
+  Support) solo guarda claves, tamaños y fallos: ni URLs ni headers.
+- **Tareas que esperan más de 1 h.** Pueden recibir 401. Es un fallo tipado y la siguiente
+  sincronización la repite con un token nuevo.
+- **Origen no confiable.** `Authorization` solo se envía a un origen de confianza
+  (`NativeTrustedOrigin`), la misma regla que los streams del motor nativo. Sin excepción ATS, el
+  http de LAN ya estaba bloqueado.
+- **Redirects en el delegado.** `willPerformHTTPRedirection` aplica
+  `NativeTrustedOrigin.redirect`.
+- **Redirects en segundo plano.** Las sesiones background siguen los redirects sin llamar al
+  delegado (`NSURLSession.h`). La ruta de stream offline (`_stream_track`) sirve el fichero sin
+  redirigir, así que hoy no afecta.
+
+Riesgos:
+
+- **Pistas que acaban a la vez.** Con la app suspendida, el sistema despierta la app para
+  entregar los ficheros, pero el WebView no avanza el índice hasta volver a primer plano.
+- **Cierre forzado.** Forzar el cierre desde el selector cancela las tareas por diseño de iOS. Se
+  reanudan al relanzar con la resume data del sistema.
+- **Resultados sin reclamar.** Si el presupuesto falla por pista después de encolar el lote, el
+  resultado queda retenido hasta reclamarlo o hasta que caduque.
+
+### Cierre de la fase 7
+
+**Estado (2026-12-13).** Hecha en commits locales. Quedan la prueba manual en simulador, que
+hace Diego, y D-11, que se amplía a la app matada.
+
+Comprobaciones (suite completa, una vez al final):
+
+| Comprobación                           | Resultado                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------- |
+| XCTest (`xcodebuild test`, iOS 18.2)   | 490 tests en verde, 1 omitido (465 antes; +9 de la máquina, +16 de gestor) |
+| Vitest de Listen                       | 4.624 tests pasan, 4 se saltan (563 ficheros)                              |
+| typecheck, lint e i18n:check de Listen | En verde                                                                   |
+| `build` y `check:bundle`               | 229.284 bytes gzip de JS inicial (presupuesto 307.200)                     |
+| Escritorio (typecheck y Vitest)        | 95 tests                                                                   |
+| JUnit                                  | No se ejecuta: ni Android ni las fixtures de contrato cambian              |
+
+Tests nuevos:
+
+- `OfflineDownloadMachineTests` (pura): status e integridad, códigos de fallo, reintentos,
+  reclamación, reconciliación y `Authorization` por origen.
+- `OfflineDownloadManagerTests` contra el servidor local, con una sesión `default` inyectable y la
+  misma lógica de delegado:
+  - descarga correcta y excluida de la copia de seguridad;
+  - tamaño erróneo, 401 y 404 sin dejar ficheros;
+  - redirect same-origin (conserva el token) y cross-origin (lo quita);
+  - conexión cortada que se reanuda con `Range` (`SpikeHTTPServer` tiene ahora `truncateOnce`);
+  - encolado y reclamación sin segunda petición, también tras «relanzar» el gestor;
+  - registro perdido con el proceso;
+  - cancelación;
+  - almacén sin token ni URL;
+  - fichero retenido dañado antes de reclamarlo;
+  - completion handler de eventos en main.
+
+  Las sesiones background reales quedan como `TEST_GAP:`.
+
+- Vitest:
+  - `offline-native-downloads.test.ts`;
+  - `offline-native-assets-ios.test.ts`: misma ruta de staging, misma clave al encolar y al
+    reclamar, fallo sin publicar, camino de `Filesystem` sin el plugin, cancelación por perfil;
+  - `offline-assets-background.test.ts`: sin el plugin no espera ni encola;
+  - `offline-identity-downloads.test.ts`;
+  - dos casos nuevos en `use-offline-manifest-sync.test.ts`.
+
+Comprobado por mutación: 19 mutaciones en Swift y 11 en JS.
+
+- En la primera pasada sobrevivieron cuatro en Swift:
+  - las dos de la verificación al entregar, que se cerraron con el test del fichero retenido
+    dañado;
+  - la que retenía cuerpos de error;
+  - la que no borraba el retenido al fallar. Ese borrado era redundante y se quitó; sin él, la
+    mutación anterior se detecta.
+- Detectadas, entre otras:
+  - sin comprobación de status;
+  - sin integridad al terminar;
+  - `Authorization` restaurado cross-origin o sin política de redirect;
+  - reclamación que siempre descarga de nuevo;
+  - reconciliación que no marca lo perdido;
+  - sin resume data;
+  - token a origen no confiable;
+  - sin exclusión de copia;
+  - URL en el almacén;
+  - ruta fuera de la raíz.
+- En JS, todas detectadas: entre otras, el consumidor de vuelta a `Filesystem`, la sincronización
+  sin encolar o sin cancelar al abortar, la clave inestable, el gating sin plugin y la espera en
+  Android.
+
+**Prueba manual en simulador (pendiente, Diego).**
+
+1. **Build.** `cd app/listen && npm run build:cap:debug`, `npm run cap:ios`. En Xcode: esquema
+   `App`, Debug, `Crate iPhone 13 iOS 18.2`. Iniciar sesión contra un servidor https (o el local
+   por loopback en Debug).
+2. **Segundo plano.** Activar la descarga offline de un álbum de ≥ 10 pistas y, en cuanto
+   empiece, pulsar Inicio (Cmd+Shift+H) y esperar 5 min.
+   - Esperado: en los logs del servidor siguen llegando las peticiones `.../stream` de todas las
+     pistas con la app en segundo plano.
+   - Esperado: al volver, el álbum pasa a listo sin repetir peticiones. Safari > Desarrollo >
+     Simulador > Listen: `CrateOfflineDownloads.getDownloads()` queda vacío.
+3. **App matada.** Repetir y, a mitad de descarga, matar el proceso desde Xcode (Stop) o con
+   `xcrun simctl terminate booted app.cratemusic.crate`.
+   - Esperado: si iOS trata la terminación como cierre forzado, cancela las tareas; al relanzar
+     se reanudan (peticiones con `Range` en el servidor) o se repiten, y el álbum termina. No se
+     ha comprobado cuál de las dos vías usa cada forma de matar el proceso: anotarlo.
+   - Esperado: con `simctl terminate`, las tareas siguen en `nsurlsessiond`. Al relanzar, lo ya
+     terminado se reclama sin una segunda petición.
+4. **401.** Con una descarga en marcha, revocar la sesión desde otro dispositivo o Ajustes >
+   Sesiones.
+   - Esperado: el álbum queda en error, sin ficheros `.part` en
+     `Documents/offline-media/<perfil>/` ni en `offline-media/.downloads/`. Comprobarlo con
+     `xcrun simctl get_app_container booted app.cratemusic.crate data`.
+5. **Cancelación.** Quitar el álbum de offline a mitad de descarga.
+   - Esperado: las peticiones paran y no quedan ficheros retenidos.
+6. Anotar aquí el resultado (fecha, build y desviaciones).
+
+Resultado:
 
 ---
 
