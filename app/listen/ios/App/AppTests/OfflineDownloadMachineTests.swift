@@ -25,6 +25,22 @@ final class OfflineDownloadMachineTests: XCTestCase {
         }
     }
 
+    func testAnAuthorizationRefusalOfARelaunchedTaskIsAnInterruption() {
+        XCTAssertEqual(OfflineDownloadMachine.finish(status: 401, size: 10, expectedBytes: 10, relaunched: true), .fail(.interrupted))
+        XCTAssertEqual(OfflineDownloadMachine.finish(status: 403, size: 10, expectedBytes: 10, relaunched: true), .fail(.interrupted))
+        XCTAssertEqual(OfflineDownloadMachine.finish(status: 401, size: 10, expectedBytes: 10), .fail(.unauthorized))
+        XCTAssertEqual(OfflineDownloadMachine.finish(status: 404, size: 10, expectedBytes: 10, relaunched: true), .fail(.notFound))
+        XCTAssertEqual(
+            OfflineDownloadMachine.claim(
+                OfflineDownloadRecord(key: "k", state: .failed, expectedBytes: 1, failure: .interrupted, attempts: 1, updatedAt: Date()),
+                hasLiveTask: false,
+                heldFileExists: false
+            ),
+            .start,
+            "JS's next request starts it with fresh credentials"
+        )
+    }
+
     func testFailureCodesAreTheJsContract() {
         XCTAssertEqual(
             [OfflineDownloadFailure.unauthorized, .forbidden, .notFound, .serverError, .httpError, .integrity,

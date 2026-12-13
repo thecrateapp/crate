@@ -115,9 +115,19 @@ enum OfflineDownloadMachine {
 
     /// `didFinishDownloadingTo` fires for every response, error pages included: only a 2xx
     /// body of the expected size is kept.
-    static func finish(status: Int?, size: Int64, expectedBytes: Int64) -> Finish {
+    ///
+    /// A task the manager relaunched on its own (`relaunched`: a resume or a restart after a
+    /// transport error) still carries the Authorization JS gave it, which may have expired since.
+    /// Its 401 or 403 is `interrupted`, not an authorization failure: like any failed record, the
+    /// key starts again with JS's fresh credentials on its next `download` or `enqueue`. Short-
+    /// lived media tickets do not fit here: they last 60 s for a session, far less than a
+    /// background transfer can wait.
+    static func finish(status: Int?, size: Int64, expectedBytes: Int64, relaunched: Bool = false) -> Finish {
         guard let status else { return .fail(.httpError) }
-        if let failure = OfflineDownloadFailure.http(status: status) { return .fail(failure) }
+        if let failure = OfflineDownloadFailure.http(status: status) {
+            if relaunched, failure == .unauthorized || failure == .forbidden { return .fail(.interrupted) }
+            return .fail(failure)
+        }
         guard OfflineAssetIntegrity.isValid(size: size, expected: expectedBytes) else {
             return .fail(.integrity)
         }
