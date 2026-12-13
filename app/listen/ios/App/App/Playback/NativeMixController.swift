@@ -100,13 +100,21 @@ final class NativeMixController {
             incoming.track?.id == plan.incomingTrackId,
             incoming.status == .ready
         else { return false }
-        let prerolled = isPrerolling(for: plan) && incoming === prerollIncoming && outgoing === prerollOutgoing
+        // The coordinator cancels a preroll whose plan changed; the bounded plan it passes here
+        // keeps the preroll's edge, technique and ratio.
+        let ratio = prerollPlan?.incomingTempoRatio ?? 1
+        let prerolled = prerollPlan.map {
+            $0.outgoingTrackId == plan.outgoingTrackId
+                && $0.incomingTrackId == plan.incomingTrackId
+                && plan.isBeatmatch
+                && plan.incomingTempoRatio == ratio
+        } ?? false && incoming === prerollIncoming && outgoing === prerollOutgoing
         let running = prerolled && prerollStarted
         let beatmatch = running
             && phaseSamples >= Self.minPhaseSamplesToEngage
             && abs(medianPhaseErrorMs) <= Self.maxStartPhaseErrorMs
-        if prerolled, !beatmatch { incoming.setRate(1) }
-        let speed: Float = beatmatch ? plan.incomingTempoRatio : 1
+        if !beatmatch, incoming.rate != 1 { incoming.setRate(1) }
+        let speed: Float = beatmatch ? ratio : 1
         let bassAt: Float = beatmatch && plan.hasBassHandoff ? plan.handoffProgress : .nan
         let djBlend = beatmatch && plan.isDjBlend
         let incomingStartItemMs = running
@@ -204,9 +212,9 @@ final class NativeMixController {
         return true
     }
 
+    /// Whether the running preroll was built from exactly `plan`.
     func isPrerolling(for plan: NativeTransitionPlan) -> Bool {
-        guard let prerollPlan else { return false }
-        return prerollPlan.outgoingTrackId == plan.outgoingTrackId && prerollPlan.incomingTrackId == plan.incomingTrackId
+        prerollPlan == plan
     }
 
     /// Phase error, in outgoing milliseconds, of the incoming deck against the plan at `now`:

@@ -137,6 +137,8 @@ struct NowPlayingItem: Equatable {
     let isBuffering: Bool
     let queueIndex: Int
     let queueCount: Int
+    /// The deck's tempo: the system extrapolates the elapsed time with it.
+    var rate: Float = 1
 }
 
 /// Publishes Now Playing and handles remote commands while native playback owns them.
@@ -206,7 +208,7 @@ final class NowPlayingController {
             MPMediaItemPropertyAlbumTitle: item.album,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(max(0, item.positionMs)) / 1000,
-            MPNowPlayingInfoPropertyPlaybackRate: item.isPlaying && !item.isBuffering ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: item.isPlaying && !item.isBuffering ? Double(item.rate) : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
         if item.durationMs > 0 {

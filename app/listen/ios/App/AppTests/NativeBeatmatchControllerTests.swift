@@ -305,6 +305,29 @@ final class NativeBeatmatchControllerTests: XCTestCase {
         XCTAssertFalse(controller.isBeatmatching)
     }
 
+    /// Review of phase 6: a plan that changed technique during the preroll never runs with the
+    /// preroll's tempo, even when it reaches the controller.
+    func testAPlanThatStoppedBeingABeatmatchMixesAtItsOwnTempo() throws {
+        prerollInPhase()
+        let adaptive = NativeTransitionPlan.safeFallback(outgoingTrackId: "one", incomingTrackId: "two", durationMs: 4000, reason: "test")
+            .withTiming(outgoingCueMs: 170_000, incomingCueMs: 8104, durationMs: 4000)
+
+        XCTAssertTrue(begin(adaptive))
+
+        XCTAssertFalse(controller.isBeatmatching)
+        XCTAssertEqual(try XCTUnwrap(controller.activeMixState(revision: "r")).mode, "crossfade")
+        XCTAssertEqual(deckB.rate, 1, "back to its own tempo")
+        XCTAssertTrue(deckB.calls.contains("envelope:incoming:8104:4000:0.0"))
+    }
+
+    func testThePrerollBelongsToItsExactPlan() {
+        preroll()
+
+        XCTAssertTrue(controller.isPrerolling(for: beatmatchPlan()))
+        XCTAssertFalse(controller.isPrerolling(for: beatmatchPlan(ratio: 1.02)))
+        XCTAssertFalse(controller.isPrerolling(for: beatmatchPlan(curve: "dj-blend")))
+    }
+
     // MARK: - Tempo after the mix
 
     func testTheMixNeverChangesTheIncomingSpeed() {

@@ -380,6 +380,7 @@ final class NativePlaybackCoordinator {
             NativeTransitionPlan.resolve(payloads, tracks: queue.tracks, fallbackDurationMs: Int64(crossfadeMs))
         )
         if accepted {
+            cancelPrerollIfPlanChanged()
             publishMixState()
             syncMixTicker()
         }
@@ -694,6 +695,7 @@ final class NativePlaybackCoordinator {
 
     private func loadActive(at index: Int, positionMs: Int64) {
         guard let track = queue.track(at: index) else { return }
+        stopTempoRestore()
         cancelTransition("skip")
         cancelHandoff()
         leaveEndedState()
@@ -1097,7 +1099,7 @@ final class NativePlaybackCoordinator {
         if mixController.isTransitionActive || mixController.isPrerolling {
             delayMs = NativeMixTrigger.activeCheckMs
         } else if let plan = pendingMixPlan(), playWhenReady, active.isPlaying {
-            delayMs = mixDecision(plan).nextCheckDelayMs
+            delayMs = prerollAwareDelayMs(plan, mixDecision(plan).nextCheckDelayMs)
         } else {
             return
         }
@@ -1120,6 +1122,7 @@ final class NativePlaybackCoordinator {
             mixController.observeProgress(executionId: mixController.executionId, progress: progress, nowMs: now)
             return
         }
+        cancelPrerollIfPlanChanged()
         guard let plan = pendingMixPlan(), playWhenReady, active.isPlaying else { return }
         if mixController.isPrerolling {
             mixController.measurePhase(now: hostNow())
@@ -1147,6 +1150,31 @@ final class NativePlaybackCoordinator {
         }
     }
 
+    /// The idle ticker sleeps up to a second, but a preroll has only about a second in which it
+    /// can still start: a beatmatch plan also gets a check where its preroll window opens.
+    private func prerollAwareDelayMs(_ plan: NativeTransitionPlan, _ delayMs: Int64) -> Int64 {
+        guard plan.isBeatmatch, !mixController.isPrerolling else { return delayMs }
+        let cueMs = NativeMixTrigger.effectiveCueMs(plan, outgoingDurationMs: active.durationMs)
+        let opensInMs = cueMs - NativeMixController.prerollMs - max(0, active.positionMs)
+        guard opensInMs > 0 else { return delayMs }
+        return max(NativeMixTrigger.activeCheckMs, min(delayMs, opensInMs))
+    }
+
+    /// A preroll belongs to the exact plan it was built from: a refill or `setTransitionPlans`
+    /// that changes the edge's plan cancels it, and the new plan starts over.
+    private func cancelPrerollIfPlanChanged() {
+        guard let preroll = mixController.prerollPlan, pendingMixPlan() != preroll else { return }
+        cancelPreroll()
+    }
+
+    /// A tempo ramp left by the previous mix ends at rate 1 before anything that assumes it:
+    /// a new track, a preroll (whose phase and lead read the outgoing deck at rate 1) or a mix.
+    private func stopTempoRestore() {
+        tempoRestore?.cancel()
+        tempoRestore = nil
+        if active.rate != 1 { active.setRate(1) }
+    }
+
     /// Android's `maybeBeginPreroll`: a beatmatch preroll starts once the outgoing deck is within
     /// `prerollMs` of the cue and the standby waits at the prepare cue.
     private func maybeBeginPreroll(_ plan: NativeTransitionPlan) {
@@ -1158,10 +1186,12 @@ final class NativePlaybackCoordinator {
             positionMs < cueMs - NativeMixTrigger.startSafetyLeadMs,
             isStandbyReady(at: plan.prepareIncomingCueMs)
         else { return }
+        stopTempoRestore()
         _ = mixController.beginPreroll(plan, outgoing: active, incoming: standby, now: hostNow())
     }
 
     private func beginTransition(_ plan: NativeTransitionPlan, durationMs: Int64) {
+        stopTempoRestore()
         let startHostTime = hostNow()
             + CMTime(value: Self.mixStartLeadMs, timescale: 1000)
         let outgoingStartMs = active.itemMs(atHostTime: startHostTime) ?? active.positionMs + Self.mixStartLeadMs
@@ -1429,7 +1459,8 @@ final class NativePlaybackCoordinator {
             isPlaying: playWhenReady && !hasEnded && !hasFailed,
             isBuffering: isBuffering,
             queueIndex: currentIndex,
-            queueCount: queue.count
+            queueCount: queue.count,
+            rate: active.rate
         ))
     }
 
@@ -1834,6 +1865,7 @@ extension NativePlaybackCoordinator {
             }
             let progress = min(1, Float(clock.uptimeMs - startedAtMs) / Float(Self.tempoRestoreMs))
             deck.setRate(from + (1 - from) * progress)
+            syncNowPlaying()
             guard progress < 1 else {
                 tempoRestore = nil
                 return

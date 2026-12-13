@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import XCTest
 @testable import App
 
@@ -21,6 +22,7 @@ final class NativeMixCoordinatorTests: XCTestCase {
     private var scheduler: ManualScheduler!
     private var events: [(name: String, payload: [String: Any])] = []
     private var coordinator: NativePlaybackCoordinator!
+    private var infoCenter: FakeInfoCenter!
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory
@@ -29,6 +31,7 @@ final class NativeMixCoordinatorTests: XCTestCase {
         scheduler = ManualScheduler(clock: clock)
         decks = []
         events = []
+        infoCenter = FakeInfoCenter()
         coordinator = NativePlaybackCoordinator(
             deckFactory: { [unowned self] in
                 let deck = FakeDeck()
@@ -38,7 +41,7 @@ final class NativeMixCoordinatorTests: XCTestCase {
             checkpointStore: PlaybackCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint.json")),
             durableLog: NativeDurableEventLog(fileURL: directory.appendingPathComponent("events.jsonl"), maxEntries: 100),
             audioSession: AudioSessionCoordinator(session: FakeAudioSession(), notificationCenter: NotificationCenter()),
-            nowPlaying: NowPlayingController(infoCenter: FakeInfoCenter(), commands: FakeRemoteCommands(), artworkLoader: FakeArtworkLoader()),
+            nowPlaying: NowPlayingController(infoCenter: infoCenter, commands: FakeRemoteCommands(), artworkLoader: FakeArtworkLoader()),
             networkMonitor: FakeNetworkMonitor(),
             clock: clock,
             scheduler: scheduler
@@ -207,6 +210,97 @@ final class NativeMixCoordinatorTests: XCTestCase {
         XCTAssertEqual(preroll.outgoingCueMs, 171_000)
         XCTAssertEqual(preroll.incomingCueMs, 1040)
         XCTAssertEqual(preroll.prepareIncomingCueMs, 0)
+    }
+
+    // MARK: - Review of phase 6
+
+    func testAPlanChangedDuringThePrerollCancelsIt() throws {
+        let (_, incoming) = try prerolledQueue()
+        var adaptive = beatmatchPlan()
+        adaptive["mode"] = "adaptive"
+        adaptive["incomingTempoRatio"] = 1
+
+        XCTAssertTrue(coordinator.setTransitionPlans(revision: "queue-rev-1", [adaptive]))
+
+        XCTAssertFalse(coordinator.mixController.isPrerolling)
+        XCTAssertEqual(incoming.rate, 1)
+        XCTAssertEqual(deck(holding: "t2")?.loads.last, "t2@0", "prepared again for the new plan")
+    }
+
+    func testTheTempoRestoreEndsBeforeTheNextPreroll() throws {
+        var second = beatmatchPlan()
+        second["outgoingTrackId"] = "t2"
+        second["incomingTrackId"] = "t3"
+        let (outgoing, incoming) = try engagedMixCompleted(nextPlan: second)
+        XCTAssertEqual(incoming.rate, 1.04, accuracy: 0.0001)
+        let next = try XCTUnwrap(deck(holding: "t3"))
+        XCTAssertTrue(next === outgoing)
+        incoming.positionMs = 100_000
+        next.becomeReady()
+        scheduler.advance(byMs: 1000)
+        XCTAssertEqual(next.seeks, [7064])
+        next.send(.seekCompleted)
+        incoming.positionMs = 167_600
+
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertTrue(coordinator.mixController.isPrerolling)
+        XCTAssertEqual(incoming.rate, 1, "the outgoing deck of the preroll runs at rate 1")
+        let speeds = incoming.calls.filter { $0.hasPrefix("speed:") }.count
+        scheduler.advance(byMs: 2000)
+        XCTAssertEqual(incoming.calls.filter { $0.hasPrefix("speed:") }.count, speeds, "and the ramp is over")
+    }
+
+    func testTheTempoRestoreEndsBeforeTheNextCrossfade() throws {
+        let (outgoing, incoming) = try engagedMixCompleted(nextPlan: plan("t2", "t3", outgoingCueMs: 170_000, incomingCueMs: 8000))
+        incoming.positionMs = 100_000
+        outgoing.becomeReady()
+        scheduler.advance(byMs: 1000)
+        XCTAssertEqual(outgoing.seeks, [8000])
+        outgoing.send(.seekCompleted)
+        XCTAssertNotEqual(incoming.rate, 1, "still ramping")
+        incoming.positionMs = 169_450
+
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.rate, 1, "the outgoing envelope runs at rate 1")
+    }
+
+    func testRestartingTheTrackEndsTheTempoRestore() throws {
+        let (_, incoming) = try engagedMixCompleted()
+        XCTAssertEqual(incoming.rate, 1.04, accuracy: 0.0001)
+
+        coordinator.jumpTo(1, autoplay: true)
+        let restarted = try XCTUnwrap(deck(holding: "t2"))
+        let speeds = restarted.calls.filter { $0.hasPrefix("speed:") }.count
+        scheduler.advance(byMs: 2000)
+
+        XCTAssertEqual(coordinator.currentTrack?.id, "t2")
+        XCTAssertEqual(restarted.rate, 1, "the restarted track plays at its own tempo")
+        XCTAssertEqual(restarted.calls.filter { $0.hasPrefix("speed:") }.count, speeds)
+    }
+
+    func testNowPlayingPublishesTheDeckTempo() throws {
+        _ = try engagedMixCompleted()
+
+        XCTAssertEqual(infoCenter.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0, 1.04, accuracy: 0.0001)
+        scheduler.advance(byMs: 4500)
+        XCTAssertEqual(infoCenter.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
+    }
+
+    func testABeatmatchPlanGetsACheckWhereItsPrerollWindowOpens() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [beatmatchPlan()])
+        scheduler.advance(byMs: 1000)
+        incoming.send(.seekCompleted)
+        outgoing.positionMs = 167_400
+        scheduler.advance(byMs: 1000)
+        XCTAssertFalse(coordinator.mixController.isPrerolling)
+
+        outgoing.positionMs = 167_500
+        scheduler.advance(byMs: 100)
+
+        XCTAssertTrue(coordinator.mixController.isPrerolling, "not a second later")
     }
 
     func testAPauseDuringThePrerollReleasesTheStandbyAndPreparesItAgain() throws {
@@ -624,9 +718,26 @@ final class NativeMixCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.currentIndex, 0, line: line)
     }
 
+    /// An engaged t1 → t2 beatmatch run to completion, leaving t2 at 1.04 and its restore running.
+    private func engagedMixCompleted(nextPlan: [String: Any]? = nil) throws -> (FakeDeck, FakeDeck) {
+        var plans = [beatmatchPlan()]
+        if let nextPlan { plans.append(nextPlan) }
+        let (outgoing, incoming) = try prerolledQueue(plans: plans)
+        incoming.startScheduledPlayback()
+        align(outgoing, incoming, outgoingMs: 169_200)
+        scheduler.advance(byMs: 60)
+        align(outgoing, incoming, outgoingMs: 169_450)
+        scheduler.advance(byMs: 20)
+        XCTAssertTrue(coordinator.mixController.isBeatmatching)
+        incoming.envelopeProgress = 1
+        scheduler.advance(byMs: 40)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        return (outgoing, incoming)
+    }
+
     /// t1 → t2 with a beatmatch plan, the standby at its prepare cue and the preroll begun.
-    private func prerolledQueue() throws -> (FakeDeck, FakeDeck) {
-        let (outgoing, incoming) = try playingQueue(count: 3, plans: [beatmatchPlan()])
+    private func prerolledQueue(plans: [[String: Any]]? = nil) throws -> (FakeDeck, FakeDeck) {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: plans ?? [beatmatchPlan()])
         scheduler.advance(byMs: 1000)
         incoming.send(.seekCompleted)
         outgoing.positionMs = 167_600
