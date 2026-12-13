@@ -24,8 +24,9 @@ import XCTest
 ///   depth of the cut on each side of the swap (≤ −15 dB; the shelf gives about −23 dB at 55 Hz).
 /// - Envelopes against each other, without fitted shifts: each deck's 55 Hz level crosses the
 ///   half-way cut at the swap, which each tap computes from its own envelope progress, so the two
-///   crossings must coincide (Android's `bothDecksSwapAtTheSameMoment`; see
-///   `relativeStartThresholdMs`).
+///   crossings must coincide (Android's `bothDecksSwapAtTheSameMoment`). The cut is linear in dB,
+///   so a window averages it above its instantaneous value: each crossing is compared with the
+///   window model's crossing (without that, the two would seem 7–11 ms apart).
 ///   The 700 Hz crossings of 0.5 are reported only: at that slope 0.26 dB of level error moves a
 ///   crossing by about 40 ms.
 ///
@@ -43,10 +44,11 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
     nonisolated static let toneAmplitude: Float = 0.1
     nonisolated static let trackSeconds = 14.0
     nonisolated static let phaseThresholdMs = 10.0
-    /// Phase 5's limit for the two envelopes against each other is 10 ms. A prerolled, stretched
-    /// incoming deck swaps its bass a systematic 5–11 ms before the outgoing one (plan, phase 6),
-    /// so the battery gates at 15 ms until that offset is fixed.
-    nonisolated static let relativeStartThresholdMs = 15.0
+    /// Phase 5's limit for the two envelopes against each other.
+    nonisolated static let relativeStartThresholdMs = 10.0
+    /// Summed bass power over the windows that overlap the swap: a gap there is about −6 dB and a
+    /// doubled bass about +3 dB.
+    nonisolated static let crossoverThresholdDb = 1.5
     nonisolated static let envelopeThresholdDb = 0.5
     nonisolated static let bassThresholdDb = 2.5
 
@@ -68,7 +70,7 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
     static let battery = [
         Case(name: "120-126-equal-power-bass", outgoingBpm: 120, incomingBpm: 126, beatPhaseOffsetMs: 0, curve: "equal-power", bassHandoff: true, handoffProgress: 0.5),
         Case(name: "126-120-dj-blend-bass-offset40", outgoingBpm: 126, incomingBpm: 120, beatPhaseOffsetMs: 40, curve: "dj-blend", bassHandoff: true, handoffProgress: 0.5),
-        Case(name: "120-120-unity-offset20", outgoingBpm: 120, incomingBpm: 120, beatPhaseOffsetMs: 20, curve: "equal-power", bassHandoff: false, handoffProgress: 0.5),
+        Case(name: "120-120-unity-offset20-bass", outgoingBpm: 120, incomingBpm: 120, beatPhaseOffsetMs: 20, curve: "equal-power", bassHandoff: true, handoffProgress: 0.5),
         Case(name: "120-126-dj-blend-bass-offset100-at035", outgoingBpm: 120, incomingBpm: 126, beatPhaseOffsetMs: 100, curve: "dj-blend", bassHandoff: true, handoffProgress: 0.35),
     ]
 
@@ -125,18 +127,25 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
             XCTAssertTrue(result.engaged, "\(testCase.name): the beatmatch engaged")
             XCTAssertGreaterThanOrEqual(result.phaseErrorsMs.count, 4, testCase.name)
             XCTAssertLessThanOrEqual(abs(result.medianPhaseMs), Self.phaseThresholdMs, testCase.name)
-            // Every window of a deck at rate 1; the median for a stretched deck, whose stretcher
-            // alone dips a pure tone by up to a few dB in single windows.
-            XCTAssertLessThanOrEqual(result.envelopeDb.outgoing.worst, Self.envelopeThresholdDb * 2, testCase.name)
+            // A deck at rate 1 is gated on every window. A stretched deck is gated on its median:
+            // the stretcher alone dips a pure tone by several dB in single windows (up to 5 dB
+            // with `.spectral` at 1.05), which says nothing about the envelope or the shelf. The
+            // windows over the bass swap get their own gate, so a gap or a doubled bass there
+            // cannot hide among the 19.
+            XCTAssertLessThanOrEqual(result.envelopeDb.outgoing.worst, Self.envelopeThresholdDb, testCase.name)
             XCTAssertLessThanOrEqual(result.bassDb.outgoing.worst, Self.bassThresholdDb, testCase.name)
-            XCTAssertLessThanOrEqual(result.envelopeDb.incoming.median, Self.envelopeThresholdDb, testCase.name)
-            XCTAssertLessThanOrEqual(result.bassDb.incoming.median, Self.bassThresholdDb / 2, testCase.name)
-            XCTAssertLessThanOrEqual(result.powerDb.median, Self.envelopeThresholdDb / 2, testCase.name)
-            XCTAssertLessThanOrEqual(result.bassPowerDb.median, Self.envelopeThresholdDb, testCase.name)
             if testCase.ratio == 1 {
-                XCTAssertLessThanOrEqual(result.envelopeDb.incoming.worst, Self.envelopeThresholdDb * 2, testCase.name)
+                XCTAssertLessThanOrEqual(result.envelopeDb.incoming.worst, Self.envelopeThresholdDb, testCase.name)
                 XCTAssertLessThanOrEqual(result.bassDb.incoming.worst, Self.bassThresholdDb, testCase.name)
-                XCTAssertLessThanOrEqual(result.powerDb.worst, Self.envelopeThresholdDb, testCase.name)
+                XCTAssertLessThanOrEqual(result.powerDb.worst, Self.envelopeThresholdDb / 2, testCase.name)
+                XCTAssertLessThanOrEqual(result.bassPowerDb.worst, Self.envelopeThresholdDb / 2, testCase.name)
+                XCTAssertLessThanOrEqual(result.crossoverBassPowerDb.worst, Self.crossoverThresholdDb, testCase.name)
+            } else {
+                XCTAssertLessThanOrEqual(result.envelopeDb.incoming.median, Self.envelopeThresholdDb, testCase.name)
+                XCTAssertLessThanOrEqual(result.bassDb.incoming.median, Self.envelopeThresholdDb, testCase.name)
+                XCTAssertLessThanOrEqual(result.powerDb.median, Self.envelopeThresholdDb / 2, testCase.name)
+                XCTAssertLessThanOrEqual(result.bassPowerDb.median, Self.envelopeThresholdDb / 2, testCase.name)
+                XCTAssertLessThanOrEqual(result.crossoverBassPowerDb.median, Self.crossoverThresholdDb / 1.5, testCase.name)
             }
             if testCase.bassHandoff {
                 XCTAssertLessThanOrEqual(abs(result.bassSwapDeltaMs), Self.relativeStartThresholdMs, "\(testCase.name): both decks swap the bass together")
@@ -149,11 +158,14 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
 
     struct Stat {
         let median: Double
+        let p90: Double
         let worst: Double
 
         init(_ values: [Double]) {
             median = values.isEmpty ? 0 : SpikeAnalysis.median(values)
-            worst = values.max() ?? 0
+            let sorted = values.sorted()
+            p90 = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.9).rounded(.down)))]
+            worst = sorted.last ?? 0
         }
     }
 
@@ -174,19 +186,26 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
         /// against the model's, and the 55 Hz crossings of the half-way cut at the bass swap.
         var envelopeCrossingDeltaMs = Double.nan
         var bassSwapDeltaMs = Double.nan
+        /// The same without the window model: what the earlier battery reported.
+        var bassSwapRawDeltaMs = Double.nan
+        /// Summed bass power in the windows that overlap the swap, against the model.
+        var crossoverBassPowerDb = Stat([])
 
         var medianPhaseMs: Double { SpikeAnalysis.median(phaseErrorsMs) }
         var maxPhaseMs: Double { phaseErrorsMs.map(abs).max() ?? .nan }
 
         var summary: String {
             String(
-                format: "%@ engaged=%@ timebasePhase=%.1f | phase median=%.2f max=%.2f n=%d | envelope shift out=%.0f in=%.0f crossings=%.1f ms bassSwap=%.1f ms | stretcher tone=%.2f bass=%.2f dB | envelope out=%.2f/%.2f in=%.2f/%.2f power=%.2f/%.2f | bass out=%.2f/%.2f in=%.2f/%.2f power=%.2f/%.2f | cut before=%.1f after=%.1f",
+                format: "%@ engaged=%@ timebasePhase=%.1f | phase median=%.2f max=%.2f n=%d | envelope shift out=%.0f in=%.0f crossings=%.1f ms bassSwap=%.1f (raw %.1f) ms crossover=%.2f/%.2f dB | stretcher tone=%.2f bass=%.2f dB | envelope out=%.2f/%.2f in=%.2f/%.2f/%.2f power=%.2f/%.2f/%.2f | bass out=%.2f/%.2f in=%.2f/%.2f/%.2f power=%.2f/%.2f/%.2f | cut before=%.1f after=%.1f",
                 name, engaged ? "yes" : "no", timebasePhaseMs, medianPhaseMs, maxPhaseMs, phaseErrorsMs.count,
-                envelopeShiftMs.outgoing, envelopeShiftMs.incoming, envelopeCrossingDeltaMs, bassSwapDeltaMs, stretcherDb.tone, stretcherDb.bass,
-                envelopeDb.outgoing.median, envelopeDb.outgoing.worst, envelopeDb.incoming.median, envelopeDb.incoming.worst,
-                powerDb.median, powerDb.worst,
-                bassDb.outgoing.median, bassDb.outgoing.worst, bassDb.incoming.median, bassDb.incoming.worst,
-                bassPowerDb.median, bassPowerDb.worst,
+                envelopeShiftMs.outgoing, envelopeShiftMs.incoming, envelopeCrossingDeltaMs, bassSwapDeltaMs, bassSwapRawDeltaMs,
+                crossoverBassPowerDb.median, crossoverBassPowerDb.worst, stretcherDb.tone, stretcherDb.bass,
+                envelopeDb.outgoing.median, envelopeDb.outgoing.worst,
+                envelopeDb.incoming.median, envelopeDb.incoming.p90, envelopeDb.incoming.worst,
+                powerDb.median, powerDb.p90, powerDb.worst,
+                bassDb.outgoing.median, bassDb.outgoing.worst,
+                bassDb.incoming.median, bassDb.incoming.p90, bassDb.incoming.worst,
+                bassPowerDb.median, bassPowerDb.p90, bassPowerDb.worst,
                 incomingBassBeforeSwapDb, outgoingBassAfterSwapDb
             )
         }
@@ -199,7 +218,7 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
         let djBlend: Bool
         let bassAt: Float?
 
-        /// RMS over the analysis window at `center` of the deck's envelope and, with `bass` and
+        /// Mean over the analysis window at `center` of the deck's envelope and, with `bass` and
         /// a bass handoff, the shelf's gain at the bass frequency.
         func expected(_ role: MixEnvelope.Role, at center: Double, frequency: Double, bass: Bool) -> Double {
             let half = Capture.window(frequency) / 2
@@ -213,9 +232,10 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
                     let cut = DeckBassHandoff.cutDb(role: role, progress: progress, handoffAt: bassAt)
                     gain *= NativeBeatmatchIntegrationTests.shelfGain(cutDb: cut, frequency: frequency)
                 }
-                sum += gain * gain
+                sum += gain
             }
-            return (sum / Double(points)).squareRoot()
+            // Goertzel over a window measures the mean amplitude, not its RMS.
+            return sum / Double(points)
         }
 
         /// The shift, within ±100 ms, that best lays the measured tone envelope on the model.
@@ -326,14 +346,23 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
         if let bassAt {
             let swap = mixStart + Double(bassAt) * duration
             let half = Self.shelfGain(cutDb: DeckBassRenderState.cutDb / 2, frequency: Self.bassHz)
-            if let rise = Self.crossing(from: swap - 0.3, to: swap + 0.3, target: half, rising: true, {
+            // The cut is linear in dB, so a window averages it above its instantaneous value: each
+            // deck's crossing is compared with the same window model's crossing.
+            let modelRatio = { (role: MixEnvelope.Role, time: Double) in
+                model.expected(role, at: time, frequency: Self.bassHz, bass: true)
+                    / model.expected(role, at: time, frequency: Self.bassHz, bass: false)
+            }
+            if let modelRise = Self.crossing(from: swap - 0.3, to: swap + 0.3, target: half, rising: true, { modelRatio(.incoming, $0) }),
+               let modelFall = Self.crossing(from: swap - 0.3, to: swap + 0.3, target: half, rising: false, { modelRatio(.outgoing, $0) }),
+               let rise = Self.crossing(from: swap - 0.3, to: swap + 0.3, target: half, rising: true, {
                 incoming.level(Self.bassHz, atHost: $0, amplitude: Self.bassAmplitude) / bassReference
                     / model.expected(.incoming, at: $0, frequency: Self.bassHz, bass: false)
             }), let fall = Self.crossing(from: swap - 0.3, to: swap + 0.3, target: half, rising: false, {
                 outgoing.level(Self.bassHz, atHost: $0, amplitude: Self.bassAmplitude)
                     / model.expected(.outgoing, at: $0, frequency: Self.bassHz, bass: false)
             }) {
-                result.bassSwapDeltaMs = (rise - fall) * 1000
+                result.bassSwapRawDeltaMs = (rise - fall) * 1000
+                result.bassSwapDeltaMs = ((rise - modelRise) - (fall - modelFall)) * 1000
             }
         }
 
@@ -341,8 +370,11 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
         var bassErrors = (outgoing: [Double](), incoming: [Double]())
         var powerErrors: [Double] = []
         var bassPowerErrors: [Double] = []
+        var crossoverErrors: [Double] = []
+        let crossoverHalfWidth = Double(DeckBassRenderState.swapFraction) / 2 * duration + Capture.window(Self.bassHz) / 2
         for step in 1...19 {
             let center = mixStart + Double(step) / 20 * duration
+            let inCrossover = bassAt.map { abs(center - (mixStart + Double($0) * duration)) <= crossoverHalfWidth } ?? false
             let toneOut = outgoing.level(Self.toneHz, atHost: center + shiftOut, amplitude: Self.toneAmplitude)
             let toneIn = incoming.level(Self.toneHz, atHost: center + shiftIn, amplitude: Self.toneAmplitude) / toneReference
             let expectedOut = model.expected(.outgoing, at: center, frequency: Self.toneHz, bass: false)
@@ -357,12 +389,14 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
             let expectedBassIn = model.expected(.incoming, at: center, frequency: Self.bassHz, bass: true)
             if expectedBassOut > 0.05 { bassErrors.outgoing.append(abs(Self.db(bassOut / expectedBassOut))) }
             if expectedBassIn > 0.05 { bassErrors.incoming.append(abs(Self.db(bassIn / expectedBassIn))) }
-            bassPowerErrors.append(abs(10 * log10((bassOut * bassOut + bassIn * bassIn) / (expectedBassOut * expectedBassOut + expectedBassIn * expectedBassIn))))
+            let bassPowerError = abs(10 * log10((bassOut * bassOut + bassIn * bassIn) / (expectedBassOut * expectedBassOut + expectedBassIn * expectedBassIn)))
+            if inCrossover { crossoverErrors.append(bassPowerError) } else { bassPowerErrors.append(bassPowerError) }
         }
         result.envelopeDb = (Stat(envelopeErrors.outgoing), Stat(envelopeErrors.incoming))
         result.powerDb = Stat(powerErrors)
         result.bassDb = (Stat(bassErrors.outgoing), Stat(bassErrors.incoming))
         result.bassPowerDb = Stat(bassPowerErrors)
+        result.crossoverBassPowerDb = Stat(crossoverErrors)
         if let bassAt {
             // How far each deck's bass sits below its envelope where the plan cuts it fully.
             let before = mixStart + (Double(bassAt) - 0.15) * duration
