@@ -13,7 +13,7 @@ import { AuthContext } from "@/contexts/auth-context";
 import { clearAuthRuntime } from "@/contexts/auth-runtime";
 import { retireNativeDeviceProfile } from "@/lib/native-device-profile";
 import { revokeOfflineIdentityForServer } from "@/lib/offline-identity";
-import { usesConfigurableServer } from "@/lib/platform";
+import { isCapacitorRuntime, usesConfigurableServer } from "@/lib/platform";
 import {
   getCurrentServer,
   getCurrentServerId,
@@ -25,6 +25,7 @@ import { useAuthOAuthSync } from "@/contexts/use-auth-oauth-sync";
 import { useAuthSession } from "@/contexts/use-auth-session";
 import { useAuthTokenRefresh } from "@/contexts/use-auth-token-refresh";
 import { useListenWarmup } from "@/hooks/use-listen-warmup";
+import { registerInAppNavigator } from "@/lib/in-app-navigation";
 import { reportRuntimeError } from "@/lib/runtime-sentry";
 import { setSentryUser } from "@/lib/sentry";
 
@@ -93,6 +94,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setSentryUser(user?.id ?? null);
   }, [user?.id]);
+
+  // Capacitor reaches /login through the router: reloading the WebView would
+  // drop native playback and the in-memory secure-session state.
+  useEffect(() => {
+    if (!isCapacitorRuntime) return;
+    return registerInAppNavigator((path) => navigate(path, { replace: true }));
+  }, [navigate]);
 
   useAuthOAuthSync({ navigate, refetch });
   useAuthTokenRefresh(user);
