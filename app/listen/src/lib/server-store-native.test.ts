@@ -1,20 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { runtime, secureGet, secureRemove, secureSet } = vi.hoisted(() => ({
-  runtime: { isCapacitorRuntime: true, isTauriRuntime: false },
-  secureGet: vi.fn(),
-  secureRemove: vi.fn(),
-  secureSet: vi.fn(),
-}));
+const { runtime, secureClearPrefix, secureGet, secureRemove, secureSet } =
+  vi.hoisted(() => ({
+    runtime: { isCapacitorRuntime: true, isTauriRuntime: false },
+    secureClearPrefix: vi.fn(),
+    secureGet: vi.fn(),
+    secureRemove: vi.fn(),
+    secureSet: vi.fn(),
+  }));
 
 vi.mock("@/lib/platform", () => ({
   usesConfigurableServer: true,
-  isCapacitorRuntime: runtime.isCapacitorRuntime,
-  isTauriRuntime: runtime.isTauriRuntime,
+  get isCapacitorRuntime() {
+    return runtime.isCapacitorRuntime;
+  },
+  get isTauriRuntime() {
+    return runtime.isTauriRuntime;
+  },
   usesSecureSessionStore: true,
 }));
 
 vi.mock("@/lib/native-secure-session", () => ({
+  clearSecureSessionPrefix: secureClearPrefix,
   getSecureSessionValue: secureGet,
   setSecureSessionValue: secureSet,
   removeSecureSessionValue: secureRemove,
@@ -28,6 +35,7 @@ describe("native server credential migration", () => {
     secureGet.mockResolvedValue(null);
     secureSet.mockResolvedValue(undefined);
     secureRemove.mockResolvedValue(undefined);
+    secureClearPrefix.mockResolvedValue(0);
     runtime.isCapacitorRuntime = true;
     runtime.isTauriRuntime = false;
   });
@@ -704,6 +712,71 @@ describe("native server credential migration", () => {
       await store.waitForPendingSecureSessionWrites();
 
       expect(secureRemove).toHaveBeenCalledWith("crate.session.server-1");
+    });
+  });
+
+  describe("orphaned secure sessions", () => {
+    it("clears crate.session entries when no server registry exists", async () => {
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).toHaveBeenCalledTimes(1);
+      expect(secureClearPrefix).toHaveBeenCalledWith("crate.session.");
+    });
+
+    it.each([
+      ["an empty registry", "[]"],
+      ["a corrupt registry", "{not json"],
+    ])("keeps every entry with %s", async (_label, raw) => {
+      localStorage.setItem("crate-servers", raw);
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+    });
+
+    it("keeps every entry when servers are registered", async () => {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([
+          {
+            id: "server-1",
+            label: "Crate",
+            url: "https://api.example.com",
+            tokenExpiresAt: null,
+          },
+        ]),
+      );
+      secureGet.mockResolvedValue(
+        JSON.stringify({ token: "a", refreshToken: "r", generation: 1 }),
+      );
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+      expect(store.getServerById("server-1")?.refreshToken).toBe("r");
+    });
+
+    it("does not try to list by prefix on Tauri", async () => {
+      runtime.isCapacitorRuntime = false;
+      runtime.isTauriRuntime = true;
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+    });
+
+    it("boots even when the cleanup fails", async () => {
+      secureClearPrefix.mockRejectedValue(new Error("keychain locked"));
+      const store = await import("./server-store");
+
+      await expect(
+        store.bootstrapNativeSessionStore(),
+      ).resolves.toBeUndefined();
     });
   });
 });
