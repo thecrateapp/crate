@@ -13,8 +13,7 @@ import {
   getPlaybackDeliveryPolicyPreference,
   getEffectivePlaybackDeliveryPolicy,
   setPlaybackDeliveryPolicyPreference,
-  getMobileEnhancedAudioPreference,
-  setMobileEnhancedAudioPreference,
+  clearRetiredMobileEnhancedAudioPreference,
   PLAYER_PLAYBACK_PREFS_EVENT,
   getNativeSmartMixEnabledPreference,
   setNativeSmartMixEnabledPreference,
@@ -227,29 +226,12 @@ describe("playback delivery policy", () => {
   });
 });
 
-describe("mobile enhanced audio", () => {
-  it("defaults to false", () => {
-    expect(getMobileEnhancedAudioPreference()).toBe(false);
-  });
-
-  it("reads true", () => {
-    localStorage.setItem("listen-player-mobile-enhanced-audio", "true");
-    expect(getMobileEnhancedAudioPreference()).toBe(true);
-  });
-
-  it("round-trips", () => {
-    setMobileEnhancedAudioPreference(true);
-    expect(getMobileEnhancedAudioPreference()).toBe(true);
-  });
-
-  it("ignores and clears the experimental pipeline on mobile", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 390,
-    });
+describe("retired mobile enhanced audio", () => {
+  it("clears the stored opt-in", () => {
     localStorage.setItem("listen-player-mobile-enhanced-audio", "true");
 
-    expect(getMobileEnhancedAudioPreference()).toBe(false);
+    clearRetiredMobileEnhancedAudioPreference();
+
     expect(
       localStorage.getItem("listen-player-mobile-enhanced-audio"),
     ).toBeNull();
