@@ -21,16 +21,25 @@ guide](https://developers.google.com/cast/docs/ios_sender).
 
 ## Availability behavior
 
-`CrateCastPlugin` is compiled with `canImport(GoogleCast)`. A development
-project build without installed pods remains buildable, but reports
-`visible=false`; Listen hides Cast instead of exposing a control that can only
-fail. The CocoaPods workspace compiles the real sender and enables discovery,
-session creation and playback control.
+`CrateCastPlugin` importa `GoogleCast` sin condiciones: la app solo compila
+desde `App.xcworkspace` con los pods instalados, y `App.xcodeproj` a solas no
+enlaza. `getCapabilities` responde siempre `visible=true` y `available=true`;
+`devicesKnown` refleja si el SDK ya conoce algún receptor, porque el SDK solo
+descubre receptores al abrir el diálogo de Cast y la ausencia de dispositivos
+no debe desactivar el control que lo abre.
 
-`Info.plist` declares `_googlecast._tcp` and a local-network usage description.
-Cast discovery and receiver playback still require validation on a physical
-iPhone and receiver; the simulator build is a compile/link regression gate,
-not a substitute.
+Si el usuario cierra el diálogo sin elegir receptor, `requestSession` se
+resuelve sin sesión al recibir `kGCKUICastDialogDidHideNotification` (tras un
+margen breve en el que no haya ninguna sesión conectándose) en lugar de esperar
+al límite de 60 s.
+
+`Info.plist` declara en `NSBonjourServices` tanto `_googlecast._tcp` como
+`_$(CRATE_CAST_RECEIVER_APP_ID)._googlecast._tcp`, el servicio del receptor
+configurado, junto con la descripción de uso de la red local (traducida en
+`es.lproj/InfoPlist.strings`). El descubrimiento y la reproducción en un
+receptor siguen necesitando validación en un iPhone y un receptor físicos; la
+build de simulador es una barrera de regresión de compilación y enlazado, no un
+sustituto.
 
 ## Receiver application ID and native contract
 
@@ -41,10 +50,19 @@ registered 8-character Crate receiver ID. It must match the
 `VITE_CAST_RECEIVER_APP_ID` compiled into the Listen web bundle and the API
 receiver configuration.
 
-GitHub Actions reads the public `CAST_RECEIVER_APP_ID` and
-`CAST_CUSTOM_RECEIVER_ENABLED` repository variables, injects them into both
-the Capacitor bundle and Xcode, and fails tagged builds when custom Cast is not
-enabled or still uses the Default Media Receiver ID.
+GitHub Actions lee las variables públicas del repositorio `CAST_RECEIVER_APP_ID`
+y `CAST_CUSTOM_RECEIVER_ENABLED` y las inyecta en el bundle de Capacitor y en
+Xcode. Dos comprobaciones protegen el ID:
+
+- `scripts/assert-release-mobile-config.mjs` se ejecuta en todas las builds. En
+  un tag `v*` (`CRATE_REQUIRE_CUSTOM_CAST_RECEIVER=true`), y solo si
+  `VITE_CAST_CUSTOM_RECEIVER_ENABLED=true`, exige un ID registrado de 8
+  caracteres, distinto del Default Media Receiver (`CC1AD845`) e igual en el
+  bundle web y en Xcode. Con el receptor propio desactivado, un tag se construye
+  con el receptor por defecto.
+- Una fase de build del proyecto de Xcode rechaza una build `Release` cuyo ID
+  esté vacío, sea `CC1AD845` o no tenga 8 caracteres alfanuméricos, salvo con
+  `CRATE_ALLOW_DEFAULT_CAST_RECEIVER=YES`, que pasa el job de SideStore.
 
 The Capacitor bridge loads the complete receiver-owned queue, preserves Crate
 stable item IDs in media `customData`, and exposes queue mutation, navigation,
@@ -84,13 +102,39 @@ likely route.
 `.github/workflows/build-ios.yml`:
 
 - tests the TypeScript Cast, MediaSession, secure-store and callback contracts;
-- executes an isolated Keychain set/get/list/remove contract using the same
-  `CrateSecureSessionStore` compiled into the app;
 - builds and syncs the local Capacitor bundle;
-- installs the locked CocoaPods graph;
+- instala el grafo bloqueado de CocoaPods con la versión que escribió
+  `Podfile.lock` (`COCOAPODS_VERSION`, 1.17.0);
+- ejecuta XCTest en un simulador de iPhone 13 (`scripts/test-ios.sh`), que
+  incluye el contrato del Keychain de `CrateSecureSessionStore` y las
+  comprobaciones del bundle de `AppConfigurationTests` (privacy manifest,
+  Bonjour, declaración de cifrado, cadenas en español);
 - builds `App.xcworkspace` for a generic iOS simulator with signing disabled;
 - maps the stable `MAJOR.MINOR.PATCH` portion of a tag to
   `MARKETING_VERSION`, using the run number for `CURRENT_PROJECT_VERSION`.
+
+Cada action está fijada al SHA de un commit, con su versión en un comentario. El
+workflow es de solo lectura (`permissions: contents: read`); solo
+`sidestore-ipa`, que adjunta los ficheros de la release, tiene
+`contents: write`.
+
+## Configuración para App Store
+
+- `App/PrivacyInfo.xcprivacy` declara las APIs de razón requerida del código
+  propio (tiempo desde el arranque 35F9.1, fechas de ficheros C617.1,
+  UserDefaults CA92.1), `NSPrivacyTracking=false` y los datos que recoge Sentry
+  (crashes, rendimiento y diagnósticos vinculados al user id de Crate). Google
+  Cast es un framework estático cuyo manifest no llega al bundle, así que sus
+  declaraciones se suman al de la app. Capacitor y Sentry Cocoa traen el suyo.
+- `ITSAppUsesNonExemptEncryption=false`: la app solo usa el HTTPS del sistema
+  (URLSession, WebKit) y SHA-256 como hash de claves de caché.
+- Universal links: `Debug` firma con `App.Debug.entitlements`, que también
+  incluye `listen.dev.lespedants.org`; `Release` firma con `App.entitlements`,
+  solo con producción.
+- El Keychain sobrevive a la desinstalación. `CrateSessionInstallGuard` borra
+  `crate.session.*` y `crate.oauth.*` en el primer arranque de una instalación
+  limpia (sin la marca en UserDefaults ni datos de WebKit u offline en el
+  contenedor) y adopta las actualizaciones desde versiones sin la marca.
 
 Distribution archive/signing stays in the protected release environment and
 must use Apple credentials stored as GitHub secrets. No Apple credential or
@@ -116,8 +160,13 @@ ID. The `sidestore-ipa` job in `build-ios.yml` produces them.
   ships with the default receiver for the same reason. Remove the flag when the custom
   receiver goes live.
 - The job runs on pull requests that touch the workflow and uploads the IPA as an
-  artifact; it attaches to the release only on `v*` tags, and passes `files:` with no
-  `body` so it does not overwrite the Android job's release notes.
+  artifact; it attaches to the release only on `v*` tags. Como todas las subidas
+  a la release, lee el cuerpo de `docs/releases/<tag>.md` (`body_path`), así que
+  los jobs nunca discrepan en las notas
+  (`app/tests/test_release_notes_workflows.py`).
+- En los tags `v*` sube a Sentry (`crate-listen`) los dSYM del archive con
+  `sentry-cli debug-files upload` si existe `SENTRY_AUTH_TOKEN`; sin el secret,
+  o si Sentry los rechaza, deja un aviso y la release se publica igual.
 - `IOS_SOURCE_PUBLISHED` in `app/web/src/lib/downloads.ts` keeps the iOS section on
   `/apps` in a "next release" state. Flip it once a tag has published the IPA.
 
