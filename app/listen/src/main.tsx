@@ -16,16 +16,8 @@ import {
 import { shouldRegisterServiceWorker } from "./lib/platform";
 import { initRuntimeSentry, reportRuntimeError } from "./lib/runtime-sentry";
 import { installStaleChunkReload } from "./lib/stale-chunk-reload";
-import {
-  bootstrapNativeSessionStore,
-  clearCorruptSecureSession,
-  findSecureSessionCorruptError,
-  getServerById,
-} from "./lib/server-store";
-import {
-  loadSecureSessionErrorCopy,
-  renderSecureSessionError,
-} from "./lib/secure-session-error";
+import { bootstrapNativeSessionStore } from "./lib/server-store";
+import { renderSecureSessionRecovery } from "./lib/secure-session-recovery";
 import { syncThemeColor } from "./lib/theme-color";
 import { applyCrateIdentity } from "@crate/ui/lib/crate-identity";
 import { initializeUiPreferences } from "@crate/ui/lib/interface-preferences";
@@ -85,23 +77,6 @@ function renderApp(): void {
       <ListenToaster />
     </BrowserRouter>,
   );
-}
-
-async function renderSecureSessionRecovery(
-  root: HTMLElement,
-  error: unknown,
-): Promise<void> {
-  const copy = await loadSecureSessionErrorCopy(resolveBootLocale());
-  const corrupt = findSecureSessionCorruptError(error);
-  renderSecureSessionError(root, {
-    copy,
-    corruptServer: corrupt
-      ? {
-          label: getServerById(corrupt.serverId)?.label ?? corrupt.serverId,
-          clear: () => clearCorruptSecureSession(corrupt.serverId),
-        }
-      : undefined,
-  });
 }
 
 async function bootstrap(): Promise<void> {
