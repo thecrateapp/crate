@@ -57,6 +57,9 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     private let makeCoordinator: @MainActor () throws -> NativePlaybackCoordinator
     @MainActor private(set) var coordinator: NativePlaybackCoordinator?
     private var lifecycleObservers: [NSObjectProtocol] = []
+    private var protectedDataObserver: NSObjectProtocol?
+    /// `coordinator` for `deinit`, which is not isolated to main; written once, on main.
+    nonisolated(unsafe) private var startedCoordinator: NativePlaybackCoordinator?
 
     init(makeCoordinator: @escaping @MainActor () throws -> NativePlaybackCoordinator) {
         self.makeCoordinator = makeCoordinator
@@ -70,20 +73,42 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     override func load() {
         super.load()
         performOnMain {
-            MainActor.assumeIsolated { self.startCoordinator() }
+            MainActor.assumeIsolated {
+                self.observeProtectedData()
+                self.startCoordinator()
+            }
         }
     }
 
+    /// The engine's storage can be unreadable before the first unlock after a reboot, when the
+    /// app may launch in the background. A failed start is retried when protected data becomes
+    /// available and on the next method call, and emits `ready` once it succeeds.
     @MainActor
-    func startCoordinator() {
-        guard coordinator == nil, let coordinator = try? makeCoordinator() else { return }
+    @discardableResult
+    func startCoordinator() -> NativePlaybackCoordinator? {
+        if let coordinator { return coordinator }
+        guard let coordinator = try? makeCoordinator() else { return nil }
         self.coordinator = coordinator
+        startedCoordinator = coordinator
         observeLifecycle(coordinator)
         coordinator.restoreCheckpoint()
         coordinator.setEventSink { [weak self] name, payload in
             self?.deliver(name, payload) ?? false
         }
         emit("ready", coordinator.snapshot())
+        return coordinator
+    }
+
+    @MainActor
+    private func observeProtectedData() {
+        guard protectedDataObserver == nil else { return }
+        protectedDataObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.startCoordinator() }
+        }
     }
 
     @MainActor
@@ -102,8 +127,13 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The plugin owns the engine: releasing it (the bridge going away) stops playback and
+    /// releases the audio session, Now Playing and the prefetcher's session on main.
     deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        protectedDataObserver.map(NotificationCenter.default.removeObserver)
+        guard let coordinator = startedCoordinator else { return }
+        performOnMain { MainActor.assumeIsolated { coordinator.shutdown() } }
     }
 
     private func deliver(_ name: String, _ payload: [String: Any]) -> Bool {
@@ -379,7 +409,7 @@ class CrateNativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         performOnMain {
             MainActor.assumeIsolated {
-                guard let coordinator = self.coordinator else {
+                guard let coordinator = self.startCoordinator() else {
                     call.reject("Native playback is not ready")
                     return
                 }

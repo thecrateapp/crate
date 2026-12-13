@@ -158,6 +158,49 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
         XCTAssertEqual(capabilities.data?["platform"] as? String, "ios")
     }
 
+    func testAnEngineThatCouldNotStartIsRetriedOnTheNextCallAndAnnouncesReady() async throws {
+        var failures = 1
+        let working = makePlugin(start: false)
+        plugin = CrateNativePlaybackPlugin(makeCoordinator: { [unowned working] in
+            if failures > 0 {
+                failures -= 1
+                throw CocoaError(.fileReadNoPermission)
+            }
+            return try XCTUnwrap(working.startCoordinator())
+        })
+        plugin.eventListeners = NSMutableDictionary()
+        XCTAssertNil(plugin.startCoordinator(), "protected data is not available yet")
+        await listen("ready")
+
+        let state = await invoke("getState")
+
+        XCTAssertFalse(state.rejected)
+        XCTAssertEqual(state.data?["playbackState"] as? String, "idle")
+        XCTAssertNotNil(plugin.coordinator)
+        XCTAssertEqual(received.filter { $0.name == "ready" }.count, 1)
+    }
+
+    func testProtectedDataBecomingAvailableStartsAnEngineThatFailed() async throws {
+        var failures = 1
+        let working = makePlugin(start: false)
+        plugin = CrateNativePlaybackPlugin(makeCoordinator: { [unowned working] in
+            if failures > 0 {
+                failures -= 1
+                throw CocoaError(.fileReadNoPermission)
+            }
+            return try XCTUnwrap(working.startCoordinator())
+        })
+        plugin.eventListeners = NSMutableDictionary()
+        plugin.load()
+        await drainMainQueue()
+        XCTAssertNil(plugin.coordinator)
+
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        await drainMainQueue()
+
+        XCTAssertNotNil(plugin.coordinator)
+    }
+
     func testTheOutputPickerResolvesWithoutAHostView() async {
         let result = await invoke("showOutputPicker", ["accessibilityLabel": "label"])
 
