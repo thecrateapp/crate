@@ -1352,12 +1352,12 @@ M4 Pro). Cuatro transiciones por el coordinador y dos `NativeDeck` reales contra
 de la fase 1. Pistas generadas en el test, de 14 s: clics de 5 ms a 3 kHz en cada pulso sobre
 55 Hz y 700 Hz. Planes de 4 s con cue saliente a 6 s y entrante a 2 s:
 
-| Caso      | Ratio | Offset | Curva       | Graves             |
-| --------- | ----- | ------ | ----------- | ------------------ |
-| 120 → 126 | 0,952 | 0 ms   | equal-power | `balanced` en 0,5  |
-| 126 → 120 | 1,05  | 40 ms  | dj-blend    | `balanced` en 0,5  |
-| 120 → 120 | 1     | 20 ms  | equal-power | sin graves         |
-| 120 → 126 | 0,952 | 100 ms | dj-blend    | `balanced` en 0,35 |
+| Caso      | Ratio | Offset | Curva       | Graves                                |
+| --------- | ----- | ------ | ----------- | ------------------------------------- |
+| 120 → 126 | 0,952 | 0 ms   | equal-power | `balanced` en 0,5                     |
+| 126 → 120 | 1,05  | 40 ms  | dj-blend    | `balanced` en 0,5                     |
+| 120 → 120 | 1     | 20 ms  | equal-power | `balanced` en 0,5 (desde la revisión) |
+| 120 → 126 | 0,952 | 100 ms | dj-blend    | `balanced` en 0,35                    |
 
 Método, basado en el contenido como en el spike (§2):
 
@@ -1375,14 +1375,13 @@ Método, basado en el contenido como en el spike (§2):
 - Desfase entre envolventes, sin desplazamientos ajustados:
   - Cruce de los graves: el momento en que el nivel a 55 Hz de cada deck pasa por el corte medio
     (−12 dB). Cada tap lo calcula con su propio progreso, así que en los dos decks debe caer a la
-    vez (`bothDecksSwapAtTheSameMoment` de Android). La pendiente del cruce es de unos 0,075 dB/ms,
-    así que es una medida bien condicionada.
+    vez (`bothDecksSwapAtTheSameMoment` de Android). Desde la revisión, cada cruce se compara con
+    el del mismo modelo de ventana (véase «Revisión de la fase 6»).
   - Cruces a 700 Hz por 0,5: solo informativos. Con esa pendiente, 0,26 dB de error de nivel mueven
     el cruce unos 40 ms.
 
-Solo la fase tiene umbral del diseño (§3). Los demás umbrales son propios de esta batería. Los de
-las peores ventanas de los decks estirados se quitaron después de una ejecución que los superó
-(abajo); desde entonces se comprueba su mediana.
+Solo la fase tiene umbral del diseño (§3). Los demás umbrales son propios de esta batería; los de
+la revisión están en «Revisión de la fase 6».
 
 Resultados con `.spectral` (dos ejecuciones; el peor valor de las dos). Umbral: (D) del diseño,
 (P) propio de la batería:
@@ -1404,8 +1403,8 @@ Resultados con `.spectral` (dos ejecuciones; el peor valor de las dos). Umbral: 
 Las peores ventanas de los graves están en el propio cruce, donde la ventana de 200 ms promedia
 un corte que cambia cada 10 ms.
 
-Cruce de los graves, entrante menos saliente, en cinco ejecuciones (umbral (P) de 15 ms; el de la
-fase 5 para el arranque relativo era 10 ms):
+Cruce de los graves, entrante menos saliente, en cinco ejecuciones antes de la revisión, sin
+corregir el sesgo de la ventana (por eso valían −5 a −11 ms; véase la revisión):
 
 | Caso       | Ejecuciones                           |
 | ---------- | ------------------------------------- |
@@ -1437,15 +1436,9 @@ Hallazgos:
 - **Adelanto del `timeRange`.** A rate 1 y con `.timeDomain`, el `timeRange` del tap va unos 29 ms
   por delante del contenido (±4 ms); a 0,952, unos 18 ms. Como la envolvente se ancla en él,
   empieza antes de lo que marca la rejilla de pulsos.
-- **Desfase entre envolventes (abierto).** Con el entrante prerolado y estirado, el cruce de los
-  graves del entrante llega 5–11 ms antes que el del saliente; es sistemático, en los dos
-  sentidos del ratio. Supera a veces los 10 ms de la fase 5 (−10,6 ms en una de cinco
-  ejecuciones), así que la batería lo comprueba a 15 ms.
-  - Causa probable: el ancla en `timeRange` de un deck que ya suena a otro rate (véase el punto
-    anterior). No está corregido.
-  - La potencia sumada no lo nota (≤ 0,1 dB de mediana) y la fase de los pulsos no depende de él.
-  - Corregirlo pide anclar la envolvente de otra forma (por ejemplo, por host time de los
-    callbacks): decisión para Diego.
+- **Desfase entre envolventes (corregido en la revisión: era del estimador).** La primera versión
+  de esta nota atribuía al ancla de la envolvente un desfase de 5–11 ms en el cruce de los graves.
+  Era un sesgo del estimador del test, no del motor (véase «Revisión de la fase 6»).
 - **El estirador cambia el nivel.** `.timeDomain` pierde 1,2–1,7 dB a 55 Hz en el deck estirado y
   hace caer un tono puro unos dB en ventanas sueltas.
 
@@ -1548,13 +1541,78 @@ D-10 ya estaba en la tabla y sigue siendo la comprobación de dispositivo de est
 
 Resultado:
 
+**Revisión de la fase 6 (2026-12-13).** Una revisión independiente encontró los puntos de abajo,
+todos comprobados en el código. Cada arreglo tiene un test que falla sin él: 11 mutaciones, todas
+detectadas; una sobrevivió en la primera pasada y se cerró con un test.
+
+- **Alto: plan cambiado durante el preroll.** `isPrerolling(for:)` comparaba solo la arista, y
+  `setTransitionPlans` no cancelaba el preroll. Un relleno que pasaba la arista a `adaptive`
+  mezclaba con el preroll del plan viejo:
+  - `mixState` decía `beatmatch`;
+  - la envolvente entrante iba al 1,04;
+  - la pista nueva se quedaba en 1,04.
+
+  Arreglo:
+  - el preroll pertenece a su plan exacto;
+  - `setTransitionPlans` y cada tick lo cancelan si el plan pendiente cambió;
+  - `beginTransition` exige un `beatmatch` con el ratio del preroll y lo usa;
+  - sin enganche, todo entrante que no esté a rate 1 vuelve a 1.
+
+- **Medio: la rampa de tempo no se coordinaba.** Ahora termina en rate 1 antes de un preroll, de
+  una mezcla y de cargar una pista. Antes, un `jumpTo` a la misma pista la dejaba en torno a 0,97
+  hasta 4 s.
+- **Medio: umbrales relajados de la batería.** Vuelven a ser estrictos:
+  - Decks a rate 1 (todos los salientes y el caso 120→120): todas las ventanas. Envolvente
+    ≤ 0,5 dB, potencias ≤ 0,25 dB y graves ≤ 2,5 dB.
+  - Deck estirado: mediana. El propio `.spectral` a 1,05 hunde el tono puro hasta 5 dB en
+    ventanas sueltas (p90 de 1,3–2,8 dB), y eso no depende de la envolvente.
+  - Ventanas que solapan el cruce de los graves: puerta propia sobre la potencia de graves sumada
+    (peor ≤ 1,5 dB a rate 1, mediana ≤ 1 dB estirado). Un hueco da unos −6 dB y un bajo doble unos
+    +3 dB.
+  - El caso 120→120 lleva ahora bass handoff, para separar el arranque del estirador.
+- **Cruce de graves: era el estimador.** El corte es lineal en dB, así que es convexo en
+  amplitud. El Goertzel de 200 ms lo promedia por encima del valor instantáneo, y el umbral del
+  cruce era instantáneo: el entrante cruzaba antes y el saliente después, aunque los dos
+  progresos fueran idénticos.
+  - Ahora el modelo promedia la amplitud como el Goertzel (media, no RMS) y cada cruce se compara
+    con el cruce del modelo.
+  - Corregido, el desfase entre decks queda entre −1,9 y 4,6 ms en 5 ejecuciones y 4 casos (sin
+    corregir, −6 a −11 ms, también a 120→120). Vuelve el umbral de 10 ms.
+  - No hace falta medir el adelanto del `timeRange` por deck.
+- **Bajo: trigger antes del arranque programado.** Si llega antes de que el preroll arranque,
+  el entrante entra desde el cue de preparación, hasta 1 s antes. Se mantiene: Android hace lo
+  mismo (`releaseHold` suelta el deck en el cue de preparación; caso
+  `aPrerollThatNeverStartedReleasesTheHeldDeck`) y el encargo pide su semántica.
+- **Bajo: ventana del preroll.** El ticker inactivo dormía hasta 1 s y la ventana útil es de
+  unos 1,1 s. Un plan `beatmatch` recibe ahora una comprobación justo donde se abre el preroll
+  (en el coordinador; `NativeMixTrigger` sigue siendo el port de Android).
+- **Bajo: Now Playing.** Publica el rate del deck activo, también en cada paso de la rampa.
+
+Batería tras la revisión (`.spectral`, 5 ejecuciones):
+
+| Medida                                 | Umbral                       | Peor valor |
+| -------------------------------------- | ---------------------------- | ---------- |
+| Fase, mediana                          | ≤ 10 ms (D)                  | 6,2 ms     |
+| Cruce de graves corregido              | ≤ 10 ms (P)                  | 4,6 ms     |
+| Envolvente saliente, peor ventana      | ≤ 0,5 dB (P)                 | 0,35 dB    |
+| Ventanas del cruce, potencia de graves | ≤ 1,5 dB a rate 1, peor (P)  | 1,21 dB    |
+| Ventanas del cruce, potencia de graves | ≤ 1 dB estirado, mediana (P) | 0,75 dB    |
+| Corte                                  | ≤ −15 dB (P)                 | −22,4 dB   |
+
+Tests nuevos:
+
+- `NativeBeatmatchControllerTests`: plan exacto del preroll y plan que dejó de ser beatmatch.
+- `NativeMixCoordinatorTests`: plan cambiado durante el preroll; rampa antes del siguiente preroll
+  y del siguiente crossfade; `jumpTo` a la misma pista; Now Playing con el tempo; comprobación en
+  la apertura de la ventana.
+
+XCTest completo: 465 tests en verde, 1 omitido (457 antes de la revisión).
+
 **Pendiente para Diego:**
 
 - La prueba manual de arriba y las de las fases 3 a 5.
 - Las filas de dispositivo D-05 (CPU de `.spectral`; si no cabe, cambiar
   `NativeStartSchedule.stretchAlgorithm` a `.timeDomain`), D-10 y D-12.
-- Decidir si se corrige el desfase de 5–11 ms entre las envolventes con el entrante estirado
-  (hallazgos de la fase 6); hasta entonces la batería lo comprueba a 15 ms.
 
 ---
 
