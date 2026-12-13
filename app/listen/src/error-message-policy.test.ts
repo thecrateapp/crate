@@ -20,13 +20,16 @@ function productionSourceFiles(directory: string): string[] {
   });
 }
 
-/** The argument list of every notify.error(...) call, balanced on parentheses. */
-function notifyErrorArguments(source: string): string[] {
+const NOTIFY_CALL = /notify\.(?:error|info|warning)\(/g;
+
+/** Every notify.error/info/warning(...) call, balanced on parentheses. */
+function notifyCalls(source: string): string[] {
   const calls: string[] = [];
-  let index = source.indexOf("notify.error(");
-  while (index !== -1) {
+  for (const match of source.matchAll(NOTIFY_CALL)) {
+    const index = match.index ?? 0;
+    const open = index + match[0].length - 1;
     let depth = 0;
-    let end = index + "notify.error".length;
+    let end = open;
     for (; end < source.length; end += 1) {
       if (source[end] === "(") depth += 1;
       if (source[end] === ")") {
@@ -35,17 +38,16 @@ function notifyErrorArguments(source: string): string[] {
       }
     }
     calls.push(source.slice(index, end + 1));
-    index = source.indexOf("notify.error(", end);
   }
   return calls;
 }
 
 describe("error message policy", () => {
-  it("never shows a raw error message in an error toast", () => {
+  it("never shows a raw error message in a toast", () => {
     const offenders = productionSourceFiles(SOURCE_ROOT).flatMap((path) =>
-      notifyErrorArguments(readFileSync(path, "utf8"))
+      notifyCalls(readFileSync(path, "utf8"))
         .filter((call) =>
-          /\.message\b|\.error\b/.test(call.slice("notify.error".length)),
+          /\.message\b|\.error\b/.test(call.slice(call.indexOf("("))),
         )
         .map((call) => `${relative(SOURCE_ROOT, path)}: ${call}`),
     );

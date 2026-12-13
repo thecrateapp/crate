@@ -157,7 +157,8 @@ export function PlaybackTargetMenu({
             : targetContextRef.current;
         const result = await selectPlaybackTarget(target, context);
         if (!result.ok) {
-          notify.info(result.message || t("player.output.unavailableToast"));
+          // result.message is an English diagnostic from the target provider.
+          notify.info(t("player.output.unavailableToast"));
           return false;
         }
         runRefreshTargets();
@@ -183,7 +184,7 @@ export function PlaybackTargetMenu({
             ? await disconnectCastSession()
             : await stopCastSession();
         if (!result.ok) {
-          notify.info(result.message || t("player.output.cast.actionFailed"));
+          notify.info(t("player.output.cast.actionFailed"));
           return false;
         }
         runRefreshTargets();
