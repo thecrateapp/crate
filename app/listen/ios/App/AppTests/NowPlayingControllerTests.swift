@@ -55,6 +55,34 @@ final class NowPlayingControllerTests: XCTestCase {
         XCTAssertEqual(artwork.requests.count, 1)
     }
 
+    func testFailedArtworkIsNotRequestedAgainUntilItsUrlOrCredentialChanges() async {
+        controller.activate { _ in true }
+        controller.update(item())
+        artwork.complete(with: nil)
+        await drainMainQueue()
+
+        controller.update(item(isPlaying: false))
+        controller.update(item())
+        XCTAssertEqual(artwork.requests.count, 1, "every state change republishes Now Playing")
+        XCTAssertNotNil(infoCenter.nowPlayingInfo, "the rest of Now Playing still publishes")
+
+        controller.update(item(authorization: "Bearer renewed"))
+        XCTAssertEqual(artwork.requests.count, 2, "a renewed credential retries")
+        controller.update(item(artwork: "https://api.example/api/albums/2/cover"))
+        XCTAssertEqual(artwork.requests.count, 3)
+    }
+
+    func testUndecodableArtworkCountsAsFailed() async {
+        controller.activate { _ in true }
+        controller.update(item())
+        artwork.complete(with: Data("<html>".utf8))
+        await drainMainQueue()
+
+        controller.update(item())
+        XCTAssertEqual(artwork.requests.count, 1)
+        XCTAssertNil(infoCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
+    }
+
     func testArtworkAuthorizationGoesOnlyToATrustedOrigin() {
         controller.activate { _ in true }
         controller.update(item(artwork: "http://api.example/api/albums/1/cover"))
@@ -162,7 +190,8 @@ final class NowPlayingControllerTests: XCTestCase {
     private func item(
         isPlaying: Bool = true,
         isBuffering: Bool = false,
-        artwork: String = "https://api.example/api/albums/1/cover"
+        artwork: String = "https://api.example/api/albums/1/cover",
+        authorization: String = "Bearer art"
     ) -> NowPlayingItem {
         NowPlayingItem(
             trackId: "t1",
@@ -170,7 +199,7 @@ final class NowPlayingControllerTests: XCTestCase {
             artist: "Artist",
             album: "Album",
             artwork: artwork,
-            artworkAuthorization: "Bearer art",
+            artworkAuthorization: authorization,
             durationMs: 180_000,
             positionMs: 12_500,
             isPlaying: isPlaying,

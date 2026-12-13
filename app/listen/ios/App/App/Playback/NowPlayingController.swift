@@ -151,6 +151,10 @@ final class NowPlayingController {
     private var artworkState: MediaSessionArtworkState
     private var cachedArtworkUrl: String?
     private var cachedArtwork: MPMediaItemArtwork?
+    /// The last artwork that could not be loaded or decoded, with the credential it was asked
+    /// with. Every state change republishes Now Playing; it is not requested again until the URL
+    /// or the credential changes.
+    private var failedArtwork: (url: String, authorization: String)?
     private var item: NowPlayingItem?
     private(set) var isActive = false
 
@@ -177,6 +181,7 @@ final class NowPlayingController {
         isActive = false
         commands.unregister()
         artworkState.stop()
+        failedArtwork = nil
         item = nil
         infoCenter.nowPlayingInfo = nil
     }
@@ -195,6 +200,10 @@ final class NowPlayingController {
             infoCenter.nowPlayingInfo = Self.info(for: item, artwork: cachedArtwork)
         } else {
             infoCenter.nowPlayingInfo = Self.info(for: item, artwork: nil)
+            if let failedArtwork, failedArtwork.url == item.artwork, failedArtwork.authorization == item.artworkAuthorization {
+                artworkState.cancelPendingRequest()
+                return
+            }
             loadArtwork(for: item)
         }
     }
@@ -230,16 +239,22 @@ final class NowPlayingController {
         if !item.artworkAuthorization.isEmpty, NativeTrustedOrigin.isTrusted(request.url) {
             urlRequest.setValue(item.artworkAuthorization, forHTTPHeaderField: "Authorization")
         }
+        let authorization = item.artworkAuthorization
         artworkLoader.load(urlRequest) { [weak self] data in
             let image = data.flatMap { ArtworkDownsampler.decode(data: $0) }.map(UIImage.init(cgImage:))
             enqueueOnMainActor {
-                self?.artworkLoaded(image, request: request)
+                self?.artworkLoaded(image, request: request, authorization: authorization)
             }
         }
     }
 
-    private func artworkLoaded(_ image: UIImage?, request: MediaSessionArtworkRequest) {
-        guard isActive, artworkState.complete(request), let image else { return }
+    private func artworkLoaded(_ image: UIImage?, request: MediaSessionArtworkRequest, authorization: String) {
+        guard isActive, artworkState.complete(request) else { return }
+        guard let image else {
+            failedArtwork = (request.urlString, authorization)
+            return
+        }
+        failedArtwork = nil
         let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         cachedArtworkUrl = request.urlString
         cachedArtwork = artwork
