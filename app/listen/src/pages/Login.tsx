@@ -13,6 +13,7 @@ import {
   type TauriAuthDiagnostic,
 } from "@/lib/tauri-auth-diagnostic";
 import { waitForPendingSecureSessionWrites } from "@/lib/server-store";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 export function Login() {
   const navigate = useNavigate();
@@ -83,16 +84,14 @@ export function Login() {
       await refetch();
       navigate(returnTo, { replace: true });
     } catch (err) {
-      if (err instanceof ApiError) {
-        try {
-          const parsed = JSON.parse(err.message);
-          setError(parsed.detail || t("auth.login.invalidCredentials"));
-        } catch {
-          setError(err.message || t("auth.login.invalidCredentials"));
-        }
-      } else {
-        setError(t("auth.login.connectionError"));
-      }
+      // The API detail is English diagnostics; the UI maps the status instead.
+      setError(
+        err instanceof ApiError
+          ? err.status === 400 || err.status === 401
+            ? t("auth.login.invalidCredentials")
+            : userFacingErrorMessage(err, t, "auth.login.invalidCredentials")
+          : userFacingErrorMessage(err, t, "auth.login.connectionError"),
+      );
     } finally {
       setSubmitting(false);
     }

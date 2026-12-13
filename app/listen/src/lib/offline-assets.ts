@@ -27,6 +27,7 @@ import {
 } from "@/lib/offline-native-assets";
 import type { OfflineItemState, OfflineManifestTrack } from "./offline-model";
 import { getOfflineCacheName } from "./offline-storage";
+import { UserFacingError } from "@/lib/user-facing-error";
 import { nativeBackgroundDownloadsAvailable } from "@/lib/offline-native-downloads";
 import { waitForOfflineTransferPermission } from "@/lib/offline-scheduler";
 import type { OfflineTrackIdentityInput } from "./offline-track-identity";
@@ -119,7 +120,10 @@ export async function ensureOfflineStorageBudget(
       currentBytes + pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES >
       NATIVE_OFFLINE_SOFT_LIMIT_BYTES
     ) {
-      throw new Error("Offline copies are above the native storage budget");
+      throw new UserFacingError(
+        "offline_storage_budget",
+        "Offline copies are above the native storage budget",
+      );
     }
     return;
   }
@@ -132,12 +136,18 @@ export async function ensureOfflineStorageBudget(
     usage + pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES >
       IOS_BROWSER_OFFLINE_SOFT_LIMIT_BYTES
   ) {
-    throw new Error("Offline copies are above the iOS browser storage budget");
+    throw new UserFacingError(
+      "offline_storage_budget",
+      "Offline copies are above the iOS browser storage budget",
+    );
   }
   if (!quota || quota <= 0) return;
   const available = Math.max(quota - usage, 0);
   if (pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES > available) {
-    throw new Error("Not enough browser storage available for offline copy");
+    throw new UserFacingError(
+      "offline_storage_full",
+      "Not enough browser storage available for offline copy",
+    );
   }
 }
 

@@ -1007,6 +1007,10 @@
     "sourceHash": "sha256:c66ebb064edfa028c0c431a274f9ba7090f298a76b9414fdd75f23c72f37f7b7",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "auth.register.emailTaken": {
+    "sourceHash": "sha256:4746296b53b79f544d7b4b835fde6c4790171414ad0bd5bb49f557a7c154849d",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
   "auth.register.failed": {
     "sourceHash": "sha256:72b0f000ec64b31fc9fa91f4796a0fa4947c4016071cb4494b5c6c574cd7c4f1",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
@@ -1734,6 +1738,30 @@
   "crate.page.signInToListen": {
     "sourceHash": "sha256:5136f23a98e3b61d80328b3c3c3a18e1443f3eac61778cb47c45c63ebeb464cb",
     "reviewedAt": "2026-10-07T13:21:25.887Z"
+  },
+  "errors.forbidden": {
+    "sourceHash": "sha256:d9cddb70dd8265ed596a1d93de68144f8fa1e8c8ac165078fd9b32f3fd94b2dc",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.network": {
+    "sourceHash": "sha256:d9f4935e71b57ee61544662750ff0953cb49a5d0c7758835e2bc098e7b5ccf80",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.offlineStorageBudget": {
+    "sourceHash": "sha256:f416f6636253ae15e7be0e6171b9ff903ee1f8e74bca15d4f1fc8e521d70c123",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.offlineStorageFull": {
+    "sourceHash": "sha256:0a1aed87115432c7fc365813d0c609db3c14dc7b6fc04f2f32d0e71c1e0a9a9e",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.rateLimited": {
+    "sourceHash": "sha256:4dd42afddb8ec710392edd7e8df47794e69bce47bc5fefa3e1b777aea87387a9",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.serverUnavailable": {
+    "sourceHash": "sha256:eefdca350b039c67594680bd3a33ac4c05aad280e5cd823b78771b7a1eed4c3b",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
   },
   "explore.decade.empty": {
     "sourceHash": "sha256:acac4259e2e897ee227f25e67c6ddcd21d33707350e5f8537fdaff57666a4078",
@@ -8537,10 +8565,6 @@
   },
   "upload.errors.queue": {
     "sourceHash": "sha256:b919f28ffc5a41b00a93b53f2899a6cacc57fc5a2b08143f75b5c003414443ce",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
-  },
-  "upload.errors.queueWithMessage": {
-    "sourceHash": "sha256:f8550b0706363ca3c63fc82e5a09e98c04bb68034c53f9917812a6c9697e7bd2",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
   "upload.errors.tooLarge": {

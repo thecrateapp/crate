@@ -42,6 +42,7 @@ import {
   isUuidLikeTrackId,
 } from "@/lib/playable-track";
 import { fetchTrackRadio } from "@/lib/radio";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 interface UseTrackActionEntriesInput {
   track: TrackMenuData;
@@ -245,8 +246,11 @@ export function useTrackActionEntries(
             );
           } catch (error) {
             notify.error(
-              (error as Error).message ||
-                t("actions.offline.toasts.updateFailed"),
+              userFacingErrorMessage(
+                error,
+                t,
+                "actions.offline.toasts.updateFailed",
+              ),
             );
           }
         },
