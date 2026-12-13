@@ -25,6 +25,7 @@ import { useAuthOAuthSync } from "@/contexts/use-auth-oauth-sync";
 import { useAuthSession } from "@/contexts/use-auth-session";
 import { useAuthTokenRefresh } from "@/contexts/use-auth-token-refresh";
 import { useListenWarmup } from "@/hooks/use-listen-warmup";
+import { reportRuntimeError } from "@/lib/runtime-sentry";
 import { setSentryUser } from "@/lib/sentry";
 
 export function useAuth() {
@@ -33,6 +34,14 @@ export function useAuth() {
     throw new Error("useAuth must be used within AuthProvider");
   }
   return value;
+}
+
+function runLogoutStep(step: () => void): void {
+  try {
+    step();
+  } catch (error) {
+    void reportRuntimeError(error, "auth.logout").catch(() => undefined);
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -111,15 +120,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const server = getCurrentServer();
     // Revoke the device token while the session that minted it still works.
     void retireNativeDeviceProfile();
-    revokeOfflineIdentityForServer(getCurrentServerId() ?? "web");
-    const revocation = usesConfigurableServer
-      ? server
-        ? revokeServerSession(server)
-        : Promise.resolve()
-      : api("/api/auth/logout", "POST").then(() => undefined);
-    clearAuthRuntime({ reason: "logout" });
-    setAuthToken(null);
-    resetForServerTransition(false);
+    // Local logout must complete even when one step throws (for example a full
+    // localStorage): every step runs and the user always lands on /login.
+    runLogoutStep(() =>
+      revokeOfflineIdentityForServer(getCurrentServerId() ?? "web"),
+    );
+    let revocation: Promise<void> = Promise.resolve();
+    runLogoutStep(() => {
+      revocation = usesConfigurableServer
+        ? server
+          ? revokeServerSession(server)
+          : Promise.resolve()
+        : api("/api/auth/logout", "POST").then(() => undefined);
+    });
+    runLogoutStep(() => clearAuthRuntime({ reason: "logout" }));
+    runLogoutStep(() => setAuthToken(null));
+    runLogoutStep(() => resetForServerTransition(false));
     navigate("/login");
     void revocation.catch(() => {
       // Local logout must complete even if the server cannot be reached.

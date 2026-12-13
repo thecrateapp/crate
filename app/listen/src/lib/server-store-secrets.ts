@@ -56,11 +56,19 @@ function readSecretGenerations(): Map<string, number> {
   }
 }
 
+// Bookkeeping in localStorage is best effort. A full or blocked localStorage
+// must never stop a rotated token from reaching secure storage or a logout from
+// completing: the secure record carries its own generation and the in-memory
+// map keeps this process monotonic.
 function writeSecretGenerations(generations: Map<string, number>): void {
-  localStorage.setItem(
-    SECRET_GENERATIONS_KEY,
-    JSON.stringify(Object.fromEntries(generations)),
-  );
+  try {
+    localStorage.setItem(
+      SECRET_GENERATIONS_KEY,
+      JSON.stringify(Object.fromEntries(generations)),
+    );
+  } catch {
+    // See the note above.
+  }
 }
 
 function observeSecretGeneration(serverId: string, generation: number): void {
@@ -118,14 +126,18 @@ function readPendingSecretRemovals(): Map<string, number> {
 }
 
 function writePendingSecretRemovals(removals: Map<string, number>): void {
-  if (removals.size === 0) {
-    localStorage.removeItem(PENDING_SECRET_REMOVALS_KEY);
-    return;
+  try {
+    if (removals.size === 0) {
+      localStorage.removeItem(PENDING_SECRET_REMOVALS_KEY);
+      return;
+    }
+    localStorage.setItem(
+      PENDING_SECRET_REMOVALS_KEY,
+      JSON.stringify(Object.fromEntries(removals)),
+    );
+  } catch {
+    // Best effort: the removal itself is still queued below.
   }
-  localStorage.setItem(
-    PENDING_SECRET_REMOVALS_KEY,
-    JSON.stringify(Object.fromEntries(removals)),
-  );
 }
 
 function markSecretRemovalPending(serverId: string, generation: number): void {

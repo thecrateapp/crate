@@ -489,7 +489,10 @@ describe("native server credential migration", () => {
     ).toEqual({ "server-1": 6 });
   });
 
-  it("does not delete secure credentials without a durable logout tombstone", async () => {
+  it("still deletes secure credentials when the logout tombstone cannot be persisted", async () => {
+    // Throwing here used to leave the session in secure storage and abort the
+    // logout. Removing it now is never worse than keeping it: without the
+    // tombstone the only loss is the retry after a crash mid-removal.
     const secrets = await import("./server-store-secrets");
     const setItem = vi
       .spyOn(window.localStorage, "setItem")
@@ -499,10 +502,9 @@ describe("native server credential migration", () => {
         }
       });
 
-    expect(() => secrets.removeQueuedSecret("server-1")).toThrow(
-      "storage unavailable",
-    );
-    expect(secureRemove).not.toHaveBeenCalled();
+    expect(() => secrets.removeQueuedSecret("server-1")).not.toThrow();
+    await secrets.waitForPendingSecureSessionWrites();
+    expect(secureRemove).toHaveBeenCalledWith("crate.session.server-1");
     setItem.mockRestore();
   });
 
@@ -639,5 +641,69 @@ describe("native server credential migration", () => {
 
     expect(secureSet).not.toHaveBeenCalled();
     expect(localStorage.getItem("crate-servers")).toContain("stale-access");
+  });
+
+  describe("with localStorage full", () => {
+    async function bootstrappedStore() {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([
+          {
+            id: "server-1",
+            label: "Crate",
+            url: "https://api.example.com",
+            tokenExpiresAt: null,
+          },
+        ]),
+      );
+      localStorage.setItem("crate-current-server", "server-1");
+      secureGet.mockResolvedValue(
+        JSON.stringify({
+          token: "old-access",
+          refreshToken: "old-refresh",
+          generation: 3,
+        }),
+      );
+      const store = await import("./server-store");
+      await store.bootstrapNativeSessionStore();
+      vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("quota", "QuotaExceededError");
+      });
+      return store;
+    }
+
+    it("still persists a rotated refresh token to secure storage", async () => {
+      const store = await bootstrappedStore();
+
+      expect(() =>
+        store.setServerAuthTokens(
+          "server-1",
+          "new-access",
+          "new-refresh",
+          null,
+        ),
+      ).not.toThrow();
+      await store.waitForPendingSecureSessionWrites();
+
+      expect(secureSet).toHaveBeenCalledWith(
+        "crate.session.server-1",
+        JSON.stringify({
+          token: "new-access",
+          refreshToken: "new-refresh",
+          generation: 4,
+        }),
+      );
+    });
+
+    it("still removes the secure session on logout", async () => {
+      const store = await bootstrappedStore();
+
+      expect(() =>
+        store.setServerAuthTokens("server-1", null, null, null),
+      ).not.toThrow();
+      await store.waitForPendingSecureSessionWrites();
+
+      expect(secureRemove).toHaveBeenCalledWith("crate.session.server-1");
+    });
   });
 });
