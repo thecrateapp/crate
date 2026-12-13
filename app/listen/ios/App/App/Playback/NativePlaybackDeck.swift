@@ -67,8 +67,11 @@ protocol NativePlaybackDeck: AnyObject {
     var positionMs: Int64 { get }
     var durationMs: Int64 { get }
     var gain: Float { get set }
-    /// Playback rate (tempo) without changing pitch; 1 after `load` and `unload`.
+    /// Playback rate (tempo) without changing pitch; 1 after `load` and `unload`. This is the
+    /// mix's tempo: the deck plays at `rate * baseRate`.
     var rate: Float { get }
+    /// The listener's rate (Jam drift correction), composed with `rate`. It survives `unload`.
+    var baseRate: Float { get set }
 
     func load(_ track: NativeTrack, startPositionMs: Int64)
     func play()

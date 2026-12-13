@@ -30,6 +30,12 @@ struct NativePlayEventCheckpoints {
         return Checkpoint(index: index, trackId: trackId, positionMs: safePositionMs, firstForTrack: trackChanged)
     }
 
+    /// Item milliseconds until `observe` emits the next checkpoint at `positionMs`; 0 when due.
+    func msUntilNext(positionMs: Int64) -> Int64 {
+        guard lastIndex >= 0 else { return 0 }
+        return max(0, lastPositionMs + intervalMs - max(0, positionMs))
+    }
+
     mutating func reset() {
         lastIndex = -1
         lastTrackId = ""

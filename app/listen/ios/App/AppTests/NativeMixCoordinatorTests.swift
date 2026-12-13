@@ -657,6 +657,144 @@ final class NativeMixCoordinatorTests: XCTestCase {
         XCTAssertEqual(incoming.gain, 0.3)
     }
 
+    // MARK: - Audit fixes
+
+    func testVolumeDuringAPrerollKeepsTheIncomingDeckMutedUntilTheMixStarts() throws {
+        let (outgoing, incoming) = try prerolledQueue()
+
+        coordinator.setVolume(0.3)
+
+        XCTAssertEqual(outgoing.gain, 0.3)
+        XCTAssertEqual(incoming.gain, 0, "a prerolling deck must stay silent")
+        incoming.startScheduledPlayback()
+        align(outgoing, incoming, outgoingMs: 169_200)
+        scheduler.advance(byMs: 60)
+        align(outgoing, incoming, outgoingMs: 169_450)
+        scheduler.advance(byMs: 20)
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(incoming.gain, 0.3, "the mix gives it the volume set meanwhile")
+    }
+
+    func testVolumeDuringACancelledPrerollReachesTheStandbyWhenItEnds() throws {
+        let (_, incoming) = try prerolledQueue()
+
+        coordinator.setVolume(0.4)
+        XCTAssertEqual(incoming.gain, 0)
+        coordinator.pause()
+
+        XCTAssertEqual(deck(holding: "t2")?.gain, 0.4)
+    }
+
+    func testTheListenerRateReachesBothDecksAndNowPlaying() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+
+        coordinator.setPlaybackRate(1.03)
+
+        XCTAssertEqual(outgoing.baseRate, 1.03)
+        XCTAssertEqual(incoming.baseRate, 1.03)
+        XCTAssertEqual(outgoing.rate, 1, "the mix tempo stays its own")
+        XCTAssertEqual(infoCenter.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0, 1.03, accuracy: 0.0001)
+        XCTAssertNil(coordinator.snapshot()["playbackRate"], "the contract's snapshot has no rate")
+    }
+
+    func testTheListenerRateWaitsForAPrerollAndComposesWithTheBeatmatchTempo() throws {
+        let (outgoing, incoming) = try prerolledQueue()
+
+        coordinator.setPlaybackRate(0.97)
+        XCTAssertEqual(outgoing.baseRate, 1, "the phase is measured at the rate the preroll started with")
+        XCTAssertEqual(incoming.baseRate, 1)
+
+        coordinator.pause()
+        XCTAssertEqual(outgoing.baseRate, 0.97)
+        XCTAssertEqual(deck(holding: "t2")?.baseRate, 0.97)
+    }
+
+    func testAPrerollSchedulesItsStartAtTheComposedRate() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3, plans: [beatmatchPlan()])
+        coordinator.setPlaybackRate(1.03)
+        scheduler.advance(byMs: 1000)
+        incoming.send(.seekCompleted)
+        outgoing.positionMs = 167_600
+        scheduler.advance(byMs: 1000)
+
+        XCTAssertTrue(coordinator.mixController.isPrerolling)
+        XCTAssertEqual(try XCTUnwrap(incoming.scheduledHostTime).seconds, 1000 + 2.4 - 1.0 / 1.03, accuracy: 1e-6)
+    }
+
+    func testAFailedStandbyIsLoadedAgainWithABackoff() throws {
+        let (_, incoming) = try playingQueue(count: 3)
+        incoming.fail(NativeDeckFailure(error: nil, streamError: .httpStatus(500)))
+        let loads = { self.decks.flatMap(\.loads).filter { $0 == "t2@0" }.count }
+        XCTAssertEqual(loads(), 1)
+
+        scheduler.advance(byMs: 1900)
+        XCTAssertEqual(loads(), 1)
+        scheduler.advance(byMs: 100)
+        XCTAssertEqual(loads(), 2, "first retry after 2 s")
+
+        try XCTUnwrap(deck(holding: "t2")).fail(NativeDeckFailure(error: nil, streamError: .httpStatus(500)))
+        scheduler.advance(byMs: 3900)
+        XCTAssertEqual(loads(), 2)
+        scheduler.advance(byMs: 100)
+        XCTAssertEqual(loads(), 3, "then after 4 s")
+    }
+
+    func testARecoveredNetworkRetriesAFailedStandbyAtOnce() throws {
+        let monitor = FakeNetworkMonitor()
+        coordinator = NativePlaybackCoordinator(
+            deckFactory: { [unowned self] in
+                let deck = FakeDeck()
+                self.decks.append(deck)
+                return deck
+            },
+            checkpointStore: PlaybackCheckpointStore(fileURL: directory.appendingPathComponent("checkpoint-2.json")),
+            durableLog: NativeDurableEventLog(fileURL: directory.appendingPathComponent("events-2.jsonl"), maxEntries: 100),
+            audioSession: AudioSessionCoordinator(session: FakeAudioSession(), notificationCenter: NotificationCenter()),
+            nowPlaying: NowPlayingController(infoCenter: infoCenter, commands: FakeRemoteCommands(), artworkLoader: FakeArtworkLoader()),
+            networkMonitor: monitor,
+            clock: clock,
+            scheduler: scheduler
+        )
+        let (_, incoming) = try playingQueue(count: 3)
+        incoming.fail(NativeDeckFailure(error: URLError(.notConnectedToInternet), streamError: nil))
+
+        monitor.change(true)
+
+        XCTAssertEqual(decks.flatMap(\.loads).filter { $0 == "t2@0" }.count, 2)
+    }
+
+    func testAStandbyThatIsNeitherReadyNorLoadingAtTheCueFallsBackToGapless() throws {
+        let (outgoing, incoming) = try playingQueue(count: 3)
+        incoming.fail(NativeDeckFailure(error: nil, streamError: .httpStatus(500)))
+
+        reachTheFallbackCue(outgoing)
+
+        let mixState = try XCTUnwrap(coordinator.snapshot()["mixState"] as? [String: Any])
+        XCTAssertEqual(mixState["mode"] as? String, "gapless", "the edge fell back instead of polling for a standby")
+        scheduler.advance(byMs: 1000)
+        let next = try XCTUnwrap(deck(holding: "t2"), "the retry loaded it again")
+        next.becomeReady()
+        outgoing.positionMs = 178_500
+        outgoing.send(.approachingEnd)
+        XCTAssertNotNil(next.scheduledHostTime, "a retried standby takes the gapless hand-off")
+        XCTAssertFalse(coordinator.mixController.isTransitionActive)
+        XCTAssertEqual(next.seeks, [], "never cued for the mix it missed")
+    }
+
+    func testInTheBackgroundACuedEdgeWaitsLongerBeforeItsCue() throws {
+        let (outgoing, _) = try playingQueue(count: 3)
+        coordinator.setAppInForeground(false)
+        outgoing.positionMs = 160_000
+        outgoing.send(.playingChanged(true))
+
+        outgoing.positionMs = 175_400
+        scheduler.advance(byMs: 1000)
+        XCTAssertFalse(coordinator.mixController.isTransitionActive, "asleep until close to the cue")
+
+        scheduler.advance(byMs: 9000)
+        XCTAssertTrue(coordinator.mixController.isTransitionActive)
+    }
+
     func testTransitionEventsMatchTheContractFixtures() throws {
         let data = try Data(contentsOf: Self.fixturesURL)
         let fixtures = try XCTUnwrap((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["events"] as? [String: [String: Any]])

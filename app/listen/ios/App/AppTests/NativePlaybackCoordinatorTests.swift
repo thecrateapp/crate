@@ -436,6 +436,35 @@ final class NativePlaybackCoordinatorTests: XCTestCase {
         XCTAssertFalse(live.contains("positionChanged"))
     }
 
+    func testInTheBackgroundTheTickerOnlyFeedsCheckpointsEveryFiveSeconds() throws {
+        let (active, _) = try playingQueue(count: 2)
+        var live: [(name: String, payload: [String: Any])] = []
+        coordinator.setEventSink { name, payload in
+            live.append((name, payload))
+            return true
+        }
+        coordinator.setAppInForeground(false)
+        live.removeAll()
+
+        var elapsed: Int64 = 0
+        while elapsed < 20_000 {
+            elapsed += 250
+            active.positionMs = elapsed
+            scheduler.advance(byMs: 250)
+        }
+
+        XCTAssertFalse(live.contains { $0.name == "positionChanged" }, "nothing for the suspended WebView")
+        let checkpoints = live.filter { $0.name == "playEventCheckpoint" }.compactMap { $0.payload["positionMs"] as? Int64 }
+        XCTAssertEqual(checkpoints.count, 4)
+        XCTAssertTrue(zip(checkpoints, checkpoints.dropFirst()).allSatisfy { $1 - $0 >= 5000 && $1 - $0 <= 5250 }, "\(checkpoints)")
+        XCTAssertEqual(coordinator.positionTickDelayMs(), 1020, "it wakes when the next checkpoint is due")
+
+        coordinator.setAppInForeground(true)
+        XCTAssertEqual(live.last?.name, "positionChanged", "the position is published on return")
+        XCTAssertEqual(live.last?.payload["positionMs"] as? Int64, 20_000)
+        XCTAssertEqual(coordinator.positionTickDelayMs(), 500)
+    }
+
     // MARK: - Session, Now Playing and commands
 
     func testRemoteCommandsDriveTransport() throws {

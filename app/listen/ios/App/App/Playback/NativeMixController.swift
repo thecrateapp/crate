@@ -188,7 +188,9 @@ final class NativeMixController {
         else { return false }
         let heldMs = incoming.positionMs
         let startIncomingCueMs = plan.startIncomingCueMs
-        let leadSeconds = Double(startIncomingCueMs - heldMs) / 1000 / Double(plan.incomingTempoRatio)
+        // The incoming deck runs at the ratio composed with the listener's base rate.
+        let leadSeconds = Double(startIncomingCueMs - heldMs) / 1000
+            / Double(plan.incomingTempoRatio * incoming.baseRate)
         let startHostTime = cueHostTime - NativeStartSchedule.hostTime(seconds: leadSeconds)
         guard (startHostTime - now).seconds * 1000 >= Double(Self.minimumPrerollScheduleMs) else { return false }
         incoming.gain = 0

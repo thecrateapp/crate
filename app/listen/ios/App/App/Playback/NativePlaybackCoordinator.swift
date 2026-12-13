@@ -40,6 +40,12 @@ final class NativePlaybackCoordinator {
     nonisolated static let mixProgressEventIntervalMs: Int64 = 250
     nonisolated static let tempoRestoreMs: Int64 = 4000
     nonisolated static let tempoRestoreStepMs: Int64 = 500
+    /// The position ticker in the background: no `positionChanged` reaches the suspended
+    /// WebView, so it only feeds the play-event checkpoints, at most this far apart.
+    nonisolated static let backgroundPositionTickMs: Int64 = 5000
+    nonisolated static let standbyRetryBaseMs: Int64 = 2000
+    nonisolated static let standbyRetryMaxMs: Int64 = 30_000
+    nonisolated static let standbyRetryMaxAttempts = 6
 
     private let deckFactory: () -> NativePlaybackDeck
     private let checkpointStore: PlaybackCheckpointStore
@@ -104,6 +110,9 @@ final class NativePlaybackCoordinator {
     private var appendedLogRevision = ""
 
     private var mixTicker: NativeCancellable?
+    private var standbyRetry: NativeCancellable?
+    /// The next track whose standby load failed, and how many retries it has had.
+    private var standbyFailure: (trackId: String, attempts: Int)?
     private var tempoRestore: NativeCancellable?
     private var fallenBackEdge = ""
     /// Item time the standby deck is (or is seeking to) at; 0 is where a gapless start needs it.
@@ -162,7 +171,9 @@ final class NativePlaybackCoordinator {
         audioSession.delegate = self
         mixController.listener = self
         networkMonitor.onPathChange = { [weak self] satisfied in
-            if satisfied { self?.attemptNetworkRecovery() }
+            guard satisfied else { return }
+            self?.attemptNetworkRecovery()
+            self?.retryStandbyNow()
         }
         wire(active)
         wire(standby)
@@ -622,16 +633,29 @@ final class NativePlaybackCoordinator {
         syncMixTicker()
     }
 
+    /// A prerolling standby stays muted: the mix controller gives it `volume` when the preroll
+    /// becomes the mix or is cancelled.
     func setVolume(_ requested: Float) {
         volume = Self.clampVolume(requested)
         active.gain = volume
-        standby.gain = volume
+        if !mixController.isPrerolling { standby.gain = volume }
         mixController.setOutputVolume(volume)
     }
 
-    /// Stored for `getState`; phase 3 decks play at rate 1 (tempo arrives with the mix plans).
+    /// The listener's rate (Jam's drift correction), composed by both decks with the mix tempo
+    /// (`NativePlaybackDeck.baseRate`). Both decks share it so a beatmatch keeps its ratio; while
+    /// a preroll or a mix runs it waits for its end, so the measured phase and the envelopes keep
+    /// the timing they started with. The contract's snapshot carries no rate.
     func setPlaybackRate(_ rate: Float) {
         playbackRate = rate.isFinite ? max(0.25, min(4, rate)) : 1
+        applyPlaybackRate()
+    }
+
+    private func applyPlaybackRate() {
+        guard !mixController.isTransitionActive, !mixController.isPrerolling else { return }
+        if active.baseRate != playbackRate { active.baseRate = playbackRate }
+        if standby.baseRate != playbackRate { standby.baseRate = playbackRate }
+        syncNowPlaying()
     }
 
     func setEq(enabled: Bool, gains: [Float], rampMs: Int) {
@@ -666,7 +690,8 @@ final class NativePlaybackCoordinator {
         continuationTask?.cancel()
         recoveryTask?.cancel()
         positionTicker?.cancel()
-        streamPrefetcher?.cancel()
+        standbyRetry?.cancel()
+        streamPrefetcher?.invalidate()
         resetDecks()
         releaseSession()
         telemetry.setEventSink(nil)
@@ -749,6 +774,7 @@ final class NativePlaybackCoordinator {
         if standbyIndex == next, standby.track?.id == track.id, standby.status != .failed, standby.status != .empty {
             return
         }
+        if standbyFailure?.trackId != track.id { clearStandbyRetry() }
         cancelHandoff()
         standby.unload()
         standby.gain = volume
@@ -756,6 +782,37 @@ final class NativePlaybackCoordinator {
         standbyIndex = next
         standbyCueMs = 0
         standbySeekPending = false
+    }
+
+    /// A standby that failed to load (no network, a server error) is loaded again after
+    /// `standbyRetryBaseMs`, doubling up to `standbyRetryMaxMs`, at most `standbyRetryMaxAttempts`
+    /// times for the same track; a network that comes back retries at once. Without it the next
+    /// track would only load at the end of the current one, with a gap and no mix.
+    private func scheduleStandbyRetry(trackId: String?) {
+        standbyRetry?.cancel()
+        standbyRetry = nil
+        guard let trackId else { return }
+        let attempts = standbyFailure?.trackId == trackId ? standbyFailure!.attempts + 1 : 1
+        standbyFailure = (trackId, attempts)
+        guard attempts <= Self.standbyRetryMaxAttempts else { return }
+        let delayMs = min(Self.standbyRetryMaxMs, Self.standbyRetryBaseMs << Int64(attempts - 1))
+        standbyRetry = scheduler.schedule(after: Double(delayMs) / 1000) { [weak self] in
+            self?.standbyRetry = nil
+            self?.preloadNextIfNeeded()
+        }
+    }
+
+    private func retryStandbyNow() {
+        guard standbyRetry != nil else { return }
+        standbyRetry?.cancel()
+        standbyRetry = nil
+        preloadNextIfNeeded()
+    }
+
+    private func clearStandbyRetry() {
+        standbyRetry?.cancel()
+        standbyRetry = nil
+        standbyFailure = nil
     }
 
     private func refreshStandby() {
@@ -862,6 +919,7 @@ final class NativePlaybackCoordinator {
     private func handleStandby(_ event: NativeDeckEvent) {
         switch event {
         case .ready:
+            clearStandbyRetry()
             armHandoffIfNeeded()
             syncMixTicker()
         case .seekCompleted:
@@ -869,12 +927,15 @@ final class NativePlaybackCoordinator {
             armHandoffIfNeeded()
             syncMixTicker()
         case .failed:
+            let failedTrackId = standby.track?.id
             mixController.cancelPreroll()
             isHandoffScheduled = false
             standby.unload()
             standbyIndex = nil
             standbyCueMs = 0
             standbySeekPending = false
+            scheduleStandbyRetry(trackId: failedTrackId)
+            syncMixTicker()
         case .bufferingChanged, .playingChanged, .approachingEnd, .ended:
             break
         }
@@ -994,6 +1055,7 @@ final class NativePlaybackCoordinator {
     /// decks right after, prepared again from 0.
     private func cancelPreroll(refreshStandby: Bool = true) {
         guard mixController.cancelPreroll() else { return }
+        applyPlaybackRate()
         standbyIndex = nil
         standbyCueMs = 0
         standbySeekPending = false
@@ -1068,13 +1130,21 @@ final class NativePlaybackCoordinator {
     }
 
     private func mixDecision(_ plan: NativeTransitionPlan) -> NativeMixTrigger.Decision {
-        NativeMixTrigger.evaluate(
+        let standbyReady = isStandbyReady(for: plan)
+        return NativeMixTrigger.evaluate(
             isPlaying: playWhenReady && active.isPlaying,
             positionMs: active.positionMs + Self.mixStartLeadMs,
             outgoingDurationMs: active.durationMs,
             plan: plan,
-            standbyReady: isStandbyReady(for: plan)
+            standbyReady: standbyReady,
+            standbyPreparing: isStandbyPreparing,
+            maxIdleCheckMs: standbyReady && !appInForeground ? NativeMixTrigger.backgroundIdleCheckMs : NativeMixTrigger.idleCheckMs
         )
+    }
+
+    /// The standby holds the next track and is still loading, seeking or prerolling.
+    private var isStandbyPreparing: Bool {
+        standbyIndex == currentIndex + 1 && (standby.status == .loading || standby.status == .ready)
     }
 
     /// Moves a prepared standby to `cueMs`; it reports ready for a mix or a gapless start once
@@ -1099,7 +1169,10 @@ final class NativePlaybackCoordinator {
         if mixController.isTransitionActive || mixController.isPrerolling {
             delayMs = NativeMixTrigger.activeCheckMs
         } else if let plan = pendingMixPlan(), playWhenReady, active.isPlaying {
-            delayMs = prerollAwareDelayMs(plan, mixDecision(plan).nextCheckDelayMs)
+            // The trigger counts item time; a deck faster than 1 reaches the cue sooner.
+            let itemDelayMs = prerollAwareDelayMs(plan, mixDecision(plan).nextCheckDelayMs)
+            let rate = Double(max(1, active.rate * active.baseRate))
+            delayMs = max(NativeMixTrigger.activeCheckMs, Int64(Double(itemDelayMs) / rate))
         } else {
             return
         }
@@ -1428,17 +1501,33 @@ final class NativePlaybackCoordinator {
         syncMixTicker()
     }
 
+    /// In the foreground `positionChanged` reaches JS twice a second (Android's
+    /// `NativePositionTickerPolicy`). In the background the WebView cannot use it, and every
+    /// event delivered there costs a JavaScript evaluation, so the ticker only reads the position
+    /// and emits the play-event checkpoints, waking when the next one is due and at least every
+    /// `backgroundPositionTickMs`. Now Playing extrapolates from its rate between updates.
     private func syncPositionTicker() {
         positionTicker?.cancel()
         positionTicker = nil
         guard isPlaying else { return }
-        let interval = telemetry.hasEventSink ? 0.5 : 1.0
-        positionTicker = scheduler.schedule(after: interval) { [weak self] in
+        positionTicker = scheduler.schedule(after: Double(positionTickDelayMs()) / 1000) { [weak self] in
             guard let self else { return }
-            self.emitPosition()
+            if self.appInForeground {
+                self.emitPosition()
+            } else if self.active.status == .ready {
+                self.lastKnownPositionMs = self.active.positionMs
+            }
             self.emitPlayEventCheckpointIfNeeded()
             self.syncPositionTicker()
         }
+    }
+
+    func positionTickDelayMs() -> Int64 {
+        guard !appInForeground else { return telemetry.hasEventSink ? 500 : 1000 }
+        let rate = Double(max(0.25, active.rate * active.baseRate))
+        let untilCheckpointMs = playEventCheckpoints.msUntilNext(positionMs: positionMs)
+        let wallMs = Int64((Double(untilCheckpointMs) / rate).rounded(.up)) + 20
+        return max(1000, min(Self.backgroundPositionTickMs, wallMs))
     }
 
     private func syncNowPlaying() {
@@ -1460,7 +1549,7 @@ final class NativePlaybackCoordinator {
             isBuffering: isBuffering,
             queueIndex: currentIndex,
             queueCount: queue.count,
-            rate: active.rate
+            rate: active.rate * active.baseRate
         ))
     }
 
@@ -1531,7 +1620,13 @@ final class NativePlaybackCoordinator {
     }
 
     func setAppInForeground(_ foreground: Bool) {
+        let changed = appInForeground != foreground
         appInForeground = foreground
+        if changed {
+            if foreground { emitPosition() }
+            syncPositionTicker()
+            syncMixTicker()
+        }
         refillRetry?.cancel()
         refillPolicy.invalidateInFlight()
         guard !foreground else { return }
@@ -1835,6 +1930,7 @@ extension NativePlaybackCoordinator: AudioSessionCoordinatorDelegate {
         standby = deckFactory()
         wire(active)
         wire(standby)
+        applyPlaybackRate()
         standbyIndex = nil
         standbyCueMs = 0
         standbySeekPending = false
@@ -1887,6 +1983,7 @@ extension NativePlaybackCoordinator: NativeMixControllerListener {
     }
 
     func mixCompleted(executionId: Int64) {
+        applyPlaybackRate()
         startTempoRestore()
         standbyIndex = nil
         mixIncomingStarted = false
@@ -1900,6 +1997,7 @@ extension NativePlaybackCoordinator: NativeMixControllerListener {
     }
 
     func mixCancelled(executionId: Int64, reason: String, afterHandoff: Bool) {
+        applyPlaybackRate()
         startTempoRestore()
         standbyIndex = nil
         standbyCueMs = 0

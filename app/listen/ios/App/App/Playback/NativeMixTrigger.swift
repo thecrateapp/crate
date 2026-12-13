@@ -2,12 +2,16 @@ import Foundation
 
 /// When a planned transition starts, as Android's `NativeMixTrigger` without the beatmatch
 /// preroll: wait until the cue, start if enough of the outgoing track is left, otherwise fall
-/// back to the gapless hand-off.
+/// back to the gapless hand-off. A standby that is neither ready nor preparing at the cue falls
+/// back too, instead of being polled every 20 ms.
 enum NativeMixTrigger {
     static let minimumTransitionMs: Int64 = 1000
     static let startSafetyLeadMs: Int64 = 50
     static let activeCheckMs: Int64 = 20
     static let idleCheckMs: Int64 = 1000
+    /// The longest wait before the cue once the standby is cued, in the background (see
+    /// `NativePlaybackCoordinator.syncMixTicker`).
+    static let backgroundIdleCheckMs: Int64 = 10_000
 
     enum Action: Equatable {
         case wait
@@ -26,7 +30,9 @@ enum NativeMixTrigger {
         positionMs: Int64,
         outgoingDurationMs: Int64,
         plan: NativeTransitionPlan?,
-        standbyReady: Bool
+        standbyReady: Bool,
+        standbyPreparing: Bool = true,
+        maxIdleCheckMs: Int64 = idleCheckMs
     ) -> Decision {
         guard let plan, plan.mode != .gapless, plan.durationMs > 0 else {
             return Decision(action: .fallBack, durationMs: 0, nextCheckDelayMs: idleCheckMs)
@@ -41,7 +47,7 @@ enum NativeMixTrigger {
             return Decision(
                 action: .wait,
                 durationMs: 0,
-                nextCheckDelayMs: max(activeCheckMs, min(idleCheckMs, untilStartMs))
+                nextCheckDelayMs: max(activeCheckMs, min(max(idleCheckMs, maxIdleCheckMs), untilStartMs))
             )
         }
         let startMs = max(cueMs, safePosition)
@@ -50,6 +56,11 @@ enum NativeMixTrigger {
             return Decision(action: .fallBack, durationMs: 0, nextCheckDelayMs: idleCheckMs)
         }
         guard standbyReady else {
+            // Polling every 20 ms only helps a standby that is still loading or seeking; without
+            // one the edge falls back to the gapless hand-off at once.
+            guard standbyPreparing else {
+                return Decision(action: .fallBack, durationMs: 0, nextCheckDelayMs: idleCheckMs)
+            }
             return Decision(action: .wait, durationMs: 0, nextCheckDelayMs: activeCheckMs)
         }
         return Decision(action: .start, durationMs: durationMs, nextCheckDelayMs: activeCheckMs)

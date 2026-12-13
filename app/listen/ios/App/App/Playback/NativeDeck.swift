@@ -20,6 +20,15 @@ final class NativeDeck: NativePlaybackDeck {
     let algorithm: AVAudioTimePitchAlgorithm
     let approachingEndLeadMs: Int64
     private(set) var rate: Float = 1
+    var baseRate: Float = 1 {
+        didSet {
+            if !(baseRate.isFinite && baseRate > 0) { baseRate = 1 }
+            guard baseRate != oldValue else { return }
+            applyEffectiveRate()
+        }
+    }
+    /// What the player runs at: the mix tempo composed with the listener's rate.
+    var effectiveRate: Float { rate * baseRate }
 
     private let retryPolicy: NativeLoadRetryPolicy
     private let credentials: NativeStreamCredentials?
@@ -158,10 +167,10 @@ final class NativeDeck: NativePlaybackDeck {
         let requested = NativeStartSchedule.requestedHostSeconds(
             target: hostTime.seconds,
             now: NativeStartSchedule.hostNow().seconds,
-            rate: rate,
+            rate: effectiveRate,
             algorithm: algorithm
         )
-        player.setRate(rate, time: item.currentTime(), atHostTime: NativeStartSchedule.hostTime(seconds: requested))
+        player.setRate(effectiveRate, time: item.currentTime(), atHostTime: NativeStartSchedule.hostTime(seconds: requested))
         return true
     }
 
@@ -171,9 +180,13 @@ final class NativeDeck: NativePlaybackDeck {
         let value = requested.isFinite && requested > 0 ? requested : 1
         guard value != rate else { return }
         rate = value
-        player.defaultRate = value
+        applyEffectiveRate()
+    }
+
+    private func applyEffectiveRate() {
+        player.defaultRate = effectiveRate
         if player.rate != 0, !hasScheduledStart {
-            player.rate = value
+            player.rate = effectiveRate
         }
     }
 
@@ -223,7 +236,7 @@ final class NativeDeck: NativePlaybackDeck {
             durationSeconds: Double(max(1, durationMs)) / 1000,
             stagingGain: MixEnvelope.stagingGain(db: stagingGainDb),
             djBlend: djBlend,
-            rate: Double(rate),
+            rate: Double(effectiveRate),
             bassHandoffAt: bassHandoffAt
         )
     }
@@ -248,7 +261,7 @@ final class NativeDeck: NativePlaybackDeck {
         player.replaceCurrentItem(with: nil)
         player.automaticallyWaitsToMinimizeStalling = true
         rate = 1
-        player.defaultRate = 1
+        player.defaultRate = effectiveRate
         loader?.invalidate()
         loader = nil
         item = nil
@@ -379,7 +392,7 @@ final class NativeDeck: NativePlaybackDeck {
         if wantsPlay {
             player.play()
         } else if player.rate == 0 {
-            player.preroll(atRate: rate)
+            player.preroll(atRate: effectiveRate)
         }
         onEvent?(.ready)
         updatePlaybackFlags()
