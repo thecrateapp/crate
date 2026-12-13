@@ -17,6 +17,7 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private var pendingRequestCall: CAPPluginCall?
+    private var dialogHideObserver: NSObjectProtocol?
     private var observedSession: GCKCastSession?
     private var observedClient: GCKRemoteMediaClient?
     private var pendingOperations: [GCKRequestID: PendingCastOperation] = [:]
@@ -81,14 +82,17 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The session manager and the media client hold their listeners weakly, so a released
+    /// plugin needs no removal from them. The channel is detached on main, where the SDK runs,
+    /// whichever thread releases the plugin; the closure captures the session and the channel,
+    /// never `self`.
     deinit {
-        if GCKCastContext.isSharedInstanceInitialized() {
-            GCKCastContext.sharedInstance().sessionManager.remove(self)
+        if let dialogHideObserver {
+            NotificationCenter.default.removeObserver(dialogHideObserver)
         }
-        observedClient?.remove(self)
-        if let observedSession {
-            _ = observedSession.remove(protocolChannel)
-        }
+        guard let session = observedSession else { return }
+        let channel = protocolChannel
+        performOnMain { _ = session.remove(channel) }
     }
 
     @objc func getCapabilities(_ call: CAPPluginCall) {
@@ -126,10 +130,60 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
                 self.loadMedia(call, session: session)
                 return
             }
-            self.replacePendingCall(with: call)
-            GCKCastContext.sharedInstance().presentCastDialog()
-            self.schedulePendingTimeout(call)
+            self.awaitSessionFromDialog(call) {
+                GCKCastContext.sharedInstance().presentCastDialog()
+            }
         }
+    }
+
+    /// `kGCKUICastDialogDidHideNotification`, for tests that cannot link the SDK.
+    static var castDialogDidHideNotification: Notification.Name {
+        .gckuiCastDialogDidHide
+    }
+
+    /// How long a dismissed dialog waits for the session the user may have picked to connect.
+    static let dialogDismissGraceSeconds: TimeInterval = 1.5
+
+    /// Holds `call` until the user picks a receiver in the dialog. Closing the dialog without one
+    /// resolves it at once instead of after the 60 s timeout. The dialog also hides when a device
+    /// is picked, so the call is resolved there only if no session is connecting a moment later;
+    /// otherwise the session listener resolves it.
+    func awaitSessionFromDialog(_ call: CAPPluginCall, present: () -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        replacePendingCall(with: call)
+        observeDialogHide()
+        present()
+        schedulePendingTimeout(call)
+    }
+
+    private func observeDialogHide() {
+        guard dialogHideObserver == nil else { return }
+        dialogHideObserver = NotificationCenter.default.addObserver(
+            forName: Self.castDialogDidHideNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.castDialogDidHide()
+        }
+    }
+
+    private func castDialogDidHide() {
+        guard let call = pendingRequestCall else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.dialogDismissGraceSeconds) { [weak self, weak call] in
+            guard let self, let call, self.pendingRequestCall === call else { return }
+            guard Self.isSessionIdle(self.currentConnectionState()) else { return }
+            self.resolvePending(false, "Cast session was not started.")
+        }
+    }
+
+    private func currentConnectionState() -> GCKConnectionState {
+        GCKCastContext.isSharedInstanceInitialized()
+            ? GCKCastContext.sharedInstance().sessionManager.connectionState
+            : .disconnected
+    }
+
+    static func isSessionIdle(_ state: GCKConnectionState) -> Bool {
+        state == .disconnected
     }
 
     @objc func play(_ call: CAPPluginCall) {
@@ -391,12 +445,20 @@ class CrateCastPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         pendingRequestCall = nil
+        stopObservingDialogHide()
         loadMedia(call, session: castSession)
     }
 
     private func resolvePending(_ ok: Bool, _ message: String) {
         pendingRequestCall?.resolve(Self.result(ok, message))
         pendingRequestCall = nil
+        stopObservingDialogHide()
+    }
+
+    private func stopObservingDialogHide() {
+        guard let dialogHideObserver else { return }
+        NotificationCenter.default.removeObserver(dialogHideObserver)
+        self.dialogHideObserver = nil
     }
 
     private func loadMedia(_ call: CAPPluginCall, session: GCKCastSession) {
@@ -672,3 +734,4 @@ extension CrateCastPlugin: GCKGenericChannelDelegate {
         emit("protocolMessage", ["namespace": protocolNamespace, "message": message])
     }
 }
+
