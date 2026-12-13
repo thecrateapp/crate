@@ -1,5 +1,6 @@
 import Capacitor
 import UIKit
+import WebKit
 
 class BridgeViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
     /// Minimum horizontal travel or speed for an edge swipe to count as "back".
