@@ -1531,6 +1531,7 @@
   "settings.offline.toasts.syncFailed": "Failed to sync offline copies",
   "settings.offline.toasts.removed": "Offline copies removed from this device",
   "settings.offline.toasts.clearFailed": "Failed to clear offline copies",
+  "settings.offline.toasts.storageNotPersistent": "This browser may delete offline copies when storage runs low.",
   "settings.scrobbling.title": "Scrobbling",
   "settings.scrobbling.description": "Sync your listening activity to external services.",
   "settings.scrobbling.finishConnection": "Finish connection",

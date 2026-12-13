@@ -1509,6 +1509,7 @@
   "settings.offline.toasts.syncFailed": "Offline-Kopien konnten nicht synchronisiert werden",
   "settings.offline.toasts.removed": "Offline-Kopien von diesem Gerät entfernt",
   "settings.offline.toasts.clearFailed": "Offline-Kopien konnten nicht gelöscht werden",
+  "settings.offline.toasts.storageNotPersistent": "Dieser Browser kann Offline-Kopien löschen, wenn der Speicher knapp wird.",
   "settings.scrobbling.title": "Hörprotokoll",
   "settings.scrobbling.description": "Synchronisiere deine Höraktivität mit externen Diensten.",
   "settings.scrobbling.finishConnection": "Verbindung abschließen",

@@ -110,6 +110,29 @@ vi.mock("@/lib/offline", () => ({
   syncOfflineProfileToServiceWorker: syncOfflineProfileToServiceWorkerMock,
 }));
 
+const { requestPersistentOfflineStorageMock, notifyInfoMock } = vi.hoisted(
+  () => ({
+    requestPersistentOfflineStorageMock: vi.fn(
+      async (onDenied?: () => void) => {
+        onDenied?.();
+        return false;
+      },
+    ),
+    notifyInfoMock: vi.fn(),
+  }),
+);
+
+vi.mock("@/lib/offline-storage-persistence", () => ({
+  requestPersistentOfflineStorage: requestPersistentOfflineStorageMock,
+}));
+
+vi.mock("@crate/ui/lib/notify", async () => {
+  const actual = await vi.importActual<typeof import("@crate/ui/lib/notify")>(
+    "@crate/ui/lib/notify",
+  );
+  return { ...actual, notify: { ...actual.notify, info: notifyInfoMock } };
+});
+
 vi.mock("@/contexts/use-offline-synchronization", () => ({
   useOfflineSynchronization: ({
     enabled,
@@ -191,6 +214,15 @@ function OfflineProbe() {
       >
         toggle track
       </button>
+      <button
+        onClick={() =>
+          void offline
+            .toggleTrackOffline({ entityUid: "entity-9" })
+            .catch(() => undefined)
+        }
+      >
+        download new track
+      </button>
     </div>
   );
 }
@@ -210,6 +242,31 @@ describe("OfflineProvider", () => {
 
   afterEach(() => {
     localStorage.clear();
+  });
+
+  it("asks for persistent storage on a new download and warns when refused", async () => {
+    requestPersistentOfflineStorageMock.mockClear();
+    notifyInfoMock.mockClear();
+    render(
+      <AuthContext.Provider value={createAuthValue()}>
+        <OfflineProvider>
+          <OfflineProbe />
+        </OfflineProvider>
+      </AuthContext.Provider>,
+    );
+    await waitFor(() => expect(screen.getByText("ready")).toBeTruthy());
+
+    fireEvent.click(screen.getByText("toggle track"));
+    await waitFor(() => expect(screen.getByText("records:0")).toBeTruthy());
+    expect(requestPersistentOfflineStorageMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("download new track"));
+    await waitFor(() =>
+      expect(requestPersistentOfflineStorageMock).toHaveBeenCalledTimes(1),
+    );
+    expect(notifyInfoMock).toHaveBeenCalledWith(
+      "settings.offline.toasts.storageNotPersistent",
+    );
   });
 
   it("hydrates the active profile and exposes ready offline state", async () => {

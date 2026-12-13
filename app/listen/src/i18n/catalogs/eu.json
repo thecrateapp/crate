@@ -1509,6 +1509,7 @@
   "settings.offline.toasts.syncFailed": "Ezin izan dira offline kopiak sinkronizatu",
   "settings.offline.toasts.removed": "Offline kopiak gailu honetatik ezabatuta",
   "settings.offline.toasts.clearFailed": "Ezin izan dira offline kopiak garbitu",
+  "settings.offline.toasts.storageNotPersistent": "Nabigatzaile honek lineaz kanpoko kopiak ezaba ditzake biltegiratzeko lekua agortzen denean.",
   "settings.scrobbling.title": "Entzunaldien erregistroa",
   "settings.scrobbling.description": "Sinkronizatu zure entzute-jarduera kanpoko zerbitzuekin.",
   "settings.scrobbling.finishConnection": "Amaitu konexioa",

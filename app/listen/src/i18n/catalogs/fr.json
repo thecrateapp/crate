@@ -1509,6 +1509,7 @@
   "settings.offline.toasts.syncFailed": "Impossible de synchroniser les copies hors ligne",
   "settings.offline.toasts.removed": "Copies hors ligne supprimées de cet appareil",
   "settings.offline.toasts.clearFailed": "Impossible d'effacer les copies hors ligne",
+  "settings.offline.toasts.storageNotPersistent": "Ce navigateur peut supprimer les copies hors ligne si l'espace de stockage vient à manquer.",
   "settings.scrobbling.title": "Journal d'écoute",
   "settings.scrobbling.description": "Synchronise ton activité d'écoute avec des services externes.",
   "settings.scrobbling.finishConnection": "Terminer la connexion",

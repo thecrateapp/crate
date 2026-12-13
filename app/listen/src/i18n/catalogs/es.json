@@ -1531,6 +1531,7 @@
   "settings.offline.toasts.syncFailed": "No se pudieron sincronizar las copias offline",
   "settings.offline.toasts.removed": "Copias offline eliminadas de este dispositivo",
   "settings.offline.toasts.clearFailed": "No se pudieron limpiar las copias offline",
+  "settings.offline.toasts.storageNotPersistent": "Este navegador puede borrar las copias sin conexión si se queda sin espacio.",
   "settings.scrobbling.title": "Registro de escuchas",
   "settings.scrobbling.description": "Sincroniza tu actividad de escucha con servicios externos.",
   "settings.scrobbling.finishConnection": "Finalizar conexión",

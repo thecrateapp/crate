@@ -6727,6 +6727,10 @@
     "sourceHash": "sha256:f97f0e0a5750b43c64d880abf6c6cc8f035559c0f710e1a085bba004c50a2a75",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "settings.offline.toasts.storageNotPersistent": {
+    "sourceHash": "sha256:8e866799de675612eaa32ac8d330cdaaa0bda90f15dd241fc15eec4c8e58e4ae",
+    "reviewedAt": "2026-12-13T22:02:30.281Z"
+  },
   "settings.offline.toasts.synced": {
     "sourceHash": "sha256:0a3c252f8b3b50f9266c89cfa43c3a55e3ff314551aa2144cd99d9bd329a60ce",
     "reviewedAt": "2026-07-07T15:39:22.141Z"

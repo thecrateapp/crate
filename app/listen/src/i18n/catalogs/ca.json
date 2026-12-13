@@ -1509,6 +1509,7 @@
   "settings.offline.toasts.syncFailed": "No s'han pogut sincronitzar les còpies offline",
   "settings.offline.toasts.removed": "Còpies offline eliminades d'aquest dispositiu",
   "settings.offline.toasts.clearFailed": "No s'han pogut esborrar les còpies offline",
+  "settings.offline.toasts.storageNotPersistent": "Aquest navegador pot esborrar les còpies fora de línia si es queda sense espai.",
   "settings.scrobbling.title": "Registre d'escoltes",
   "settings.scrobbling.description": "Sincronitza la teva activitat d'escolta amb serveis externs.",
   "settings.scrobbling.finishConnection": "Finalitza la connexió",
