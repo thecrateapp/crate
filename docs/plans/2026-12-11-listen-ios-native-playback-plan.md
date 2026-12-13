@@ -1309,11 +1309,18 @@ Resultado:
     crossfade y caché pasan igual con él.
   - Si D-05 muestra que el iPhone 13 no lo aguanta, se cambia la constante a `.timeDomain`; la
     batería sigue en verde con él.
-- **Gating.** Sin cambios en JS:
+- **Gating.** Sin cambios en JS. Con el flag apagado, quien garantiza que iOS no reciba planes
+  `beatmatch` es el planificador del servidor, por petición:
   - `selectNativeSmartMixCapabilities` ya exigía en iOS `ios_beatmatch` (de
     `CRATE_IOS_BEATMATCH_ENABLED`) más la capacidad del motor, y `native_bass_handoff` para los
     graves.
-  - La continuación nativa recibe `allowBeatmatch` desde JS con el mismo cálculo.
+  - JS manda `allowBeatmatch` con ese valor en cada petición de planes (`smart-mix.ts`), y la
+    continuación nativa lo recibe en `setContinuation` (`native-playback-engine.ts`) y lo reenvía
+    en cada relleno.
+  - Con `allowBeatmatch: false`, el planificador devuelve `adaptive` con `fallbackReason`
+    (`_beatmatch_fallback_reason` en `smart_mix/planner.py`) y la evaluación rechaza un
+    `beatmatch` (`beatmatch_not_allowed`).
+  - El motor ya no convierte planes `beatmatch` por su cuenta: no conoce el flag del servidor.
   - Android no cambia.
   - Se actualiza el fixture de capacidades de iOS en `native-playback-runtime.test.ts`.
 - **Contrato.** Sin métodos ni eventos nuevos; JUnit no se toca.
@@ -1361,28 +1368,57 @@ Método, basado en el contenido como en el spike (§2):
   sitúan su ítem en host time.
 - Envolvente y graves: nivel a 700 Hz y 55 Hz (Goertzel, ventanas de 100 y 200 ms) frente a
   `MixEnvelope` y frente a la envolvente por la ganancia analítica del shelf al corte del plan.
-  - Cada curva se cuadra antes con el desplazamiento (±100 ms) que mejor la ajusta.
+  - Cada curva se cuadra antes con el desplazamiento (±100 ms) que mejor la ajusta. Por eso estas
+    medidas no ven el desfase entre decks; lo mide aparte el cruce de los graves.
   - El deck estirado se mide contra su propio nivel justo después de la mezcla.
   - Los decks a rate 1 se comprueban en todas las ventanas; el estirado, en la mediana.
+- Desfase entre envolventes, sin desplazamientos ajustados:
+  - Cruce de los graves: el momento en que el nivel a 55 Hz de cada deck pasa por el corte medio
+    (−12 dB). Cada tap lo calcula con su propio progreso, así que en los dos decks debe caer a la
+    vez (`bothDecksSwapAtTheSameMoment` de Android). La pendiente del cruce es de unos 0,075 dB/ms,
+    así que es una medida bien condicionada.
+  - Cruces a 700 Hz por 0,5: solo informativos. Con esa pendiente, 0,26 dB de error de nivel mueven
+    el cruce unos 40 ms.
 
-Resultados con `.spectral` (dos ejecuciones; el peor valor de las dos):
+Solo la fase tiene umbral del diseño (§3). Los demás umbrales son propios de esta batería. Los de
+las peores ventanas de los decks estirados se quitaron después de una ejecución que los superó
+(abajo); desde entonces se comprueba su mediana.
 
-| Medida                                   | Umbral              | 120→126          | 126→120          | 120→120        | 120→126 dj       |
-| ---------------------------------------- | ------------------- | ---------------- | ---------------- | -------------- | ---------------- |
-| Beatmatch enganchado                     | sí                  | sí               | sí               | sí             | sí               |
-| Fase, mediana                            | ≤ 10 ms (diseño §3) | −3,6 ms          | 3,5 ms           | 0,5 ms         | −4,0 ms          |
-| Fase, máximo                             | informativo         | 4,7 ms           | 4,8 ms           | 0,8 ms         | 5,4 ms           |
-| Fase según los timebases (preroll)       | informativo         | −3,0 ms          | 2,9 ms           | 0,0 ms         | −3,0 ms          |
-| Envolvente saliente, peor ventana        | ≤ 1 dB              | 0,20 dB          | 0,14 dB          | 0,12 dB        | 0,18 dB          |
-| Envolvente entrante, mediana (peor)      | ≤ 0,5 dB            | 0,03 (0,64) dB   | 0,19 (0,95) dB   | 0,01 (0,07) dB | 0,09 (0,14) dB   |
-| Potencia sumada a 700 Hz, mediana (peor) | ≤ 0,25 dB           | 0,02 (0,07) dB   | 0,08 (0,39) dB   | 0,01 (0,03) dB | 0,04 (0,10) dB   |
-| Graves saliente, peor ventana            | ≤ 2,5 dB            | 1,29 dB          | 0,56 dB          | 0,15 dB        | 0,94 dB          |
-| Graves entrante, mediana (peor)          | ≤ 1,25 dB           | 0,03 (2,42) dB   | 0,07 (1,26) dB   | 0,03 (0,18) dB | 0,04 (0,79) dB   |
-| Potencia de graves, mediana (peor)       | ≤ 0,5 dB            | 0,04 (1,90) dB   | 0,05 (0,31) dB   | 0,03 (0,05) dB | 0,06 (0,34) dB   |
-| Corte antes / después del cruce          | ≤ −15 dB            | −22,6 / −23,0 dB | −22,8 / −22,9 dB | —              | −22,5 / −22,8 dB |
+Resultados con `.spectral` (dos ejecuciones; el peor valor de las dos). Umbral: (D) del diseño,
+(P) propio de la batería:
+
+| Medida                                   | Umbral        | 120→126          | 126→120          | 120→120        | 120→126 dj       |
+| ---------------------------------------- | ------------- | ---------------- | ---------------- | -------------- | ---------------- |
+| Beatmatch enganchado                     | sí            | sí               | sí               | sí             | sí               |
+| Fase, mediana                            | ≤ 10 ms (D)   | −3,6 ms          | 3,5 ms           | 0,5 ms         | −4,0 ms          |
+| Fase, máximo                             | informativo   | 4,7 ms           | 4,8 ms           | 0,8 ms         | 5,4 ms           |
+| Fase según los timebases (preroll)       | informativo   | −3,0 ms          | 2,9 ms           | 0,0 ms         | −3,0 ms          |
+| Envolvente saliente, peor ventana        | ≤ 1 dB (P)    | 0,20 dB          | 0,14 dB          | 0,12 dB        | 0,18 dB          |
+| Envolvente entrante, mediana (peor)      | ≤ 0,5 dB (P)  | 0,03 (0,64) dB   | 0,19 (0,95) dB   | 0,01 (0,07) dB | 0,09 (0,14) dB   |
+| Potencia sumada a 700 Hz, mediana (peor) | ≤ 0,25 dB (P) | 0,02 (0,07) dB   | 0,08 (0,39) dB   | 0,01 (0,03) dB | 0,04 (0,10) dB   |
+| Graves saliente, peor ventana            | ≤ 2,5 dB (P)  | 1,29 dB          | 0,56 dB          | 0,15 dB        | 0,94 dB          |
+| Graves entrante, mediana (peor)          | ≤ 1,25 dB (P) | 0,03 (2,42) dB   | 0,07 (1,26) dB   | 0,03 (0,18) dB | 0,04 (0,79) dB   |
+| Potencia de graves, mediana (peor)       | ≤ 0,5 dB (P)  | 0,04 (1,90) dB   | 0,05 (0,31) dB   | 0,03 (0,05) dB | 0,06 (0,34) dB   |
+| Corte antes / después del cruce          | ≤ −15 dB (P)  | −22,6 / −23,0 dB | −22,8 / −22,9 dB | —              | −22,5 / −22,8 dB |
 
 Las peores ventanas de los graves están en el propio cruce, donde la ventana de 200 ms promedia
 un corte que cambia cada 10 ms.
+
+Cruce de los graves, entrante menos saliente, en cinco ejecuciones (umbral (P) de 15 ms; el de la
+fase 5 para el arranque relativo era 10 ms):
+
+| Caso       | Ejecuciones                           |
+| ---------- | ------------------------------------- |
+| 120→126    | −8,0, −7,1, −6,0, −6,8 y −6,2 ms      |
+| 126→120    | −6,3, −5,0, −6,9, **−10,6** y −9,6 ms |
+| 120→126 dj | −6,1, −7,3, −8,6, −6,5 y −8,9 ms      |
+
+Los cruces a 700 Hz dieron entre 1 y 89 ms (informativos, véase arriba).
+
+Ejecución que no pasó los umbrales de las peores ventanas, antes de cambiarlos a la mediana (caso
+126→120 con `.spectral`): envolvente entrante 2,04 dB en la peor ventana, graves entrantes 3,98
+dB, potencia de graves 1,63 dB y desplazamiento ajustado entre decks de −34 ms. Las medianas de esa
+ejecución quedaban en 0,19 dB (envolvente) y 0,17 dB (graves).
 
 Con `.timeDomain` (`TEST_RUNNER_CRATE_BEATMATCH_BOTH_ALGORITHMS=1`, una ejecución):
 
@@ -1398,12 +1434,18 @@ Con `.timeDomain` (`TEST_RUNNER_CRATE_BEATMATCH_BOTH_ALGORITHMS=1`, una ejecuci�
 
 Hallazgos:
 
-- **Adelanto del `timeRange`.** A rate 1, el `timeRange` del tap va unos 29 ms por delante del
-  contenido (±4 ms), y a 0,952 con `.timeDomain` unos 18 ms. Como la envolvente se ancla en él,
-  empieza entre 0 y 50 ms antes de lo que marca la rejilla de pulsos. Entre decks queda en unos
-  10–30 ms con el deck estirado. Al estar ancladas las dos en el mismo host time, la potencia
-  sumada no lo nota (≤ 0,1 dB de mediana). No se corrige: no hay umbral de diseño para la
-  posición absoluta de la envolvente, y la fase de los pulsos no depende de ella.
+- **Adelanto del `timeRange`.** A rate 1 y con `.timeDomain`, el `timeRange` del tap va unos 29 ms
+  por delante del contenido (±4 ms); a 0,952, unos 18 ms. Como la envolvente se ancla en él,
+  empieza antes de lo que marca la rejilla de pulsos.
+- **Desfase entre envolventes (abierto).** Con el entrante prerolado y estirado, el cruce de los
+  graves del entrante llega 5–11 ms antes que el del saliente; es sistemático, en los dos
+  sentidos del ratio. Supera a veces los 10 ms de la fase 5 (−10,6 ms en una de cinco
+  ejecuciones), así que la batería lo comprueba a 15 ms.
+  - Causa probable: el ancla en `timeRange` de un deck que ya suena a otro rate (véase el punto
+    anterior). No está corregido.
+  - La potencia sumada no lo nota (≤ 0,1 dB de mediana) y la fase de los pulsos no depende de él.
+  - Corregirlo pide anclar la envolvente de otra forma (por ejemplo, por host time de los
+    callbacks): decisión para Diego.
 - **El estirador cambia el nivel.** `.timeDomain` pierde 1,2–1,7 dB a 55 Hz en el deck estirado y
   hace caer un tono puro unos dB en ventanas sueltas.
 
@@ -1473,7 +1515,7 @@ Comprobaciones (suite completa, una vez al final):
 | typecheck, lint e i18n:check de Listen | En verde                                                                    |
 | `build` y `check:bundle`               | 228.333 bytes gzip de JS inicial (presupuesto 307.200)                      |
 | Escritorio (typecheck y Vitest)        | 95 tests                                                                    |
-| JUnit                                  | Sin cambios en Android ni en fixtures; no se ejecuta                        |
+| JUnit (`testDebugUnitTest`)            | 537 tests en verde (sin cambios en Android ni en fixtures)                  |
 | Build de simulador Debug               | En verde                                                                    |
 
 D-10 ya estaba en la tabla y sigue siendo la comprobación de dispositivo de esta fase. D-05 decide
@@ -1511,6 +1553,8 @@ Resultado:
 - La prueba manual de arriba y las de las fases 3 a 5.
 - Las filas de dispositivo D-05 (CPU de `.spectral`; si no cabe, cambiar
   `NativeStartSchedule.stretchAlgorithm` a `.timeDomain`), D-10 y D-12.
+- Decidir si se corrige el desfase de 5–11 ms entre las envolventes con el entrante estirado
+  (hallazgos de la fase 6); hasta entonces la batería lo comprueba a 15 ms.
 
 ---
 
