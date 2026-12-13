@@ -8,7 +8,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         CrateCastPlugin.configureSharedCastContext()
+        OfflineDownloadManager.shared.activate()
         return true
+    }
+
+    /// The system relaunches or wakes the app when background offline downloads finish. The
+    /// manager recreates the session and calls `completionHandler` on main once its events are
+    /// delivered (`urlSessionDidFinishEvents`).
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        if !OfflineDownloadManager.shared.handleEvents(forBackgroundURLSession: identifier, completionHandler: completionHandler) {
+            completionHandler()
+        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

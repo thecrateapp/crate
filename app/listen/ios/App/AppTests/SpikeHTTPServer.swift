@@ -22,15 +22,19 @@ final class SpikeHTTPServer: @unchecked Sendable {
     private var extraHeaders: [String: [String: String]] = [:]
     private var behaviors: [String: Behavior] = [:]
     private var hungConnections: [NWConnection] = []
+    private var truncated: Set<String> = []
 
     /// How the server answers one file, for the stream cache tests.
-    enum Behavior {
+    enum Behavior: Equatable {
         /// Accepts the request and never answers.
         case hang
         /// A full response without `Content-Length`, ended by closing the connection.
         case closeDelimited
         /// Ranges answer `Content-Range: bytes a-b/*`.
         case unknownTotal
+        /// The first full response announces the whole length, sends only `bytes` of the body
+        /// and closes, as a dropped connection does. Later requests answer normally.
+        case truncateOnce(bytes: Int)
     }
 
     init(root: URL) throws {
@@ -156,6 +160,14 @@ final class SpikeHTTPServer: @unchecked Sendable {
                 ]) { $1 },
                 body: body ? Data() : data.subdata(in: range.lowerBound..<(range.upperBound + 1)),
                 length: range.count
+            )
+        } else if case .truncateOnce(let bytes)? = behavior, !body, truncated.insert(file).inserted {
+            send(
+                connection,
+                status: "200 OK",
+                headers: extra.merging(["Content-Type": type]) { $1 },
+                body: data.prefix(bytes),
+                length: data.count
             )
         } else {
             send(

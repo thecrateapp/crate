@@ -17,6 +17,7 @@
 		1310DDF948B2A92AB2122967 /* NativePlaybackTelemetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ABDF9228AD4FE48636E2444 /* NativePlaybackTelemetryTests.swift */; };
 		16B790D61082EB0696EF22EB /* NativeMixTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24A70704BDD2DBF01F4847B5 /* NativeMixTrigger.swift */; };
 		18255BCDDDC3E212D8F43D27 /* OfflineAssetIntegrityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */; };
+		1C1E0EE96ED8756311D7ED20 /* OfflineDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB63458C4EFC2FDCFAAB0A0 /* OfflineDownloadManager.swift */; };
 		20AFD16D758201BE3AEB0B92 /* NativePlaybackIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7BB726F17D4A731079DB6BB /* NativePlaybackIntegrationTests.swift */; };
 		214137C9434ABD311183F972 /* NativeQueueStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF0DBA9CCBAB3CF011A60CC /* NativeQueueStateTests.swift */; };
 		24B5FE18A2058C06CFA44F67 /* NativeBeatmatchControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CCDFA70AB42A20309A987AF /* NativeBeatmatchControllerTests.swift */; };
@@ -35,6 +36,7 @@
 		3B25E405358BEBDCEAF29060 /* NativeDeckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84D2F4324677300B4576B7FB /* NativeDeckTests.swift */; };
 		40BD446451F786706873C055 /* NativeTransitionPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19E285CE480883630FC89F3 /* NativeTransitionPlan.swift */; };
 		4739F2C56798483ED74BA273 /* MediaSessionInterruptionStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E34185E3FC7EADB914911FF /* MediaSessionInterruptionStateTests.swift */; };
+		47F1DCB4EBA25AC9AF198E2E /* OfflineDownloadStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40423907776B7A126BBCB8CA /* OfflineDownloadStore.swift */; };
 		48DEC074FFC353ED4F13B2B5 /* MainThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3ABE6B2747C7FCBA721FECA /* MainThread.swift */; };
 		4BF3EC76FB314D8EF8991F87 /* NativePlaybackFakes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AF743723E830BD277D39829 /* NativePlaybackFakes.swift */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
@@ -55,6 +57,7 @@
 		5F28A4B029045E073BEFF233 /* NativeEventSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BD7B50F78530D80756FE394 /* NativeEventSequence.swift */; };
 		61848B81D7293560714976CB /* NativePlaybackCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2561455CA40F36BFABC3A6C9 /* NativePlaybackCoordinatorTests.swift */; };
 		62DD0D85C199CE52A58C6777 /* NativeDurableEventLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FC1D82B6F8B781B8F58BCB5 /* NativeDurableEventLog.swift */; };
+		666BF89263222D59FD3E0F73 /* CrateOfflineDownloadsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7547811CA826459AD680C930 /* CrateOfflineDownloadsPlugin.swift */; };
 		673D88E2B2E03D5A588BA236 /* CrateNativePlaybackPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41A15FA7AC45724050187733 /* CrateNativePlaybackPluginTests.swift */; };
 		67E02FB07AC4A1ADA6C9D7FF /* NativeTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18A336A4ADF2D2EA503B484 /* NativeTrack.swift */; };
 		6A2618D8CC5D3B0501BE5BB0 /* NativeContinuationCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3D4B34B8A22CB06D414D53 /* NativeContinuationCoordinatorTests.swift */; };
@@ -108,10 +111,13 @@
 		D4E68B54B9C85C50CE96ED85 /* PlaybackCheckpointStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B79A64A4C7B4244FA54346 /* PlaybackCheckpointStoreTests.swift */; };
 		D6CD8DD3D063D47FF3C9E078 /* DeckBassHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91D6B052BA357F08702A0BE /* DeckBassHandoff.swift */; };
 		DEA3EB49875910A459CB5FB7 /* NativeStreamAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9A4770CCAB7C5C4458D616 /* NativeStreamAuthorization.swift */; };
+		E0C20C97C69819ADF0DA923E /* OfflineDownloadMachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 612FE260A782A41FEE352E8D /* OfflineDownloadMachineTests.swift */; };
 		E4BD229F1EE93B5E37BAC6EE /* SpikeHTTPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 264EEBD7362ACD4B67D1EEBF /* SpikeHTTPServer.swift */; };
 		EC924137BDE39CE43303CC14 /* PluginEventRetentionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E93BFB1F8C395B62BA20C42C /* PluginEventRetentionTests.swift */; };
+		ED845C23D5D939BECEB02870 /* OfflineDownloadManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D41005217CA13D2E6D5B314 /* OfflineDownloadManagerTests.swift */; };
 		F559E84EA8C80D411FA49772 /* NativeAtomic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 872DDAF55E5B1B6B8B8EF807 /* NativeAtomic.swift */; };
 		F673E07B4EE180B72D7DBC01 /* CrateCastPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D9C9BBFA0CF3E9299DE8D03 /* CrateCastPluginTests.swift */; };
+		F757FEAC456D5C7E614F0625 /* OfflineDownloadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26803C8C5A60E73C4A0A32CE /* OfflineDownloadModel.swift */; };
 		FFBE55C2B2EC48BD33A09BCE /* SecureSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEB743138F54D05D9D84586 /* SecureSessionStoreTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -143,6 +149,7 @@
 		2561455CA40F36BFABC3A6C9 /* NativePlaybackCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePlaybackCoordinatorTests.swift; sourceTree = "<group>"; };
 		25C1999C666237C814E47009 /* CrateSocialSharePluginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateSocialSharePluginTests.swift; sourceTree = "<group>"; };
 		264EEBD7362ACD4B67D1EEBF /* SpikeHTTPServer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpikeHTTPServer.swift; sourceTree = "<group>"; };
+		26803C8C5A60E73C4A0A32CE /* OfflineDownloadModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineDownloadModel.swift; sourceTree = "<group>"; };
 		27DD8FE2EA6A30A475A402DC /* NativeMixControllerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeMixControllerTests.swift; sourceTree = "<group>"; };
 		2B166A66ED2FA2FF81C88373 /* NativeStreamAuthorizationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeStreamAuthorizationTests.swift; sourceTree = "<group>"; };
 		2C045CCC699709A36DCC5DDC /* SpikeDeck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpikeDeck.swift; sourceTree = "<group>"; };
@@ -153,6 +160,7 @@
 		398FED013B544D659F9A2C4B /* CrateAtomics.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = CrateAtomics.h; sourceTree = "<group>"; };
 		3B6409DE916BEE3CB381593D /* ResumeAuthorizationIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ResumeAuthorizationIntent.swift; sourceTree = "<group>"; };
 		3BD7B50F78530D80756FE394 /* NativeEventSequence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeEventSequence.swift; sourceTree = "<group>"; };
+		40423907776B7A126BBCB8CA /* OfflineDownloadStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineDownloadStore.swift; sourceTree = "<group>"; };
 		41A15FA7AC45724050187733 /* CrateNativePlaybackPluginTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateNativePlaybackPluginTests.swift; sourceTree = "<group>"; };
 		49727DC7F2C7BE2DEE6A5204 /* AudioSessionCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinatorTests.swift; sourceTree = "<group>"; };
 		4A71CFD9C72A7A71786CE41A /* CrateAtomics.c */ = {isa = PBXFileReference; includeInIndex = 1; path = CrateAtomics.c; sourceTree = "<group>"; };
@@ -170,6 +178,7 @@
 		515CDA7C8BD11453C5FF0AFE /* NativeStreamCacheTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeStreamCacheTests.swift; sourceTree = "<group>"; };
 		582C5F67EA78A871BB5E4CDD /* NativePlayEventCheckpoints.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePlayEventCheckpoints.swift; sourceTree = "<group>"; };
 		5C616737765D007153505C30 /* MixEnvelope.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MixEnvelope.swift; sourceTree = "<group>"; };
+		612FE260A782A41FEE352E8D /* OfflineDownloadMachineTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineDownloadMachineTests.swift; sourceTree = "<group>"; };
 		6189F31029891C2048B30096 /* NativeStartSchedule.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeStartSchedule.swift; sourceTree = "<group>"; };
 		63C1E7B3C1FAEA2C69849332 /* NativeDeck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeDeck.swift; sourceTree = "<group>"; };
 		64E263297123764F65569DB8 /* NativePlaybackRuntime.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePlaybackRuntime.swift; sourceTree = "<group>"; };
@@ -177,6 +186,7 @@
 		6E34185E3FC7EADB914911FF /* MediaSessionInterruptionStateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MediaSessionInterruptionStateTests.swift; sourceTree = "<group>"; };
 		70D93972C325F4303F3B283C /* Pods-App.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-App.debug.xcconfig"; path = "Target Support Files/Pods-App/Pods-App.debug.xcconfig"; sourceTree = "<group>"; };
 		71FF2110844CAFF4FD70F57C /* NativeMixState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeMixState.swift; sourceTree = "<group>"; };
+		7547811CA826459AD680C930 /* CrateOfflineDownloadsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CrateOfflineDownloadsPlugin.swift; sourceTree = "<group>"; };
 		760C727AC9E136EA29C59BD0 /* OfflineAssetIntegrityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineAssetIntegrityTests.swift; sourceTree = "<group>"; };
 		77D287EBF6E628660333E454 /* NativePlaybackContractFixturesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativePlaybackContractFixturesTests.swift; sourceTree = "<group>"; };
 		785FBE42ADE8DEF3FE357EE4 /* NativeMixController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeMixController.swift; sourceTree = "<group>"; };
@@ -195,6 +205,7 @@
 		883F33504E0841E13924EB51 /* NativeDurableEventLogTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeDurableEventLogTests.swift; sourceTree = "<group>"; };
 		8AC0C9E2240ABE868A5DE587 /* DeckEqualizer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeckEqualizer.swift; sourceTree = "<group>"; };
 		8D16AF4394BACAC4A873B9A4 /* NativeContinuationClientTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeContinuationClientTests.swift; sourceTree = "<group>"; };
+		8D41005217CA13D2E6D5B314 /* OfflineDownloadManagerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineDownloadManagerTests.swift; sourceTree = "<group>"; };
 		8D92DA1E2FB941B1D76B2E3D /* AudioSessionCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinator.swift; sourceTree = "<group>"; };
 		900B3D0ADFF3BCC6E221F5FF /* SpikeAnalysis.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpikeAnalysis.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
@@ -226,6 +237,7 @@
 		C3ABE6B2747C7FCBA721FECA /* MainThread.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainThread.swift; sourceTree = "<group>"; };
 		C59AC9B55EDD58636496E3D3 /* DeckAudioTap.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeckAudioTap.swift; sourceTree = "<group>"; };
 		CB15732FCFFC9789B2992FE3 /* NativeContinuationClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeContinuationClient.swift; sourceTree = "<group>"; };
+		CCB63458C4EFC2FDCFAAB0A0 /* OfflineDownloadManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OfflineDownloadManager.swift; sourceTree = "<group>"; };
 		CEF280222326E7F2E61C1693 /* NativeContinuationPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeContinuationPolicy.swift; sourceTree = "<group>"; };
 		CFC27FF90FE765A2911596E4 /* NativeSetQueueRequest.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeSetQueueRequest.swift; sourceTree = "<group>"; };
 		D268E7ED5C84201ACA3FA8B3 /* NativeDeckSpikeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeDeckSpikeTests.swift; sourceTree = "<group>"; };
@@ -318,6 +330,7 @@
 				09F400165E08766C5DEF4145 /* PluginEventRetention.swift */,
 				B0BBB39EBFB6CB6BE94638F7 /* Playback */,
 				E803849F4AB5DD2E107A5DA5 /* App-Bridging-Header.h */,
+				DE2BCC7BF1F1B2350350D7BB /* OfflineDownloads */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -442,9 +455,23 @@
 				2CCDFA70AB42A20309A987AF /* NativeBeatmatchControllerTests.swift */,
 				7F32BD33BE46024ABE26EBD2 /* DeckBassHandoffTests.swift */,
 				4A91AD66415721C77B13B4E3 /* NativeBeatmatchIntegrationTests.swift */,
+				612FE260A782A41FEE352E8D /* OfflineDownloadMachineTests.swift */,
+				8D41005217CA13D2E6D5B314 /* OfflineDownloadManagerTests.swift */,
 			);
 			name = AppTests;
 			path = AppTests;
+			sourceTree = "<group>";
+		};
+		DE2BCC7BF1F1B2350350D7BB /* OfflineDownloads */ = {
+			isa = PBXGroup;
+			children = (
+				26803C8C5A60E73C4A0A32CE /* OfflineDownloadModel.swift */,
+				40423907776B7A126BBCB8CA /* OfflineDownloadStore.swift */,
+				CCB63458C4EFC2FDCFAAB0A0 /* OfflineDownloadManager.swift */,
+				7547811CA826459AD680C930 /* CrateOfflineDownloadsPlugin.swift */,
+			);
+			name = OfflineDownloads;
+			path = OfflineDownloads;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -699,6 +726,8 @@
 				24B5FE18A2058C06CFA44F67 /* NativeBeatmatchControllerTests.swift in Sources */,
 				05FA5E15ED9E1271F409A3D5 /* DeckBassHandoffTests.swift in Sources */,
 				5E3C800FE4E05F3276B518CE /* NativeBeatmatchIntegrationTests.swift in Sources */,
+				E0C20C97C69819ADF0DA923E /* OfflineDownloadMachineTests.swift in Sources */,
+				ED845C23D5D939BECEB02870 /* OfflineDownloadManagerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -760,6 +789,10 @@
 				D1B03A7E61F0B98590C3ADBD /* NativeStreamCache.swift in Sources */,
 				4F0C68D86D9CA703FDEA9FCF /* NativeStreamPrefetcher.swift in Sources */,
 				D6CD8DD3D063D47FF3C9E078 /* DeckBassHandoff.swift in Sources */,
+				F757FEAC456D5C7E614F0625 /* OfflineDownloadModel.swift in Sources */,
+				47F1DCB4EBA25AC9AF198E2E /* OfflineDownloadStore.swift in Sources */,
+				1C1E0EE96ED8756311D7ED20 /* OfflineDownloadManager.swift in Sources */,
+				666BF89263222D59FD3E0F73 /* CrateOfflineDownloadsPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
