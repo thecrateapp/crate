@@ -4,6 +4,8 @@ protocol NativeStreamPrefetching: AnyObject {
     /// `revision` is the queue's: a new one forgets which tracks were refused.
     func prefetch(_ sources: [NativeStreamSource], revision: String)
     func cancel()
+    /// Cancels everything and ends the session; later plans are ignored.
+    func invalidate()
 }
 
 /// Whether a response's bytes will be the same next time, as Android's
@@ -33,7 +35,9 @@ enum NativeStableStreamResponse {
 /// retry cannot fix is remembered until the queue revision changes: a 401/403, a track over the
 /// size cap and a response without a known total length (it could not be told apart from a
 /// truncated one). A variant still preparing is retried with a backoff (60 s, doubling, up to
-/// 15 min). A lost network is retried by the next plan, as in Android.
+/// 15 min). Any other download that does not end in the cache (a lost network, a server error,
+/// a body shorter than announced, a store that failed) waits 30 s, doubling up to 15 min, so
+/// the plans that follow every checkpoint do not download the same track again and again.
 ///
 /// Requests carry the source's authorization only to trusted origins, through an ephemeral
 /// session with no URL cache, cookies or credential storage. All state is confined to `queue`.
@@ -55,10 +59,13 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
     private var revision = ""
     private var refused: Set<String> = []
     private var unstable: [String: (attempts: Int, retryAt: TimeInterval)] = [:]
+    private var failed: [String: (attempts: Int, retryAt: TimeInterval)] = [:]
+    private var invalidated = false
     private let now: @Sendable () -> TimeInterval
 
     static let unstableBackoffSeconds: TimeInterval = 60
     static let maxUnstableBackoffSeconds: TimeInterval = 15 * 60
+    static let failureBackoffSeconds: TimeInterval = 30
 
     /// Called on the prefetcher's queue when a plan finishes, for tests.
     var onIdle: (@Sendable () -> Void)?
@@ -72,6 +79,8 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
         var written: Int64 = 0
         var contentType = ""
         var accepted = false
+        /// Refused or deferred as a still-preparing variant: already accounted for.
+        var settled = false
 
         init(key: String, task: URLSessionDataTask, file: URL) {
             self.key = key
@@ -94,10 +103,12 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
     nonisolated func prefetch(_ sources: [NativeStreamSource], revision: String) {
         let plan = sources.filter { NativeStreamCacheKeys.isNetworkStream($0.url.absoluteString) }
         queue.async {
+            guard !self.invalidated else { return }
             if revision != self.revision {
                 self.revision = revision
                 self.refused = []
                 self.unstable = [:]
+                self.failed = [:]
             }
             let keys = plan.map { NativeStreamCacheKeys.key(for: $0.url) }
             if !self.runningPlan.isEmpty, keys == self.runningPlan { return }
@@ -118,9 +129,13 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
         }
     }
 
-    func invalidate() {
+    nonisolated func invalidate() {
         cancel()
-        queue.async { self.session.invalidateAndCancel() }
+        queue.async {
+            guard !self.invalidated else { return }
+            self.invalidated = true
+            self.session.invalidateAndCancel()
+        }
     }
 
     // MARK: - Queue
@@ -132,6 +147,7 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
             let key = NativeStreamCacheKeys.key(for: source.url)
             guard cache.entry(forKey: key) == nil, !refused.contains(key) else { continue }
             if let retry = unstable[key], now() < retry.retryAt { continue }
+            if let retry = failed[key], now() < retry.retryAt { continue }
             var request = URLRequest(url: source.url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 30)
             for (field, value) in source.headers {
                 request.setValue(value, forHTTPHeaderField: field)
@@ -168,10 +184,18 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
         active = nil
         try? download.handle?.close()
         download.handle = nil
+        var stored = false
         if store, download.accepted, download.written == download.expected {
-            cache.store(key: download.key, file: download.file, contentType: download.contentType)
+            stored = cache.store(key: download.key, file: download.file, contentType: download.contentType)
         } else {
             try? FileManager.default.removeItem(at: download.file)
+        }
+        if stored {
+            failed[download.key] = nil
+        } else if !download.settled {
+            let attempts = (failed[download.key]?.attempts ?? 0) + 1
+            let delay = min(Self.maxUnstableBackoffSeconds, Self.failureBackoffSeconds * pow(2, Double(attempts - 1)))
+            failed[download.key] = (attempts, now() + delay)
         }
         next()
     }
@@ -195,6 +219,7 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
         let length = NativeStreamLoader.totalLength(http) ?? http.expectedContentLength
         if http.statusCode == 401 || http.statusCode == 403 || (http.statusCode == 200 && (length < 0 || length > maxBytes)) {
             refused.insert(download.key)
+            download.settled = true
             completionHandler(.cancel)
             return
         }
@@ -202,6 +227,7 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
             let attempts = (unstable[download.key]?.attempts ?? 0) + 1
             let delay = min(Self.maxUnstableBackoffSeconds, Self.unstableBackoffSeconds * pow(2, Double(attempts - 1)))
             unstable[download.key] = (attempts, now() + delay)
+            download.settled = true
             completionHandler(.cancel)
             return
         }
@@ -224,7 +250,10 @@ final class NativeStreamPrefetcher: NSObject, NativeStreamPrefetching, URLSessio
         guard let download = download(for: dataTask), let handle = download.handle else { return }
         download.written += Int64(data.count)
         guard download.written <= maxBytes, (try? handle.write(contentsOf: data)) != nil else {
-            if download.written > maxBytes { refused.insert(download.key) }
+            if download.written > maxBytes {
+                refused.insert(download.key)
+                download.settled = true
+            }
             download.accepted = false
             dataTask.cancel()
             return

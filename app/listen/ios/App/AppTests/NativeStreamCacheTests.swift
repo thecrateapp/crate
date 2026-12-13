@@ -347,6 +347,41 @@ final class NativeStreamCacheTests: XCTestCase {
         XCTAssertNotNil(cache.entry(forKey: key("tone.wav")))
     }
 
+    /// A download cut short (here the body ends before its announced length) is not fetched again
+    /// by every plan that follows: it waits 30 s, then doubles.
+    func testADownloadThatWasNotStoredIsRetriedWithABackoff() async throws {
+        server.setBehavior("tone.wav", .truncateOnce(bytes: 100))
+        let clock = TestUptime()
+        let (cache, prefetcher) = try makePrefetcher(now: { clock.value })
+        try await prefetch(prefetcher, ["tone.wav"])
+        XCTAssertNil(cache.entry(forKey: key("tone.wav")))
+
+        clock.value += 29
+        try await prefetch(prefetcher, ["tone.wav", "other.wav"])
+        XCTAssertEqual(server.requests.filter { $0.path == "tone.wav" }.count, 1, "within the first 30 s")
+
+        clock.value += 2
+        try await prefetch(prefetcher, ["tone.wav"])
+
+        XCTAssertEqual(server.requests.filter { $0.path == "tone.wav" }.count, 2)
+        XCTAssertNotNil(cache.entry(forKey: key("tone.wav")))
+        XCTAssertEqual(try leftoverDownloads(cache), [])
+    }
+
+    /// An invalidated prefetcher ignores later plans instead of using its ended session.
+    func testAnInvalidatedPrefetcherIgnoresLaterPlans() async throws {
+        let (_, prefetcher) = try makePrefetcher()
+        prefetcher.invalidate()
+        let idle = expectation(description: "no plan runs")
+        idle.isInverted = true
+        prefetcher.onIdle = { idle.fulfill() }
+
+        prefetcher.prefetch([source("tone.wav")], revision: "rev-1")
+
+        await fulfillment(of: [idle], timeout: 1)
+        XCTAssertEqual(server.requests.count, 0)
+    }
+
     /// The check must give a total length; `bytes 0-1/*` cannot vouch for the cached bytes.
     func testACheckWithoutATotalLengthDropsTheCachedCopy() async throws {
         let (cache, prefetcher) = try makePrefetcher()
@@ -426,7 +461,7 @@ final class NativeStreamCacheTests: XCTestCase {
         XCTAssertEqual(prefetcher.plans.last, ["t2", "t4"], "one more on an unmetered network; offline files are never prefetched")
 
         harness.coordinator.shutdown()
-        XCTAssertGreaterThan(prefetcher.cancels, 0)
+        XCTAssertEqual(prefetcher.invalidations, 1, "shutting down ends the prefetcher's session")
     }
 
     func testARestoredQueueWaitingForAuthorizationPrefetchesNothing() throws {

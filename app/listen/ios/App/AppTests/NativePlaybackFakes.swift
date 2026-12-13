@@ -26,6 +26,9 @@ final class FakeDeck: NativePlaybackDeck {
     private(set) var envelopeDjBlend = false
     private(set) var envelopeBassAt: Float = .nan
     private(set) var rate: Float = 1
+    var baseRate: Float = 1 {
+        didSet { calls.append("base:\(baseRate)") }
+    }
     var envelopeProgress: Float = 0
     var gain: Float = 1 {
         didSet { calls.append("gain:\(gain)") }
@@ -306,5 +309,11 @@ final class FakeStreamPrefetcher: NativeStreamPrefetching {
 
     func cancel() {
         cancels += 1
+    }
+
+    private(set) var invalidations = 0
+
+    func invalidate() {
+        invalidations += 1
     }
 }
