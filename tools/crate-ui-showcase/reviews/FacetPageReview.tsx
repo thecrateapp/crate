@@ -16,6 +16,7 @@ import { buildFacetPageModel } from "../../../app/listen/src/components/facet/fa
 import type {
   EntityKind,
   EntityMember,
+  FacetContextTile,
   FacetPageModel,
   LabelDetail,
   SceneDetail,
@@ -84,11 +85,37 @@ const SCENE: SceneDetail = {
     "Dance-leaning indie from Manchester that borrowed acid house rhythms and psychedelic guitars. It grew around a handful of clubs and one label.",
   artist_count: 23,
   aliases: ["Baggy"],
-  broader: { slug: "british-indie", name: "British indie" },
-  narrower: [{ slug: "rave-indie", name: "Rave indie" }],
+  broader: {
+    slug: "british-indie",
+    name: "British indie",
+    artist_count: 7,
+    cover_url: null,
+    top_artist_ids: [2, 5, 6],
+  },
+  narrower: [
+    {
+      slug: "rave-indie",
+      name: "Rave indie",
+      artist_count: 12,
+      cover_url: IMAGE_SAMPLES[2],
+      top_artist_ids: [4, 7],
+    },
+  ],
   anchors: [
-    { slug: "factory-records", name: "Factory Records" },
-    { slug: "heavenly", name: "Heavenly" },
+    {
+      slug: "factory-records",
+      name: "Factory Records",
+      artist_count: 9,
+      cover_url: null,
+      top_artist_ids: [11, 12, 1, 13],
+    },
+    {
+      slug: "heavenly",
+      name: "Heavenly",
+      artist_count: 0,
+      cover_url: null,
+      top_artist_ids: [],
+    },
   ],
   members: [
     member(1, "Happy Mondays", 5, [
@@ -114,8 +141,20 @@ const LABEL: LabelDetail = {
   artist_count: 9,
   aliases: ["FAC"],
   anchored_scenes: [
-    { slug: "madchester", name: "Madchester" },
-    { slug: "post-punk-revival", name: "Post-punk revival" },
+    {
+      slug: "madchester",
+      name: "Madchester",
+      artist_count: 23,
+      cover_url: null,
+      top_artist_ids: [1, 2, 3, 4],
+    },
+    {
+      slug: "post-punk-revival",
+      name: "Post-punk revival",
+      artist_count: 0,
+      cover_url: null,
+      top_artist_ids: [],
+    },
   ],
   members: [
     member(11, "Joy Division", 4, [
@@ -145,6 +184,60 @@ function sparse<T extends SceneDetail | LabelDetail>(detail: T): T {
       ? { genre_slug: null, broader: null, narrower: [], anchors: [] }
       : { anchored_scenes: [] }),
   };
+}
+
+/**
+ * Mirrors FacetPage's ContextTile: the count only above zero, and a dimmed
+ * backdrop (cover, else the mosaic of top artists, else none). Fixture photos
+ * replace `/api` artist photo URLs; images load lazily like the tile variant.
+ */
+function ContextTile({
+  tile,
+  onOpen,
+}: {
+  tile: FacetContextTile;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation();
+  const hasBackdrop = Boolean(tile.coverUrl) || tile.mosaicArtistIds.length > 0;
+
+  return (
+    <GenreTileView
+      variant="related"
+      name={tile.name}
+      kicker={tile.relation}
+      detail={
+        tile.artistCount != null && tile.artistCount > 0
+          ? t("common.artistCountLabel", { count: tile.artistCount })
+          : null
+      }
+      renderImage={
+        hasBackdrop
+          ? (className) => (
+              <FacetBackdropView
+                coverUrl={tile.coverUrl}
+                photoUrls={tile.mosaicArtistIds.map(
+                  (artistId) => IMAGE_SAMPLES[artistId % IMAGE_SAMPLES.length]!,
+                )}
+                alt=""
+                className={className}
+                renderImage={({ src, alt, className: imageClassName }) => (
+                  <img
+                    src={src}
+                    alt={alt}
+                    aria-hidden="true"
+                    decoding="async"
+                    loading="lazy"
+                    className={imageClassName}
+                  />
+                )}
+              />
+            )
+          : undefined
+      }
+      onOpen={onOpen}
+    />
+  );
 }
 
 function FacetReviewPage({
@@ -275,11 +368,9 @@ function FacetReviewPage({
           />
           <MediaGrid>
             {model.context.tiles.map((tile) => (
-              <GenreTileView
+              <ContextTile
                 key={`${tile.kind}-${tile.slug}`}
-                variant="related"
-                name={tile.name}
-                kicker={tile.relation}
+                tile={tile}
                 onOpen={() => onEvent(`Open ${tile.href}`)}
               />
             ))}

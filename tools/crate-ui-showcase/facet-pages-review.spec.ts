@@ -82,18 +82,42 @@ for (const host of ["storybook", "standalone"] as const)
         await expect(menu).toBeHidden();
       }
 
-      // Context tiles show the relation kicker and the name, no detail line.
+      // Context tiles show the relation kicker, the name, the artist count
+      // and a dimmed backdrop: the cover, else a mosaic of top artists.
       const context = page.getByRole("heading", {
         name: "Around this scene",
         exact: true,
       });
       await expect(context).toBeVisible();
       const tile = page.getByRole("button", {
-        name: "Part of British indie",
-        exact: true,
+        name: /^Part of\s*British indie\s*7 artists$/,
       });
       await expect(tile.getByText("Part of", { exact: true })).toBeVisible();
-      await expect(tile).toHaveText("Part ofBritish indie");
+      await expect(tile.getByText("7 artists", { exact: true })).toBeVisible();
+      const tileCard = page.locator("article").filter({ has: tile });
+      const tileMosaic = tileCard.locator("[data-mosaic-count]");
+      await expect(tileMosaic).toHaveAttribute("data-mosaic-count", "3");
+      await expect(tileMosaic.locator("img")).toHaveCount(3);
+      await expect(tileMosaic).toHaveClass(/opacity-35/);
+      const coverTile = page.locator("article").filter({
+        has: page.getByRole("button", {
+          name: /^Inside\s*Rave indie\s*12 artists$/,
+        }),
+      });
+      await expect(coverTile.locator("img")).toHaveCount(1);
+      await expect(coverTile.locator("img")).toHaveClass(/opacity-35/);
+      await expect(coverTile.locator("[data-mosaic-count]")).toHaveCount(0);
+      // No members: no count line and no backdrop.
+      const plainTile = page.locator("article").filter({
+        has: page.getByRole("button", {
+          name: /^Label\s*Heavenly$/,
+        }),
+      });
+      await expect(plainTile).toHaveText("LabelHeavenly");
+      await expect(plainTile.locator("img")).toHaveCount(0);
+      await expect(
+        plainTile.locator(".explore-genre-card-overlay-image"),
+      ).toHaveCount(0);
       await tile.click();
       await expect(page.getByLabel("Fixture event")).toHaveText(
         "Open /scenes/british-indie",
@@ -104,7 +128,9 @@ for (const host of ["storybook", "standalone"] as const)
 
       // The mosaic adapts to the number of artists instead of leaving gaps.
       await page.getByRole("radio", { name: "Mosaic", exact: true }).click();
-      const mosaic = page.locator("[data-mosaic-count]");
+      const mosaic = page
+        .getByTestId("page-hero")
+        .locator("[data-mosaic-count]");
       await expect(mosaic).toHaveAttribute("data-mosaic-count", "4");
       for (const count of ["3", "2", "1"]) {
         await page.getByRole("radio", { name: count, exact: true }).click();
@@ -133,6 +159,23 @@ for (const host of ["storybook", "standalone"] as const)
       await expect(
         page.getByRole("heading", { name: "Scenes it anchors", exact: true }),
       ).toBeVisible();
+      const sceneTile = page.getByRole("button", {
+        name: /^Scene\s*Madchester\s*23 artists$/,
+      });
+      await expect(sceneTile).toBeVisible();
+      await expect(
+        page
+          .locator("article")
+          .filter({ has: sceneTile })
+          .locator("[data-mosaic-count]"),
+      ).toHaveAttribute("data-mosaic-count", "4");
+      const quietScene = page.locator("article").filter({
+        has: page.getByRole("button", {
+          name: /^Scene\s*Post-punk revival$/,
+        }),
+      });
+      await expect(quietScene).toHaveText("ScenePost-punk revival");
+      await expect(quietScene.locator("img")).toHaveCount(0);
       await expect(
         page.getByRole("heading", { name: "Roster", exact: true }),
       ).toBeVisible();

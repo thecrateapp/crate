@@ -663,12 +663,12 @@ renders the actual Listen-local FacetHeroView, FacetBackdropView, GenreTileView 
 `GET /api/labels/{slug}`, plus the shared FacetPillRow, HeroActionBar, MediaGrid and EntityCard.
 Like the 1BC adapters, these components are Listen-local: no catalogue entry or hash is needed.
 
-| Surface        | Production adoption                                                                                           | Review contract                                                                                                                    |
-| -------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Hero           | FacetHeroView with the scene or label eyebrow, place/country/years subtitle and only the artist count as meta | One primary Play (facet radio); Share visible on desktop, inside the menu sheet on mobile; Copy link                               |
-| Artwork        | FacetBackdrop wraps FacetBackdropView with CrateImage and artist photo URLs                                   | Admin cover, adaptive mosaic of 1 to 4 fixture images (Artists control), or none; the view is the same, only image loading differs |
-| Pills, context | FacetPillRow; GenreTileView tiles with kicker and name only                                                   | Sparse data hides the pill row, the context section and top albums                                                                 |
-| Members        | FacetPage uses ArtistCard and AlbumCard                                                                       | The review uses EntityCard: the real cards need the player provider and `/api` artwork                                             |
+| Surface        | Production adoption                                                                                             | Review contract                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hero           | FacetHeroView with the scene or label eyebrow, place/country/years subtitle and only the artist count as meta   | One primary Play (facet radio); Share visible on desktop, inside the menu sheet on mobile; Copy link                                            |
+| Artwork        | FacetBackdrop wraps FacetBackdropView with CrateImage and artist photo URLs                                     | Admin cover, adaptive mosaic of 1 to 4 fixture images (Artists control), or none; the view is the same, only image loading differs              |
+| Pills, context | FacetPillRow; GenreTileView tiles with kicker, name, artist count and a dimmed FacetBackdrop (`variant="tile"`) | Fixture tiles: a cover, a 3- and 4-photo mosaic, and a tile with no artists (no count, no backdrop); Sparse hides pills, context and top albums |
+| Members        | FacetPage uses ArtistCard and AlbumCard                                                                         | The review uses EntityCard: the real cards need the player provider and `/api` artwork                                                          |
 
 The FacetPage layout itself is mirrored in the scene, not imported: it depends on `@/` modules that
 neither review host resolves for Listen. The listening line and the Heard filter are phase 3 and are

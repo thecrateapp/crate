@@ -54,7 +54,8 @@ A single `FacetPage` layout with three data adapters, so the three kinds cannot 
    `subtitle` (place and years). A single Play, which starts the facet radio (see 7.1); Share on desktop; on mobile Share moves into the menu.
 2. Facet pills. Genre pills link to `/genres/:slug`; origin and "also known as" stay plain.
 3. Context tiles: scenes show "Part of", "Inside" and "Label"; labels show "Scene"; genres keep
-   their related genres. Reuse `GenreTileView`.
+   their related genres. Reuse `GenreTileView` (`variant="related"`): the relation kicker, the name,
+   the related entity's artist count when above zero, and a dimmed backdrop (see 3.3).
 4. Members: artists (circle cards) and top albums.
 
 Sparse data hides sections instead of leaving empty ones (no description, no tiles, no albums).
@@ -63,8 +64,11 @@ Sparse data hides sections instead of leaving empty ones (no description, no til
 
 1. Admin cover, when one exists.
 2. Otherwise a 2 by 2 mosaic of the top artists' photos, built on the client from member artist ids.
-   Context tiles carry no artwork (see 7.1).
 3. Otherwise no image.
+
+Context tiles follow the same order, dimmed behind the text (`FacetBackdrop variant="tile"`): the
+related entity's cover, else a mosaic of its top artists (`top_artist_ids`, up to four), else no
+backdrop. Tile images load lazily, never at high priority, with 256 px artist photos.
 
 ### 3.4 Links into the new pages
 
@@ -83,8 +87,13 @@ Listen and is cacheable (scope `scene:<slug>`). The genre detail has no server c
 
 Confirmed during implementation: `library.view` is in the default `user` role, and Play and Radio use
 the existing `facet` radio seed (`facet` with `scene:<slug>` or `label:<slug>`), because
-`artist_facet_assignments` is a view that already includes scenes and labels. The only backend change
-is the test that pins those seeds (`app/tests/test_entity_radio_seeds.py`).
+`artist_facet_assignments` is a view that already includes scenes and labels; a test pins those seeds
+(`app/tests/test_entity_radio_seeds.py`).
+
+The same PR enriches the related entities of the scene and label detail responses
+(`EntityRelatedOut` on `broader`, `narrower`, `anchors` and `anchored_scenes`) with `artist_count`,
+`cover_url` and `top_artist_ids` (up to four), so the context tiles show a count and a backdrop.
+Still no schema change (`app/tests/test_entity_related_enrichment.py`).
 
 ### 3.6 Tests and showcase
 
@@ -164,7 +173,6 @@ and privacy controls already defined for the other `user_*_stats` tables.
 ## 7.1 Implemented deviations from the approved mockup
 
 - One primary action, "Play", which starts the facet radio; there is no separate Radio button.
-- Context tiles show the relation kicker and the name only: no count line and no mosaic backdrop.
 - The hero meta shows only the artist count.
 - The genre page hero carries a "Genre" eyebrow, like the scene and label eyebrows.
 - The listening line and the Heard filter are phase 3 and are not in the phase 1 review.
@@ -176,6 +184,8 @@ Known limits:
 - The page loads up to 50 members (`limit=50`), so a large label shows "N artists" in the hero but
   lists 50 (12 on phones), and Top albums are built from those 50.
 - Context and search tiles are buttons, so there is no open in new tab, like the genre page.
+- A context tile's cover is the API's pre-sized 640 px URL (`entity_cover_public_url`); a smaller
+  tile size is a small follow-up (a client helper or a size parameter on the related cover).
 
 ## 8. Risks
 

@@ -27,6 +27,7 @@
 
 1. One primary "Play" (starts the facet radio), as on the genre page. The mockup shows "Play" and "Radio" as two buttons, but there is no separate play-the-scene source.
 2. Context tiles show kicker and name only: related entities carry no artist count or cover in the API, so no detail line and no dimmed mosaic behind them.
+   Closed by `2026-12-14-listen-facet-pages-context-tiles-plan.md`: tiles now show the count and a dimmed backdrop.
 3. Hero meta shows the artist count only: the entity API has no album or track totals.
 4. The genre page body is unchanged (shows, related genres, artists, albums); it shares the hero, eyebrow, URL and share path. Folding its sections into `FacetEntityPage` adds regression risk for no phase-1 gain.
 
