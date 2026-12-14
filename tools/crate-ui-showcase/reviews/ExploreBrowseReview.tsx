@@ -13,7 +13,11 @@ import {
 } from "../../../app/listen/src/components/explore/ExploreBrowseViews";
 import { GenreTileView } from "../../../app/listen/src/components/explore/GenreTileView";
 import { FacetHeroView } from "../../../app/listen/src/components/facet/FacetHeroView";
-import { exploreSelectionLocation } from "../../../app/listen/src/components/explore/explore-navigation";
+import {
+  exploreSelectionLocation,
+  type ExploreSelection,
+} from "../../../app/listen/src/components/explore/explore-navigation";
+import { facetPagePath } from "../../../app/listen/src/lib/facet-routes";
 import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
@@ -114,14 +118,13 @@ function Scene() {
     search: "?keep=one&keep=two",
     hash: "#browse",
   });
-  const open = (
-    key?: "genre" | "decade" | "playlistCategory",
-    value?: string,
-  ) => {
+  const open = (key?: ExploreSelection, value?: string) => {
     const next = exploreSelectionLocation(location, key, value);
     setLocation(next);
     setEvent(`${next.pathname}${next.search}${next.hash}`);
   };
+  // Genre tiles open the genre page, like Explore does.
+  const openGenre = (slug: string) => setEvent(facetPagePath("genre", slug));
   const radio = () => {
     setPending("radio");
     setEvent("Radio requested in fixture");
@@ -212,7 +215,7 @@ function Scene() {
                     )
                   : undefined
               }
-              onOpen={() => open("genre", "mathcore")}
+              onOpen={() => openGenre("mathcore")}
             />
             <GenreTileView
               variant="related"
@@ -230,7 +233,7 @@ function Scene() {
                     )
                   : undefined
               }
-              onOpen={() => open("genre", "punk-hardcore")}
+              onOpen={() => openGenre("punk-hardcore")}
               actions={
                 <div className="absolute right-2 top-2">
                   <ActionGroup label="Related genre actions">
@@ -250,7 +253,7 @@ function Scene() {
               name="An unusually long genre name that must remain readable"
               kicker="Related"
               detail="0 artists · 0 albums"
-              onOpen={() => open("genre", "long-genre")}
+              onOpen={() => openGenre("long-genre")}
             />
           </div>
         )}
