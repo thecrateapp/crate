@@ -1,4 +1,6 @@
-import { genrePagePath } from "@/components/actions/genre-actions";
+// Relative and dependency-free so the showcase review hosts, which do not
+// resolve Listen's `@/` alias, can mount the Explore review.
+import { facetPagePath } from "../../lib/facet-routes";
 
 export type ExploreSelection = "decade" | "playlistCategory";
 
@@ -34,5 +36,7 @@ export function legacyGenreRedirect(location: {
   if (!genre?.trim()) return null;
   for (const name of SELECTION_PARAMS) search.delete(name);
   const rest = search.toString();
-  return `${genrePagePath(genre)}${rest ? `?${rest}` : ""}${location.hash}`;
+  return `${facetPagePath("genre", genre)}${rest ? `?${rest}` : ""}${
+    location.hash
+  }`;
 }
