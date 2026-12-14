@@ -1915,3 +1915,69 @@ completas: potencia de graves de 1,62 dB con umbral 1,5, caso `120-120-unity-off
   `ios-release-and-cast.md` y `listen-mobile-device-matrix.md`.
 - La tabla de pendientes de dispositivo se ejecuta en cuanto haya un iPhone 13 con iOS 18; cada
   fallo se corrige en el motor nativo, sin volver al web.
+
+## Estado del cierre
+
+**Estado (2026-12-14).** Cierre local hecho salvo el XCTest completo, sin push ni workflows.
+Commits: `0111a6d86` (batería de beatmatch determinista, véase «Fallo intermitente de la batería»
+en la fase 6), `e69954738` (documentación) y `822f2013e` (formato de ruff de
+`test_build_ios_workflow.py`, que `ruff format --check` rechazaba).
+
+Documentación:
+
+- `smart-mix-operations.md`: «Listen iOS: paridad del motor nativo» (crossfade con planes, EQ,
+  beatmatch, bass handoff, capacidades, `CRATE_IOS_BEATMATCH_ENABLED` y `ios_beatmatch`,
+  `allowBeatmatch` y rollback) y la fila de iOS de la tabla de consumidores.
+- `ios-release-and-cast.md`: «Motor de reproducción nativo» y «Descargas offline en segundo
+  plano»; la parte de CI y Cast no se toca.
+- `listen-mobile-device-matrix.md`: las filas D-01..D-18, con su fase y sin prioridad de release.
+- `check:docs` de `app/docs`: 74 documentos canónicos, en verde.
+
+Suites (una vez, al final):
+
+| Comprobación                                 | Resultado                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------- |
+| Batería de beatmatch aislada, 12 ejecuciones | 12 en verde (antes del arreglo, 11 de 12)                                     |
+| XCTest completo (`xcodebuild test`)          | **Pendiente.** Se interrumpió: el audio de los tests sonaba por los altavoces |
+| Vitest de Listen                             | 4.720 tests pasan, 4 se saltan (572 ficheros)                                 |
+| lint, typecheck e i18n:check de Listen       | En verde                                                                      |
+| `build` y `check:bundle` de Listen           | 231.272 bytes gzip de JS inicial (presupuesto 307.200)                        |
+| Escritorio (typecheck, build y Vitest)       | En verde; 95 tests (18 ficheros)                                              |
+| Admin y `@crate/ui` (lint, typecheck, build) | En verde; 2.852 tests de admin (265 ficheros)                                 |
+| JUnit (`testDebugUnitTest --rerun`)          | 537 tests en verde (Android cambia respecto a `main`)                         |
+| Go readplane (test y vet, en contenedor)     | 13 paquetes en verde                                                          |
+| pyright 1.1.411 y ruff 0.15.22               | 0 errores; ruff check y format en verde tras `822f2013e`                      |
+| pytest (8 grupos como CI)                    | 18.442 pasan, 84 se saltan; 40 fallos y 240 errores del entorno (abajo)       |
+| Rust: media-worker y crate-cli (`rust:1.88`) | 97 y 155 tests en verde                                                       |
+
+`make dev-test` no corre tal cual en este Mac:
+
+- No hay `uv` ni `cargo` en el host.
+- Su paso de pytest usa la imagen `musicdock-worker`, que no existe; la que construye es
+  `crate-worker`. Esa imagen tampoco trae las dependencias de test.
+
+Se ejecutaron las partes equivalentes:
+
+- **Backend.** pytest en `crate-worker` con `requirements-test.txt`, contra el stack de
+  `docker-compose.test.yaml`, en los 8 grupos de CI (`--splits 8`).
+- **pyright y ruff.** Con las versiones del workflow.
+- **Rust.** Con la imagen del `Dockerfile`.
+- **Sin ejecutar: shell Tauri.** No hay `cargo` en el host, y en Linux necesita WebKitGTK. La
+  rama no cambia Rust.
+
+Los 280 fallos de pytest son del contenedor:
+
+- 123 de Testcontainers, que no tiene socket de Docker;
+- 119 por falta de `git`;
+- 38 por falta de `make`.
+
+Ninguno está en un fichero de test que cambie la rama, y los mismos 280 fallan igual en `main`
+(40 fallos y 240 errores), en el mismo contenedor.
+
+Queda:
+
+- **XCTest completo** en simulador, en cuanto se pueda volver a reproducir audio.
+- **Workflow `build-ios.yml` en CI.** Necesita push, que hace Diego.
+- **Tabla de dispositivo.** D-01..D-18, en `listen-mobile-device-matrix.md`, más las pruebas
+  manuales en simulador de las fases 3 a 7.
+- **App ID de Meta para Instagram Stories.** Pendiente.
