@@ -1614,6 +1614,43 @@ XCTest completo: 465 tests en verde, 1 omitido (457 antes de la revisión).
 - Las filas de dispositivo D-05 (CPU de `.spectral`; si no cabe, cambiar
   `NativeStartSchedule.stretchAlgorithm` a `.timeDomain`), D-10 y D-12.
 
+**Fallo intermitente de la batería (2026-12-14).** `testTheReferenceBatteryStaysInPhaseAndHandsTheBassOver`
+fallaba de vez en cuando en la puerta de las ventanas del cruce del caso 120→120 (peor ventana
+≤ 1,5 dB): se vieron 1,78 y 1,62 dB. Era la medida, no el motor.
+
+- **Causa.** Los graves de cada deck se leían en `center + shiftOut` y `center + shiftIn`, los
+  desplazamientos que mejor cuadran el tono de 700 Hz de cada deck con su envolvente. Esa curva es
+  plana y el ajuste se desvía: entre decks, los desplazamientos difieren de 2 a 96 ms según la
+  ejecución (en 126→120, el entrante sale en +74 ms o en −36 ms). En las ventanas del cruce el
+  corte se mueve unos 75 dB/s, así que esa diferencia basta para descuadrar la potencia sumada.
+- **Pruebas.**
+  - 12 ejecuciones aisladas antes del arreglo: 1 fallo (1,66 dB en 120→120) y 6 de 12 por encima
+    de 1,3 dB en ese caso. La peor ventana del cruce sigue a la diferencia entre los dos
+    desplazamientos con correlación 0,96–1,00 en los cuatro casos (120→120: 16 ms da 0,48 dB y
+    46 ms da 1,66 dB; 126→120 llega a 3,81 dB, oculto por su puerta de mediana).
+  - En esas mismas ejecuciones, el cruce de los graves sin desplazamientos (`bassSwapDeltaMs`)
+    queda entre −4,9 y 4,5 ms: los dos decks cambian el bajo a la vez.
+  - Simulación (`DeckBassHandoff` con coeficientes cada 10 ms y dos decks exactamente
+    sincronizados, medidos con el estimador del test): sin desplazamiento, la peor ventana da
+    0,13 dB; con 40 ms de diferencia entre decks, 1,36–1,41 dB; con 60 ms, 2,1 dB. Es lo medido.
+- **Arreglo, solo en el test.** Los graves de los dos decks se leen con un único desplazamiento,
+  `bassAnchorMs`: la media de los cruces de graves de los dos decks frente a los del modelo, que
+  ya se medían para `bassSwapDeltaMs` y tienen pendiente de sobra (precisión de unos pocos ms).
+  Sale entre 3,4 y 6,6 ms y tiene puerta propia, ≤ 20 ms (un relevo desplazado en los dos decks
+  un 0,5 % de una mezcla de 4 s), para que el desplazamiento común no se trague un relevo movido.
+  El tono sigue con sus desplazamientos. Ningún umbral existente cambia.
+- **Después.** 12 ejecuciones aisladas, 12 en verde. Peor ventana del cruce: 0,02–0,19 dB en los
+  cuatro casos (antes, 0,32–3,81), sin correlación con la diferencia de desplazamientos del tono
+  (−0,16 en 120→120). Graves salientes ≤ 0,60 dB (umbral 2,5), cortes ≤ −22,3 dB.
+- **Mutaciones en el camino de render** (`DeckBassHandoff.process`; en `cutDb` no sirven porque el
+  modelo del test usa la misma función). Las tres fallan:
+  - relevo del entrante 40 ms tarde: `bassSwapDeltaMs` de 38–42 ms (≤ 10), `bassAnchorMs` de
+    25–28 ms (≤ 20) y la ventana del cruce de 120→120 en 1,51 dB;
+  - relevo de los dos decks 40 ms tarde: solo lo detecta la puerta nueva, con 44–47 ms; las
+    ventanas del cruce quedan en 0,05–0,17 dB;
+  - saliente sin corte: graves salientes a 22 dB, corte después del cruce a 0 dB, potencia de
+    graves y ventanas del cruce (8,7 dB) fuera.
+
 ---
 
 ## Fase 7: descargas offline en segundo plano

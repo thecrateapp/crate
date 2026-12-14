@@ -22,6 +22,9 @@ import XCTest
 /// - Bass handoff: the 55 Hz level of each deck against the envelope times the analytic gain of
 ///   the 150 Hz shelf at the plan's cut, the summed bass power against the same model, and the
 ///   depth of the cut on each side of the swap (≤ −15 dB; the shelf gives about −23 dB at 55 Hz).
+///   Both decks are read with one shift, the mean of their bass crossings against the model's
+///   (gated at 20 ms), not with the tone's fitted shifts: those differ by up to 80 ms between
+///   decks, which over the swap alone reads as up to 3.8 dB of summed bass.
 /// - Envelopes against each other, without fitted shifts: each deck's 55 Hz level crosses the
 ///   half-way cut at the swap, which each tap computes from its own envelope progress, so the two
 ///   crossings must coincide (Android's `bothDecksSwapAtTheSameMoment`). The cut is linear in dB,
@@ -46,6 +49,10 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
     nonisolated static let phaseThresholdMs = 10.0
     /// Phase 5's limit for the two envelopes against each other.
     nonisolated static let relativeStartThresholdMs = 10.0
+    /// Both bass crossings against the outgoing click grid. They sit 4-7 ms late in the simulator
+    /// (`.spectral`'s latency, plus the tap anchor's jitter of about ±6 ms), so 20 ms is a
+    /// handoff displaced on both decks by 0.5 % of a 4 s mix.
+    nonisolated static let bassAnchorThresholdMs = 20.0
     /// Summed bass power over the windows that overlap the swap: a gap there is about −6 dB and a
     /// doubled bass about +3 dB.
     nonisolated static let crossoverThresholdDb = 1.5
@@ -149,6 +156,7 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
             }
             if testCase.bassHandoff {
                 XCTAssertLessThanOrEqual(abs(result.bassSwapDeltaMs), Self.relativeStartThresholdMs, "\(testCase.name): both decks swap the bass together")
+                XCTAssertLessThanOrEqual(abs(result.bassAnchorMs), Self.bassAnchorThresholdMs, "\(testCase.name): the bass swaps where the plan puts it")
                 XCTAssertLessThan(result.incomingBassBeforeSwapDb, -15, "\(testCase.name): incoming bass cut before the swap")
                 XCTAssertLessThan(result.outgoingBassAfterSwapDb, -15, "\(testCase.name): outgoing bass cut after the swap")
             }
@@ -188,6 +196,9 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
         var bassSwapDeltaMs = Double.nan
         /// The same without the window model: what the earlier battery reported.
         var bassSwapRawDeltaMs = Double.nan
+        /// Where both bass crossings sit against the outgoing click grid (their mean offset from
+        /// the model's): gated, and the one shift every bass measurement uses.
+        var bassAnchorMs = Double.nan
         /// Summed bass power in the windows that overlap the swap, against the model.
         var crossoverBassPowerDb = Stat([])
 
@@ -196,9 +207,9 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
 
         var summary: String {
             String(
-                format: "%@ engaged=%@ timebasePhase=%.1f | phase median=%.2f max=%.2f n=%d | envelope shift out=%.0f in=%.0f crossings=%.1f ms bassSwap=%.1f (raw %.1f) ms crossover=%.2f/%.2f dB | stretcher tone=%.2f bass=%.2f dB | envelope out=%.2f/%.2f in=%.2f/%.2f/%.2f power=%.2f/%.2f/%.2f | bass out=%.2f/%.2f in=%.2f/%.2f/%.2f power=%.2f/%.2f/%.2f | cut before=%.1f after=%.1f",
+                format: "%@ engaged=%@ timebasePhase=%.1f | phase median=%.2f max=%.2f n=%d | envelope shift out=%.0f in=%.0f crossings=%.1f ms bassSwap=%.1f (raw %.1f) ms bassAnchor=%.1f ms crossover=%.2f/%.2f dB | stretcher tone=%.2f bass=%.2f dB | envelope out=%.2f/%.2f in=%.2f/%.2f/%.2f power=%.2f/%.2f/%.2f | bass out=%.2f/%.2f in=%.2f/%.2f/%.2f power=%.2f/%.2f/%.2f | cut before=%.1f after=%.1f",
                 name, engaged ? "yes" : "no", timebasePhaseMs, medianPhaseMs, maxPhaseMs, phaseErrorsMs.count,
-                envelopeShiftMs.outgoing, envelopeShiftMs.incoming, envelopeCrossingDeltaMs, bassSwapDeltaMs, bassSwapRawDeltaMs,
+                envelopeShiftMs.outgoing, envelopeShiftMs.incoming, envelopeCrossingDeltaMs, bassSwapDeltaMs, bassSwapRawDeltaMs, bassAnchorMs,
                 crossoverBassPowerDb.median, crossoverBassPowerDb.worst, stretcherDb.tone, stretcherDb.bass,
                 envelopeDb.outgoing.median, envelopeDb.outgoing.worst,
                 envelopeDb.incoming.median, envelopeDb.incoming.p90, envelopeDb.incoming.worst,
@@ -363,9 +374,17 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
             }) {
                 result.bassSwapRawDeltaMs = (rise - fall) * 1000
                 result.bassSwapDeltaMs = ((rise - modelRise) - (fall - modelFall)) * 1000
+                result.bassAnchorMs = ((rise - modelRise) + (fall - modelFall)) / 2 * 1000
             }
         }
 
+        // Both decks' bass is read with one shift: where their bass crossings sit (`bassAnchorMs`,
+        // gated on its own). The two cuts follow each tap's own envelope progress, which
+        // `bassSwapDeltaMs` checks without any shift. The shifts fitted per deck on the 700 Hz
+        // tone wander by up to 80 ms between decks and sit 10-25 ms off the crossings; over the
+        // swap, where the cut moves about 75 dB/s, that alone showed as up to 3.8 dB of summed
+        // bass with both decks swapping within 5 ms of each other.
+        let bassShift = result.bassAnchorMs.isFinite ? result.bassAnchorMs / 1000 : shiftOut
         var envelopeErrors = (outgoing: [Double](), incoming: [Double]())
         var bassErrors = (outgoing: [Double](), incoming: [Double]())
         var powerErrors: [Double] = []
@@ -383,8 +402,8 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
             if expectedIn > 0.1 { envelopeErrors.incoming.append(abs(Self.db(toneIn / expectedIn))) }
             powerErrors.append(abs(10 * log10((toneOut * toneOut + toneIn * toneIn) / (expectedOut * expectedOut + expectedIn * expectedIn))))
 
-            let bassOut = outgoing.level(Self.bassHz, atHost: center + shiftOut, amplitude: Self.bassAmplitude)
-            let bassIn = incoming.level(Self.bassHz, atHost: center + shiftIn, amplitude: Self.bassAmplitude) / bassReference
+            let bassOut = outgoing.level(Self.bassHz, atHost: center + bassShift, amplitude: Self.bassAmplitude)
+            let bassIn = incoming.level(Self.bassHz, atHost: center + bassShift, amplitude: Self.bassAmplitude) / bassReference
             let expectedBassOut = model.expected(.outgoing, at: center, frequency: Self.bassHz, bass: true)
             let expectedBassIn = model.expected(.incoming, at: center, frequency: Self.bassHz, bass: true)
             if expectedBassOut > 0.05 { bassErrors.outgoing.append(abs(Self.db(bassOut / expectedBassOut))) }
@@ -403,8 +422,8 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
             let after = mixStart + (Double(bassAt) + 0.15) * duration
             let envelopeIn = model.expected(.incoming, at: before, frequency: Self.bassHz, bass: false)
             let envelopeOut = model.expected(.outgoing, at: after, frequency: Self.bassHz, bass: false)
-            result.incomingBassBeforeSwapDb = Self.db(incoming.level(Self.bassHz, atHost: before + shiftIn, amplitude: Self.bassAmplitude) / bassReference / envelopeIn)
-            result.outgoingBassAfterSwapDb = Self.db(outgoing.level(Self.bassHz, atHost: after + shiftOut, amplitude: Self.bassAmplitude) / envelopeOut)
+            result.incomingBassBeforeSwapDb = Self.db(incoming.level(Self.bassHz, atHost: before + bassShift, amplitude: Self.bassAmplitude) / bassReference / envelopeIn)
+            result.outgoingBassAfterSwapDb = Self.db(outgoing.level(Self.bassHz, atHost: after + bassShift, amplitude: Self.bassAmplitude) / envelopeOut)
         }
         return result
     }
