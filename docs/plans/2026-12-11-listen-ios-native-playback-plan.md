@@ -1640,8 +1640,12 @@ fallaba de vez en cuando en la puerta de las ventanas del cruce del caso 120→1
   un 0,5 % de una mezcla de 4 s), para que el desplazamiento común no se trague un relevo movido.
   El tono sigue con sus desplazamientos. Ningún umbral existente cambia.
 - **Después.** 12 ejecuciones aisladas, 12 en verde. Peor ventana del cruce: 0,02–0,19 dB en los
-  cuatro casos (antes, 0,32–3,81), sin correlación con la diferencia de desplazamientos del tono
-  (−0,16 en 120→120). Graves salientes ≤ 0,60 dB (umbral 2,5), cortes ≤ −22,3 dB.
+  cuatro casos (antes, 0,32–3,81). Queda algo de correlación con la diferencia de desplazamientos
+  del tono (0,87, 0,11, −0,16 y 0,31 según el caso), pero a esa escala no importa. Graves
+  salientes ≤ 0,60 dB (umbral 2,5), cortes ≤ −22,3 dB.
+- **Pendiente de CI.** La puerta de 20 ms de `bassAnchorMs` se calibró solo en el simulador local
+  (3,4–6,6 ms). La primera ejecución de `build-ios.yml`, con otro Xcode y el simulador de
+  iPhone 13, tiene que confirmarla.
 - **Mutaciones en el camino de render** (`DeckBassHandoff.process`; en `cutDb` no sirven porque el
   modelo del test usa la misma función). Las tres fallan:
   - relevo del entrante 40 ms tarde: `bassSwapDeltaMs` de 38–42 ms (≤ 10), `bassAnchorMs` de
@@ -1977,6 +1981,8 @@ Ninguno está en un fichero de test que cambie la rama, y los mismos 280 fallan 
 Queda:
 
 - **XCTest completo** en simulador, en cuanto se pueda volver a reproducir audio.
+- **Puerta nueva de la batería en CI.** `bassAnchorMs` ≤ 20 ms solo se ha calibrado en el
+  simulador local (3,4–6,6 ms); la primera ejecución de `build-ios.yml` tiene que confirmarla.
 - **Workflow `build-ios.yml` en CI.** Necesita push, que hace Diego.
 - **Tabla de dispositivo.** D-01..D-18, en `listen-mobile-device-matrix.md`, más las pruebas
   manuales en simulador de las fases 3 a 7.

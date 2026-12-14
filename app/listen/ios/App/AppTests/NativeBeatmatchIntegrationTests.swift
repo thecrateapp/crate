@@ -23,7 +23,7 @@ import XCTest
 ///   the 150 Hz shelf at the plan's cut, the summed bass power against the same model, and the
 ///   depth of the cut on each side of the swap (≤ −15 dB; the shelf gives about −23 dB at 55 Hz).
 ///   Both decks are read with one shift, the mean of their bass crossings against the model's
-///   (gated at 20 ms), not with the tone's fitted shifts: those differ by up to 80 ms between
+///   (gated at 20 ms), not with the tone's fitted shifts: those differ by up to 96 ms between
 ///   decks, which over the swap alone reads as up to 3.8 dB of summed bass.
 /// - Envelopes against each other, without fitted shifts: each deck's 55 Hz level crosses the
 ///   half-way cut at the swap, which each tap computes from its own envelope progress, so the two
@@ -381,7 +381,7 @@ final class NativeBeatmatchIntegrationTests: XCTestCase {
         // Both decks' bass is read with one shift: where their bass crossings sit (`bassAnchorMs`,
         // gated on its own). The two cuts follow each tap's own envelope progress, which
         // `bassSwapDeltaMs` checks without any shift. The shifts fitted per deck on the 700 Hz
-        // tone wander by up to 80 ms between decks and sit 10-25 ms off the crossings; over the
+        // tone wander by up to 96 ms between decks and sit 10-25 ms off the crossings; over the
         // swap, where the cut moves about 75 dB/s, that alone showed as up to 3.8 dB of summed
         // bass with both decks swapping within 5 ms of each other.
         let bassShift = result.bassAnchorMs.isFinite ? result.bassAnchorMs / 1000 : shiftOut
