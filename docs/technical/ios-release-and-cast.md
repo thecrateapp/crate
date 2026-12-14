@@ -97,6 +97,80 @@ desktop have the same gap; there the page stays alive, so feeding JS's tracker
 from the Cast playback state (with receiver item changes as rotations) is the
 likely route.
 
+## Motor de reproducción nativo
+
+En iOS, Listen reproduce siempre con el motor nativo `CrateNativePlayback`
+(`App/Playback/`), con el mismo contrato que el de Android
+(`src/lib/native-playback-contract.fixtures.json`). No hay fallback al motor web
+ni preferencia para desactivarlo; `GaplessWebEngine` queda para web y escritorio.
+Plan y diseño: `docs/plans/2026-12-11-listen-ios-native-playback-*.md`.
+
+- **Registro.** `BridgeViewController` registra el plugin junto a los demás.
+  `Info.plist` declara `UIBackgroundModes` `audio`; la WebView no reproduce.
+- **Piezas.** `NativePlaybackCoordinator` es dueño de la cola, del checkpoint
+  (`PlaybackCheckpointStore`, sin URLs firmadas ni tokens) y del registro de
+  eventos durables (`getDurableEvents`/`ackEvents`). Dos `NativeDeck`
+  (AVPlayer con un tap de audio) hacen gapless, crossfade con planes, EQ,
+  beatmatch y bass handoff; los detalles de Smart Mix están en
+  `smart-mix-operations.md`, «Listen iOS: paridad del motor nativo».
+  `AudioSessionCoordinator` gestiona interrupciones, cambios de ruta y
+  `mediaServicesWereReset`, y `NowPlayingController` publica un único Now
+  Playing con los comandos remotos.
+- **Streams.** Las credenciales solo viajan a orígenes de confianza
+  (`NativeTrustedOrigin`), también tras un redirect. `NativeStreamCache` es un
+  LRU de 1 GiB en `Caches/crate-stream-cache`, excluido de la copia de
+  seguridad, que solo llena el prefetcher con pistas enteras. Antes de servir
+  una entrada pide `bytes=0-1` al servidor: un 401/403 falla la carga y borra la
+  copia, y sin red sirve la caché.
+- **Continuación.** Con la app en segundo plano, el motor rellena la cola desde
+  el servidor (`NativeContinuationClient`, `/api/playback/continuation`) con el
+  token de continuación que JS le pasa en `setContinuation`, e instala los
+  planes que trae cada relleno, sin esperar a JS.
+- **Capacidades.** `getCapabilities` devuelve `crossfade`, `eq`, `beatmatch` y
+  `bassHandoff` a `true`, `streamCache` si la caché se pudo abrir y
+  `nativePlayReporting` a `false`: las escuchas las sigue reportando el tracker
+  de JS, y los cambios de pista que JS no vio llegan como eventos durables
+  cuando vuelve a primer plano. El reporter nativo llegará con la primera fuente
+  de colas `native:` (CarPlay o Siri).
+
+Las pruebas de integración (`NativePlaybackIntegrationTests`,
+`NativeMixIntegrationTests`, `NativeEqIntegrationTests` y
+`NativeBeatmatchIntegrationTests`, entre otras) usan decks reales contra un
+servidor HTTP local y miden el audio del tap, así que corren en el simulador sin
+red ni ficheros externos. La batería de beatmatch dura unos 45 s.
+
+## Descargas offline en segundo plano
+
+Las descargas offline de iOS usan una `URLSession` de configuración `background`
+(`App/OfflineDownloads/`, plugin `CrateOfflineDownloads`) con el identificador
+`app.cratemusic.crate.offline-downloads`, así que siguen con la app suspendida.
+
+- `AppDelegate` activa `OfflineDownloadManager` al arrancar, antes de que el
+  bridge registre los plugins, porque el sistema puede relanzar la app solo para
+  entregar eventos de la sesión. `handleEventsForBackgroundURLSession` guarda el
+  completion handler y el gestor lo llama al terminar los eventos.
+- Cada descarga lleva una clave estable en su `taskDescription`. Al relanzar, el
+  gestor cruza las tareas vivas con su almacén: lo terminado sin JS se reclama
+  sin volver a transferirse y lo perdido pasa a `interrupted`.
+- Al terminar, comprueba el status (solo 2xx) y el tamaño con
+  `OfflineAssetIntegrity` y retiene el fichero en `offline-media/.downloads/`,
+  excluido de la copia de seguridad, hasta que JS lo reclama y lo mueve a su
+  ruta de staging de siempre. Los fallos llegan a JS tipados (`unauthorized`,
+  `integrity`, `network`, `interrupted`…).
+- El almacén del gestor (`crate-offline-downloads.json` en Application Support)
+  no guarda URLs ni headers. `Authorization` solo se envía a un origen de
+  confianza; `nsurlsessiond` guarda la petición mientras la tarea vive, con un
+  token de acceso que caduca en 1 h, y un 401 tardío es un fallo que la
+  siguiente sincronización repite con un token nuevo.
+- En JS, `offline-native-downloads.ts` encola todas las pistas pendientes al
+  empezar la sincronización. Sin el plugin, y en Android, web y escritorio, el
+  camino es el de antes (`Filesystem.downloadFile`).
+
+TEST_GAP: XCTest prueba la lógica del gestor con una sesión `default` y el
+servidor local; una sesión `background` real, la app suspendida y el cierre
+forzado solo se comprueban a mano (fila D-11 de
+`listen-mobile-device-matrix.md`).
+
 ## CI and versioning
 
 `.github/workflows/build-ios.yml`:

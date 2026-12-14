@@ -75,6 +75,12 @@ sources:
   - app/listen/android/app/src/main/java/app/cratemusic/crate/NativeMixAudioProcessor.java
   - app/listen/android/app/src/main/java/app/cratemusic/crate/NativeContinuationClient.java
   - app/listen/ios/App/App/Playback/CrateNativePlaybackPlugin.swift
+  - app/listen/ios/App/App/Playback/NativeMixController.swift
+  - app/listen/ios/App/App/Playback/MixEnvelope.swift
+  - app/listen/ios/App/App/Playback/DeckBassHandoff.swift
+  - app/listen/ios/App/App/Playback/NativeStartSchedule.swift
+  - app/listen/src/lib/native-smart-mix-capabilities.ts
+  - app/crate/config.py
   - tools/vdj-plugin/src/core/contract_negotiator.cpp
   - tools/vdj-plugin/src/client/smart_mix_client.cpp
   - app/readplane/internal/routes/smart_mix.go
@@ -1784,7 +1790,7 @@ authentication.
 | Backend               | Profiles, ranking, planner, administration and native continuation                      | Flags, generations and instance health                                                                 |
 | Native Listen Android | Plan adapter, two decks with native processing, and continuation outside the WebView    | Installed APK, flags and preferences, and real audio gates                                             |
 | Listen web/desktop    | Crossfade and transition heuristics; the adapter's plan branch targets `android-native` | Do not claim plan executor parity because the TypeScript code is shared                                |
-| Listen iOS            | Existing mobile and media-session client                                                | The continuation plan keeps native Smart Mix parity as R5; do not infer it from Android                |
+| Listen iOS            | Native engine (`CrateNativePlayback`): two decks, plans, EQ, beatmatch and bass handoff | Installed build, `CRATE_IOS_BEATMATCH_ENABLED` and the device rows D-05, D-10, D-12, D-16 and D-17     |
 | VirtualDJ             | Negotiation code, profile and compatible client, and the Online Source integration      | Pro host and license, installed build and gates R2/R3; do not infer that a Crate mixer runs inside VDJ |
 
 `CRATE_SMART_MIX_ENABLED` controls the base capability. Native crossfade also depends on
@@ -1808,6 +1814,61 @@ Do not infer deployed values from defaults or from the existence of the code.
 The plan keeps an R1 physical gate that was deferred on 18 October: an external capture of the
 output to check clipping and underruns. QoE logs and automated suites do not replace it. This
 documentation review does not close that gate or the ones for future platforms.
+
+### Listen iOS: paridad del motor nativo
+
+Desde el plan de diciembre de 2026
+(`docs/plans/2026-12-11-listen-ios-native-playback-plan.md`), iOS reproduce con su propio motor
+nativo, `CrateNativePlayback` (`app/listen/ios/App/App/Playback/`), con el mismo contrato que
+Android. Ejecuta los planes de Smart Mix con la semántica de Android; las diferencias están
+anotadas en el plan, fase a fase.
+
+- **Crossfade con planes.** Dos `NativeDeck` (AVPlayer con un tap de audio por deck). El tap
+  aplica la envolvente de `MixEnvelope` (equal-power y dj-blend, la misma matemática que
+  `NativeMixAudioProcessor`), y `NativeMixController` ejecuta la mezcla: relevo en
+  `handoffProgress`, completado, cancelación y fallos. Un álbum en orden y repeat one siguen en
+  gapless. Sin plan para la arista, la mezcla es un crossfade de `crossfadeMs` con
+  `missing_plan`.
+- **EQ.** Diez biquads peaking RBJ (32 Hz–16 kHz, Q 1,41, ±12 dB), los de `PcmBusEqualizer`,
+  en el tap de cada deck, con rampas sin clics. Los dos decks comparten la EQ, como el bus de
+  Android.
+- **Beatmatch.** El entrante arranca muteado a `incomingTempoRatio` en el host time en que su cue
+  coincide con el saliente (`setRate(_:time:atHostTime:)`), entre 2,5 s y 50 ms antes del cue.
+  La mezcla se engancha con 3 muestras o más y la mediana de las 9 últimas dentro de 10 ms; si
+  no, suena como crossfade equal-power a rate 1 y `mixState` dice `crossfade`. El time-stretch
+  es `.spectral` (`NativeStartSchedule.stretchAlgorithm`). Tras la mezcla, la pista nueva vuelve
+  a rate 1 en 4 s.
+- **Bass handoff.** `DeckBassHandoff`, port de `BassHandoffFilter`: low shelf RBJ a 150 Hz,
+  −24 dB, que los dos decks cruzan en el 12,5 % de la mezcla centrado en `handoffProgress`. iOS
+  lo aplica siempre, porque su tap es Float32; Android solo con PCM16.
+- **Capacidades.** `getCapabilities` de iOS devuelve `crossfade`, `eq`, `beatmatch` y
+  `bassHandoff` a `true`, `streamCache` si la caché se pudo abrir y `nativePlayReporting` a
+  `false`: las escuchas de iOS las sigue enviando el tracker de JS.
+
+Flags del servidor para iOS:
+
+- El crossfade con planes usa el mismo flag que Android, `android_native_crossfade`
+  (`CRATE_ANDROID_NATIVE_CROSSFADE_ENABLED`); no hay un flag de crossfade propio de iOS.
+- El beatmatch de iOS tiene su propio despliegue: `CRATE_IOS_BEATMATCH_ENABLED` (por defecto
+  `false`) da `smart_mix.ios_beatmatch`, que solo es `true` con `native_beatmatch` también a
+  `true`, es decir, con `CRATE_SMART_MIX_ENABLED`, `CRATE_ANDROID_NATIVE_CROSSFADE_ENABLED` y
+  `CRATE_ANDROID_BEATMATCH_ENABLED`.
+- El bass handoff de iOS exige `ios_beatmatch` y `native_bass_handoff`
+  (`CRATE_ANDROID_BASS_HANDOFF_ENABLED`).
+- Listen cruza esos flags con las capacidades del motor en `selectNativeSmartMixCapabilities`
+  (`app/listen/src/lib/native-smart-mix-capabilities.ts`) y envía `allowBeatmatch` en cada
+  petición de planes y a la continuación nativa. Con `allowBeatmatch: false` el planificador
+  devuelve `adaptive` con `fallbackReason: low_confidence`, y la evaluación rechaza un
+  `beatmatch` (`beatmatch_not_allowed`). El motor no convierte planes por su cuenta: quien
+  garantiza que iOS no reciba `beatmatch` con el flag apagado es el planificador.
+- Rollback: apagar `CRATE_IOS_BEATMATCH_ENABLED` y reiniciar `crate-api`. Listen lee las
+  capacidades al arrancar, así que iOS vuelve a crossfades a tempo original en el siguiente
+  arranque de la app, sin release.
+
+Lo que el simulador no prueba sigue en la matriz de dispositivo
+(`docs/technical/listen-mobile-device-matrix.md`): CPU de `.spectral` con dos decks y EQ (D-05),
+beatmatch audible (D-10), la constante de arranque programado (D-12) y los clics del crossfade y
+de la EQ (D-16 y D-17).
 
 ## Diagnosis through Crate Agent (read-only)
 
