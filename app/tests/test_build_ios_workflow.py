@@ -40,7 +40,10 @@ def test_cocoapods_is_the_version_that_wrote_the_lockfile() -> None:
     for job in _workflow()["jobs"].values():
         assert job["env"]["COCOAPODS_VERSION"] == locked
         install = _step(job, "Install CocoaPods")
-        assert install["run"] == 'gem install cocoapods -v "$COCOAPODS_VERSION" --no-document'
+        assert (
+            install["run"]
+            == 'gem install cocoapods -v "$COCOAPODS_VERSION" --no-document'
+        )
         pods = _step(job, "Install locked iOS dependencies")
         assert pods["run"] == 'pod "_${COCOAPODS_VERSION}_" install --deployment'
 
