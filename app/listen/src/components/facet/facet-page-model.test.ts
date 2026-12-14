@@ -129,6 +129,9 @@ describe("buildFacetPageModel", () => {
           name: "UK Bass",
           relation: "facet.context.partOf",
           href: "/scenes/uk-bass",
+          artistCount: null,
+          coverUrl: null,
+          mosaicArtistIds: [],
         },
         {
           kind: "scene",
@@ -136,6 +139,9 @@ describe("buildFacetPageModel", () => {
           name: "St Pauls",
           relation: "facet.context.inside",
           href: "/scenes/st-pauls",
+          artistCount: null,
+          coverUrl: null,
+          mosaicArtistIds: [],
         },
         {
           kind: "label",
@@ -143,6 +149,9 @@ describe("buildFacetPageModel", () => {
           name: "Wall of Sound",
           relation: "facet.context.label",
           href: "/labels/wall-of-sound",
+          artistCount: null,
+          coverUrl: null,
+          mosaicArtistIds: [],
         },
       ],
     });
@@ -162,6 +171,9 @@ describe("buildFacetPageModel", () => {
         name: "Bristol Sound",
         relation: "facet.context.scene",
         href: "/scenes/bristol-sound",
+        artistCount: null,
+        coverUrl: null,
+        mosaicArtistIds: [],
       },
     ]);
     expect(model.facets.map((f) => f.dimension)).toEqual([
@@ -169,6 +181,104 @@ describe("buildFacetPageModel", () => {
     ]);
     expect(model.coverUrl).toBeNull();
     expect(model.mosaicArtistIds).toEqual([9]);
+  });
+
+  it("carries the related entity's count, cover and top artists on each tile", () => {
+    const model = buildFacetPageModel(
+      "scene",
+      scene({
+        broader: {
+          slug: "uk-bass",
+          name: "UK Bass",
+          artist_count: 40,
+          cover_url: "/api/scenes/uk-bass/cover",
+          top_artist_ids: [7, 8, 9, 10, 11],
+        },
+        narrower: [
+          {
+            slug: "st-pauls",
+            name: "St Pauls",
+            artist_count: 0,
+            cover_url: null,
+            top_artist_ids: [],
+          },
+        ],
+        anchors: [
+          {
+            slug: "wall-of-sound",
+            name: "Wall of Sound",
+            artist_count: 5,
+            cover_url: null,
+            top_artist_ids: [3, 4],
+          },
+        ],
+      }),
+      t,
+    );
+
+    expect(model.context.tiles).toEqual([
+      {
+        kind: "scene",
+        slug: "uk-bass",
+        name: "UK Bass",
+        relation: "facet.context.partOf",
+        href: "/scenes/uk-bass",
+        artistCount: 40,
+        coverUrl: "/api/scenes/uk-bass/cover",
+        mosaicArtistIds: [7, 8, 9, 10],
+      },
+      {
+        kind: "scene",
+        slug: "st-pauls",
+        name: "St Pauls",
+        relation: "facet.context.inside",
+        href: "/scenes/st-pauls",
+        artistCount: 0,
+        coverUrl: null,
+        mosaicArtistIds: [],
+      },
+      {
+        kind: "label",
+        slug: "wall-of-sound",
+        name: "Wall of Sound",
+        relation: "facet.context.label",
+        href: "/labels/wall-of-sound",
+        artistCount: 5,
+        coverUrl: null,
+        mosaicArtistIds: [3, 4],
+      },
+    ]);
+  });
+
+  it("carries the count, cover and top artists on a label's scene tiles", () => {
+    const model = buildFacetPageModel(
+      "label",
+      label({
+        anchored_scenes: [
+          {
+            slug: "bristol-sound",
+            name: "Bristol Sound",
+            artist_count: 12,
+            cover_url: "/api/scenes/bristol-sound/cover",
+            top_artist_ids: [1, 2],
+          },
+        ],
+      }),
+      t,
+    );
+
+    expect(model.context.tiles).toEqual([
+      {
+        kind: "scene",
+        slug: "bristol-sound",
+        name: "Bristol Sound",
+        relation: "facet.context.scene",
+        href: "/scenes/bristol-sound",
+        artistCount: 12,
+        coverUrl: "/api/scenes/bristol-sound/cover",
+        mosaicArtistIds: [1, 2],
+      },
+    ]);
   });
 
   it("returns empty collections for a sparse scene without throwing", () => {

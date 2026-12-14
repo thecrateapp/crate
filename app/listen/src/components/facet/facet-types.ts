@@ -16,6 +16,18 @@ export interface EntityRef {
   name: string;
 }
 
+/**
+ * A related scene or label. The enrichment fields are optional because
+ * responses cached before they existed lack them.
+ */
+export interface RelatedEntityRef extends EntityRef {
+  artist_count?: number;
+  /** Relative API path of the related entity's cover. */
+  cover_url?: string | null;
+  /** Up to four member artist ids for the mosaic. */
+  top_artist_ids?: number[];
+}
+
 export interface EntityMemberAlbum {
   id: number;
   name: string;
@@ -46,13 +58,13 @@ export interface SceneDetail extends EntityDetailBase {
   genre_slug?: string | null;
   first_year?: number | null;
   last_year?: number | null;
-  broader?: EntityRef | null;
-  narrower: EntityRef[];
-  anchors: EntityRef[];
+  broader?: RelatedEntityRef | null;
+  narrower: RelatedEntityRef[];
+  anchors: RelatedEntityRef[];
 }
 
 export interface LabelDetail extends EntityDetailBase {
-  anchored_scenes: EntityRef[];
+  anchored_scenes: RelatedEntityRef[];
 }
 
 export interface FacetContextTile {
@@ -61,6 +73,10 @@ export interface FacetContextTile {
   name: string;
   relation: string;
   href: string;
+  /** Null when the payload has no count; 0 is kept and hidden by the view. */
+  artistCount: number | null;
+  coverUrl: string | null;
+  mosaicArtistIds: number[];
 }
 
 export interface FacetMember {

@@ -12,7 +12,7 @@ import { ListenHeroActionBar } from "@/components/hero/ListenHeroActionBar";
 
 import { FacetBackdrop } from "./FacetBackdrop";
 import { FacetHeroView } from "./FacetHeroView";
-import type { FacetPageModel } from "./facet-types";
+import type { FacetContextTile, FacetPageModel } from "./facet-types";
 import type { useFacetPageActions } from "./use-facet-page-actions";
 
 const MOBILE_GRID_LIMIT = 12;
@@ -77,6 +77,43 @@ function FacetActionBar({
   );
 }
 
+/**
+ * A related scene or label: the genre page's related tile, with the entity's
+ * artist count as its detail and its cover or artist mosaic dimmed behind.
+ */
+function ContextTile({ tile }: { tile: FacetContextTile }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const hasBackdrop = Boolean(tile.coverUrl) || tile.mosaicArtistIds.length > 0;
+
+  return (
+    <GenreTileView
+      variant="related"
+      name={tile.name}
+      kicker={tile.relation}
+      detail={
+        tile.artistCount != null && tile.artistCount > 0
+          ? t("common.artistCountLabel", { count: tile.artistCount })
+          : null
+      }
+      renderImage={
+        hasBackdrop
+          ? (className) => (
+              <FacetBackdrop
+                coverUrl={tile.coverUrl}
+                artistIds={tile.mosaicArtistIds}
+                alt=""
+                className={className}
+                priority={false}
+              />
+            )
+          : undefined
+      }
+      onOpen={() => navigate(tile.href)}
+    />
+  );
+}
+
 /** The scene and label page body, from hero to top albums. */
 export function FacetPage({
   model,
@@ -86,7 +123,6 @@ export function FacetPage({
   actions: FacetPageActions;
 }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const isDesktop = useIsDesktop();
   const members = isDesktop
     ? model.members
@@ -130,13 +166,7 @@ export function FacetPage({
           />
           <MediaGrid>
             {model.context.tiles.map((tile) => (
-              <GenreTileView
-                key={`${tile.kind}-${tile.slug}`}
-                variant="related"
-                name={tile.name}
-                kicker={tile.relation}
-                onOpen={() => navigate(tile.href)}
-              />
+              <ContextTile key={`${tile.kind}-${tile.slug}`} tile={tile} />
             ))}
           </MediaGrid>
         </section>

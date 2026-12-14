@@ -25,20 +25,28 @@ function renderCrateImage({
   );
 }
 
+function renderLowPriorityImage(props: FacetBackdropImageProps) {
+  return renderCrateImage({ ...props, priority: false });
+}
+
 /**
- * Hero artwork for scene and label pages: the managed cover while it loads,
- * and, when it is absent or fails, a mosaic of up to four member photos.
+ * Hero artwork for scene and label pages, also dimmed behind context tiles:
+ * the managed cover while it loads, and, when it is absent or fails, a mosaic
+ * of up to four member photos.
  */
 export function FacetBackdrop({
   coverUrl,
   artistIds,
   alt,
   className,
+  priority = true,
 }: {
   coverUrl: string | null;
   artistIds: number[];
   alt: string;
   className: string;
+  /** False below the hero, so a tile cover never competes with it. */
+  priority?: boolean;
 }) {
   return (
     <FacetBackdropView
@@ -48,7 +56,7 @@ export function FacetBackdrop({
       )}
       alt={alt}
       className={className}
-      renderImage={renderCrateImage}
+      renderImage={priority ? renderCrateImage : renderLowPriorityImage}
     />
   );
 }

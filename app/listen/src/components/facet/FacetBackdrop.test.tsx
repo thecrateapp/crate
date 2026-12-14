@@ -81,6 +81,32 @@ describe("FacetBackdrop", () => {
     expect(images(container)).toHaveLength(Number(expectedCells));
   });
 
+  it("fetches the cover at high priority unless told otherwise", () => {
+    const { container, unmount } = renderWithListenProviders(
+      <FacetBackdrop
+        coverUrl={COVER}
+        artistIds={[]}
+        alt="Madchester cover"
+        className="backdrop"
+      />,
+    );
+    expect(images(container)[0]).toHaveAttribute("fetchpriority", "high");
+    unmount();
+
+    const below = renderWithListenProviders(
+      <FacetBackdrop
+        coverUrl={COVER}
+        artistIds={[]}
+        alt=""
+        className="backdrop"
+        priority={false}
+      />,
+    );
+    const [cover] = images(below.container);
+    expect(cover).toHaveAttribute("src", COVER);
+    expect(cover).not.toHaveAttribute("fetchpriority");
+  });
+
   it("renders nothing with no cover and no artists", () => {
     const { container } = renderWithListenProviders(
       <FacetBackdrop

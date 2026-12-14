@@ -4,12 +4,12 @@ import { facetPagePath, type FacetPageKind } from "../../lib/facet-routes";
 import type {
   EntityKind,
   EntityMember,
-  EntityRef,
   FacetAlbum,
   FacetContextTile,
   FacetMember,
   FacetPageModel,
   LabelDetail,
+  RelatedEntityRef,
   SceneDetail,
 } from "./facet-types";
 
@@ -90,7 +90,7 @@ function tilesFor(
 ): FacetContextTile[] {
   const tile = (
     kind: FacetPageKind,
-    ref: EntityRef,
+    ref: RelatedEntityRef,
     relation: string,
   ): FacetContextTile => ({
     kind,
@@ -98,6 +98,9 @@ function tilesFor(
     name: ref.name,
     relation,
     href: facetPagePath(kind, ref.slug),
+    artistCount: typeof ref.artist_count === "number" ? ref.artist_count : null,
+    coverUrl: ref.cover_url ?? null,
+    mosaicArtistIds: (ref.top_artist_ids ?? []).slice(0, MOSAIC_ARTIST_LIMIT),
   });
   if (!("kind" in detail))
     return (detail.anchored_scenes ?? []).map((ref) =>

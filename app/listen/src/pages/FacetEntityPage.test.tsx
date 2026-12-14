@@ -380,6 +380,141 @@ describe("FacetEntityPage", () => {
     ).toBeInTheDocument();
   });
 
+  describe("context tiles", () => {
+    function contextTile(name: RegExp) {
+      const context = sectionByHeading("Around this scene");
+      const button = within(context).getByRole("button", { name });
+      const tile = button.closest("article");
+      if (!tile) throw new Error("no tile article");
+      return { button, tile };
+    }
+
+    function tileImages(tile: HTMLElement) {
+      return Array.from(tile.querySelectorAll("img"));
+    }
+
+    it("shows the related scene's count and a mosaic of its top artists", () => {
+      mockPage({
+        data: scene({
+          broader: {
+            slug: "british-indie",
+            name: "British indie",
+            artist_count: 7,
+            cover_url: null,
+            top_artist_ids: [91, 92],
+          },
+        }),
+      });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const { button, tile } = contextTile(/^Part of\s*British indie/);
+      expect(within(tile).getByText("7 artists")).toBeInTheDocument();
+      expect(button).toHaveAccessibleName(
+        expect.stringMatching(/^Part of\s*British indie\s*7 artists$/),
+      );
+      const images = tileImages(tile);
+      expect(images).toHaveLength(2);
+      [91, 92].forEach((id, index) => {
+        expect(images[index]?.getAttribute("src")).toContain(
+          `/artists/${id}/photo`,
+        );
+        expect(images[index]).toHaveAttribute("alt", "");
+      });
+      expect(images[0]?.closest('[aria-hidden="true"]')).not.toBeNull();
+    });
+
+    it("shows the related cover and falls back to the mosaic when it fails", () => {
+      const cover = "/api/scenes/british-indie/cover";
+      mockPage({
+        data: scene({
+          broader: {
+            slug: "british-indie",
+            name: "British indie",
+            artist_count: 7,
+            cover_url: cover,
+            top_artist_ids: [93],
+          },
+        }),
+      });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const { tile } = contextTile(/^Part of\s*British indie/);
+      const [image, ...rest] = tileImages(tile);
+      expect(rest).toHaveLength(0);
+      expect(image).toHaveAttribute("src", cover);
+      expect(image).toHaveAttribute("alt", "");
+
+      fireEvent.error(image!);
+
+      const cells = tileImages(tile);
+      expect(cells).toHaveLength(1);
+      expect(cells[0]?.getAttribute("src")).toContain("/artists/93/photo");
+    });
+
+    it("renders a plain tile for a related scene with no members", () => {
+      mockPage({
+        data: scene({
+          broader: {
+            slug: "british-indie",
+            name: "British indie",
+            artist_count: 0,
+            cover_url: null,
+            top_artist_ids: [],
+          },
+        }),
+      });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const { button, tile } = contextTile(/^Part of\s*British indie/);
+      expect(within(tile).queryByText(/artists?$/)).toBeNull();
+      expect(button).toHaveAccessibleName(
+        expect.stringMatching(/^Part of\s*British indie$/),
+      );
+      expect(tileImages(tile)).toHaveLength(0);
+      expect(tile.querySelector(".explore-genre-card-overlay-image")).toBe(
+        null,
+      );
+    });
+
+    it("renders a plain tile for an old payload without the related fields", () => {
+      mockPage({ data: scene() });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const { tile } = contextTile(/^Part of\s*British indie/);
+      expect(within(tile).queryByText(/artists?$/)).toBeNull();
+      expect(tileImages(tile)).toHaveLength(0);
+      expect(tile.querySelector(".explore-genre-card-overlay-image")).toBe(
+        null,
+      );
+    });
+
+    it("keeps the backdrop but hides the count when the count is missing", () => {
+      mockPage({
+        data: scene({
+          anchors: [
+            {
+              slug: "factory-records",
+              name: "Factory Records",
+              top_artist_ids: [94],
+            },
+          ],
+        }),
+      });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const { tile } = contextTile(/^Label\s*Factory Records/);
+      expect(within(tile).queryByText(/artists?$/)).toBeNull();
+      const images = tileImages(tile);
+      expect(images).toHaveLength(1);
+      expect(images[0]?.getAttribute("src")).toContain("/artists/94/photo");
+    });
+  });
+
   it("shares on desktop as a secondary action", () => {
     viewportState.isDesktop = true;
     mockPage({ data: scene() });
