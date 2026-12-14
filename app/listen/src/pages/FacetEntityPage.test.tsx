@@ -424,6 +424,37 @@ describe("FacetEntityPage", () => {
       expect(images[0]?.closest('[aria-hidden="true"]')).not.toBeNull();
     });
 
+    it("loads tile mosaics lazily and small, and the hero mosaic eagerly", () => {
+      mockPage({
+        data: scene({
+          broader: {
+            slug: "british-indie",
+            name: "British indie",
+            artist_count: 7,
+            cover_url: null,
+            top_artist_ids: [91, 92],
+          },
+        }),
+      });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const { tile } = contextTile(/^Part of\s*British indie/);
+      for (const image of tileImages(tile)) {
+        expect(image).toHaveAttribute("loading", "lazy");
+        expect(image.getAttribute("src")).toContain("size=256");
+      }
+      const hero = Array.from(document.querySelectorAll("img")).filter(
+        (image) => !tile.contains(image),
+      );
+      const heroPhoto = hero.find(
+        (image) => image.getAttribute("src")?.includes("/artists/1/photo"),
+      );
+      expect(heroPhoto).toBeDefined();
+      expect(heroPhoto).not.toHaveAttribute("loading");
+      expect(heroPhoto?.getAttribute("src")).toContain("size=640");
+    });
+
     it("shows the related cover and falls back to the mosaic when it fails", () => {
       const cover = "/api/scenes/british-indie/cover";
       mockPage({

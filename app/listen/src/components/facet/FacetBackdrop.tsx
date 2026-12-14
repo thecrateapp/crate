@@ -6,28 +6,46 @@ import {
   type FacetBackdropImageProps,
 } from "./FacetBackdropView";
 
-function renderCrateImage({
-  src,
-  alt,
-  className,
-  priority,
-  onError,
-}: FacetBackdropImageProps) {
-  return (
-    <CrateImage
-      src={src}
-      alt={alt}
-      decoding="async"
-      fetchPriority={priority ? "high" : undefined}
-      className={className}
-      onError={onError}
-    />
-  );
+export type FacetBackdropVariant = "hero" | "tile";
+
+/**
+ * The hero loads its cover eagerly at high priority with large photos. A tile
+ * backdrop is decorative and dimmed below the hero: lazy, never high
+ * priority, with photos sized for a tile cell. The tile cover keeps the size
+ * the API sends, since Listen has no helper for scene and label cover sizes.
+ */
+const VARIANTS = {
+  hero: { photoSize: 640, lazy: false },
+  tile: { photoSize: 256, lazy: true },
+} as const;
+
+function crateImageRenderer(lazy: boolean) {
+  return function renderCrateImage({
+    src,
+    alt,
+    className,
+    priority,
+    onError,
+  }: FacetBackdropImageProps) {
+    return (
+      <CrateImage
+        src={src}
+        alt={alt}
+        aria-hidden={lazy ? "true" : undefined}
+        decoding="async"
+        loading={lazy ? "lazy" : undefined}
+        fetchPriority={priority && !lazy ? "high" : undefined}
+        className={className}
+        onError={onError}
+      />
+    );
+  };
 }
 
-function renderLowPriorityImage(props: FacetBackdropImageProps) {
-  return renderCrateImage({ ...props, priority: false });
-}
+const RENDERERS = {
+  hero: crateImageRenderer(VARIANTS.hero.lazy),
+  tile: crateImageRenderer(VARIANTS.tile.lazy),
+};
 
 /**
  * Hero artwork for scene and label pages, also dimmed behind context tiles:
@@ -39,24 +57,24 @@ export function FacetBackdrop({
   artistIds,
   alt,
   className,
-  priority = true,
+  variant = "hero",
 }: {
   coverUrl: string | null;
   artistIds: number[];
   alt: string;
   className: string;
-  /** False below the hero, so a tile cover never competes with it. */
-  priority?: boolean;
+  variant?: FacetBackdropVariant;
 }) {
+  const { photoSize } = VARIANTS[variant];
   return (
     <FacetBackdropView
       coverUrl={coverUrl}
       photoUrls={artistIds.map((artistId) =>
-        artistPhotoApiUrl({ artistId }, { size: 640, format: "webp" }),
+        artistPhotoApiUrl({ artistId }, { size: photoSize, format: "webp" }),
       )}
       alt={alt}
       className={className}
-      renderImage={priority ? renderCrateImage : renderLowPriorityImage}
+      renderImage={RENDERERS[variant]}
     />
   );
 }

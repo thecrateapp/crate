@@ -81,30 +81,52 @@ describe("FacetBackdrop", () => {
     expect(images(container)).toHaveLength(Number(expectedCells));
   });
 
-  it("fetches the cover at high priority unless told otherwise", () => {
+  it("loads the hero cover eagerly at high priority and hero photos at 640", () => {
     const { container, unmount } = renderWithListenProviders(
       <FacetBackdrop
         coverUrl={COVER}
-        artistIds={[]}
+        artistIds={[1, 2]}
         alt="Madchester cover"
         className="backdrop"
       />,
     );
-    expect(images(container)[0]).toHaveAttribute("fetchpriority", "high");
+    const [cover] = images(container);
+    expect(cover).toHaveAttribute("fetchpriority", "high");
+    expect(cover).not.toHaveAttribute("loading");
+    fireEvent.error(cover!);
+    for (const cell of images(container)) {
+      expect(cell.getAttribute("src")).toContain("size=640");
+      expect(cell).not.toHaveAttribute("loading");
+    }
     unmount();
+  });
 
-    const below = renderWithListenProviders(
+  it("loads a tile backdrop lazily, at low priority and with small photos", () => {
+    const { container } = renderWithListenProviders(
       <FacetBackdrop
         coverUrl={COVER}
-        artistIds={[]}
+        artistIds={[1, 2, 3]}
         alt=""
         className="backdrop"
-        priority={false}
+        variant="tile"
       />,
     );
-    const [cover] = images(below.container);
+    const [cover] = images(container);
     expect(cover).toHaveAttribute("src", COVER);
+    expect(cover).toHaveAttribute("loading", "lazy");
+    expect(cover).toHaveAttribute("decoding", "async");
+    expect(cover).toHaveAttribute("aria-hidden", "true");
     expect(cover).not.toHaveAttribute("fetchpriority");
+
+    fireEvent.error(cover!);
+
+    const cells = images(container);
+    expect(cells).toHaveLength(3);
+    for (const cell of cells) {
+      expect(cell.getAttribute("src")).toContain("size=256");
+      expect(cell).toHaveAttribute("loading", "lazy");
+      expect(cell).toHaveAttribute("decoding", "async");
+    }
   });
 
   it("renders nothing with no cover and no artists", () => {

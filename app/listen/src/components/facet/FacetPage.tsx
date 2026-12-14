@@ -84,6 +84,10 @@ function FacetActionBar({
 function ContextTile({ tile }: { tile: FacetContextTile }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  // TEST_GAP: a cover that fails on a tile with no artist ids leaves
+  // GenreTileView's overlay over an empty card (a faint gradient). The tile
+  // only knows a backdrop was requested, not that it rendered nothing; fixing
+  // it needs a load-state callback out of FacetBackdropView.
   const hasBackdrop = Boolean(tile.coverUrl) || tile.mosaicArtistIds.length > 0;
 
   return (
@@ -104,7 +108,7 @@ function ContextTile({ tile }: { tile: FacetContextTile }) {
                 artistIds={tile.mosaicArtistIds}
                 alt=""
                 className={className}
-                priority={false}
+                variant="tile"
               />
             )
           : undefined
