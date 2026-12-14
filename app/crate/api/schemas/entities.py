@@ -18,6 +18,17 @@ class EntityRef(BaseModel):
     name: str
 
 
+class EntityRelatedOut(EntityRef):
+    """A related scene or label with what its context tile needs.
+
+    Only the detail routes fill these; mutation responses keep the defaults.
+    """
+
+    artist_count: int = 0
+    cover_url: str | None = None
+    top_artist_ids: list[int] = Field(default_factory=list, max_length=4)
+
+
 class EntityAlbumOut(EntityRef):
     id: int
     slug: str | None = None
@@ -60,9 +71,9 @@ class SceneOut(_EntityOut):
     first_year: int | None = None
     last_year: int | None = None
     broader_id: int | None = None
-    broader: EntityRef | None = None
-    narrower: list[EntityRef] = Field(default_factory=list)
-    anchors: list[EntityRef] = Field(default_factory=list)
+    broader: EntityRelatedOut | None = None
+    narrower: list[EntityRelatedOut] = Field(default_factory=list)
+    anchors: list[EntityRelatedOut] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -73,7 +84,7 @@ class SceneOut(_EntityOut):
 class LabelOut(_EntityOut):
     musicbrainz_mbid: str | None = None
     discogs_ids: list[int | str] = Field(default_factory=list)
-    anchored_scenes: list[EntityRef] = Field(default_factory=list)
+    anchored_scenes: list[EntityRelatedOut] = Field(default_factory=list)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
