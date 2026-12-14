@@ -30,24 +30,26 @@
 
 ## File Structure
 
-| Path | Responsibility |
-| --- | --- |
-| `app/crate/api/schemas/entities.py` | `EntityRelatedOut`; relation fields typed with it |
-| `app/crate/db/queries/entities.py` (or the module that builds the detail) | One batched enrichment lookup for related entities |
-| `app/crate/api/entities.py` | Detail routes call the lookup and fill the relations |
-| `app/tests/test_entities_api.py` (or a new test module) | Contract and behaviour tests |
-| `app/listen/src/components/facet/facet-types.ts`, `facet-page-model.ts` | Types and model carry the new fields |
-| `app/listen/src/components/facet/FacetPage.tsx` and a small tile wrapper | Context tile with count line and backdrop |
+| Path                                                                      | Responsibility                                       |
+| ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `app/crate/api/schemas/entities.py`                                       | `EntityRelatedOut`; relation fields typed with it    |
+| `app/crate/db/queries/entities.py` (or the module that builds the detail) | One batched enrichment lookup for related entities   |
+| `app/crate/api/entities.py`                                               | Detail routes call the lookup and fill the relations |
+| `app/tests/test_entities_api.py` (or a new test module)                   | Contract and behaviour tests                         |
+| `app/listen/src/components/facet/facet-types.ts`, `facet-page-model.ts`   | Types and model carry the new fields                 |
+| `app/listen/src/components/facet/FacetPage.tsx` and a small tile wrapper  | Context tile with count line and backdrop            |
 
 ---
 
 ### Task 1: Enrich related entities in the scene and label API
 
 **Files:**
+
 - Modify: `app/crate/api/schemas/entities.py`, the module that builds scene and label detail (find it from `app/crate/api/entities.py`), `app/crate/db/queries/entities.py` (or the concrete module that already holds the member and artist-count queries for entities)
 - Test: `app/tests/test_entities_api.py` (extend) or a new `app/tests/test_entity_related_enrichment.py`
 
 **Interfaces:**
+
 - Produces `EntityRelatedOut(EntityRef)` with `artist_count: int`, `cover_url: str | None`, `top_artist_ids: list[int]` (at most 4, the same ordering the entity's own `members` use); `SceneOut.broader: EntityRelatedOut | None`, `SceneOut.narrower: list[EntityRelatedOut]`, `SceneOut.anchors: list[EntityRelatedOut]`, `LabelOut.anchored_scenes: list[EntityRelatedOut]`. `EntityRef` itself stays for any other user.
 - Consumes the existing `cover_url` helper from the entity covers work (`crate/entity_covers.py`), the existing way `artist_count` is computed for the entity itself, and the existing members ordering.
 - Produces a function in `crate.db.queries.entities` that takes `(kind, slugs, session=)` for scenes and labels and returns a mapping slug to `{artist_count, cover_path, top_artist_ids}` using `ANY(:slugs)`, with defaults for slugs that return no row.
@@ -64,11 +66,13 @@
 ### Task 2: Context tiles show count and backdrop in Listen
 
 **Files:**
+
 - Modify: `app/listen/src/components/facet/facet-types.ts`, `facet-page-model.ts` (+ its test), `FacetPage.tsx` (the context section), `app/listen/src/pages/FacetEntityPage.test.tsx`
 - Create (if the tile needs a wrapper to host a backdrop): `app/listen/src/components/facet/FacetContextTile.tsx` + test
 - Test: `facet-page-model.test.ts`, `FacetContextTile.test.tsx` (or the page test)
 
 **Interfaces:**
+
 - Consumes the Task 1 fields on the related items: `artist_count?: number`, `cover_url?: string | null`, `top_artist_ids?: number[]` (all optional on the client type: old cached responses may lack them), `FacetBackdropView`/`FacetBackdrop` from phase 1, `GenreTileView variant="related"` (read its props: it already accepts a detail line; check whether it accepts a backdrop slot, otherwise the wrapper composes it).
 - Produces `FacetContextTile` gains `artistCount: number | null`, `coverUrl: string | null`, `mosaicArtistIds: number[]`; the tile renders kicker, name, a count line via `common.artistCountLabel` when `artistCount` is a number greater than 0, and a dimmed backdrop (cover first, else adaptive mosaic of `mosaicArtistIds`, else none).
 
@@ -83,6 +87,7 @@
 ### Task 3: Showcase review, docs, validation
 
 **Files:**
+
 - Modify: `tools/crate-ui-showcase/reviews/FacetPageReview.tsx` (fixtures carry the new fields; the review's tiles use the real tile if feasible or mirror it as phase 1 did), `tools/crate-ui-showcase/facet-pages-review.spec.ts` (tiles show count line and backdrop; sparse mode), `tools/crate-ui-showcase/README.md`, `docs/plans/2026-12-11-listen-facet-pages-design.md` (remove deviation 2 and the "tiles kicker+name only" wording in 3.2/3.3/7.1; state the API enrichment)
 
 - [ ] **Step 1: Update the spec first** so the tile assertion expects a count line (for example "5 artists") plus a backdrop element; run it and see it FAIL.
