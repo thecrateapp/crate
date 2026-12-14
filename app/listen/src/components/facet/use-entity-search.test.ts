@@ -34,15 +34,15 @@ describe("useEntitySearch", () => {
     expect(result.current).toMatchObject({ scenes: [], labels: [] });
   });
 
-  it("requests scenes and labels with limit 8 and returns the items", async () => {
+  it("requests reviewed scenes and labels with limit 8 and returns the items", async () => {
     const { result } = renderHook(() => useEntitySearch("  mad "));
     await waitFor(() => expect(result.current.scenes).toEqual([SCENE]));
     expect(result.current.labels).toEqual([LABEL]);
     const paths = vi.mocked(api).mock.calls.map((call) => call[0]);
     expect(paths).toEqual(
       expect.arrayContaining([
-        "/api/scenes?q=mad&limit=8",
-        "/api/labels?q=mad&limit=8",
+        "/api/scenes?q=mad&reviewed=true&limit=8",
+        "/api/labels?q=mad&reviewed=true&limit=8",
       ]),
     );
     expect(paths).toHaveLength(2);
@@ -79,7 +79,7 @@ describe("useEntitySearch", () => {
     renderHook(() => useEntitySearch("r&s /records"));
     await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
     expect(vi.mocked(api).mock.calls[0]?.[0]).toBe(
-      "/api/scenes?q=r%26s%20%2Frecords&limit=8",
+      "/api/scenes?q=r%26s%20%2Frecords&reviewed=true&limit=8",
     );
   });
 

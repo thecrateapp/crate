@@ -46,6 +46,8 @@ void i18n
 
 type Data = "full" | "sparse";
 type Artwork = "cover" | "mosaic" | "none";
+/** How many member photos the mosaic shows: one, two, three or the full four. */
+type MosaicArtists = "1" | "2" | "3" | "4";
 
 const MOBILE_GRID_LIMIT = 12;
 
@@ -148,10 +150,12 @@ function sparse<T extends SceneDetail | LabelDetail>(detail: T): T {
 function FacetReviewPage({
   model,
   artwork,
+  mosaicArtists,
   onEvent,
 }: {
   model: FacetPageModel;
   artwork: Artwork;
+  mosaicArtists: MosaicArtists;
   onEvent: (event: string) => void;
 }) {
   const { t } = useTranslation();
@@ -198,9 +202,12 @@ function FacetReviewPage({
             photoUrls={
               artwork === "none"
                 ? []
-                : model.mosaicArtistIds.map(
-                    (_, index) => IMAGE_SAMPLES[index % IMAGE_SAMPLES.length]!,
-                  )
+                : model.mosaicArtistIds
+                    .slice(0, Number(mosaicArtists))
+                    .map(
+                      (_, index) =>
+                        IMAGE_SAMPLES[index % IMAGE_SAMPLES.length]!,
+                    )
             }
             alt={t("facet.coverAlt", { name: model.name })}
             className={className}
@@ -335,6 +342,7 @@ function Scene() {
   const [kind, setKind] = useState<EntityKind>("scene");
   const [data, setData] = useState<Data>("full");
   const [artwork, setArtwork] = useState<Artwork>("cover");
+  const [mosaicArtists, setMosaicArtists] = useState<MosaicArtists>("4");
   const [event, setEvent] = useState("No action yet");
 
   const model = useMemo(() => {
@@ -404,11 +412,35 @@ function Scene() {
             />
           )}
         </FormField>
+        <FormField label="Artists">
+          {(props) => (
+            <SegmentedControl
+              {...props}
+              label="Artists"
+              as="radio"
+              value={mosaicArtists}
+              onValueChange={(value) =>
+                setMosaicArtists(value as MosaicArtists)
+              }
+              items={[
+                { value: "1", label: "1" },
+                { value: "2", label: "2" },
+                { value: "3", label: "3" },
+                { value: "4", label: "4" },
+              ]}
+            />
+          )}
+        </FormField>
       </div>
       <output aria-live="polite" aria-label="Fixture event">
         {event}
       </output>
-      <FacetReviewPage model={model} artwork={artwork} onEvent={setEvent} />
+      <FacetReviewPage
+        model={model}
+        artwork={artwork}
+        mosaicArtists={mosaicArtists}
+        onEvent={setEvent}
+      />
     </main>
   );
 }

@@ -102,6 +102,21 @@ for (const host of ["storybook", "standalone"] as const)
       await expect(pills).toHaveCount(1);
       await expect(pills.getByText(/baggy/i)).toBeVisible();
 
+      // The mosaic adapts to the number of artists instead of leaving gaps.
+      await page.getByRole("radio", { name: "Mosaic", exact: true }).click();
+      const mosaic = page.locator("[data-mosaic-count]");
+      await expect(mosaic).toHaveAttribute("data-mosaic-count", "4");
+      for (const count of ["3", "2", "1"]) {
+        await page.getByRole("radio", { name: count, exact: true }).click();
+        await expect(mosaic).toHaveAttribute("data-mosaic-count", count);
+        await expect(mosaic.locator("img")).toHaveCount(Number(count));
+      }
+      await page.getByRole("radio", { name: "4", exact: true }).click();
+      await page
+        .getByRole("radio", { name: "Admin cover", exact: true })
+        .click();
+      await expect(mosaic).toHaveCount(0);
+
       await page.getByRole("radio", { name: "Sparse", exact: true }).click();
       await expect(pills).toHaveCount(0);
       await expect(context).toHaveCount(0);

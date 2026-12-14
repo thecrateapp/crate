@@ -460,7 +460,7 @@ describe("SearchResults", () => {
     expect(screen.getByText("Madchester")).toBeInTheDocument();
     expect(screen.queryByText("No music found")).not.toBeInTheDocument();
     expect(api).toHaveBeenCalledWith(
-      "/api/scenes?q=mad&limit=8",
+      "/api/scenes?q=mad&reviewed=true&limit=8",
       "GET",
       undefined,
       expect.any(Object),

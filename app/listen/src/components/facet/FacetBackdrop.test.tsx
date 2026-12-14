@@ -62,6 +62,25 @@ describe("FacetBackdrop", () => {
     expect(images(container)).toHaveLength(2);
   });
 
+  it.each([
+    [1, "1"],
+    [3, "3"],
+    [7, "4"],
+  ])("adapts the mosaic to %i artists (%s cells)", (count, expectedCells) => {
+    const { container } = renderWithListenProviders(
+      <FacetBackdrop
+        coverUrl={null}
+        artistIds={Array.from({ length: count }, (_, index) => 30 + index)}
+        alt="Madchester cover"
+        className="backdrop"
+      />,
+    );
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root).toHaveAttribute("data-mosaic-count", expectedCells);
+    expect(images(container)).toHaveLength(Number(expectedCells));
+  });
+
   it("renders nothing with no cover and no artists", () => {
     const { container } = renderWithListenProviders(
       <FacetBackdrop

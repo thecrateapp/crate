@@ -168,14 +168,14 @@ and privacy controls already defined for the other `user_*_stats` tables.
 - The hero meta shows only the artist count.
 - The genre page hero carries a "Genre" eyebrow, like the scene and label eyebrows.
 - The listening line and the Heard filter are phase 3 and are not in the phase 1 review.
+- The mosaic adapts to the number of artists (up to four) instead of leaving empty quadrants: one photo fills the area, two sit side by side, three put one tall photo beside two stacked, and four make a 2 by 2 grid.
+- Search lists reviewed scenes and labels only (`reviewed=true`), and still leaves out entities with no artists.
 
 Known limits:
 
 - The page loads up to 50 members (`limit=50`), so a large label shows "N artists" in the hero but
   lists 50 (12 on phones), and Top albums are built from those 50.
-- The 2 by 2 mosaic leaves empty quadrants when a page has one to three artists.
 - Context and search tiles are buttons, so there is no open in new tab, like the genre page.
-- Search lists non-empty scenes and labels regardless of review status.
 
 ## 8. Risks
 

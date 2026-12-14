@@ -40,7 +40,7 @@ async function searchEntities(
     const response = await api<{ items?: EntityListItem[] } | null>(
       `/api/${kind}?q=${encodeURIComponent(
         query,
-      )}&limit=${ENTITY_SEARCH_LIMIT}`,
+      )}&reviewed=true&limit=${ENTITY_SEARCH_LIMIT}`,
       "GET",
       undefined,
       { signal },
@@ -57,9 +57,9 @@ async function searchEntities(
 }
 
 /**
- * Scenes and labels whose name matches a search query. Runs only for a trimmed
- * query of two or more characters, aborts when the query changes, and never
- * reports a failure.
+ * Reviewed scenes and labels whose name matches a search query. Runs only for
+ * a trimmed query of two or more characters, aborts when the query changes,
+ * and never reports a failure.
  */
 export function useEntitySearch(query: string): EntitySearchState {
   const trimmed = query.trim();
