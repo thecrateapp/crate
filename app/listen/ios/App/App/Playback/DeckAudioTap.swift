@@ -509,19 +509,39 @@ final class DeckAudioTap: @unchecked Sendable {
             unprepare: deckTapUnprepare,
             process: deckTapProcess
         )
-        var tap: MTAudioProcessingTap?
-        let status = MTAudioProcessingTapCreate(
-            kCFAllocatorDefault,
-            &callbacks,
-            kMTAudioProcessingTapCreationFlag_PostEffects,
-            &tap
-        )
+        let (status, tap) = createProcessingTap {
+            MTAudioProcessingTapCreate(
+                kCFAllocatorDefault,
+                &callbacks,
+                kMTAudioProcessingTapCreationFlag_PostEffects,
+                $0
+            )
+        }
         guard status == noErr, let tap else {
             owner.release()
             throw NativeDeckError.tapCreation(status)
         }
         return tap
     }
+}
+
+// MTAudioProcessingTapCreate returns the tap as `MTAudioProcessingTap?` in newer SDKs and as a
+// +1 `Unmanaged<MTAudioProcessingTap>?` in the iOS 18 SDK. Overload resolution picks whichever
+// signature the SDK declares, so the same call compiles on both.
+private func createProcessingTap(
+    _ create: (UnsafeMutablePointer<MTAudioProcessingTap?>) -> OSStatus
+) -> (OSStatus, MTAudioProcessingTap?) {
+    var tap: MTAudioProcessingTap?
+    let status = create(&tap)
+    return (status, tap)
+}
+
+private func createProcessingTap(
+    _ create: (UnsafeMutablePointer<Unmanaged<MTAudioProcessingTap>?>) -> OSStatus
+) -> (OSStatus, MTAudioProcessingTap?) {
+    var tap: Unmanaged<MTAudioProcessingTap>?
+    let status = create(&tap)
+    return (status, tap?.takeRetainedValue())
 }
 
 @inline(__always)
