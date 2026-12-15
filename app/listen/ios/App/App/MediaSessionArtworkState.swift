@@ -7,8 +7,18 @@ struct CrateMediaSessionArtworkRequest {
 }
 
 struct CrateMediaSessionArtworkState {
+    /// Offline artwork lives under Capacitor's `Directory.Data` (Documents) in `offline-media/`.
+    static let defaultOfflineRoot = FileManager.default
+        .urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("offline-media", isDirectory: true)
+
     private var requestId = 0
     private(set) var pendingUrl: String?
+    private let offlineRoot: URL
+
+    init(offlineRoot: URL = defaultOfflineRoot) {
+        self.offlineRoot = offlineRoot
+    }
 
     mutating func beginRequest(for artworkUrl: String) -> CrateMediaSessionArtworkRequest? {
         if pendingUrl == artworkUrl {
@@ -16,12 +26,7 @@ struct CrateMediaSessionArtworkState {
         }
         requestId += 1
         pendingUrl = nil
-        guard
-            !artworkUrl.isEmpty,
-            let url = URL(string: artworkUrl),
-            ["http", "https"].contains(url.scheme?.lowercased()),
-            url.host != nil
-        else {
+        guard !artworkUrl.isEmpty, let url = URL(string: artworkUrl), isAllowed(url) else {
             return nil
         }
         pendingUrl = artworkUrl
@@ -53,5 +58,16 @@ struct CrateMediaSessionArtworkState {
     mutating func stop() {
         requestId += 1
         pendingUrl = nil
+    }
+
+    private func isAllowed(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "http", "https":
+            return url.host != nil
+        case "file":
+            return OfflineAssetIntegrity.isContained(url, in: offlineRoot)
+        default:
+            return false
+        }
     }
 }
