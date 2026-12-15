@@ -63,7 +63,9 @@ Sparse data hides sections instead of leaving empty ones (no description, no til
 ### 3.3 Artwork
 
 1. Admin cover, when one exists.
-2. Otherwise a 2 by 2 mosaic of the top artists' photos, built on the client from member artist ids.
+2. Otherwise an adaptive mosaic of the top artists' photos (up to four), built on the client from
+   member artist ids: one photo fills the area, two sit in two columns, three put one tall photo on
+   the left beside two stacked on the right, and four make a 2 by 2 grid.
 3. Otherwise no image.
 
 Context tiles follow the same order, dimmed behind the text (`FacetBackdrop variant="tile"`): the
@@ -75,7 +77,9 @@ backdrop. Tile images load lazily, never at high priority, with 256 px artist ph
 - Artist pills: Listen builds the scene and label pills from the artist response's `scenes` and
   `labels` and links them to `/scenes/:slug` and `/labels/:slug`; genres link to `/genres/:slug`.
   No backend change.
-- Search results: Listen queries `/api/scenes?q=` and `/api/labels?q=` and adds result rows. The
+- Search results: Listen queries `/api/scenes?q=&reviewed=true` and `/api/labels?q=&reviewed=true`,
+  so only reviewed entities come back, and the client also drops entities with 0 artists before it
+  adds result rows. The
   `fields=entities` option of the search endpoint only works for local scope, not for the network
   stream, so the pages do not rely on it.
 - Explore: a "Scenes" and a "Labels" section under the genre grid (phase 2).
@@ -186,6 +190,9 @@ Known limits:
 - Context and search tiles are buttons, so there is no open in new tab, like the genre page.
 - A context tile's cover is the API's pre-sized 640 px URL (`entity_cover_public_url`); a smaller
   tile size is a small follow-up (a client helper or a size parameter on the related cover).
+- Mosaic cells for artists without a photo stay empty: `top_artist_ids` and the hero's member ids
+  ignore whether an artist has a photo; follow-up: prefer artists with a photo or re-layout when a
+  photo 404s (needs a ruling).
 
 ## 8. Risks
 

@@ -440,6 +440,7 @@ describe("FacetEntityPage", () => {
       renderPage("scene", "/scenes/madchester");
 
       const { tile } = contextTile(/^Part of\s*British indie/);
+      expect(tileImages(tile)).toHaveLength(2);
       for (const image of tileImages(tile)) {
         expect(image).toHaveAttribute("loading", "lazy");
         expect(image.getAttribute("src")).toContain("size=256");
