@@ -162,9 +162,16 @@ final class CrateCastPluginTests: XCTestCase {
                 resolved.fulfill()
             }
         )!
+        // The background block holds the plugin weakly and drops its temporary strong reference
+        // before signalling, so the plugin is never deallocated off the main thread: Google
+        // Cast asserts that its listener removal in deinit runs on main.
+        let returned = expectation(description: "\(name) returns")
         let plugin = self.plugin!
-        DispatchQueue.global().async { method(plugin)(call) }
-        wait(for: [resolved], timeout: 5)
+        DispatchQueue.global().async { [weak plugin] in
+            if let plugin { method(plugin)(call) }
+            returned.fulfill()
+        }
+        wait(for: [resolved, returned], timeout: 5)
         return (payload, onMain)
     }
 }
