@@ -181,9 +181,9 @@ máquinas de estado que reutiliza el motor.
   inocuo) y se alinea con el contrato de solo informar en la fase 2, cuando haya JUnit.
 - La comprobación de contención resuelve symlinks (`OfflineAssetIntegrity.isContained`) y la
   comparten la verificación, `excludeFromBackup` y la carátula offline.
-- `CrateSocialSharePlugin`: todo en main. Meta exige desde enero de 2023 un Facebook App ID en
-  `source_application`; Crate no tiene uno. **Bloqueado por decisión de Diego** (registrar o no una
-  app de Meta); sin ID se mantiene el comportamiento actual.
+- `CrateSocialSharePlugin`: todo en main. Meta documenta un Facebook App ID en
+  `source_application`; Crate no registra ninguno y, como Android, manda el bundle id en ese
+  parámetro. Falta confirmarlo con Instagram en un iPhone.
 - **Tests:** XCTest de contención con symlink y de que verificar no borra; Vitest de la poda con
   borrado, del caso de ruta compartida y de que el fallback no borra.
 
@@ -1985,4 +1985,4 @@ Queda:
 - **Workflow `build-ios.yml` en CI.** Necesita push, que hace Diego.
 - **Tabla de dispositivo.** D-01..D-18, en `listen-mobile-device-matrix.md`, más las pruebas
   manuales en simulador de las fases 3 a 7.
-- **App ID de Meta para Instagram Stories.** Pendiente.
+- **Instagram Stories con el bundle id en `source_application`.** Pendiente de probar en un iPhone.
