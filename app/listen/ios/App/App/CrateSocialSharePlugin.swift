@@ -32,7 +32,7 @@ class CrateSocialSharePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         UIPasteboard.general.setItems([pasteboardItem], options: Self.pasteboardOptions(now: Date()))
 
-        guard let url = URL(string: "instagram-stories://share") else {
+        guard let url = Self.storiesShareUrl(sourceApplication: Bundle.main.bundleIdentifier) else {
             call.reject("Invalid Instagram Stories URL")
             return
         }
@@ -48,6 +48,16 @@ class CrateSocialSharePlugin: CAPPlugin, CAPBridgedPlugin {
     private func canOpenInstagramStories() -> Bool {
         guard let url = URL(string: "instagram-stories://share") else { return false }
         return UIApplication.shared.canOpenURL(url)
+    }
+
+    /// The Stories hand-off URL. Like Android, the app identifies itself with its bundle id in
+    /// `source_application` instead of a Meta app id.
+    static func storiesShareUrl(sourceApplication: String?) -> URL? {
+        guard var components = URLComponents(string: "instagram-stories://share") else { return nil }
+        if let sourceApplication, !sourceApplication.isEmpty {
+            components.queryItems = [URLQueryItem(name: "source_application", value: sourceApplication)]
+        }
+        return components.url
     }
 
     /// A 1080x1920 story card is a few MiB of PNG; anything far larger is not one.

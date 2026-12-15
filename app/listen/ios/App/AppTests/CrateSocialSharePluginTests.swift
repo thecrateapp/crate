@@ -48,6 +48,17 @@ final class CrateSocialSharePluginTests: XCTestCase {
         XCTAssertTrue(onMain)
     }
 
+    func testTheStoriesUrlIdentifiesTheAppByItsBundleId() {
+        XCTAssertEqual(
+            CrateSocialSharePlugin.storiesShareUrl(sourceApplication: "app.cratemusic.crate")?.absoluteString,
+            "instagram-stories://share?source_application=app.cratemusic.crate"
+        )
+        XCTAssertEqual(
+            CrateSocialSharePlugin.storiesShareUrl(sourceApplication: nil)?.absoluteString,
+            "instagram-stories://share"
+        )
+    }
+
     func testThePasteboardItemStaysOnTheDeviceAndExpires() {
         let now = Date(timeIntervalSince1970: 1_000)
         let options = CrateSocialSharePlugin.pasteboardOptions(now: now)
