@@ -1922,7 +1922,7 @@ completas: potencia de graves de 1,62 dB con umbral 1,5, caso `120-120-unity-off
 
 ## Estado del cierre
 
-**Estado (2026-12-14).** Cierre local hecho salvo el XCTest completo, sin push ni workflows.
+**Estado (2026-12-15).** Cierre local hecho, sin push ni workflows.
 Commits: `0111a6d86` (batería de beatmatch determinista, véase «Fallo intermitente de la batería»
 en la fase 6), `e69954738` (documentación) y `822f2013e` (formato de ruff de
 `test_build_ios_workflow.py`, que `ruff format --check` rechazaba).
@@ -1939,20 +1939,20 @@ Documentación:
 
 Suites (una vez, al final):
 
-| Comprobación                                 | Resultado                                                                     |
-| -------------------------------------------- | ----------------------------------------------------------------------------- |
-| Batería de beatmatch aislada, 12 ejecuciones | 12 en verde (antes del arreglo, 11 de 12)                                     |
-| XCTest completo (`xcodebuild test`)          | **Pendiente.** Se interrumpió: el audio de los tests sonaba por los altavoces |
-| Vitest de Listen                             | 4.720 tests pasan, 4 se saltan (572 ficheros)                                 |
-| lint, typecheck e i18n:check de Listen       | En verde                                                                      |
-| `build` y `check:bundle` de Listen           | 231.272 bytes gzip de JS inicial (presupuesto 307.200)                        |
-| Escritorio (typecheck, build y Vitest)       | En verde; 95 tests (18 ficheros)                                              |
-| Admin y `@crate/ui` (lint, typecheck, build) | En verde; 2.852 tests de admin (265 ficheros)                                 |
-| JUnit (`testDebugUnitTest --rerun`)          | 537 tests en verde (Android cambia respecto a `main`)                         |
-| Go readplane (test y vet, en contenedor)     | 13 paquetes en verde                                                          |
-| pyright 1.1.411 y ruff 0.15.22               | 0 errores; ruff check y format en verde tras `822f2013e`                      |
-| pytest (8 grupos como CI)                    | 18.442 pasan, 84 se saltan; 40 fallos y 240 errores del entorno (abajo)       |
-| Rust: media-worker y crate-cli (`rust:1.88`) | 97 y 155 tests en verde                                                       |
+| Comprobación                                 | Resultado                                                               |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| Batería de beatmatch aislada, 12 ejecuciones | 12 en verde (antes del arreglo, 11 de 12)                               |
+| XCTest completo (`xcodebuild test`)          | 535 tests en verde, 1 omitido (simulador iPhone 13, iOS 18.2)           |
+| Vitest de Listen                             | 4.720 tests pasan, 4 se saltan (572 ficheros)                           |
+| lint, typecheck e i18n:check de Listen       | En verde                                                                |
+| `build` y `check:bundle` de Listen           | 231.272 bytes gzip de JS inicial (presupuesto 307.200)                  |
+| Escritorio (typecheck, build y Vitest)       | En verde; 95 tests (18 ficheros)                                        |
+| Admin y `@crate/ui` (lint, typecheck, build) | En verde; 2.852 tests de admin (265 ficheros)                           |
+| JUnit (`testDebugUnitTest --rerun`)          | 537 tests en verde (Android cambia respecto a `main`)                   |
+| Go readplane (test y vet, en contenedor)     | 13 paquetes en verde                                                    |
+| pyright 1.1.411 y ruff 0.15.22               | 0 errores; ruff check y format en verde tras `822f2013e`                |
+| pytest (8 grupos como CI)                    | 18.442 pasan, 84 se saltan; 40 fallos y 240 errores del entorno (abajo) |
+| Rust: media-worker y crate-cli (`rust:1.88`) | 97 y 155 tests en verde                                                 |
 
 `make dev-test` no corre tal cual en este Mac:
 
@@ -1980,7 +1980,6 @@ Ninguno está en un fichero de test que cambie la rama, y los mismos 280 fallan 
 
 Queda:
 
-- **XCTest completo** en simulador, en cuanto se pueda volver a reproducir audio.
 - **Puerta nueva de la batería en CI.** `bassAnchorMs` ≤ 20 ms solo se ha calibrado en el
   simulador local (3,4–6,6 ms); la primera ejecución de `build-ios.yml` tiene que confirmarla.
 - **Workflow `build-ios.yml` en CI.** Necesita push, que hace Diego.
