@@ -247,6 +247,159 @@ def test_lookup_caps_top_artists_at_four(graph):
     assert summary["british-prog"]["cover_path"] == "scenes/british-prog.png"
 
 
+# The pre-rewrite lookup (two correlated subqueries per slug), kept as an oracle.
+_ORACLE_SQL = """
+    SELECT entity.slug, entity.cover_path,
+           (SELECT count(DISTINCT assignment.artist_id)
+            FROM artist_{kind}_assignments assignment
+            WHERE assignment.{kind}_id = entity.id) AS artist_count,
+           ARRAY(
+               SELECT artist.id FROM library_artists artist
+               WHERE artist.id IN (
+                   SELECT assignment.artist_id
+                   FROM artist_{kind}_assignments assignment
+                   WHERE assignment.{kind}_id = entity.id
+               )
+               ORDER BY artist.album_count DESC NULLS LAST, artist.name, artist.id
+               LIMIT 4
+           ) AS top_artist_ids
+    FROM {kind}s entity
+    WHERE entity.slug = ANY(:slugs)
+"""
+
+
+def _oracle(kind: str, slugs: list[str]) -> dict[str, dict]:
+    summaries = {
+        slug: {"artist_count": 0, "cover_path": None, "top_artist_ids": []}
+        for slug in slugs
+    }
+    with transaction_scope() as session:
+        rows = session.execute(
+            text(_ORACLE_SQL.format(kind=kind)), {"slugs": slugs}
+        ).mappings()
+        for row in rows:
+            summaries[row["slug"]] = {
+                "artist_count": row["artist_count"],
+                "cover_path": row["cover_path"],
+                "top_artist_ids": list(row["top_artist_ids"]),
+            }
+    return summaries
+
+
+def _hybrid_tag(slug: str, *, scene: str | None = None, label: str | None = None):
+    """A hybrid raw tag linked to an entity, so tagged artists join it via the view."""
+    with transaction_scope() as session:
+        genre = session.execute(
+            text("INSERT INTO genres (name, slug) VALUES (:slug, :slug) RETURNING id"),
+            {"slug": slug},
+        ).scalar_one()
+        session.execute(
+            text(
+                "INSERT INTO genre_taxonomy_raw_tag_classifications "
+                "(genre_id, classification) VALUES (:genre, 'hybrid')"
+            ),
+            {"genre": genre},
+        )
+        session.execute(
+            text("""
+                INSERT INTO genre_raw_tag_entities (genre_id, scene_id, label_id)
+                VALUES (:genre,
+                        (SELECT id FROM scenes WHERE slug = :scene),
+                        (SELECT id FROM labels WHERE slug = :label))
+            """),
+            {"genre": genre, "scene": scene, "label": label},
+        )
+
+
+def _tag_artists(slug: str, artist_ids: list[int]) -> None:
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE library_artists SET tags_json = jsonb_build_array(CAST(:slug AS text)) "
+                "WHERE id = ANY(:ids)"
+            ),
+            {"slug": slug, "ids": artist_ids},
+        )
+
+
+def test_lookup_matches_the_per_slug_oracle_across_assignment_sources(pg_db):
+    """0, 3 and 6 members; stored + tag + catalog paths overlap; a slug asked twice."""
+    for name in ("Empty Scene", "Trio Scene", "Sextet Scene"):
+        create_entity("scene", {"name": name, "kind": "collective"}, source="manual")
+    mbid = "52482ccf-775e-4454-b110-a064d945aa90"
+    create_entity("label", {"name": "Dual Label"}, source="manual")
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE labels SET musicbrainz_mbid = :mbid WHERE slug = 'dual-label'"
+            ),
+            {"mbid": mbid},
+        )
+
+    trio = _artists("trio", [3, None, 3])
+    _members("scene", "trio-scene", trio)
+    # Ties on album_count and a NULL exercise every key of the member order.
+    sextet = _artists("sextet", [2, 8, None, 8, 5, 1])
+    _members("scene", "sextet-scene", sextet[:5])
+    # sextet[5] arrives only through the tag; sextet[0] through the tag and storage.
+    _hybrid_tag("sextet-tag", scene="sextet-scene")
+    _tag_artists("sextet-tag", [sextet[0], sextet[5]])
+
+    label_artists = _artists("dual", [4, 6])
+    _members("label", "dual-label", label_artists)
+    # label_artists[0] is also a catalog member and a tag member of the same label.
+    _hybrid_tag("dual-tag", label="dual-label")
+    _tag_artists("dual-tag", [label_artists[0]])
+    with transaction_scope() as session:
+        session.execute(
+            text("""
+                INSERT INTO library_artist_catalog_facets
+                    (artist_id, dimension, slug, name, confidence, active,
+                     catalog_version, label_mbid)
+                VALUES (:artist, 'label', 'dual-label', 'Dual Label', 'high', true,
+                        'fixture', :mbid)
+            """),
+            {"artist": label_artists[0], "mbid": mbid},
+        )
+        duplicated = session.execute(
+            text("""
+                SELECT count(*) FROM artist_label_assignments assignment
+                JOIN labels label ON label.id = assignment.label_id
+                WHERE label.slug = 'dual-label' AND assignment.artist_id = :artist
+            """),
+            {"artist": label_artists[0]},
+        ).scalar_one()
+    assert duplicated == 3  # stored, tag and catalog rows for one artist
+    set_cover_path("scene", "trio-scene", "scenes/trio.png")
+
+    scene_slugs = ["sextet-scene", "trio-scene", "empty-scene", "sextet-scene", "gone"]
+    scenes = entity_queries.summarize_related_entities("scene", scene_slugs)
+    labels = entity_queries.summarize_related_entities("label", ["dual-label"])
+
+    assert scenes == _oracle("scene", list(dict.fromkeys(scene_slugs)))
+    assert labels == _oracle("label", ["dual-label"])
+    assert scenes == {
+        "sextet-scene": {
+            "artist_count": 6,
+            "cover_path": None,
+            # 8 (sextet-1), 8 (sextet-3), 5, 2: ties broken by name
+            "top_artist_ids": [sextet[1], sextet[3], sextet[4], sextet[0]],
+        },
+        "trio-scene": {
+            "artist_count": 3,
+            "cover_path": "scenes/trio.png",
+            "top_artist_ids": [trio[0], trio[2], trio[1]],
+        },
+        "empty-scene": {"artist_count": 0, "cover_path": None, "top_artist_ids": []},
+        "gone": {"artist_count": 0, "cover_path": None, "top_artist_ids": []},
+    }
+    assert labels["dual-label"]["artist_count"] == 2
+    assert labels["dual-label"]["top_artist_ids"] == [
+        label_artists[1],
+        label_artists[0],
+    ]
+
+
 def test_mutation_responses_keep_related_defaults(test_app, graph):
     response = test_app.put(
         "/api/scenes/canterbury-scene/anchors", json={"label_slugs": ["kent"]}

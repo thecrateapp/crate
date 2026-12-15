@@ -237,7 +237,16 @@ def summarize_related_entities(
 ) -> dict[str, dict]:
     """Artist count, stored cover path and top member ids for each slug, in one query.
 
-    Slugs without a row get ``{artist_count: 0, cover_path: None, top_artist_ids: []}``.
+    ``artist_{kind}_assignments`` is a view: stored rows UNION ALL a tag-derived branch
+    that expands every library artist's ``tags_json`` (and, for labels, a catalog
+    branch), so it cannot use an index on ``{kind}_id``. The query therefore reads the
+    view once for all wanted entities (the MATERIALIZED ``members`` CTE) instead of once
+    or twice per slug.
+
+    ``artist_count`` counts distinct assigned artist ids, as the members page does;
+    ``top_artist_ids`` keeps only artists present in ``library_artists``, in member
+    order, at most ``_TOP_RELATED_ARTISTS``. Slugs without a row get
+    ``{artist_count: 0, cover_path: None, top_artist_ids: []}``.
     """
     table = _entity_table(kind)
     wanted = list(dict.fromkeys(slugs))
@@ -248,22 +257,38 @@ def summarize_related_entities(
         rows = (
             current.execute(
                 text(f"""
-                SELECT entity.slug, entity.cover_path,
-                       (SELECT count(DISTINCT assignment.artist_id)
-                        FROM artist_{kind}_assignments assignment
-                        WHERE assignment.{kind}_id = entity.id) AS artist_count,
-                       ARRAY(
-                           SELECT artist.id FROM library_artists artist
-                           WHERE artist.id IN (
-                               SELECT assignment.artist_id
-                               FROM artist_{kind}_assignments assignment
-                               WHERE assignment.{kind}_id = entity.id
-                           )
-                           ORDER BY {_MEMBER_ORDER}
-                           LIMIT :top
-                       ) AS top_artist_ids
-                FROM {table} entity
-                WHERE entity.slug = ANY(:slugs)
+                WITH wanted AS (
+                    SELECT entity.id, entity.slug, entity.cover_path
+                    FROM {table} entity
+                    WHERE entity.slug = ANY(:slugs)
+                ), members AS MATERIALIZED (
+                    SELECT DISTINCT assignment.{kind}_id AS entity_id, assignment.artist_id
+                    FROM artist_{kind}_assignments assignment
+                    WHERE assignment.{kind}_id IN (SELECT id FROM wanted)
+                ), counts AS (
+                    SELECT members.entity_id, count(members.artist_id) AS artist_count
+                    FROM members
+                    GROUP BY members.entity_id
+                ), ranked AS (
+                    SELECT members.entity_id, artist.id AS artist_id,
+                           row_number() OVER (
+                               PARTITION BY members.entity_id ORDER BY {_MEMBER_ORDER}
+                           ) AS rank
+                    FROM members
+                    JOIN library_artists artist ON artist.id = members.artist_id
+                ), top AS (
+                    SELECT ranked.entity_id,
+                           array_agg(ranked.artist_id ORDER BY ranked.rank) AS top_artist_ids
+                    FROM ranked
+                    WHERE ranked.rank <= :top
+                    GROUP BY ranked.entity_id
+                )
+                SELECT wanted.slug, wanted.cover_path,
+                       COALESCE(counts.artist_count, 0) AS artist_count,
+                       top.top_artist_ids
+                FROM wanted
+                LEFT JOIN counts ON counts.entity_id = wanted.id
+                LEFT JOIN top ON top.entity_id = wanted.id
             """),
                 {"slugs": wanted, "top": _TOP_RELATED_ARTISTS},
             )
@@ -274,7 +299,7 @@ def summarize_related_entities(
         summaries[row["slug"]] = {
             "artist_count": row["artist_count"],
             "cover_path": row["cover_path"],
-            "top_artist_ids": list(row["top_artist_ids"]),
+            "top_artist_ids": list(row["top_artist_ids"] or []),
         }
     return summaries
 
