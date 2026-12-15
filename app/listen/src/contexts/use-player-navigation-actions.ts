@@ -4,9 +4,9 @@ import type { PlaySource, RepeatMode, Track } from "@/contexts/player-types";
 import { shouldRestartTrackBeforePrev } from "@/contexts/player-queue-helpers";
 import { getTrackCacheKey } from "@/contexts/player-utils";
 import {
-  androidNativeEngine as nativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import {
   getPosition as gpGetPosition,
   gotoTrack as gpGotoTrack,
@@ -143,7 +143,7 @@ export function usePlayerNavigationActions({
         }
         return;
       }
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.next().catch((error) => {
           console.error("[native-player] failed to skip next:", error);
         });
@@ -182,7 +182,7 @@ export function usePlayerNavigationActions({
         }
         return;
       }
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.jumpTo(0, true).catch((error) => {
           console.error("[native-player] failed to wrap queue:", error);
         });
@@ -251,7 +251,7 @@ export function usePlayerNavigationActions({
           });
         return;
       }
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.seekTo(0).catch((error) => {
           console.error("[native-player] failed to restart track:", error);
         });
@@ -301,7 +301,7 @@ export function usePlayerNavigationActions({
         return;
       }
       clearPrevRestartLatch();
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.previous().catch((error) => {
           console.error("[native-player] failed to skip previous:", error);
         });
@@ -346,7 +346,7 @@ export function usePlayerNavigationActions({
         return;
       }
       clearPrevRestartLatch();
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.jumpTo(wrappedIndex, true).catch((error) => {
           console.error("[native-player] failed to wrap previous:", error);
         });
@@ -404,7 +404,7 @@ export function usePlayerNavigationActions({
         }
         return;
       }
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.jumpTo(index, true).catch((error) => {
           console.error("[native-player] failed to jump:", error);
         });

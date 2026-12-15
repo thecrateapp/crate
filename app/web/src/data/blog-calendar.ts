@@ -465,7 +465,7 @@ export const calendar: CalendarEntry[] = [
       "app/listen/android/app/src/main/java/app/cratemusic/crate/ResumeAuthorizationIntent.java",
       "app/listen/android/app/src/test/java/app/cratemusic/crate/PlaybackCheckpointStoreTest.java",
       "app/listen/android/app/src/test/java/app/cratemusic/crate/NativePlaybackContractTest.java",
-      "app/listen/src/lib/android-native-engine.ts",
+      "app/listen/src/lib/native-playback-engine.ts",
       "app/listen/src/contexts/use-native-playback-event-bridge.ts",
       "docs/technical/android-playback-resumption.md",
     ],

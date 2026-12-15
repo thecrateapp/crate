@@ -95,7 +95,7 @@ describe("native offline playback bootstrap", () => {
     );
     expect(
       getOfflineNativePlaybackUrl({ entityUid: "track-entity-1" }, undefined, {
-        target: "android-native",
+        target: "native",
       }),
     ).toBe("file:///current-container/offline-media/profile/song.m4a");
   });

@@ -10,8 +10,8 @@ import { PlaybackSection } from "./PlaybackSection";
 import { EqualizerPanel } from "../player/EqualizerPanel";
 
 const runtime = vi.hoisted(() => ({ android: false }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => runtime.android,
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => runtime.android,
 }));
 beforeEach(() => {
   localStorage.clear();

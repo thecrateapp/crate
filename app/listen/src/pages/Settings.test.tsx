@@ -11,13 +11,13 @@ import {
   createMockAuthUser,
 } from "@/test/render-with-listen-providers";
 
-const { androidNativePlayerState, credentialState } = vi.hoisted(() => ({
+const { nativePlayerState, credentialState } = vi.hoisted(() => ({
   credentialState: { configured: false },
-  androidNativePlayerState: { enabled: false },
+  nativePlayerState: { enabled: false },
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => androidNativePlayerState.enabled,
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => nativePlayerState.enabled,
 }));
 
 vi.mock("@/components/settings/ServersSection", () => ({
@@ -120,7 +120,7 @@ describe("Settings", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.mocked(api).mockClear();
-    androidNativePlayerState.enabled = false;
+    nativePlayerState.enabled = false;
     credentialState.configured = false;
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -488,7 +488,7 @@ describe("Settings", () => {
       configurable: true,
       value: 390,
     });
-    androidNativePlayerState.enabled = true;
+    nativePlayerState.enabled = true;
     const user = userEvent.setup();
 
     renderWithListenProviders(<Settings />, {

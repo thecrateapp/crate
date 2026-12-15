@@ -18,6 +18,7 @@ API_SMART_MIX_SWITCHES = (
     ("CRATE_ANDROID_NATIVE_CROSSFADE_ENABLED", "false"),
     ("CRATE_ANDROID_BEATMATCH_ENABLED", "false"),
     ("CRATE_ANDROID_BASS_HANDOFF_ENABLED", "false"),
+    ("CRATE_IOS_BEATMATCH_ENABLED", "false"),
     # Crate Decks' switches are on by default (Diego, 2026-11-15).
     ("CRATE_DECKS_BEATMATCH_ENABLED", "true"),
     ("CRATE_DECKS_BASS_HANDOFF_ENABLED", "true"),
@@ -56,6 +57,7 @@ def test_compose_default_matches_the_code(monkeypatch, switch: str, default: str
         ),
         "CRATE_ANDROID_BEATMATCH_ENABLED": config.android_beatmatch_enabled,
         "CRATE_ANDROID_BASS_HANDOFF_ENABLED": config.android_bass_handoff_enabled,
+        "CRATE_IOS_BEATMATCH_ENABLED": config.ios_beatmatch_enabled,
         "CRATE_DECKS_BEATMATCH_ENABLED": config.decks_beatmatch_enabled,
         "CRATE_DECKS_BASS_HANDOFF_ENABLED": config.decks_bass_handoff_enabled,
         "CRATE_LISTEN_SMART_MIX_V3_ENABLED": config.listen_smart_mix_v3_enabled,

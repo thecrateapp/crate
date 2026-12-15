@@ -26,7 +26,6 @@ const LEGACY_NATIVE_SMART_MIX_ROLLOUT_KEY =
   "crate-native-smart-mix-rollout-enabled";
 const DEFAULT_NATIVE_SMART_MIX_SECONDS = 6;
 const MAX_TRANSITION_SECONDS = 12;
-export const NATIVE_PLAYER_DISABLED_KEY = "crate-native-player-disabled";
 
 export type PlaybackDeliveryPolicy = ConcretePlaybackDeliveryPolicy;
 export type PlaybackDeliveryPreference = PlaybackDeliveryPolicy | "auto";
@@ -179,12 +178,7 @@ export function registerNativeMixRuntime(isAvailable: () => boolean): void {
 }
 
 export function isNativeMixRuntime(): boolean {
-  if (!nativeMixRuntimeAvailable()) return false;
-  try {
-    return localStorage.getItem(NATIVE_PLAYER_DISABLED_KEY) !== "true";
-  } catch {
-    return true;
-  }
+  return nativeMixRuntimeAvailable();
 }
 
 export function getNativeSmartMixEnabledPreference(): boolean {

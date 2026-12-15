@@ -61,8 +61,8 @@ describe("native mix snapshots", () => {
     vi.resetModules();
   });
   it("normalizes old plugin snapshots to unknown and adopts their current revision on cold start", async () => {
-    const { AndroidNativeEngine } = await import("./android-native-engine");
-    const engine = new AndroidNativeEngine();
+    const { NativePlaybackEngine } = await import("./native-playback-engine");
+    const engine = new NativePlaybackEngine();
     await expect(engine.getState()).resolves.toEqual({
       ...state,
       mixState: null,
@@ -70,8 +70,8 @@ describe("native mix snapshots", () => {
     expect(engine.isCurrentQueueRevision("queue-a")).toBe(true);
   });
   it("accepts buffered events while the queue revision is unknown and filters once it is known", async () => {
-    const { AndroidNativeEngine } = await import("./android-native-engine");
-    const engine = new AndroidNativeEngine();
+    const { NativePlaybackEngine } = await import("./native-playback-engine");
+    const engine = new NativePlaybackEngine();
     expect(engine.isCurrentQueueRevision("queue-old")).toBe(true);
     expect(engine.isCurrentQueueRevision("queue-a")).toBe(true);
 
@@ -83,13 +83,13 @@ describe("native mix snapshots", () => {
   });
   it("restores real technique and applied bass handoff without consulting transition plans", async () => {
     native.getState.mockResolvedValue({ ...state, mixState: mix });
-    const { AndroidNativeEngine } = await import("./android-native-engine");
-    const engine = new AndroidNativeEngine();
+    const { NativePlaybackEngine } = await import("./native-playback-engine");
+    const engine = new NativePlaybackEngine();
     await expect(engine.getState()).resolves.toMatchObject({ mixState: mix });
   });
   it("drops a pending snapshot when a new queue is requested, even with a reused revision", async () => {
-    const { AndroidNativeEngine } = await import("./android-native-engine");
-    const engine = new AndroidNativeEngine();
+    const { NativePlaybackEngine } = await import("./native-playback-engine");
+    const engine = new NativePlaybackEngine();
     let resolve!: (value: EngineState) => void;
     native.getState.mockResolvedValueOnce(state).mockImplementationOnce(
       () =>
@@ -105,16 +105,16 @@ describe("native mix snapshots", () => {
     expect(engine.isCurrentQueueRevision("queue-a")).toBe(true);
   });
   it("rejects snapshots from an old native revision without changing current queue identity", async () => {
-    const { AndroidNativeEngine } = await import("./android-native-engine");
-    const engine = new AndroidNativeEngine();
+    const { NativePlaybackEngine } = await import("./native-playback-engine");
+    const engine = new NativePlaybackEngine();
     await engine.loadQueue({ ...queue, revision: "queue-b" });
     native.getState.mockResolvedValue({ ...state, mixState: mix });
     await expect(engine.getState()).resolves.toBeNull();
     expect(engine.isCurrentQueueRevision("queue-b")).toBe(true);
   });
   it("does not let an obsolete load replace the current queue after a permission await", async () => {
-    const { AndroidNativeEngine } = await import("./android-native-engine");
-    const engine = new AndroidNativeEngine();
+    const { NativePlaybackEngine } = await import("./native-playback-engine");
+    const engine = new NativePlaybackEngine();
     let resolve!: (value: { notifications: "granted" }) => void;
     native.checkPermissions.mockImplementationOnce(
       () =>

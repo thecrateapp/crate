@@ -13,6 +13,7 @@ import {
   setNativeSmartMixEnabledPreference,
   setNativeSmartMixSecondsPreference,
 } from "@/lib/player-playback-prefs";
+import { nativeCapabilities } from "@/lib/native-playback-runtime";
 import {
   getServerSmartMixCapabilities,
   subscribeSmartMixCapabilities,
@@ -41,8 +42,13 @@ export function SmartMixSettings() {
 
   if (!nativeRuntime) return null;
 
+  // The server allows each mode; the native engine must also support it.
+  const engine = nativeCapabilities();
   const serverEnabled =
-    capabilities.available && capabilities.androidNativeCrossfade;
+    capabilities.available && capabilities.nativeCrossfade && engine.crossfade;
+  const beatmatchAvailable = capabilities.nativeBeatmatch && engine.beatmatch;
+  const bassHandoffAvailable =
+    beatmatchAvailable && capabilities.nativeBassHandoff && engine.bassHandoff;
 
   if (!serverEnabled) {
     return (
@@ -86,7 +92,7 @@ export function SmartMixSettings() {
           setNativeSmartMixSecondsPreference(value);
         }}
       />
-      {capabilities.androidBeatmatch ? (
+      {beatmatchAvailable ? (
         <ToggleRow
           label={t("settings.playback.smartMixBeatmatch")}
           description={t("settings.playback.smartMixBeatmatchDescription")}
@@ -98,7 +104,7 @@ export function SmartMixSettings() {
           }}
         />
       ) : null}
-      {capabilities.androidBeatmatch && capabilities.androidBassHandoff ? (
+      {bassHandoffAvailable ? (
         <ToggleRow
           label={t("settings.playback.smartMixBassHandoff")}
           description={t("settings.playback.smartMixBassHandoffDescription")}

@@ -10,7 +10,8 @@ import {
   useCrossfadeProgress,
 } from "@/hooks/use-crossfade-progress";
 import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
-import { shouldUseAndroidNativePlayer } from "@/lib/android-native-engine";
+import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
+import { nativeCapabilities } from "@/lib/native-playback-runtime";
 import {
   getPlaybackDeliveryPolicyPreference,
   PLAYER_PLAYBACK_PREFS_EVENT,
@@ -61,7 +62,8 @@ export function usePlayerBarController() {
   } = usePlayerActions();
   const isDesktop = useIsDesktop();
   const equalizerRuntimeAvailable =
-    canUseWebAudioEffects || shouldUseAndroidNativePlayer();
+    canUseWebAudioEffects ||
+    (isNativePlayerAvailable() && nativeCapabilities().eq);
   // Power controls audio bypass; access depends only on runtime capability.
   const allowEqualizer = equalizerRuntimeAvailable;
   const showPlayerBarAnalyzer =

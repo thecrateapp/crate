@@ -24,8 +24,8 @@ import {
   registerNativeMixRuntime,
 } from "./player-playback-prefs";
 
-const runtime = { androidNative: false };
-registerNativeMixRuntime(() => runtime.androidNative);
+const runtime = { nativePlayer: false };
+registerNativeMixRuntime(() => runtime.nativePlayer);
 
 beforeEach(() => {
   localStorage.clear();
@@ -258,7 +258,7 @@ describe("mobile enhanced audio", () => {
 
 describe("native Smart Mix preference", () => {
   beforeEach(() => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       value: 390,
@@ -266,7 +266,7 @@ describe("native Smart Mix preference", () => {
   });
 
   afterEach(() => {
-    runtime.androidNative = false;
+    runtime.nativePlayer = false;
   });
 
   it("defaults to enabled with a six second maximum on Android native", () => {
@@ -317,11 +317,11 @@ describe("native Smart Mix preference", () => {
     expect(getNativeSmartMixEnabledPreference()).toBe(false);
   });
 
-  it("does not mix when the native player is disabled", () => {
+  it("ignores the retired native player disabled preference", () => {
     localStorage.setItem("crate-native-player-disabled", "true");
 
-    expect(isNativeMixRuntime()).toBe(false);
-    expect(getCrossfadeDurationPreference()).toBe(0);
+    expect(isNativeMixRuntime()).toBe(true);
+    expect(getCrossfadeDurationPreference()).toBe(6);
   });
 
   it("announces changes to the player runtime", () => {

@@ -6,10 +6,14 @@ import { TauriDevLogPanel } from "@/components/dev/TauriDevLogPanel";
 import { Shell } from "@/components/layout/Shell";
 import { ShareSheetHost } from "@/components/share/ShareSheet";
 import {
-  isAndroidNativePlayerAvailable,
-  setAndroidNativeSmartMixCapabilities,
-} from "@/lib/android-native-engine";
+  isNativePlayerAvailable,
+  setNativeSmartMixCapabilities,
+} from "@/lib/native-playback-engine";
 import { api } from "@/lib/api";
+import {
+  loadNativeCapabilities,
+  nativeCapabilities,
+} from "@/lib/native-playback-runtime";
 
 type CapabilitiesResponse = {
   smart_mix: {
@@ -21,39 +25,53 @@ type CapabilitiesResponse = {
     android_beatmatch: boolean;
     android_bass_handoff?: boolean;
     android_long_beatmatch?: boolean;
+    // Platform-neutral names; older servers only send the android_* ones.
+    native_beatmatch?: boolean;
+    native_bass_handoff?: boolean;
   };
 };
 
 export function AuthenticatedApp() {
   useEffect(() => {
-    if (!isAndroidNativePlayerAvailable()) return;
+    if (!isNativePlayerAvailable()) return;
 
     let active = true;
-    void api<CapabilitiesResponse>("/api/capabilities")
-      .then(({ smart_mix: smartMix }) => {
+    void Promise.all([
+      api<CapabilitiesResponse>("/api/capabilities"),
+      loadNativeCapabilities(),
+    ])
+      .then(([{ smart_mix: smartMix }]) => {
         if (!active) return;
-        setAndroidNativeSmartMixCapabilities({
+        // The server allows a mode; the native engine must also support it.
+        const engine = nativeCapabilities();
+        setNativeSmartMixCapabilities({
           available: smartMix.available,
           plannerVersion: smartMix.planner_version,
           plannerVersions: smartMix.planner_versions ?? [],
           listenPlannerVersion: smartMix.listen_planner_version ?? null,
-          androidNativeCrossfade: smartMix.android_native_crossfade,
-          androidBeatmatch: smartMix.android_beatmatch,
-          androidBassHandoff: smartMix.android_bass_handoff === true,
-          androidLongBeatmatch: smartMix.android_long_beatmatch === true,
+          nativeCrossfade:
+            smartMix.android_native_crossfade === true && engine.crossfade,
+          nativeBeatmatch:
+            (smartMix.native_beatmatch ?? smartMix.android_beatmatch) ===
+              true && engine.beatmatch,
+          nativeBassHandoff:
+            (smartMix.native_bass_handoff ?? smartMix.android_bass_handoff) ===
+              true && engine.bassHandoff,
+          nativeLongBeatmatch:
+            smartMix.android_long_beatmatch === true && engine.beatmatch,
         });
       })
       .catch(() => {
         if (!active) return;
-        setAndroidNativeSmartMixCapabilities({
+        setNativeSmartMixCapabilities({
           available: false,
           plannerVersion: null,
           plannerVersions: [],
           listenPlannerVersion: null,
-          androidNativeCrossfade: false,
-          androidBeatmatch: false,
-          androidBassHandoff: false,
-          androidLongBeatmatch: false,
+          nativeCrossfade: false,
+          nativeBeatmatch: false,
+          nativeBassHandoff: false,
+          nativeLongBeatmatch: false,
         });
       });
 

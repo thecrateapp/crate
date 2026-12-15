@@ -276,7 +276,7 @@ export function saveRecentlyPlayed(tracks: Track[]) {
 }
 
 export interface StreamUrlOptions {
-  target?: "webview" | "android-native";
+  target?: "webview" | "native";
 }
 
 export function getOfflineStreamUrl(
