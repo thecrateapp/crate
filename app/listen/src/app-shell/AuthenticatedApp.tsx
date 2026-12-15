@@ -14,21 +14,14 @@ import {
   loadNativeCapabilities,
   nativeCapabilities,
 } from "@/lib/native-playback-runtime";
+import {
+  selectNativeSmartMixCapabilities,
+  UNAVAILABLE_NATIVE_SMART_MIX,
+  type SmartMixServerCapabilities,
+} from "@/lib/native-smart-mix-capabilities";
 
 type CapabilitiesResponse = {
-  smart_mix: {
-    available: boolean;
-    planner_version: string | null;
-    planner_versions?: string[];
-    listen_planner_version?: string | null;
-    android_native_crossfade: boolean;
-    android_beatmatch: boolean;
-    android_bass_handoff?: boolean;
-    android_long_beatmatch?: boolean;
-    // Platform-neutral names; older servers only send the android_* ones.
-    native_beatmatch?: boolean;
-    native_bass_handoff?: boolean;
-  };
+  smart_mix: SmartMixServerCapabilities;
 };
 
 export function AuthenticatedApp() {
@@ -42,37 +35,13 @@ export function AuthenticatedApp() {
     ])
       .then(([{ smart_mix: smartMix }]) => {
         if (!active) return;
-        // The server allows a mode; the native engine must also support it.
-        const engine = nativeCapabilities();
-        setNativeSmartMixCapabilities({
-          available: smartMix.available,
-          plannerVersion: smartMix.planner_version,
-          plannerVersions: smartMix.planner_versions ?? [],
-          listenPlannerVersion: smartMix.listen_planner_version ?? null,
-          nativeCrossfade:
-            smartMix.android_native_crossfade === true && engine.crossfade,
-          nativeBeatmatch:
-            (smartMix.native_beatmatch ?? smartMix.android_beatmatch) ===
-              true && engine.beatmatch,
-          nativeBassHandoff:
-            (smartMix.native_bass_handoff ?? smartMix.android_bass_handoff) ===
-              true && engine.bassHandoff,
-          nativeLongBeatmatch:
-            smartMix.android_long_beatmatch === true && engine.beatmatch,
-        });
+        setNativeSmartMixCapabilities(
+          selectNativeSmartMixCapabilities(smartMix, nativeCapabilities()),
+        );
       })
       .catch(() => {
         if (!active) return;
-        setNativeSmartMixCapabilities({
-          available: false,
-          plannerVersion: null,
-          plannerVersions: [],
-          listenPlannerVersion: null,
-          nativeCrossfade: false,
-          nativeBeatmatch: false,
-          nativeBassHandoff: false,
-          nativeLongBeatmatch: false,
-        });
+        setNativeSmartMixCapabilities({ ...UNAVAILABLE_NATIVE_SMART_MIX });
       });
 
     return () => {

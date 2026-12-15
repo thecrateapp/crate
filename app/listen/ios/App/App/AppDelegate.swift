@@ -5,10 +5,47 @@ import Capacitor
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+    private var protectedDataObserver: NSObjectProtocol?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // First, before anything else writes to the container (see CrateSessionInstallGuard).
+        guardSessionAgainstReinstall(application)
         CrateCastPlugin.configureSharedCastContext()
+        OfflineDownloadManager.shared.activate()
         return true
+    }
+
+    /// UserDefaults and the Keychain are unreadable before the first unlock after a reboot, when
+    /// a background download can relaunch the app: the guard waits for protected data then.
+    private func guardSessionAgainstReinstall(_ application: UIApplication) {
+        if application.isProtectedDataAvailable {
+            CrateSessionInstallGuard.live.run()
+            return
+        }
+        protectedDataObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            CrateSessionInstallGuard.live.run()
+            if let observer = self?.protectedDataObserver {
+                NotificationCenter.default.removeObserver(observer)
+                self?.protectedDataObserver = nil
+            }
+        }
+    }
+
+    /// The system relaunches or wakes the app when background offline downloads finish. The
+    /// manager recreates the session and calls `completionHandler` on main once its events are
+    /// delivered (`urlSessionDidFinishEvents`).
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        if !OfflineDownloadManager.shared.handleEvents(forBackgroundURLSession: identifier, completionHandler: completionHandler) {
+            completionHandler()
+        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

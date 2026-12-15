@@ -11,8 +11,6 @@ const {
   castQueueNextMock,
   castSeekMock,
   castSetVolumeMock,
-  cancelNativeMediaSessionResumeMock,
-  markNativeMediaSessionPlayingIntentMock,
   isCastSessionActiveMock,
   isCustomCastSessionActiveMock,
   startCastSessionMock,
@@ -27,8 +25,6 @@ const {
   castQueueNextMock: vi.fn(),
   castSeekMock: vi.fn(),
   castSetVolumeMock: vi.fn(),
-  cancelNativeMediaSessionResumeMock: vi.fn(async () => {}),
-  markNativeMediaSessionPlayingIntentMock: vi.fn(),
   isCastSessionActiveMock: vi.fn(),
   isCustomCastSessionActiveMock: vi.fn(),
   startCastSessionMock: vi.fn(),
@@ -100,11 +96,6 @@ vi.mock("@/lib/cast-sender", () => ({
   isCustomCastSessionActive: isCustomCastSessionActiveMock,
   startCastSession: startCastSessionMock,
   syncCustomCastQueue: syncCustomCastQueueMock,
-}));
-
-vi.mock("@/lib/native-media-session", () => ({
-  cancelNativeMediaSessionResume: cancelNativeMediaSessionResumeMock,
-  markNativeMediaSessionPlayingIntent: markNativeMediaSessionPlayingIntentMock,
 }));
 
 const TRACK: Track = {
@@ -1059,39 +1050,6 @@ describe("usePlayerQueueActions", () => {
 
     expect(gaplessPlayer.pause).toHaveBeenCalledTimes(1);
     expect(gaplessPlayer.fadeOutAndPause).not.toHaveBeenCalled();
-  });
-
-  it("cancels a pending native resume even when playback is already paused", () => {
-    const params = createParams();
-    params.isPlayingRef.current = false;
-    const { result } = renderHook(() => usePlayerQueueActions(params));
-
-    result.current.pause();
-
-    expect(cancelNativeMediaSessionResumeMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("preserves native resume only for the interruption-originated pause", () => {
-    const params = createParams();
-    const { result } = renderHook(() => usePlayerQueueActions(params));
-
-    result.current.pause({ preserveNativeResume: true });
-
-    expect(cancelNativeMediaSessionResumeMock).not.toHaveBeenCalled();
-  });
-
-  it("restores native resume permission for an explicit resume", () => {
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "hidden",
-    });
-    const params = createParams();
-    params.queueRef.current = [TRACK];
-    const { result } = renderHook(() => usePlayerQueueActions(params));
-
-    result.current.resume();
-
-    expect(markNativeMediaSessionPlayingIntentMock).toHaveBeenCalledTimes(1);
   });
 
   it("resumes immediately when the app is hidden", () => {

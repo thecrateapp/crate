@@ -332,3 +332,127 @@ describe("createApiAuthTransport configurable-server refresh", () => {
     );
   });
 });
+
+describe("createApiAuthTransport unauthorized redirects", () => {
+  function transportWith(navigate: (path: string) => void) {
+    return createApiAuthTransport({
+      apiBase: () => "https://a.example.com",
+      apiClient: vi.fn().mockRejectedValue(new ApiError(401, "expired")),
+      apiCredentials: () => "omit",
+      getApiAuthHeaders: () => ({ Authorization: "Bearer access-a" }),
+      getAuthToken: () => "access-a",
+      getAuthTokenExpiresAt: () => null,
+      getCurrentServerId: () => "server-a",
+      getRefreshToken: () => "refresh-a",
+      getServerAuthTokens: () => ({
+        token: "access-a",
+        refreshToken: "refresh-a",
+      }),
+      setAuthToken: vi.fn(),
+      setAuthTokens: vi.fn(),
+      setAuthTokensForServer: vi.fn(() => true),
+      inAppNavigator: () => navigate,
+      usesConfigurableServer: true,
+    });
+  }
+
+  const unavailableRefreshes: Array<[string, () => Promise<Response>]> = [
+    ["a network failure", () => Promise.reject(new TypeError("Load failed"))],
+    ["a 502", () => Promise.resolve({ ok: false, status: 502 } as Response)],
+    ["a 503", () => Promise.resolve({ ok: false, status: 503 } as Response)],
+  ];
+
+  it.each(unavailableRefreshes)(
+    "api() stays put when the refresh hits %s",
+    async (_label, refresh) => {
+      const navigate = vi.fn();
+      vi.spyOn(globalThis, "fetch").mockImplementation(refresh);
+
+      await expect(transportWith(navigate).api("/api/me")).rejects.toThrow(
+        "expired",
+      );
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(unavailableRefreshes)(
+    "apiFetch() stays put when the refresh hits %s",
+    async (_label, refresh) => {
+      const navigate = vi.fn();
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+        .mockImplementationOnce(refresh);
+
+      const response = await transportWith(navigate).apiFetch("/api/me");
+
+      expect(response.status).toBe(401);
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([400, 401, 403])(
+    "redirects through the in-app navigator when the refresh is rejected with %s",
+    async (status) => {
+      const navigate = vi.fn();
+      const originalHref = window.location.href;
+      vi.spyOn(globalThis, "fetch").mockResolvedValue({
+        ok: false,
+        status,
+      } as Response);
+
+      await expect(transportWith(navigate).api("/api/me")).rejects.toThrow(
+        "expired",
+      );
+      expect(navigate).toHaveBeenCalledWith("/login");
+      expect(window.location.href).toBe(originalHref);
+    },
+  );
+
+  it("redirects on a 401 from an auth endpoint without attempting a refresh", async () => {
+    const navigate = vi.fn();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await expect(
+      transportWith(navigate).api("/api/auth/logout", "POST"),
+    ).rejects.toThrow("expired");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith("/login");
+  });
+
+  it("apiFetch() redirects when the refresh is rejected", async () => {
+    const navigate = vi.fn();
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response);
+
+    await transportWith(navigate).apiFetch("/api/me");
+
+    expect(navigate).toHaveBeenCalledWith("/login");
+  });
+
+  it("redirects when a refreshed token is still refused", async () => {
+    const navigate = vi.fn();
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockResolvedValueOnce(refreshResponse("access-b", "refresh-b"))
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response);
+
+    await transportWith(navigate).apiFetch("/api/me");
+
+    expect(navigate).toHaveBeenCalledWith("/login");
+  });
+
+  it("redirects when the refresh succeeds without a token", async () => {
+    const navigate = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    } as Response);
+
+    await expect(transportWith(navigate).api("/api/me")).rejects.toThrow(
+      "expired",
+    );
+    expect(navigate).toHaveBeenCalledWith("/login");
+  });
+});

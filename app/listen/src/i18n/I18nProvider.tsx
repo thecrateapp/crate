@@ -6,7 +6,7 @@ import ICU from "i18next-icu";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 
 import { loadListenCatalog, type ListenCatalog } from "@/i18n/catalog-loader";
-import { detectPreferredLocale } from "@/i18n/language-detector";
+import { applyDocumentLocale, resolveBootLocale } from "@/i18n/boot-locale";
 import { getLocalListenLocalePreference } from "@/i18n/language-preference";
 import {
   LISTEN_FALLBACK_LOCALE,
@@ -86,13 +86,7 @@ function browserLanguages(): readonly string[] {
 }
 
 function resolveInitialLocale(initialLocale?: ListenLocale): ListenLocale {
-  return (
-    initialLocale ??
-    detectPreferredLocale({
-      devicePreference: getLocalListenLocalePreference(),
-      browserLanguages: browserLanguages(),
-    })
-  );
+  return initialLocale ?? resolveBootLocale();
 }
 
 async function loadInitialResources(
@@ -152,6 +146,7 @@ function ReadyI18nProvider({ children, i18n }: ReadyI18nProviderProps) {
     const refresh = (language?: string) => {
       const locale = toSupportedListenLocale(language);
       if (!locale) return;
+      applyDocumentLocale(locale);
 
       void loadListenCatalog(locale).then((localMessages) => {
         if (cancelled) return;

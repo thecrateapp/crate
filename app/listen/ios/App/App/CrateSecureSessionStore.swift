@@ -146,3 +146,77 @@ final class CrateSecureSessionStore {
         case keychain
     }
 }
+
+/// Clears a session the Keychain kept across an uninstall.
+///
+/// Keychain items outlive the app, so a reinstall would silently resume the previous owner's
+/// `crate.session.*` and `crate.oauth.*` entries. UserDefaults live in the app container and go
+/// with it, so a marker there tells a fresh install from a running one.
+///
+/// Builds released before this marker existed have no marker either, and an update must keep
+/// their session. Those installs are recognised by data only a launched app leaves in its own
+/// container: WebKit's website data (`Library/WebKit`, `Library/Caches/WebKit`), which holds
+/// Listen's `localStorage`, and the offline media under `Documents/offline-media`. A fresh
+/// container has none of them when `application(_:didFinishLaunchingWithOptions:)` runs, because
+/// the WebView is created only after it returns. Any of them adopts the install without clearing.
+///
+/// UserDefaults read as empty before the first unlock after a reboot (a background relaunch), so
+/// the caller runs this only while protected data is available. The marker is written only after
+/// the Keychain was cleared, so a failed clear is retried on the next launch.
+struct CrateSessionInstallGuard {
+    static let markerKey = "app.cratemusic.crate.install-marker.v1"
+    static let sessionPrefixes = ["crate.session.", "crate.oauth."]
+
+    enum Outcome: Equatable {
+        case alreadyMarked
+        case adoptedExistingInstall
+        case clearedOrphanedSession(removed: Int)
+        case failed
+    }
+
+    let defaults: UserDefaults
+    let store: CrateSecureSessionStore
+    let hasPriorInstallData: () -> Bool
+
+    static var live: CrateSessionInstallGuard {
+        CrateSessionInstallGuard(
+            defaults: .standard,
+            store: CrateSecureSessionStore(),
+            hasPriorInstallData: { priorInstallData(in: containerDirectories()) }
+        )
+    }
+
+    @discardableResult
+    func run() -> Outcome {
+        if defaults.bool(forKey: Self.markerKey) { return .alreadyMarked }
+        if hasPriorInstallData() {
+            defaults.set(true, forKey: Self.markerKey)
+            return .adoptedExistingInstall
+        }
+        do {
+            var removed = 0
+            for prefix in Self.sessionPrefixes {
+                removed += try store.clearPrefix(prefix)
+            }
+            defaults.set(true, forKey: Self.markerKey)
+            return .clearedOrphanedSession(removed: removed)
+        } catch {
+            return .failed
+        }
+    }
+
+    /// The directories whose presence proves an earlier launch of this install.
+    static func containerDirectories(fileManager: FileManager = .default) -> [URL] {
+        let library = fileManager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return [
+            library.appendingPathComponent("WebKit", isDirectory: true),
+            library.appendingPathComponent("Caches/WebKit", isDirectory: true),
+            documents.appendingPathComponent("offline-media", isDirectory: true),
+        ]
+    }
+
+    static func priorInstallData(in directories: [URL], fileManager: FileManager = .default) -> Bool {
+        directories.contains { fileManager.fileExists(atPath: $0.path) }
+    }
+}

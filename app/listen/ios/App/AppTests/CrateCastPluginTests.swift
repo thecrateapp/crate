@@ -85,6 +85,61 @@ final class CrateCastPluginTests: XCTestCase {
         )
     }
 
+    func testClosingTheCastDialogWithoutAReceiverResolvesTheRequestAtOnce() {
+        let resolved = expectation(description: "requestSession resolves")
+        var payload: [String: Any]?
+        let call = pendingCall("requestSession") { payload = $0; resolved.fulfill() }
+        var presented = false
+
+        plugin.awaitSessionFromDialog(call) { presented = true }
+        NotificationCenter.default.post(name: CrateCastPlugin.castDialogDidHideNotification, object: nil)
+        wait(for: [resolved], timeout: CrateCastPlugin.dialogDismissGraceSeconds + 2)
+
+        XCTAssertTrue(presented)
+        XCTAssertEqual(payload?["ok"] as? Bool, false)
+        XCTAssertEqual(payload?["message"] as? String, "Cast session was not started.")
+    }
+
+    func testARequestWaitsWhileTheDialogIsOpen() {
+        let resolved = expectation(description: "requestSession resolves")
+        resolved.isInverted = true
+        let call = pendingCall("requestSession") { _ in resolved.fulfill() }
+
+        plugin.awaitSessionFromDialog(call) {}
+        wait(for: [resolved], timeout: CrateCastPlugin.dialogDismissGraceSeconds + 1)
+    }
+
+    func testOnlyADisconnectedSessionManagerCountsAsNoReceiverPicked() {
+        XCTAssertTrue(CrateCastPlugin.isSessionIdle(.disconnected))
+        XCTAssertFalse(CrateCastPlugin.isSessionIdle(.connecting))
+        XCTAssertFalse(CrateCastPlugin.isSessionIdle(.connected))
+    }
+
+    func testAPluginReleasedOffTheMainThreadStopsObservingTheDialog() {
+        var released: CrateCastPlugin? = CrateCastPlugin()
+        released?.awaitSessionFromDialog(pendingCall("requestSession") { _ in }) {}
+        plugin = nil
+        let gone = expectation(description: "released off main")
+        DispatchQueue.global().async {
+            released = nil
+            gone.fulfill()
+        }
+        wait(for: [gone], timeout: 5)
+
+        NotificationCenter.default.post(name: CrateCastPlugin.castDialogDidHideNotification, object: nil)
+        XCTAssertNil(released)
+    }
+
+    private func pendingCall(_ name: String, resolved: @escaping ([String: Any]?) -> Void) -> CAPPluginCall {
+        CAPPluginCall(
+            callbackId: name,
+            methodName: name,
+            options: [:],
+            success: { result, _ in resolved(result?.data as? [String: Any]) },
+            error: { _ in resolved(nil) }
+        )!
+    }
+
     private func invokeFromBackground(
         _ name: String,
         options: [String: Any],

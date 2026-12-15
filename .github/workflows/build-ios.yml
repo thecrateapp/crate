@@ -18,11 +18,18 @@ on:
       - "package-lock.json"
   workflow_dispatch:
 
+# Read-only by default; only the job that publishes the release may write.
+permissions:
+  contents: read
+
 jobs:
   simulator:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: macos-15
+    permissions:
+      contents: read
     env:
+      COCOAPODS_VERSION: "1.17.0"
       CRATE_MOBILE_RELEASE: "true"
       CRATE_REQUIRE_CUSTOM_CAST_RECEIVER: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
       CRATE_CAST_RECEIVER_APP_ID: ${{ vars.CAST_RECEIVER_APP_ID || 'CC1AD845' }}
@@ -35,10 +42,10 @@ jobs:
       VITE_SENTRY_TRACES_SAMPLE_RATE: ${{ vars.SENTRY_LISTEN_TRACES_SAMPLE_RATE || '0.1' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: npm
@@ -51,7 +58,8 @@ jobs:
         run: >-
           npm run test -- --run
           src/lib/cast-sender.test.ts
-          src/lib/native-media-session.test.ts
+          src/lib/native-output-router.test.ts
+          src/lib/native-playback-contract.test.ts
           src/lib/native-secure-session.test.ts
           src/lib/capacitor.test.ts
         working-directory: app/listen
@@ -69,11 +77,12 @@ jobs:
         run: npm run build:cap
         working-directory: app/listen
 
+      # The version Podfile.lock was written with (COCOAPODS: 1.17.0).
       - name: Install CocoaPods
-        run: command -v pod >/dev/null || brew install cocoapods
+        run: gem install cocoapods -v "$COCOAPODS_VERSION" --no-document
 
       - name: Install locked iOS dependencies
-        run: pod install --deployment
+        run: pod "_${COCOAPODS_VERSION}_" install --deployment
         working-directory: app/listen/ios/App
 
       - name: Test iOS native code (XCTest, iPhone 13 simulator, iOS 18)
@@ -114,6 +123,7 @@ jobs:
     permissions:
       contents: write # attach the IPA and source.json to the release
     env:
+      COCOAPODS_VERSION: "1.17.0"
       CRATE_MOBILE_RELEASE: "true"
       CRATE_REQUIRE_CUSTOM_CAST_RECEIVER: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
       CRATE_CAST_RECEIVER_APP_ID: ${{ vars.CAST_RECEIVER_APP_ID || 'CC1AD845' }}
@@ -126,10 +136,10 @@ jobs:
       VITE_SENTRY_TRACES_SAMPLE_RATE: ${{ vars.SENTRY_LISTEN_TRACES_SAMPLE_RATE || '0.1' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: npm
@@ -150,11 +160,12 @@ jobs:
         run: npm run build:cap
         working-directory: app/listen
 
+      # The version Podfile.lock was written with (COCOAPODS: 1.17.0).
       - name: Install CocoaPods
-        run: command -v pod >/dev/null || brew install cocoapods
+        run: gem install cocoapods -v "$COCOAPODS_VERSION" --no-document
 
       - name: Install locked iOS dependencies
-        run: pod install --deployment
+        run: pod "_${COCOAPODS_VERSION}_" install --deployment
         working-directory: app/listen/ios/App
 
       - name: Resolve version and file names
@@ -190,6 +201,29 @@ jobs:
           CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
         working-directory: app/listen/ios/App
 
+      # The archive's dSYMs symbolicate native crashes (the Swift engine, Cast) in Sentry. Without
+      # the secret, or if Sentry refuses them, the release still ships with a warning.
+      - name: Upload iOS native debug symbols
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ninja-development
+          SENTRY_PROJECT: crate-listen
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "::notice title=iOS debug symbols::SENTRY_AUTH_TOKEN is not set; dSYMs were not uploaded."
+            exit 0
+          fi
+          dsyms="$RUNNER_TEMP/Crate.xcarchive/dSYMs"
+          test -d "$dsyms"
+          if ! npx --no-install sentry-cli debug-files upload \
+            --org "$SENTRY_ORG" \
+            --project "$SENTRY_PROJECT" \
+            --wait-for 120 \
+            "$dsyms"; then
+            echo "::warning title=iOS debug symbols::Sentry did not accept the dSYMs. The IPA is still published; native crashes from this build will not be symbolicated."
+          fi
+
       - name: Package the IPA
         shell: bash
         run: |
@@ -212,7 +246,7 @@ jobs:
             "$RUNNER_TEMP/Info.json" source.json
 
       - name: Upload the IPA and source
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: crate-sidestore-${{ env.RELEASE_TAG }}
           path: |
@@ -225,7 +259,7 @@ jobs:
       # disagree about the body (tests/test_release_notes_workflows.py).
       - name: Attach the IPA and source to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           body_path: docs/releases/${{ github.ref_name }}.md
           files: |

@@ -29,6 +29,7 @@ const nativePlaybackMock = vi.hoisted(() => ({
 
 vi.mock("@capacitor/core", () => ({
   registerPlugin: () => nativePlaybackMock,
+  Capacitor: { isPluginAvailable: () => true },
 }));
 
 const continuationTokenMock = vi.hoisted(() => vi.fn());
@@ -77,8 +78,29 @@ describe("android native engine flags", () => {
     expect(isPlayReportedNatively()).toBe(true);
   });
 
+  it("leaves JS queues to the JS tracker on the iOS native engine", async () => {
+    vi.doMock("@/lib/capacitor-runtime", () => ({
+      isAndroidNative: false,
+      isIosNative: true,
+    }));
+    const {
+      nativePlaybackEngine,
+      isNativePlayerAvailable,
+      isPlayReportedNatively,
+    } = await import("@/lib/native-playback-engine");
+
+    expect(isNativePlayerAvailable()).toBe(true);
+    nativePlaybackEngine.adoptPersistedQueueRevision("js-rev");
+    expect(isPlayReportedNatively()).toBe(false);
+    nativePlaybackEngine.adoptNativeOwnedQueue("native:carplay");
+    expect(isPlayReportedNatively()).toBe(true);
+  });
+
   it("never defers plays to native outside the Android native player", async () => {
-    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
+    vi.doMock("@/lib/capacitor-runtime", () => ({
+      isAndroidNative: false,
+      isIosNative: false,
+    }));
     const { nativePlaybackEngine, isPlayReportedNatively } =
       await import("@/lib/native-playback-engine");
 
@@ -88,7 +110,10 @@ describe("android native engine flags", () => {
   });
 
   it("ignores the flag outside Android native runtime", async () => {
-    vi.doMock("@/lib/capacitor-runtime", () => ({ isAndroidNative: false }));
+    vi.doMock("@/lib/capacitor-runtime", () => ({
+      isAndroidNative: false,
+      isIosNative: false,
+    }));
     const { isNativePlayerAvailable } =
       await import("@/lib/native-playback-engine");
 

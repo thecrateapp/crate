@@ -188,6 +188,46 @@ def test_qoe_ingestion_records_only_low_cardinality_metrics(recorded, redis):
     assert ("playback.telemetry.events", 3.0, {"outcome": "accepted"}) in recorded
 
 
+def test_ios_native_startup_records_the_avplayer_engine(recorded, redis):
+    from crate.api.playback_telemetry import post_playback_qoe
+
+    payload = PlaybackQoeBatchRequest.model_validate(
+        {
+            "events": [
+                _event(
+                    "startup",
+                    duration_ms=180,
+                    runtime="ios_native",
+                    engine="avplayer",
+                )
+            ]
+        }
+    )
+
+    post_playback_qoe(_request_for(), payload)
+
+    assert _qoe(recorded) == [
+        (
+            "playback.startup.ms",
+            180.0,
+            {
+                "origin": "local",
+                "requested_policy": "balanced",
+                "effective_policy": "balanced",
+                "runtime": "ios_native",
+                "engine": "avplayer",
+            },
+        )
+    ]
+
+
+def test_unknown_engines_are_rejected():
+    with pytest.raises(ValidationError):
+        PlaybackQoeBatchRequest.model_validate(
+            {"events": [_event("startup", engine="exoplayer")]}
+        )
+
+
 def test_v2_records_intents_results_active_time_and_client_losses(recorded, redis):
     from crate.api.playback_telemetry import post_playback_qoe
 

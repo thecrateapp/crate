@@ -1,25 +1,18 @@
 import { useEffect, useRef } from "react";
 import type { PlayerPauseOptions } from "./player-context";
 import type { Track } from "./player-types";
-import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
 import { resolveMaybeApiAssetUrl } from "@/lib/api";
 import { isIosBrowser, isNative } from "@/lib/capacitor-runtime";
 import { useMediaAccessVersion } from "@/hooks/use-media-access-version";
 import { syncDesktopMediaSession } from "@/lib/desktop-tray";
-import {
-  markNativeMediaSessionPlayingIntent,
-  onNativeMediaControl,
-  shouldResumeAfterNativeInterruption,
-  stopNativeMediaSession,
-  syncNativeMediaSession,
-} from "@/lib/native-media-session";
 import { isTauriRuntime } from "@/lib/platform";
 import { getCurrentServerId } from "@/lib/server-store";
 
 /**
  * Sync the Web MediaSession API with the current player state.
  * This enables OS-level playback controls: lockscreen, bluetooth,
- * headphone buttons, car stereos, media keys, etc.
+ * headphone buttons, car stereos, media keys, etc. Native shells (Android,
+ * iOS) publish Now Playing and handle remote commands in their engine.
  */
 export function useMediaSession({
   currentTrack,
@@ -64,67 +57,6 @@ export function useMediaSession({
       duration,
     };
   }, [currentTime, duration, next, pause, prev, resume, seek]);
-
-  useEffect(() => {
-    if (isNativePlayerAvailable()) return;
-
-    let disposed = false;
-    let cleanup: (() => void) | null = null;
-
-    void onNativeMediaControl((event) => {
-      const actions = actionsRef.current;
-      switch (event.control) {
-        case "play":
-          if (
-            event.source === "audio-interruption-resume" &&
-            !shouldResumeAfterNativeInterruption()
-          ) {
-            break;
-          }
-          actions.resume();
-          break;
-        case "pause":
-          actions.pause(
-            event.source === "audio-interruption"
-              ? { preserveNativeResume: true }
-              : undefined,
-          );
-          break;
-        case "next":
-          actions.next();
-          break;
-        case "previous":
-          actions.prev();
-          break;
-        case "seekTo":
-          if (typeof event.position === "number") {
-            actions.seek(event.position);
-          }
-          break;
-      }
-    })
-      .then((removeListener) => {
-        if (disposed) {
-          removeListener();
-        } else {
-          cleanup = removeListener;
-        }
-      })
-      .catch(() => {
-        // Native controls are optional; web media session keeps working.
-      });
-
-    return () => {
-      disposed = true;
-      cleanup?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (isPlaying) {
-      markNativeMediaSessionPlayingIntent();
-    }
-  }, [isPlaying]);
 
   // Update metadata when track changes
   useEffect(() => {
@@ -202,36 +134,6 @@ export function useMediaSession({
       artwork: coverUrl || null,
       // A renewed artwork ticket can update the cover of the same track.
       mediaId: `${getCurrentServerId() ?? "local"}:${currentTrack.id}`,
-      isPlaying,
-      position: nativePositionSeconds,
-      duration: duration || 0,
-    });
-  }, [
-    currentTrack?.id,
-    currentTrack?.title,
-    currentTrack?.artist,
-    currentTrack?.album,
-    currentTrack?.albumCover,
-    duration,
-    isPlaying,
-    mediaAccessVersion,
-    nativePositionSeconds,
-  ]);
-
-  useEffect(() => {
-    if (isNativePlayerAvailable()) return;
-
-    if (!currentTrack) {
-      void stopNativeMediaSession();
-      return;
-    }
-
-    const coverUrl = resolveMaybeApiAssetUrl(currentTrack.albumCover);
-    void syncNativeMediaSession({
-      title: currentTrack.title || "Unknown",
-      artist: currentTrack.artist || "",
-      album: currentTrack.album || "",
-      artwork: coverUrl || undefined,
       isPlaying,
       position: nativePositionSeconds,
       duration: duration || 0,

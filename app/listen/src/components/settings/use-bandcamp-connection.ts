@@ -11,6 +11,7 @@ import type {
   BandcampTaskDetail,
   BandcampTaskResponse,
 } from "./bandcamp-types";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 interface BandcampCookieEventPayload {
   cookie?: string;
@@ -97,8 +98,11 @@ export function useBandcampConnection() {
         await loadBandcamp().catch(() => {});
       } catch (error) {
         notify.error(
-          (error as Error).message ||
-            t("settings.bandcamp.toasts.connectFailed"),
+          userFacingErrorMessage(
+            error,
+            t,
+            "settings.bandcamp.toasts.connectFailed",
+          ),
         );
       } finally {
         setBusy(null);
@@ -143,8 +147,11 @@ export function useBandcampConnection() {
       );
     } catch (error) {
       notify.error(
-        (error as Error).message ||
-          t("settings.bandcamp.toasts.openLoginFailed"),
+        userFacingErrorMessage(
+          error,
+          t,
+          "settings.bandcamp.toasts.openLoginFailed",
+        ),
       );
       setBusy(null);
     }
@@ -196,14 +203,15 @@ export function useBandcampConnection() {
           return;
         }
         if (task.status === "failed" || task.status === "cancelled") {
-          notify.error(task.error || t("settings.bandcamp.toasts.syncFailed"));
+          // task.error is a server diagnostic, not user copy.
+          notify.error(t("settings.bandcamp.toasts.syncFailed"));
           return;
         }
       }
       notify.info(t("settings.bandcamp.toasts.syncBackground"));
     } catch (error) {
       notify.error(
-        (error as Error).message || t("settings.bandcamp.toasts.syncFailed"),
+        userFacingErrorMessage(error, t, "settings.bandcamp.toasts.syncFailed"),
       );
     } finally {
       setBusy(null);
@@ -218,8 +226,11 @@ export function useBandcampConnection() {
       await loadBandcamp().catch(() => {});
     } catch (error) {
       notify.error(
-        (error as Error).message ||
-          t("settings.bandcamp.toasts.disconnectFailed"),
+        userFacingErrorMessage(
+          error,
+          t,
+          "settings.bandcamp.toasts.disconnectFailed",
+        ),
       );
     } finally {
       setBusy(null);

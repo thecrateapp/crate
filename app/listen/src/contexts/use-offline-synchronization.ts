@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import { onAppResume } from "@/lib/capacitor";
+import { nativeBackgroundDownloadsAvailable } from "@/lib/offline-native-downloads";
 import type { OfflineItemKind, OfflineSnapshot } from "@/lib/offline";
 import {
   getOfflineTrackAssetKey,
@@ -171,6 +172,8 @@ export function useOfflineSynchronization({
     const handleVisibility = () => {
       if (document.visibilityState === "hidden") {
         clearHiddenAbortTimer();
+        // iOS background downloads are meant to outlive the app being hidden.
+        if (nativeBackgroundDownloadsAvailable()) return;
         hiddenAbortTimer = window.setTimeout(() => {
           hiddenAbortTimer = null;
           transferAbortRef.current?.abort();

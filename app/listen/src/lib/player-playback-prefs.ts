@@ -17,7 +17,9 @@ const SMART_PLAYLIST_SUGGESTIONS_KEY =
 const SMART_PLAYLIST_SUGGESTIONS_CADENCE_KEY =
   "listen-player-smart-playlist-suggestions-cadence";
 const PLAYBACK_DELIVERY_POLICY_KEY = "listen-player-delivery-policy";
-const MOBILE_ENHANCED_AUDIO_KEY = "listen-player-mobile-enhanced-audio";
+// Retired: the "enhanced audio" opt-in for mobile Web Audio had no setting
+// left to change it, yet a stored value still enabled Web Audio on iPadOS.
+const RETIRED_MOBILE_ENHANCED_AUDIO_KEY = "listen-player-mobile-enhanced-audio";
 const NATIVE_SMART_MIX_KEY = "listen-player-native-smart-mix";
 const NATIVE_SMART_MIX_SECONDS_KEY = "listen-player-native-smart-mix-seconds";
 const NATIVE_BEATMATCH_KEY = "listen-player-native-beatmatch";
@@ -138,36 +140,12 @@ export function setPlaybackDeliveryPolicyPreference(
   }
 }
 
-export function getMobileEnhancedAudioPreference(): boolean {
+/** Drops the retired mobile "enhanced audio" opt-in; its value is ignored. */
+export function clearRetiredMobileEnhancedAudioPreference(): void {
   try {
-    if (isMobilePlaybackRuntime()) {
-      localStorage.removeItem(MOBILE_ENHANCED_AUDIO_KEY);
-      return false;
-    }
-    return localStorage.getItem(MOBILE_ENHANCED_AUDIO_KEY) === "true";
+    localStorage.removeItem(RETIRED_MOBILE_ENHANCED_AUDIO_KEY);
   } catch {
-    return false;
-  }
-}
-
-export function setMobileEnhancedAudioPreference(enabled: boolean) {
-  try {
-    const effectiveEnabled = isMobilePlaybackRuntime() ? false : enabled;
-    if (isMobilePlaybackRuntime()) {
-      localStorage.removeItem(MOBILE_ENHANCED_AUDIO_KEY);
-    } else {
-      localStorage.setItem(
-        MOBILE_ENHANCED_AUDIO_KEY,
-        effectiveEnabled ? "true" : "false",
-      );
-    }
-    window.dispatchEvent(
-      new CustomEvent(PLAYER_PLAYBACK_PREFS_EVENT, {
-        detail: { mobileEnhancedAudioEnabled: effectiveEnabled },
-      }),
-    );
-  } catch {
-    // ignore localStorage failures in private mode or restricted environments
+    // Storage may be unavailable; the key is ignored anyway.
   }
 }
 

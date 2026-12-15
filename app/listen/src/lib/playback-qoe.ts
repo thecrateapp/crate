@@ -44,7 +44,7 @@ export type PlaybackQoeRuntime =
   | "android_native"
   | "ios_native"
   | "tauri";
-export type PlaybackQoeEngine = "gapless" | "media3";
+export type PlaybackQoeEngine = "gapless" | "media3" | "avplayer";
 export type PlaybackContinuationOutcome =
   | "recovered"
   | "unavailable"
@@ -170,7 +170,13 @@ function isRuntime(value: unknown): value is PlaybackQoeRuntime {
 }
 
 function isEngine(value: unknown): value is PlaybackQoeEngine {
-  return ["gapless", "media3"].includes(String(value));
+  return ["gapless", "media3", "avplayer"].includes(String(value));
+}
+
+/** Media3 on Android, AVPlayer on iOS, the web engine everywhere else. */
+export function getPlaybackQoeEngine(nativePlayer: boolean): PlaybackQoeEngine {
+  if (!nativePlayer) return "gapless";
+  return isIosNative ? "avplayer" : "media3";
 }
 
 export function getPlaybackQoeRuntime(): PlaybackQoeRuntime {

@@ -1,10 +1,17 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const plugin = vi.hoisted(() => ({
   getCapabilities: vi.fn(),
 }));
+const shell = vi.hoisted(() => ({ plugins: new Set<string>() }));
 
-vi.mock("@capacitor/core", () => ({ registerPlugin: () => plugin }));
+vi.mock("@capacitor/core", () => ({
+  registerPlugin: () => plugin,
+  Capacitor: {
+    isPluginAvailable: (name: string) => shell.plugins.has(name),
+  },
+}));
 
 type Runtime = { isAndroidNative: boolean; isIosNative: boolean };
 
@@ -31,11 +38,36 @@ const reported = {
   nativePlayReporting: true,
 };
 
+const iosReported = {
+  platform: "ios",
+  contractVersion: 1,
+  crossfade: true,
+  eq: true,
+  beatmatch: true,
+  bassHandoff: true,
+  streamCache: true,
+  nativePlayReporting: false,
+};
+
+const NOTHING_SUPPORTED = {
+  crossfade: false,
+  eq: false,
+  beatmatch: false,
+  bassHandoff: false,
+  streamCache: false,
+  nativePlayReporting: false,
+};
+
+function installIosPlugin() {
+  shell.plugins.add("CrateNativePlayback");
+}
+
 describe("native playback runtime", () => {
   afterEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
     vi.doUnmock("@/lib/capacitor-runtime");
+    shell.plugins.clear();
     plugin.getCapabilities = vi.fn();
   });
 
@@ -86,6 +118,17 @@ describe("native playback runtime", () => {
     );
   });
 
+  it("ignores capabilities reported for another platform", async () => {
+    plugin.getCapabilities.mockResolvedValue(iosReported);
+    const runtime = await loadRuntime(ANDROID);
+
+    await runtime.loadNativeCapabilities();
+
+    expect(runtime.nativeCapabilities()).toEqual(
+      runtime.LEGACY_ANDROID_NATIVE_CAPABILITIES,
+    );
+  });
+
   it("drops the retired disabled preference on startup and keeps the native player", async () => {
     localStorage.setItem("crate-native-player-disabled", "true");
     localStorage.setItem("crate-native-player-crossfade-enabled", "true");
@@ -99,29 +142,83 @@ describe("native playback runtime", () => {
     expect(runtime.isNativeMixRuntime()).toBe(true);
   });
 
-  it("keeps the web engine on iOS even when the shell ships the plugin", async () => {
-    plugin.getCapabilities.mockResolvedValue({ ...reported, platform: "ios" });
+  it("always plays through the native engine on iOS when the shell has the plugin", async () => {
+    installIosPlugin();
+    plugin.getCapabilities.mockResolvedValue(iosReported);
+    const runtime = await loadRuntime(IOS);
+
+    expect(runtime.nativePlayerPlatform()).toBe("ios");
+    expect(runtime.isNativePlayerAvailable()).toBe(true);
+    expect(runtime.nativeCapabilities()).toMatchObject(NOTHING_SUPPORTED);
+    expect(runtime.isNativeMixRuntime()).toBe(false);
+    await expect(runtime.loadNativeCapabilities()).resolves.toEqual(
+      iosReported,
+    );
+    // Smart Mix turns on from the engine's answer, not from the platform.
+    expect(runtime.isNativeMixRuntime()).toBe(true);
+  });
+
+  it("has no native player on iOS when the shell has no plugin", async () => {
     const runtime = await loadRuntime(IOS);
 
     expect(runtime.nativePlayerPlatform()).toBeNull();
-    expect(runtime.isNativePlayerAvailable()).toBe(false);
-    expect(runtime.isNativeMixRuntime()).toBe(false);
     await expect(runtime.loadNativeCapabilities()).resolves.toBeNull();
     expect(plugin.getCapabilities).not.toHaveBeenCalled();
   });
 
-  it("keeps the web engine on iOS without the plugin", async () => {
-    Reflect.deleteProperty(plugin, "getCapabilities");
+  it("supports nothing on iOS when the plugin rejects getCapabilities", async () => {
+    // Capacitor's proxy always has the method; a missing native
+    // implementation rejects the call instead.
+    installIosPlugin();
+    plugin.getCapabilities.mockRejectedValue(
+      new Error('"CrateNativePlayback.getCapabilities()" is not implemented'),
+    );
     const runtime = await loadRuntime(IOS);
 
-    expect(runtime.isNativePlayerAvailable()).toBe(false);
-    await expect(runtime.loadNativeCapabilities()).resolves.toBeNull();
+    const capabilities = await runtime.loadNativeCapabilities();
+
+    expect(capabilities).toMatchObject(NOTHING_SUPPORTED);
+    expect(runtime.nativeCapabilities()).toMatchObject(NOTHING_SUPPORTED);
+    expect(runtime.isNativeMixRuntime()).toBe(false);
   });
 
-  it("has no native player on the web", async () => {
+  it("ignores Android capabilities on iOS", async () => {
+    installIosPlugin();
+    plugin.getCapabilities.mockResolvedValue(reported);
+    const runtime = await loadRuntime(IOS);
+
+    await runtime.loadNativeCapabilities();
+
+    expect(runtime.nativeCapabilities()).toMatchObject(NOTHING_SUPPORTED);
+  });
+
+  it("re-renders capability readers when getCapabilities answers", async () => {
+    plugin.getCapabilities.mockResolvedValue(reported);
+    const runtime = await loadRuntime(ANDROID);
+    const { result } = renderHook(() => runtime.useNativeCapabilities());
+    const first = result.current;
+
+    expect(first).toEqual(runtime.LEGACY_ANDROID_NATIVE_CAPABILITIES);
+    await act(async () => {
+      await runtime.loadNativeCapabilities();
+    });
+
+    expect(result.current).toEqual(reported);
+    expect(result.current.eq).toBe(false);
+  });
+
+  it("returns the same capabilities object until it changes", async () => {
+    const runtime = await loadRuntime(ANDROID);
+
+    expect(runtime.nativeCapabilities()).toBe(runtime.nativeCapabilities());
+  });
+
+  it("has no native player and no capabilities on the web", async () => {
+    shell.plugins.add("CrateNativePlayback");
     const runtime = await loadRuntime(WEB);
 
     expect(runtime.nativePlayerPlatform()).toBeNull();
     expect(runtime.isNativePlayerAvailable()).toBe(false);
+    expect(runtime.nativeCapabilities()).toMatchObject(NOTHING_SUPPORTED);
   });
 });

@@ -14,7 +14,10 @@ import {
 } from "@/lib/offline-web";
 import {
   cacheNativeTrackAsset,
+  cancelNativeTrackDownloads,
   clearNativeOfflineAssets,
+  enqueueNativeTrackDownloads,
+  type NativeTrackDownloadKey,
   deleteNativeCachedTrackAsset,
   estimateNativeOfflineBytes,
   getNativeOfflineAssetsNeedingRefresh,
@@ -24,6 +27,9 @@ import {
 } from "@/lib/offline-native-assets";
 import type { OfflineItemState, OfflineManifestTrack } from "./offline-model";
 import { getOfflineCacheName } from "./offline-storage";
+import { UserFacingError } from "@/lib/user-facing-error";
+import { nativeBackgroundDownloadsAvailable } from "@/lib/offline-native-downloads";
+import { waitForOfflineTransferPermission } from "@/lib/offline-scheduler";
 import type { OfflineTrackIdentityInput } from "./offline-track-identity";
 
 const OFFLINE_STORAGE_HEADROOM_BYTES = 5 * 1024 * 1024;
@@ -114,7 +120,10 @@ export async function ensureOfflineStorageBudget(
       currentBytes + pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES >
       NATIVE_OFFLINE_SOFT_LIMIT_BYTES
     ) {
-      throw new Error("Offline copies are above the native storage budget");
+      throw new UserFacingError(
+        "offline_storage_budget",
+        "Offline copies are above the native storage budget",
+      );
     }
     return;
   }
@@ -127,13 +136,53 @@ export async function ensureOfflineStorageBudget(
     usage + pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES >
       IOS_BROWSER_OFFLINE_SOFT_LIMIT_BYTES
   ) {
-    throw new Error("Offline copies are above the iOS browser storage budget");
+    throw new UserFacingError(
+      "offline_storage_budget",
+      "Offline copies are above the iOS browser storage budget",
+    );
   }
   if (!quota || quota <= 0) return;
   const available = Math.max(quota - usage, 0);
   if (pendingBytes + OFFLINE_STORAGE_HEADROOM_BYTES > available) {
-    throw new Error("Not enough browser storage available for offline copy");
+    throw new UserFacingError(
+      "offline_storage_full",
+      "Not enough browser storage available for offline copy",
+    );
   }
+}
+
+/**
+ * Starts the transfers of a whole sync up front where the platform can finish them while the
+ * app is suspended (iOS background downloads), within the storage budget. Returns their keys,
+ * one per asset, for the sync to cancel what it does not claim; elsewhere it returns none.
+ */
+export async function startBackgroundTrackDownloads(
+  profileKey: string,
+  tracks: OfflineManifestTrack[],
+  signal?: AbortSignal,
+): Promise<NativeTrackDownloadKey[]> {
+  if (
+    !isOfflineNativeRuntime ||
+    !tracks.length ||
+    !nativeBackgroundDownloadsAvailable()
+  )
+    return [];
+  try {
+    await waitForOfflineTransferPermission(signal);
+    if (signal?.aborted) return [];
+    await ensureOfflineStorageBudget(profileKey, tracks, {
+      assumeMissing: true,
+    });
+  } catch {
+    return [];
+  }
+  return enqueueNativeTrackDownloads(profileKey, tracks);
+}
+
+export async function cancelBackgroundTrackDownloads(
+  keys: string[],
+): Promise<void> {
+  await cancelNativeTrackDownloads(keys);
 }
 
 export async function cacheTrackAsset(

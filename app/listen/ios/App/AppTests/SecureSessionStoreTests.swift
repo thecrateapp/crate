@@ -47,4 +47,77 @@ final class SecureSessionStoreTests: XCTestCase {
     func testANonJsonValueIsRejected() {
         XCTAssertThrowsError(try store.set(key: oauthKey, value: "not-json"))
     }
+
+    // MARK: - Install guard
+
+    private func makeGuard(
+        defaults: UserDefaults,
+        priorInstallData: Bool
+    ) -> CrateSessionInstallGuard {
+        CrateSessionInstallGuard(defaults: defaults, store: store, hasPriorInstallData: { priorInstallData })
+    }
+
+    private func isolatedDefaults() -> UserDefaults {
+        let suite = "app.cratemusic.crate.tests.defaults.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return UserDefaults(suiteName: suite)!
+    }
+
+    func testAFreshInstallClearsTheSessionTheKeychainKeptAndMarksTheInstall() throws {
+        try store.set(key: sessionKey, value: value)
+        try store.set(key: oauthKey, value: #"{"verifier":"value"}"#)
+        let defaults = isolatedDefaults()
+
+        let outcome = makeGuard(defaults: defaults, priorInstallData: false).run()
+
+        XCTAssertEqual(outcome, .clearedOrphanedSession(removed: 2))
+        XCTAssertNil(try store.get(key: sessionKey))
+        XCTAssertNil(try store.get(key: oauthKey))
+        XCTAssertTrue(defaults.bool(forKey: CrateSessionInstallGuard.markerKey))
+    }
+
+    func testAnUpdateFromABuildWithoutTheMarkerKeepsTheSession() throws {
+        try store.set(key: sessionKey, value: value)
+        let defaults = isolatedDefaults()
+
+        let outcome = makeGuard(defaults: defaults, priorInstallData: true).run()
+
+        XCTAssertEqual(outcome, .adoptedExistingInstall)
+        XCTAssertEqual(try store.get(key: sessionKey), value)
+        XCTAssertTrue(defaults.bool(forKey: CrateSessionInstallGuard.markerKey))
+    }
+
+    func testAMarkedInstallNeverClearsTheSession() throws {
+        let defaults = isolatedDefaults()
+        defaults.set(true, forKey: CrateSessionInstallGuard.markerKey)
+        try store.set(key: sessionKey, value: value)
+
+        let outcome = makeGuard(defaults: defaults, priorInstallData: false).run()
+
+        XCTAssertEqual(outcome, .alreadyMarked)
+        XCTAssertEqual(try store.get(key: sessionKey), value)
+    }
+
+    func testPriorInstallDataIsAnyOfTheContainerDirectories() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        let webKit = base.appendingPathComponent("Library/WebKit", isDirectory: true)
+        let offline = base.appendingPathComponent("Documents/offline-media", isDirectory: true)
+
+        XCTAssertFalse(CrateSessionInstallGuard.priorInstallData(in: [webKit, offline]))
+        try FileManager.default.createDirectory(at: offline, withIntermediateDirectories: true)
+        XCTAssertTrue(CrateSessionInstallGuard.priorInstallData(in: [webKit, offline]))
+    }
+
+    func testTheLiveProbeLooksAtWebKitDataAndOfflineMedia() {
+        let paths = CrateSessionInstallGuard.containerDirectories().map(\.path)
+
+        XCTAssertTrue(paths.contains { $0.hasSuffix("/Library/WebKit") })
+        XCTAssertTrue(paths.contains { $0.hasSuffix("/Library/Caches/WebKit") })
+        XCTAssertTrue(paths.contains { $0.hasSuffix("/Documents/offline-media") })
+    }
+
+    func testTheHostAppMarkedItsInstallAtLaunch() {
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: CrateSessionInstallGuard.markerKey))
+    }
 }

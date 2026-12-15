@@ -6,6 +6,11 @@ vi.mock("@/lib/capacitor", () => ({
 }));
 
 const isOfflineBusyMock = vi.hoisted(() => vi.fn(() => false));
+const backgroundDownloadsMock = vi.hoisted(() => vi.fn(() => false));
+
+vi.mock("@/lib/offline-native-downloads", () => ({
+  nativeBackgroundDownloadsAvailable: backgroundDownloadsMock,
+}));
 
 vi.mock("@/lib/offline", () => ({
   getOfflineTrackAssetKey: vi.fn(),
@@ -44,6 +49,7 @@ describe("useOfflineSynchronization background abort", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     isOfflineBusyMock.mockReturnValue(false);
+    backgroundDownloadsMock.mockReturnValue(false);
   });
 
   afterEach(() => {
@@ -71,6 +77,17 @@ describe("useOfflineSynchronization background abort", () => {
     vi.advanceTimersByTime(10_000);
 
     expect(abort).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps iOS background downloads going while the app stays backgrounded", () => {
+    backgroundDownloadsMock.mockReturnValue(true);
+    const abort = vi.fn();
+    renderSynchronization(abort);
+
+    setVisibility("hidden");
+    vi.advanceTimersByTime(60_000);
+
+    expect(abort).not.toHaveBeenCalled();
   });
 
   it("serializes an explicit sync through the shared operation queue", async () => {

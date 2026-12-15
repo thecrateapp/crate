@@ -16,6 +16,12 @@ const { nativePlayerState, credentialState } = vi.hoisted(() => ({
   nativePlayerState: { enabled: false },
 }));
 
+vi.mock("@/lib/capacitor-runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/capacitor-runtime")>()),
+  get isAndroidNative() {
+    return nativePlayerState.enabled;
+  },
+}));
 vi.mock("@/lib/native-playback-engine", () => ({
   isNativePlayerAvailable: () => nativePlayerState.enabled,
 }));

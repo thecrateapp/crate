@@ -40,6 +40,7 @@ import {
   persistPlaylistTracks,
   type PlaylistTrackEditSession,
 } from "@/pages/persist-playlist-tracks";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 const EMPTY_PAGE_ACTIONS: PlaylistPageActions = {
   offlineIcon: getPlaylistOfflineIcon("idle", { busy: false }),
@@ -209,7 +210,7 @@ export function buildPlaylistActions({
       );
     } catch (error) {
       notify.error(
-        (error as Error).message || t("playlist.toasts.offlineUpdateFailed"),
+        userFacingErrorMessage(error, t, "playlist.toasts.offlineUpdateFailed"),
       );
     }
   }

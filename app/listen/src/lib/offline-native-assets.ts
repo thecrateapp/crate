@@ -16,6 +16,14 @@ import {
 import type { PlaybackResolution } from "@/lib/track-playback";
 import { downloadTauriOfflineAsset } from "@/lib/offline-tauri-transfer";
 import {
+  cancelNativeBackgroundDownloads,
+  downloadWithNativeBackgroundSession,
+  enqueueNativeBackgroundDownloads,
+  cancelNativeBackgroundDownloadsForProfile,
+  nativeBackgroundDownloadsAvailable,
+  type NativeBackgroundDownload,
+} from "@/lib/offline-native-downloads";
+import {
   getOfflineTrackAssetAliases,
   getOfflineTrackAssetKey,
   normalizeIdentityValue,
@@ -362,6 +370,83 @@ async function resolveNativeOfflineDownloadTarget(
   };
 }
 
+/**
+ * The background download key: stable across launches for the same asset, source and
+ * delivery, so iOS claims a download that finished while JS was not running.
+ */
+function nativeBackgroundDownloadKey(
+  profileKey: string,
+  assetKey: string,
+  track: OfflineManifestTrack,
+  target: NativeOfflineDownloadTarget,
+): string {
+  return [
+    profileKey,
+    assetKey,
+    target.effectivePolicy,
+    target.streamUrl,
+    offlineSourceFingerprint(track),
+  ].join("|");
+}
+
+function nativeBackgroundDownload(
+  profileKey: string,
+  assetKey: string,
+  track: OfflineManifestTrack,
+  target: NativeOfflineDownloadTarget,
+): NativeBackgroundDownload {
+  return {
+    key: nativeBackgroundDownloadKey(profileKey, assetKey, track, target),
+    url: apiUrl(target.streamUrl),
+    headers: getApiAuthHeaders(),
+    expectedBytes: target.expectedBytes ?? 0,
+  };
+}
+
+export interface NativeTrackDownloadKey {
+  assetKey: string;
+  key: string;
+}
+
+/**
+ * On iOS, starts the background downloads of every pending track up front: JS stops starting
+ * transfers while the app is hidden, and these keep going until `cacheNativeTrackAsset` claims
+ * them. Returns their keys so the sync can cancel what it did not claim. Elsewhere it does nothing.
+ */
+export async function enqueueNativeTrackDownloads(
+  profileKey: string,
+  tracks: OfflineManifestTrack[],
+): Promise<NativeTrackDownloadKey[]> {
+  if (!isOfflineNativeRuntime || !nativeBackgroundDownloadsAvailable())
+    return [];
+  const downloads: NativeBackgroundDownload[] = [];
+  const keys: NativeTrackDownloadKey[] = [];
+  const seen = new Set<string>();
+  for (const track of tracks) {
+    const assetKey = getOfflineTrackAssetKey(track);
+    if (!assetKey || !track.stream_url || seen.has(assetKey)) continue;
+    seen.add(assetKey);
+    const target = await resolveNativeOfflineDownloadTarget(track);
+    const download = nativeBackgroundDownload(
+      profileKey,
+      assetKey,
+      track,
+      target,
+    );
+    downloads.push(download);
+    keys.push({ assetKey, key: download.key });
+  }
+  await enqueueNativeBackgroundDownloads(downloads);
+  return keys;
+}
+
+export async function cancelNativeTrackDownloads(
+  keys: string[],
+): Promise<void> {
+  if (!keys.length || !nativeBackgroundDownloadsAvailable()) return;
+  await cancelNativeBackgroundDownloads(keys);
+}
+
 export function cacheNativeTrackAsset(
   profileKey: string,
   track: OfflineManifestTrack,
@@ -447,7 +532,20 @@ async function cacheNativeAsset(
     });
     throwIfOfflineTransferAborted(signal);
 
-    if (isTauriRuntime) {
+    if (nativeBackgroundDownloadsAvailable()) {
+      await downloadWithNativeBackgroundSession(
+        {
+          ...nativeBackgroundDownload(
+            profileKey,
+            assetKey,
+            track,
+            downloadTarget,
+          ),
+          path: stagePath,
+        },
+        signal,
+      );
+    } else if (isTauriRuntime) {
       await downloadTauriOfflineAsset({
         profileKey,
         assetKey,
@@ -638,6 +736,9 @@ export async function clearNativeOfflineAssets(
   profileKey: string,
 ): Promise<void> {
   if (!isOfflineNativeRuntime) return;
+  if (nativeBackgroundDownloadsAvailable()) {
+    await cancelNativeBackgroundDownloadsForProfile(profileKey);
+  }
   const failures: unknown[] = [];
   let markedAssets: Record<string, OfflineNativeAssetRecord> = {};
   await updateOfflineNativeAssetIndex(profileKey, (assets) => {

@@ -1,4 +1,7 @@
-import { isAndroidNative } from "@/lib/capacitor-runtime";
+import { Capacitor } from "@capacitor/core";
+import { useSyncExternalStore } from "react";
+
+import { isAndroidNative, isIosNative } from "@/lib/capacitor-runtime";
 import {
   getNativePlaybackPlugin,
   type NativePlaybackCapabilities,
@@ -30,16 +33,44 @@ export const LEGACY_ANDROID_NATIVE_CAPABILITIES: Readonly<NativePlaybackCapabili
     nativePlayReporting: true,
   });
 
+/**
+ * What any other engine is assumed to support until it reports otherwise:
+ * nothing beyond plain playback.
+ */
+const UNREPORTED_NATIVE_CAPABILITIES: Readonly<NativePlaybackCapabilities> =
+  Object.freeze({
+    platform: "ios",
+    contractVersion: 0,
+    crossfade: false,
+    eq: false,
+    beatmatch: false,
+    bassHandoff: false,
+    streamCache: false,
+    nativePlayReporting: false,
+  });
+
+const NATIVE_PLAYBACK_PLUGIN = "CrateNativePlayback";
+
 let reportedCapabilities: NativePlaybackCapabilities | null = null;
 let capabilitiesRequest: Promise<NativePlaybackCapabilities | null> | null =
   null;
+const capabilityListeners = new Set<() => void>();
+
+/**
+ * The iOS shell plays only through its native engine. A shell without the
+ * plugin cannot play at all, so it is not treated as a native runtime.
+ */
+function isIosNativePlayerEnabled(): boolean {
+  return isIosNative && Capacitor.isPluginAvailable(NATIVE_PLAYBACK_PLUGIN);
+}
 
 /**
  * The platform whose native engine plays in this runtime, or null where the
- * web engine plays. iOS joins once its engine implements the contract.
+ * web engine plays.
  */
 export function nativePlayerPlatform(): NativePlayerPlatform | null {
-  return isAndroidNative ? "android" : null;
+  if (isAndroidNative) return "android";
+  return isIosNativePlayerEnabled() ? "ios" : null;
 }
 
 export function isNativePlayerAvailable(): boolean {
@@ -55,12 +86,31 @@ function clearRetiredNativePlayerPreferences(): void {
 }
 
 /**
- * The native engine's capabilities: what getCapabilities reported, or the
- * legacy Android values until it answers (or when the shell predates it).
- * Only meaningful while the native player plays.
+ * The native engine's capabilities: what getCapabilities reported or, until
+ * it answers (or when the shell predates it), the legacy values on Android
+ * and nothing anywhere else. The same object is returned until it changes.
  */
 export function nativeCapabilities(): NativePlaybackCapabilities {
-  return reportedCapabilities ?? { ...LEGACY_ANDROID_NATIVE_CAPABILITIES };
+  if (reportedCapabilities) return reportedCapabilities;
+  return nativePlayerPlatform() === "android"
+    ? LEGACY_ANDROID_NATIVE_CAPABILITIES
+    : UNREPORTED_NATIVE_CAPABILITIES;
+}
+
+export function subscribeNativeCapabilities(listener: () => void): () => void {
+  capabilityListeners.add(listener);
+  return () => {
+    capabilityListeners.delete(listener);
+  };
+}
+
+/** nativeCapabilities() that re-renders when getCapabilities answers. */
+export function useNativeCapabilities(): NativePlaybackCapabilities {
+  return useSyncExternalStore(
+    subscribeNativeCapabilities,
+    nativeCapabilities,
+    nativeCapabilities,
+  );
 }
 
 function parseCapabilities(value: unknown): NativePlaybackCapabilities | null {
@@ -68,12 +118,12 @@ function parseCapabilities(value: unknown): NativePlaybackCapabilities | null {
   const reported = value as Partial<
     Record<keyof NativePlaybackCapabilities, unknown>
   >;
-  if (reported.platform !== "android" && reported.platform !== "ios")
-    return null;
+  // Another platform's answer would describe an engine that does not play here.
+  if (reported.platform !== nativePlayerPlatform()) return null;
   const flag = (key: keyof NativePlaybackCapabilities) =>
     reported[key] === true;
-  return {
-    platform: reported.platform,
+  return Object.freeze({
+    platform: reported.platform as NativePlayerPlatform,
     contractVersion:
       typeof reported.contractVersion === "number"
         ? reported.contractVersion
@@ -84,7 +134,7 @@ function parseCapabilities(value: unknown): NativePlaybackCapabilities | null {
     bassHandoff: flag("bassHandoff"),
     streamCache: flag("streamCache"),
     nativePlayReporting: flag("nativePlayReporting"),
-  };
+  });
 }
 
 /** Asks the native engine once per session; null where none plays. */
@@ -94,12 +144,14 @@ export function loadNativeCapabilities(): Promise<NativePlaybackCapabilities | n
     try {
       const plugin = getNativePlaybackPlugin();
       if (typeof plugin.getCapabilities === "function") {
-        reportedCapabilities =
-          parseCapabilities(await plugin.getCapabilities()) ??
-          reportedCapabilities;
+        const parsed = parseCapabilities(await plugin.getCapabilities());
+        if (parsed) {
+          reportedCapabilities = parsed;
+          for (const listener of capabilityListeners) listener();
+        }
       }
     } catch {
-      // Shells older than getCapabilities keep the legacy Android values.
+      // Shells older than getCapabilities keep the defaults.
     }
     return nativeCapabilities();
   })();

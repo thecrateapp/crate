@@ -47,4 +47,35 @@ final class CrateSocialSharePluginTests: XCTestCase {
 
         XCTAssertTrue(onMain)
     }
+
+    func testThePasteboardItemStaysOnTheDeviceAndExpires() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let options = CrateSocialSharePlugin.pasteboardOptions(now: now)
+
+        XCTAssertEqual(options[.localOnly] as? Bool, true)
+        XCTAssertEqual(options[.expirationDate] as? Date, now.addingTimeInterval(300))
+    }
+
+    func testOnlyAnHttpsContentUrlBecomesTheStickerLink() {
+        let image = "data:image/png;base64,AA=="
+        let https = CrateSocialSharePlugin.storyPasteboardItem(imageDataUrl: image, contentUrl: "https://listen.example/album/1")
+        let http = CrateSocialSharePlugin.storyPasteboardItem(imageDataUrl: image, contentUrl: "http://192.168.1.2/album/1")
+        let script = CrateSocialSharePlugin.storyPasteboardItem(imageDataUrl: image, contentUrl: "javascript:alert(1)")
+
+        XCTAssertEqual(https?["com.instagram.sharedSticker.contentURL"] as? String, "https://listen.example/album/1")
+        XCTAssertNil(http?["com.instagram.sharedSticker.contentURL"])
+        XCTAssertNil(script?["com.instagram.sharedSticker.contentURL"])
+        XCTAssertEqual(http?["com.instagram.sharedSticker.backgroundImage"] as? Data, Data([0]))
+    }
+
+    func testAnImageOverTheCapOrUndecodableIsRefused() {
+        let cap = CrateSocialSharePlugin.maxImageBytes
+        let atCap = Data(count: cap).base64EncodedString()
+        let overCap = Data(count: cap + 1).base64EncodedString()
+
+        XCTAssertEqual(CrateSocialSharePlugin.decodeDataUrl("data:image/png;base64,\(atCap)")?.count, cap)
+        XCTAssertNil(CrateSocialSharePlugin.decodeDataUrl("data:image/png;base64,\(overCap)"))
+        XCTAssertNil(CrateSocialSharePlugin.decodeDataUrl("data:image/png;base64,not base64"))
+        XCTAssertNil(CrateSocialSharePlugin.storyPasteboardItem(imageDataUrl: nil, contentUrl: nil))
+    }
 }

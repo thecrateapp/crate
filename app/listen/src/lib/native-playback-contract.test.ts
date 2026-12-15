@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import fixtures from "@/lib/native-playback-contract.fixtures.json";
 import type {
+  IosNativePlaybackMethodName,
   NativePlaybackCapabilities,
   NativePlaybackMethodName,
   NativeQueueTrack,
@@ -373,6 +374,38 @@ describe("native playback contract fixtures", () => {
     for (const [name, fixture] of Object.entries(methods)) {
       expect(fixture.requests.length, name).toBeGreaterThan(0);
     }
+  });
+
+  it("cover the methods only the iOS plugin implements", () => {
+    const iosMethods = fixtures.iosMethods as Record<
+      IosNativePlaybackMethodName,
+      MethodFixture
+    >;
+    expect(Object.keys(iosMethods).sort()).toEqual([
+      "getCurrentRoute",
+      "showOutputPicker",
+    ]);
+    const picker = iosMethods.showOutputPicker;
+    expect(
+      shapeErrors(picker.requests[0], {
+        accessibilityLabel: { kinds: ["string"] },
+      }),
+    ).toEqual([]);
+    expect(
+      shapeErrors(picker.response, {
+        shown: { kinds: ["boolean"], required: true },
+      }),
+    ).toEqual([]);
+    const route = (iosMethods.getCurrentRoute.response as { route: unknown })
+      .route;
+    expect(
+      shapeErrors(route, {
+        id: { kinds: ["string"], required: true },
+        name: { kinds: ["string"], required: true },
+        type: { kinds: ["string"], required: true },
+        platform: { kinds: ["string"], required: true },
+      }),
+    ).toEqual([]);
   });
 
   it("cover every engine event with a payload of its type", () => {

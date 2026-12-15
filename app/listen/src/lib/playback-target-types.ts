@@ -30,6 +30,8 @@ export interface PlaybackTargetContext {
   pauseLocal?: () => void | Promise<void>;
   resumeLocal?: () => void | Promise<void>;
   publishConnectState?: (options?: { claimActive?: boolean }) => Promise<void>;
+  /** Translated accessibility label for the system output picker. */
+  outputPickerAccessibilityLabel?: string;
 }
 
 export interface PlaybackTargetConnectInstance {

@@ -13,6 +13,7 @@ import type {
   FileUploadProgress,
 } from "./upload-types";
 import { UploadView } from "./UploadView";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 const CHUNKED_UPLOAD_THRESHOLD_BYTES = 80 * 1024 * 1024;
 
@@ -104,10 +105,7 @@ function uploadErrorMessage(error: unknown, t: TFunction): string {
   if (error instanceof ApiError && error.status === 413) {
     return t("upload.errors.tooLarge");
   }
-  if (error instanceof ApiError && error.message) {
-    return t("upload.errors.queueWithMessage", { message: error.message });
-  }
-  return t("upload.errors.queue");
+  return userFacingErrorMessage(error, t, "upload.errors.queue");
 }
 
 export function Upload() {

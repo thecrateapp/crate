@@ -1,28 +1,5 @@
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
-export type NativeMediaControl =
-  | "play"
-  | "pause"
-  | "next"
-  | "previous"
-  | "seekTo";
-
-export type NativeMediaSessionPayload = {
-  title: string;
-  artist?: string;
-  album?: string;
-  artwork?: string;
-  isPlaying: boolean;
-  position: number;
-  duration: number;
-};
-
-export type NativeMediaControlEvent = {
-  control?: NativeMediaControl;
-  position?: number;
-  source?: "audio-interruption" | "audio-interruption-resume";
-};
-
 export interface NativeOutputCapabilities {
   platform: "android" | "ios" | "unknown";
   canShowSystemOutputSwitcher: boolean;
@@ -43,19 +20,15 @@ export interface NativeOutputPickerResult {
   reason?: string;
 }
 
+/**
+ * The output routing half of Android's `CrateMediaSession` plugin. Now Playing
+ * and remote commands belong to the native engine on every native shell, and
+ * iOS routes outputs through `CrateNativePlayback`.
+ */
 type CrateMediaSessionBridge = {
-  start(options: NativeMediaSessionPayload): Promise<void>;
-  update(options: NativeMediaSessionPayload): Promise<void>;
-  stop(options?: { suppressControl?: boolean }): Promise<void>;
-  cancelPendingResume(): Promise<void>;
   getOutputCapabilities(): Promise<NativeOutputCapabilities>;
   getCurrentRoute(): Promise<{ route?: NativeOutputRoute | null }>;
   showSystemOutputSwitcher(): Promise<NativeOutputPickerResult>;
-  presentRoutePicker(): Promise<NativeOutputPickerResult>;
-  addListener(
-    eventName: "control",
-    listener: (event: NativeMediaControlEvent) => void,
-  ): Promise<PluginListenerHandle>;
   addListener(
     eventName: "routeChanged",
     listener: (event: { route?: NativeOutputRoute | null }) => void,

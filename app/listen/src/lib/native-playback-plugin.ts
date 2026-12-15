@@ -16,10 +16,11 @@ import type {
   EngineTransitionPlan,
 } from "@/lib/playback-engine";
 import type { SmartMixPlannerIdentifier } from "@/lib/smart-mix";
+import type { NativeOutputRoute } from "@/lib/native-media-session-bridge";
 
 /**
  * The `CrateNativePlayback` Capacitor contract every native engine (Android
- * today, iOS later) implements. Example payloads of each method and event live
+ * and iOS) implements. Example payloads of each method and event live
  * in `native-playback-contract.fixtures.json`, validated by Vitest and by the
  * native unit tests so the platforms cannot drift apart.
  */
@@ -142,15 +143,25 @@ export type CrateNativePlaybackPlugin = {
     gains: number[];
     rampMs?: number;
   }): Promise<EngineState>;
+  /** iOS: opens the system AirPlay and output picker. */
+  showOutputPicker(options: {
+    accessibilityLabel?: string;
+  }): Promise<{ shown: boolean }>;
+  /** iOS: the audio session's current output. */
+  getCurrentRoute(): Promise<{ route?: NativeOutputRoute | null }>;
   addListener<K extends EngineEventName>(
     event: K,
     listener: EngineEventListener<K>,
   ): Promise<PluginListenerHandle>;
 };
 
+/** Methods only the iOS plugin implements (`iosMethods` in the fixtures). */
+export type IosNativePlaybackMethodName =
+  "showOutputPicker" | "getCurrentRoute";
+
 export type NativePlaybackMethodName = Exclude<
   keyof CrateNativePlaybackPlugin,
-  "addListener"
+  "addListener" | IosNativePlaybackMethodName
 >;
 
 let plugin: CrateNativePlaybackPlugin | undefined;
