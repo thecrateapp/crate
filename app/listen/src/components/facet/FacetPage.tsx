@@ -1,4 +1,3 @@
-import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { FacetPillRow } from "@crate/ui/domain/genres/FacetPill";
 import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
@@ -7,12 +6,13 @@ import { useIsDesktop } from "@crate/ui/lib/use-breakpoint";
 
 import { AlbumCard } from "@/components/cards/AlbumCard";
 import { ArtistCard } from "@/components/cards/ArtistCard";
-import { GenreTileView } from "@/components/explore/GenreTileView";
 import { ListenHeroActionBar } from "@/components/hero/ListenHeroActionBar";
 
 import { FacetBackdrop } from "./FacetBackdrop";
 import { FacetHeroView } from "./FacetHeroView";
-import type { FacetContextTile, FacetPageModel } from "./facet-types";
+import { FacetTile } from "./FacetTile";
+import { toFacetTileData } from "./facet-page-model";
+import type { FacetPageModel } from "./facet-types";
 import type { useFacetPageActions } from "./use-facet-page-actions";
 
 const MOBILE_GRID_LIMIT = 12;
@@ -77,47 +77,6 @@ function FacetActionBar({
   );
 }
 
-/**
- * A related scene or label: the genre page's related tile, with the entity's
- * artist count as its detail and its cover or artist mosaic dimmed behind.
- */
-function ContextTile({ tile }: { tile: FacetContextTile }) {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  // TEST_GAP: a cover that fails on a tile with no artist ids leaves
-  // GenreTileView's overlay over an empty card (a faint gradient). The tile
-  // only knows a backdrop was requested, not that it rendered nothing; fixing
-  // it needs a load-state callback out of FacetBackdropView.
-  const hasBackdrop = Boolean(tile.coverUrl) || tile.mosaicArtistIds.length > 0;
-
-  return (
-    <GenreTileView
-      variant="related"
-      name={tile.name}
-      kicker={tile.relation}
-      detail={
-        tile.artistCount != null && tile.artistCount > 0
-          ? t("common.artistCountLabel", { count: tile.artistCount })
-          : null
-      }
-      renderImage={
-        hasBackdrop
-          ? (className) => (
-              <FacetBackdrop
-                coverUrl={tile.coverUrl}
-                artistIds={tile.mosaicArtistIds}
-                alt=""
-                className={className}
-                variant="tile"
-              />
-            )
-          : undefined
-      }
-      onOpen={() => navigate(tile.href)}
-    />
-  );
-}
-
 /** The scene and label page body, from hero to top albums. */
 export function FacetPage({
   model,
@@ -170,7 +129,11 @@ export function FacetPage({
           />
           <MediaGrid>
             {model.context.tiles.map((tile) => (
-              <ContextTile key={`${tile.kind}-${tile.slug}`} tile={tile} />
+              <FacetTile
+                key={`${tile.kind}-${tile.slug}`}
+                tile={toFacetTileData(tile)}
+                kicker={tile.relation}
+              />
             ))}
           </MediaGrid>
         </section>

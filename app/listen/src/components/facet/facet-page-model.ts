@@ -8,6 +8,7 @@ import type {
   FacetContextTile,
   FacetMember,
   FacetPageModel,
+  FacetTileData,
   LabelDetail,
   RelatedEntityRef,
   SceneDetail,
@@ -117,6 +118,18 @@ function tilesFor(
       tile("label", ref, t("facet.context.label")),
     ),
   ];
+}
+
+/** The shared tile's data for a context tile; a missing count reads as 0. */
+export function toFacetTileData(tile: FacetContextTile): FacetTileData {
+  return {
+    kind: tile.kind,
+    slug: tile.slug,
+    name: tile.name,
+    artist_count: tile.artistCount ?? 0,
+    cover_url: tile.coverUrl,
+    top_artist_ids: tile.mosaicArtistIds,
+  };
 }
 
 function membersFor(members: EntityMember[]): FacetMember[] {
