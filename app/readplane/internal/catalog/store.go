@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,7 +52,21 @@ const userLibraryCountsQuery = `
 					  AND projected.user_id IS NULL
 				)
 			)::INTEGER AS saved_albums,
-			(SELECT COUNT(*) FROM user_liked_tracks WHERE user_id = $1)::INTEGER AS liked_tracks,
+			(
+				(SELECT COUNT(*) FROM user_global_track_likes WHERE user_id = $1)
+				+
+				(
+					SELECT COUNT(*)
+					FROM user_liked_tracks legacy
+					LEFT JOIN global_catalog_tracks global_track
+					  ON global_track.local_track_id = legacy.track_id
+					LEFT JOIN user_global_track_likes projected
+					  ON projected.user_id = legacy.user_id
+					 AND projected.global_track_uid = global_track.global_track_uid
+					WHERE legacy.user_id = $1
+					  AND projected.user_id IS NULL
+				)
+			)::INTEGER AS liked_tracks,
 			(SELECT COUNT(*) FROM playlists WHERE user_id = $1)::INTEGER AS playlists,
 			(
 				SELECT COUNT(*)
@@ -500,50 +515,210 @@ func (s *Store) SavedAlbums(ctx context.Context, userID int64) ([]map[string]any
 	return rowsToMaps(s.pool.Query(ctx, savedAlbumsQuery, userID))
 }
 
-// LikedTracks returns the tracks liked by the given user, newest first.
+// LikedTracks returns the tracks liked by the given user, newest first. It
+// mirrors FastAPI get_liked_tracks: canonical likes (local, remote-only and
+// mixed tracks) plus legacy likes that have no projected canonical row.
 func (s *Store) LikedTracks(ctx context.Context, userID int64, limit int) ([]map[string]any, error) {
 	ctx, cancel := postgres.WithTimeout(ctx, s.queryTimeout)
 	defer cancel()
-	rows, err := rowsToMaps(s.pool.Query(ctx, `
-		SELECT
-			ult.track_id,
-			lt.entity_uid::text AS track_entity_uid,
-			ult.created_at AS liked_at,
-			lt.path,
-			lt.title,
-			lt.artist,
-			ar.id AS artist_id,
-			ar.entity_uid::text AS artist_entity_uid,
-			ar.slug AS artist_slug,
-			lt.album,
-			alb.id AS album_id,
-			alb.entity_uid::text AS album_entity_uid,
-			alb.slug AS album_slug,
-			lt.duration,
-			lt.bpm,
-			lt.audio_key,
-			lt.audio_scale,
-			lt.energy,
-			lt.danceability,
-			lt.valence,
-			lt.bliss_vector
-		FROM user_liked_tracks ult
-		JOIN library_tracks lt ON lt.id = ult.track_id
-		LEFT JOIN library_albums alb ON alb.id = lt.album_id
-		LEFT JOIN library_artists ar ON ar.name = lt.artist
-		WHERE ult.user_id = $1
-		ORDER BY ult.created_at DESC
-		LIMIT $2
-	`, userID, limit))
+	rows, err := rowsToMaps(s.pool.Query(ctx, likedTracksStatement(), userID, limit))
 	if err != nil {
 		return nil, err
 	}
 	for _, item := range rows {
-		item["relative_path"] = relativeMusicPath(stringValue(item["path"]))
-		item["bliss_vector"] = normalizeFloatSlice(item["bliss_vector"])
+		finishLikedTrackRow(item)
 	}
 	return rows, nil
 }
+
+// finishLikedTrackRow applies the same post-processing as FastAPI
+// get_liked_tracks: relative path, bliss vector and the availability object.
+func finishLikedTrackRow(item map[string]any) {
+	item["relative_path"] = relativeMusicPath(stringValue(item["path"]))
+	item["bliss_vector"] = normalizeFloatSlice(item["bliss_vector"])
+
+	availability := map[string]any{}
+	switch typed := decodeJSONObject(item["availability_json"]).(type) {
+	case map[string]any:
+		for key, value := range typed {
+			availability[key] = value
+		}
+	}
+	hasLocal := boolValue(item["has_local"])
+	hasRemote := boolValue(item["has_remote"])
+	availability["catalog"] = availabilityFlag(availability, "catalog", hasLocal || hasRemote)
+	availability["stream"] = availabilityFlag(availability, "stream", hasLocal || hasRemote)
+	availability["import"] = availabilityFlag(availability, "import", hasRemote)
+	availability["local"] = hasLocal
+	availability["remote"] = hasRemote
+	item["availability"] = availability
+	delete(item, "has_local")
+	delete(item, "has_remote")
+	delete(item, "availability_json")
+}
+
+func decodeJSONObject(value any) any {
+	switch typed := value.(type) {
+	case []byte:
+		var decoded any
+		if err := json.Unmarshal(typed, &decoded); err == nil {
+			return decoded
+		}
+	case string:
+		var decoded any
+		if err := json.Unmarshal([]byte(typed), &decoded); err == nil {
+			return decoded
+		}
+	}
+	return value
+}
+
+// availabilityFlag mirrors Python bool(availability.get(key, fallback)): a
+// stored value wins, even null or zero, and is judged by Python truthiness.
+func availabilityFlag(availability map[string]any, key string, fallback bool) bool {
+	value, ok := availability[key]
+	if !ok {
+		return fallback
+	}
+	return pythonTruthy(value)
+}
+
+func pythonTruthy(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return typed
+	case string:
+		return typed != ""
+	case float64:
+		return typed != 0
+	case float32:
+		return typed != 0
+	case int:
+		return typed != 0
+	case int32:
+		return typed != 0
+	case int64:
+		return typed != 0
+	case []any:
+		return len(typed) > 0
+	case map[string]any:
+		return len(typed) > 0
+	default:
+		return true
+	}
+}
+
+// likedTracksStatement is the FastAPI get_liked_tracks union, ported
+// statement for statement ($1 user id, $2 limit). Per FED4b, listed user
+// references are not filtered by peer visibility.
+func likedTracksStatement() string {
+	return likedTracksQuery
+}
+
+const likedTracksQuery = `
+		WITH canonical AS (
+			SELECT
+				liked.created_at AS liked_at,
+				track.global_track_uid::text AS global_track_uid,
+				local_track.id AS track_id,
+				local_track.entity_uid::text AS track_entity_uid,
+				local_track.path,
+				track.canonical_title AS title,
+				track.artist_name AS artist,
+				global_artist.local_artist_id AS artist_id,
+				global_artist.local_artist_entity_uid::text AS artist_entity_uid,
+				global_artist.public_slug AS artist_slug,
+				track.album_name AS album,
+				global_album.local_album_id AS album_id,
+				global_album.local_album_entity_uid::text AS album_entity_uid,
+				global_album.public_slug AS album_slug,
+				COALESCE(global_album.has_cover, false) AS has_cover,
+				COALESCE(local_track.duration, track.duration_seconds, 0) AS duration,
+				COALESCE(local_track.format, qs.source_payload_json->>'format') AS format,
+				COALESCE(local_track.bitrate, NULLIF(qs.source_payload_json->>'bitrate', '')::integer) AS bitrate,
+				COALESCE(local_track.sample_rate, NULLIF(qs.source_payload_json->>'sample_rate', '')::integer) AS sample_rate,
+				COALESCE(local_track.bit_depth, NULLIF(qs.source_payload_json->>'bit_depth', '')::integer) AS bit_depth,
+				COALESCE(local_track.bpm, NULLIF(qs.source_payload_json->>'bpm', '')::double precision) AS bpm,
+				COALESCE(local_track.audio_key, qs.source_payload_json->>'audio_key') AS audio_key,
+				COALESCE(local_track.audio_scale, qs.source_payload_json->>'audio_scale') AS audio_scale,
+				local_track.energy,
+				local_track.danceability,
+				local_track.valence,
+				local_track.bliss_vector,
+				track.has_local,
+				track.has_remote,
+				track.availability_json
+			FROM user_global_track_likes liked
+			JOIN global_catalog_tracks track
+			  ON track.global_track_uid = liked.global_track_uid
+			LEFT JOIN library_tracks local_track
+			  ON local_track.id = track.local_track_id
+			LEFT JOIN LATERAL (
+				SELECT source_payload_json FROM global_catalog_sources source
+				WHERE source.entity_type='track' AND source.global_entity_uid=track.global_track_uid
+				  AND NOT source.source_stale AND source.source_deleted_at IS NULL
+				ORDER BY (source.source_kind='local') DESC, source.preferred_for_playback DESC,
+				         source.preferred_for_display DESC, source.updated_at DESC LIMIT 1
+			) qs ON true
+			LEFT JOIN global_catalog_albums global_album
+			  ON global_album.global_album_uid = track.global_album_uid
+			LEFT JOIN global_catalog_artists global_artist
+			  ON global_artist.global_artist_uid = track.global_artist_uid
+			WHERE liked.user_id = $1
+		), legacy_only AS (
+			SELECT
+				legacy.created_at AS liked_at,
+				NULL::text AS global_track_uid,
+				local_track.id AS track_id,
+				local_track.entity_uid::text AS track_entity_uid,
+				local_track.path,
+				local_track.title,
+				local_track.artist,
+				local_artist.id AS artist_id,
+				local_artist.entity_uid::text AS artist_entity_uid,
+				local_artist.slug AS artist_slug,
+				local_track.album,
+				local_album.id AS album_id,
+				local_album.entity_uid::text AS album_entity_uid,
+				local_album.slug AS album_slug,
+				COALESCE(local_album.has_cover, 0) > 0 AS has_cover,
+				local_track.duration,
+				local_track.format,
+				local_track.bitrate,
+				local_track.sample_rate,
+				local_track.bit_depth,
+				local_track.bpm,
+				local_track.audio_key,
+				local_track.audio_scale,
+				local_track.energy,
+				local_track.danceability,
+				local_track.valence,
+				local_track.bliss_vector,
+				true AS has_local,
+				false AS has_remote,
+				jsonb_build_object('local', true, 'remote', false) AS availability_json
+			FROM user_liked_tracks legacy
+			JOIN library_tracks local_track ON local_track.id = legacy.track_id
+			LEFT JOIN library_albums local_album
+			  ON local_album.id = local_track.album_id
+			LEFT JOIN library_artists local_artist
+			  ON lower(local_artist.name) = lower(local_track.artist)
+			LEFT JOIN global_catalog_tracks global_track
+			  ON global_track.local_track_id = legacy.track_id
+			LEFT JOIN user_global_track_likes projected
+			  ON projected.user_id = legacy.user_id
+			 AND projected.global_track_uid = global_track.global_track_uid
+			WHERE legacy.user_id = $1
+			  AND projected.user_id IS NULL
+		)
+		SELECT * FROM canonical
+		UNION ALL
+		SELECT * FROM legacy_only
+		ORDER BY liked_at DESC
+		LIMIT $2
+	`
 
 // UserLibraryCounts returns aggregate counts for the user's library activity.
 func (s *Store) UserLibraryCounts(ctx context.Context, userID int64) (map[string]any, error) {
