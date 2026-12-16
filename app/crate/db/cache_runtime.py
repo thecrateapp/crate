@@ -76,13 +76,14 @@ def _mem_delete(key: str) -> None:
         _mem_created_at.pop(key, None)
 
 
-def _mem_delete_prefix(prefix: str) -> None:
+def _mem_delete_prefix(prefix: str) -> list[str]:
+    """Drop this process's entries under ``prefix``; returns the dropped keys."""
     with _mem_lock:
-        for key in [
-            cache_key for cache_key in _mem_cache if cache_key.startswith(prefix)
-        ]:
+        keys = [cache_key for cache_key in _mem_cache if cache_key.startswith(prefix)]
+        for key in keys:
             del _mem_cache[key]
             _mem_created_at.pop(key, None)
+        return keys
 
 
 def _mem_clear() -> None:

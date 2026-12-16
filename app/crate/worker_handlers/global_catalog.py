@@ -10,6 +10,10 @@ from crate.db.global_catalog_search_projection import (
     fail_global_catalog_search_rebuild,
     rebuild_global_catalog_search_documents_batch,
 )
+from crate.db.queries.federation_visibility import (
+    clear_hidden_peer_cache,
+    load_hidden_peer_uids,
+)
 from crate.db.queries.tasks import get_task
 from crate.db.repositories.global_catalog_state import (
     get_catalog_state,
@@ -63,6 +67,38 @@ _USER_REF_COUNTERS = (
 )
 
 
+def _hidden_peers_now() -> frozenset[str] | None:
+    try:
+        return load_hidden_peer_uids()
+    except Exception as exc:
+        log.warning("Unable to read the hidden peers (%s)", type(exc).__name__)
+        return None
+
+
+def _announce_hidden_peer_changes(before: frozenset[str] | None) -> None:
+    """Announce a batch that changed the hidden set (FED4b).
+
+    A lease-invalid peer joins the set with its first live source and leaves
+    it with its last. A join must hide its content at once. A leave that
+    empties the set switches listings back to their unfiltered SQL, which
+    also lists entities without any live source. Either way every process's
+    memo and the cached browse responses must follow, as on a lease
+    transition. Never fails the batch.
+    """
+    if before is None:
+        return
+    after = _hidden_peers_now()
+    if after is None or after == before:
+        return
+    clear_hidden_peer_cache()
+    try:
+        from crate.api.cache_events import broadcast_invalidation
+
+        broadcast_invalidation("global_catalog")
+    except Exception as exc:
+        log.warning("Unable to broadcast a hidden-peer change (%s)", type(exc).__name__)
+
+
 def _handle_reconcile_incremental(task_id: str, params: dict, config: dict) -> dict:
     if is_cancelled(task_id):
         return {"status": "cancelled", "mode": "incremental"}
@@ -74,7 +110,9 @@ def _handle_reconcile_incremental(task_id: str, params: dict, config: dict) -> d
         progress.errors = saved.errors
         progress.total = saved.total
     emit_progress(task_id, progress, force=True)
+    hidden_before = _hidden_peers_now()
     result = reconcile_dirty_catalog_sources(limit=batch_size)
+    _announce_hidden_peer_changes(hidden_before)
     progress.done += result["completed"]
     progress.errors += result["failed"]
     progress.total = progress.done + result["remaining"]
@@ -163,11 +201,13 @@ def _handle_reconcile_full(task_id: str, params: dict, config: dict) -> dict:
                 run_id=run_id,
             )
         if phase == "remote":
+            hidden_before = _hidden_peers_now()
             batch = reconcile_remote_catalog_batch(
                 batch_size=batch_size,
                 cursor=cursor if isinstance(cursor, dict) else None,
                 recompute_matches=True,
             )
+            _announce_hidden_peer_changes(hidden_before)
             record_global_catalog_reconciliation_batch(run_id, batch)
             return _continue_full_reconciliation(
                 task_id,
@@ -179,10 +219,12 @@ def _handle_reconcile_full(task_id: str, params: dict, config: dict) -> dict:
                 run_id=run_id,
             )
         if phase == "remote_prune":
+            hidden_before = _hidden_peers_now()
             batch = prune_remote_catalog_sources_batch(
                 batch_size=batch_size,
                 cursor=int(cursor) if cursor is not None else None,
             )
+            _announce_hidden_peer_changes(hidden_before)
             return _continue_full_reconciliation(
                 task_id,
                 params,
@@ -207,10 +249,12 @@ def _handle_reconcile_full(task_id: str, params: dict, config: dict) -> dict:
                 run_id=run_id,
             )
         if phase == "remote_refresh":
+            hidden_before = _hidden_peers_now()
             batch = reconcile_remote_catalog_batch(
                 batch_size=batch_size,
                 cursor=cursor if isinstance(cursor, dict) else None,
             )
+            _announce_hidden_peer_changes(hidden_before)
             return _continue_full_reconciliation(
                 task_id,
                 params,

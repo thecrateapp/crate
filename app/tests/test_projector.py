@@ -8,6 +8,10 @@ def test_genre_merge_refreshes_catalog_genre_snapshots(monkeypatch):
     monkeypatch.setattr(
         global_catalog_genres, "refresh_global_catalog_genre_snapshots", refresh
     )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_committed_invalidation",
+        lambda *_scopes: None,
+    )
     actions, skipped = projector._projection_actions(
         {
             "event_type": "genre.taxonomy.merged",
@@ -547,3 +551,93 @@ def test_process_domain_events_skips_post_acquisition_processing_when_artist_sti
     }
     assert queued == []
     assert processed == []
+
+
+def test_genre_snapshot_projection_clears_explore_after_the_refresh(monkeypatch):
+    """B3: Explore caches are dropped once the genre snapshot is current."""
+    from crate import projector
+    from crate.api import cache_events
+    from crate.db.jobs import global_catalog_genres
+
+    calls: list[object] = []
+    monkeypatch.setattr(
+        global_catalog_genres,
+        "refresh_global_catalog_genre_snapshots",
+        lambda: calls.append("refresh"),
+    )
+    monkeypatch.setattr(
+        cache_events,
+        "broadcast_committed_invalidation",
+        lambda *scopes: calls.append(scopes),
+    )
+    monkeypatch.setattr(
+        cache_events,
+        "broadcast_invalidation",
+        lambda *_scopes: calls.append("outbox"),
+    )
+
+    assert projector._execute_projection_action(("global-catalog-genres", None)) == (
+        0,
+        0,
+    )
+
+    # Refresh first, then one clear, and no new outbox event (no ops/home loop).
+    assert calls == ["refresh", ("global_catalog",)]
+    from crate.db.cache_invalidation import cache_prefixes_for_scopes
+
+    assert "listen:explore_page:" in cache_prefixes_for_scopes(["global_catalog"])
+
+
+def test_genre_snapshot_projection_does_not_clear_when_the_refresh_fails(monkeypatch):
+    import pytest
+
+    from crate import projector
+    from crate.api import cache_events
+    from crate.db.jobs import global_catalog_genres
+
+    def _fail():
+        raise RuntimeError("statement timeout")
+
+    monkeypatch.setattr(
+        global_catalog_genres, "refresh_global_catalog_genre_snapshots", _fail
+    )
+    monkeypatch.setattr(
+        cache_events,
+        "broadcast_committed_invalidation",
+        lambda *_scopes: pytest.fail("the old snapshot is still current"),
+    )
+    with pytest.raises(RuntimeError):
+        projector._execute_projection_action(("global-catalog-genres", None))
+
+
+def test_genre_snapshot_broadcast_never_fails_the_projection(monkeypatch):
+    from crate import projector
+    from crate.api import cache_events
+    from crate.db.jobs import global_catalog_genres
+
+    def _down(*_scopes):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(
+        global_catalog_genres, "refresh_global_catalog_genre_snapshots", lambda: None
+    )
+    monkeypatch.setattr(cache_events, "broadcast_committed_invalidation", _down)
+    assert projector._execute_projection_action(("global-catalog-genres", None)) == (
+        0,
+        0,
+    )
+
+
+def test_genre_snapshot_invalidation_does_not_requeue_the_genre_projection():
+    """The clear must not loop back into another genre refresh."""
+    from crate import projector
+
+    actions, _ = projector._projection_actions(
+        {
+            "event_type": "ui.invalidate",
+            "scope": "ui.invalidate",
+            "subject_key": "global_catalog",
+            "payload_json": {"scope": "global_catalog"},
+        }
+    )
+    assert ("global-catalog-genres", None) not in actions

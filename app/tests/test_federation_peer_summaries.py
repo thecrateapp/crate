@@ -393,6 +393,7 @@ def test_summary_fetch_failure_keeps_sync_result(monkeypatch):
         "synced": 0,
         "pages": 1,
         "cursor": "c2",
+        "caught_up": True,
     }
 
 

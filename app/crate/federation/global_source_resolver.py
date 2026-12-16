@@ -117,6 +117,12 @@ def _peer_is_usable(row: dict[str, Any]) -> bool:
         return False
     if trust_state != "approved" or row.get("disabled_at") is not None:
         return False
+    # FED-D8: an on_demand peer is never refreshed, so its rows stop serving.
+    if row.get("replication") == "on_demand":
+        return False
+    # FED-D7: a revoked or expired lease hides the peer. Absent means valid.
+    if row.get("lease_valid") is False:
+        return False
     health = _health(row)
     healthy = health.get("healthy")
     return healthy is not False

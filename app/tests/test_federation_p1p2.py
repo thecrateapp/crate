@@ -21,6 +21,16 @@ def _catalog_sync_session(monkeypatch):
     monkeypatch.setattr(
         "crate.federation.catalog.begin_catalog_sync_session", lambda _uid: 1
     )
+    # These fake owners predate FED3 snapshots: the snapshot route is absent.
+    monkeypatch.setattr(
+        "crate.federation.snapshot_import.fetch_snapshot_manifest",
+        lambda *_args, **_kwargs: None,
+    )
+    # FED4: a completed sync renews the metadata lease on the cursor row.
+    monkeypatch.setattr(
+        "crate.db.repositories.federation_catalog.renew_catalog_lease",
+        lambda *_args, **_kwargs: True,
+    )
 
 
 class TestCatalogSyncPagination:

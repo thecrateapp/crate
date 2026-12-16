@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import text
 
 from crate.db.tx import read_scope
+from crate.federation.leases import lease_valid_sql
 
 _ENTITY_TABLES = {
     "artist": ("global_catalog_artists", "global_artist_uid"),
@@ -49,9 +50,15 @@ def list_global_source_candidates(
                         s.updated_at,
                         n.trust_state,
                         n.disabled_at,
-                        n.health_json
+                        n.health_json,
+                        (n.policy_json->>'replication') AS replication,
+                        """
+                    + lease_valid_sql("lease")
+                    + """ AS lease_valid
                     FROM global_catalog_sources s
                     LEFT JOIN federation_nodes n ON n.node_uid = s.node_uid
+                    LEFT JOIN federation_catalog_cursors lease
+                        ON lease.node_uid = s.node_uid
                     WHERE s.entity_type = :entity_type
                       AND s.global_entity_uid = :global_entity_uid
                       AND NOT s.source_stale

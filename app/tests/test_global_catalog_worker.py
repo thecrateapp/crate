@@ -9,6 +9,141 @@ def _stub_incremental_task_authority(monkeypatch):
         global_catalog, "is_cancelled", lambda _task: False, raising=False
     )
     monkeypatch.setattr(global_catalog, "get_task", lambda _task: None, raising=False)
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", lambda: frozenset())
+
+
+def _backlog_batch(limit):
+    return {
+        "claimed": limit,
+        "completed": limit,
+        "failed": 0,
+        "remaining": 2000,
+        "ready_remaining": 1500,
+    }
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "announced"),
+    [
+        (frozenset(), frozenset({"p"}), True),
+        (frozenset({"q"}), frozenset({"q", "p"}), True),
+        (frozenset({"p"}), frozenset({"p"}), False),
+        (frozenset({"p"}), frozenset(), True),
+        (frozenset({"p", "q"}), frozenset({"q"}), True),
+    ],
+    ids=[
+        "first-live-source",
+        "second-peer",
+        "unchanged",
+        "last-source-gone",
+        "one-of-two-gone",
+    ],
+)
+def test_incremental_batch_announces_a_hidden_set_change(
+    monkeypatch, before, after, announced
+):
+    """A batch that gives a lease-invalid peer its first live source, or takes
+    its last, changes what listings filter: every process must drop its memo
+    and cached listings."""
+    from crate.worker_handlers import global_catalog
+
+    reads = iter([before, after])
+    clears = []
+    invalidations = []
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", lambda: next(reads))
+    monkeypatch.setattr(
+        global_catalog, "clear_hidden_peer_cache", lambda: clears.append(True)
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: invalidations.append(scopes),
+    )
+    monkeypatch.setattr(
+        global_catalog, "reconcile_dirty_catalog_sources", _backlog_batch
+    )
+    monkeypatch.setattr(global_catalog, "emit_progress", lambda *_a, **_k: None)
+
+    global_catalog._handle_reconcile_incremental("task-hide", {}, {})
+
+    assert invalidations == ([("global_catalog",)] if announced else [])
+    assert clears == ([True] if announced else [])
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "announced"),
+    [
+        (frozenset({"p"}), frozenset(), True),
+        (frozenset({"p"}), frozenset({"p"}), False),
+    ],
+    ids=["prune-empties-the-set", "prune-leaves-the-set"],
+)
+def test_remote_prune_announces_a_hidden_set_change(
+    monkeypatch, before, after, announced
+):
+    """Pruning tombstones federated sources, so it can drop a peer from the
+    hidden set; the change must be announced like a reconcile's."""
+    from crate.worker_handlers import global_catalog
+
+    _stub_full_run_tracking(monkeypatch, global_catalog)
+    reads = iter([before, after])
+    clears = []
+    invalidations = []
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", lambda: next(reads))
+    monkeypatch.setattr(
+        global_catalog, "clear_hidden_peer_cache", lambda: clears.append(True)
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: invalidations.append(scopes),
+    )
+    monkeypatch.setattr(
+        global_catalog,
+        "get_catalog_state",
+        lambda: {
+            "status": "backfilling",
+            "bootstrap_cursor_json": {
+                "phase": "remote_prune",
+                "cursor": None,
+                "run_id": "run-1",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        global_catalog, "transition_catalog_state", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        global_catalog,
+        "prune_remote_catalog_sources_batch",
+        lambda *, batch_size, cursor: {"completed": False, "next_cursor": 7},
+    )
+    monkeypatch.setattr(global_catalog, "create_task", lambda *_a, **_k: "next")
+
+    result = global_catalog._handle_reconcile_full("task-prune", {}, {})
+
+    assert result["phase"] == "remote_prune"
+    assert invalidations == ([("global_catalog",)] if announced else [])
+    assert clears == ([True] if announced else [])
+
+
+def test_hidden_peer_check_never_fails_the_batch(monkeypatch):
+    from crate.worker_handlers import RUN_AGAIN_AFTER_KEY, global_catalog
+
+    def _boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(global_catalog, "load_hidden_peer_uids", _boom)
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *_scopes: pytest.fail("nothing is known to be newly hidden"),
+    )
+    monkeypatch.setattr(
+        global_catalog, "reconcile_dirty_catalog_sources", _backlog_batch
+    )
+    monkeypatch.setattr(global_catalog, "emit_progress", lambda *_a, **_k: None)
+
+    result = global_catalog._handle_reconcile_incremental("task-hide", {}, {})
+
+    assert RUN_AGAIN_AFTER_KEY in result
 
 
 def test_incremental_worker_continues_ready_backlog_without_waiting_for_scheduler(

@@ -10,6 +10,7 @@ import json as _json
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -51,6 +52,7 @@ from crate.federation.pairing import (
     verify_ack,
     verify_offer,
 )
+from crate.federation.replication import peer_replication_mode
 
 # ── Pydantic request bodies ───────────────────────────────────────────────
 
@@ -75,6 +77,10 @@ class RotationStartBody(BaseModel):
 
 class PresetPatchBody(BaseModel):
     preset: str
+
+
+class ReplicationPatchBody(BaseModel):
+    mode: Literal["full", "on_demand"]
 
 
 class LimitsPatchBody(BaseModel):
@@ -674,6 +680,54 @@ def update_peer_limits(node_uid: str, body: LimitsPatchBody, request: Request):
     return {"limits": policy_updates}
 
 
+@router.patch("/nodes/{node_uid}/replication")
+def update_peer_replication(
+    node_uid: str, body: ReplicationPatchBody, request: Request
+):
+    """FED-D8: keep a full replica of the peer, or search it on demand only."""
+    _require_nodes_manage(request)
+
+    peer = repo.get_peer(node_uid)
+    if not peer:
+        raise HTTPException(status_code=404, detail="Peer not found")
+
+    previous_mode = peer_replication_mode(peer)
+    raw_policy = peer.get("policy_json")
+    existing_policy = (
+        _json.loads(raw_policy) if isinstance(raw_policy, str) else raw_policy
+    )
+    policy = dict(existing_policy) if isinstance(existing_policy, dict) else {}
+    policy["replication"] = body.mode
+    repo.update_peer(node_uid, policy_json=policy)
+
+    task_id = None
+    if (
+        body.mode == "full"
+        and peer.get("trust_state") == "approved"
+        and not peer.get("disabled_at")
+    ):
+        from crate.db.repositories.tasks import create_task_dedup
+
+        # Resume the replica: deltas when the stored cursor is still valid.
+        task_id = create_task_dedup(
+            "federation_sync_catalog",
+            {"node_uid": node_uid},
+            dedup_key=f"federation:sync:{node_uid}",
+        )
+
+    repo.record_audit_event(
+        event_type="peer.replication_updated",
+        status="success",
+        node_uid=node_uid,
+        metadata={
+            "mode": body.mode,
+            "previous_mode": previous_mode,
+            "task_id": task_id,
+        },
+    )
+    return {"mode": body.mode, "previous_mode": previous_mode, "task_id": task_id}
+
+
 @router.post("/sync-catalog")
 def sync_all_peer_catalogs(request: Request):
     require_permission(request, "federation.catalog.sync.manage")
@@ -706,9 +760,12 @@ def sync_peer_catalog(node_uid: str, request: Request):
 
     from crate.db.repositories.tasks import create_task_dedup
 
+    # An operator's "sync now" asks the owner at once, past any backoff:
+    # a refused peer backs off its scheduled polls, and a re-grant should
+    # show on demand (F8).
     task_id = create_task_dedup(
         "federation_sync_catalog",
-        {"node_uid": node_uid},
+        {"node_uid": node_uid, "ignore_backoff": True},
         dedup_key=f"federation:sync:{node_uid}",
     )
     status = "queued" if task_id else "already_running"
