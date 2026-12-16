@@ -1057,7 +1057,7 @@ def test_home_mix_detail_reads_facet_seeds_only_for_facet_mixes(monkeypatch):
     monkeypatch.setattr(
         home_personalized_collections,
         "_facet_mix_seeds",
-        lambda names: (
+        lambda names, **_kwargs: (
             seed_calls.append(list(names))
             or [{"dimension": "scene", "slug": "uk-punk", "name": "uk punk"}]
         ),

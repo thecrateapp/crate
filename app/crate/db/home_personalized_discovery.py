@@ -23,6 +23,7 @@ from crate.db.home_builders import (
 from crate.db.home_context import (
     get_cached_home_context,
     merged_artists_from_context,
+    plays_by_artist,
     recent_releases_from_context,
 )
 from crate.db.home_builder_global_recommendations import (
@@ -147,6 +148,7 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
                 global_track_rows=_global_home_track_rows(
                     context, limit=max(limit * 8, 64)
                 ),
+                plays_by_artist=plays_by_artist(context),
             ),
         }
 
@@ -299,6 +301,7 @@ def build_home_discovery_payload(user_id: int) -> dict:
         recent_releases=recent_releases,
         precomputed_mixes=precomputed_mixes,
         global_track_rows=global_track_rows,
+        plays_by_artist=plays_by_artist(context),
     )
     merged_artists = merged_artists_from_context(context)
     discovery_artists = _build_core_discovery_artists(
