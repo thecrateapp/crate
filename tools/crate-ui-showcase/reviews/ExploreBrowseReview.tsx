@@ -2,7 +2,11 @@ import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import i18next from "i18next";
 import ICU from "i18next-icu";
-import { I18nextProvider, initReactI18next } from "react-i18next";
+import {
+  I18nextProvider,
+  initReactI18next,
+  useTranslation,
+} from "react-i18next";
 import english from "../../../app/listen/src/i18n/catalogs/en.json";
 import {
   BrowseDetailFrame,
@@ -18,6 +22,7 @@ import {
   type ExploreSelection,
 } from "../../../app/listen/src/components/explore/explore-navigation";
 import { facetPagePath } from "../../../app/listen/src/lib/facet-routes";
+import { SectionHeader } from "@crate/ui/domain/lists";
 import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
@@ -34,6 +39,7 @@ import { EmptyState } from "@crate/ui/domain/states";
 import { ActionButton, ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { MoreHorizontal, Play, Share2, CRATE_ICON_SIZE } from "@crate/ui/icons";
 import { IMAGE_SAMPLES } from "../fixtures/image-identity";
+import { FacetTileReview, facetTile } from "./FacetTileReview";
 const i18n = i18next.createInstance();
 void i18n
   .use(new ICU())
@@ -48,6 +54,59 @@ void i18n
 import { useGenreTileArtwork } from "../../../app/listen/src/components/explore/use-genre-tile-artwork";
 
 type ReadState = "ready" | "loading" | "error" | "empty";
+
+/** Fixtures shaped like the Explore bundle's `scenes` and `labels` tiles. */
+const SCENE_TILES = [
+  facetTile("scene", "Madchester", 23, { cover: 1 }),
+  facetTile("scene", "London hardcore", 5, { artists: [1, 2] }),
+  facetTile("scene", "Krautrock", 8, { artists: [0, 1, 2, 3] }),
+  facetTile("scene", "An unusually long scene name that must stay readable", 0),
+];
+const LABEL_TILES = [
+  facetTile("label", "Factory Records", 9, { cover: 2 }),
+  facetTile("label", "Dais Records", 4, { artists: [3, 0, 1] }),
+  facetTile("label", "Heavenly", 0),
+];
+
+/**
+ * Mirrors Explore's FacetRooms: a heading and a grid of room tiles that open
+ * the scene or label page, and nothing at all when the list is empty.
+ */
+function FacetRoomsReview({
+  kind,
+  tiles,
+  onOpen,
+}: {
+  kind: "scene" | "label";
+  tiles: ReturnType<typeof facetTile>[];
+  onOpen: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (!tiles.length) return null;
+  const section = kind === "scene" ? "scenes" : "labels";
+  return (
+    <section
+      className="space-y-4"
+      aria-label={t(`explore.facetRooms.${section}.title`)}
+    >
+      <SectionHeader
+        title={t(`explore.facetRooms.${section}.title`)}
+        subtitle={t(`explore.facetRooms.${section}.subtitle`)}
+      />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {tiles.map((tile) => (
+          <FacetTileReview
+            key={tile.slug}
+            tile={tile}
+            kicker={t(`facet.kind.${kind}`)}
+            onOpen={() => onOpen(facetPagePath(kind, tile.slug))}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function ArtworkRecovery() {
   const [candidates, setCandidates] = useState([IMAGE_SAMPLES[0]!]);
   const artwork = useGenreTileArtwork(candidates);
@@ -254,6 +313,25 @@ function Scene() {
               kicker="Related"
               detail="0 artists · 0 albums"
               onOpen={() => openGenre("long-genre")}
+            />
+          </div>
+        )}
+      </FormField>
+      <FormField
+        kind="group"
+        label="Scene and label rooms · reviewed tiles, hidden when empty"
+      >
+        {(props) => (
+          <div {...props} role="group" className="grid gap-8">
+            <FacetRoomsReview
+              kind="scene"
+              tiles={read === "empty" ? [] : SCENE_TILES}
+              onOpen={setEvent}
+            />
+            <FacetRoomsReview
+              kind="label"
+              tiles={read === "empty" ? [] : LABEL_TILES}
+              onOpen={setEvent}
             />
           </div>
         )}

@@ -286,6 +286,33 @@ const homeDiscovery = {
     minutes_listened: 0,
     items: [],
   },
+  // "Your map": one tile of each kind, a cover and a two-artist mosaic.
+  facet_map: [
+    {
+      kind: "genre",
+      slug: "hardcore",
+      name: "Hardcore",
+      artist_count: 12,
+      cover_url: svgDataUrl("HARDCORE"),
+      top_artist_ids: [7],
+    },
+    {
+      kind: "scene",
+      slug: "london-hardcore",
+      name: "London hardcore",
+      artist_count: 5,
+      cover_url: null,
+      top_artist_ids: [7, 8],
+    },
+    {
+      kind: "label",
+      slug: "dais-records",
+      name: "Dais Records",
+      artist_count: 4,
+      cover_url: svgDataUrl("DAIS", 2),
+      top_artist_ids: [],
+    },
+  ],
 };
 
 const explorePage = {
@@ -315,6 +342,34 @@ const explorePage = {
     ],
     decades: ["1980s", "1990s", "2000s", "2010s"],
   },
+  scenes: [
+    {
+      kind: "scene",
+      slug: "madchester",
+      name: "Madchester",
+      artist_count: 23,
+      cover_url: svgDataUrl("MADCHESTER", 1),
+      top_artist_ids: [],
+    },
+    {
+      kind: "scene",
+      slug: "london-hardcore",
+      name: "London hardcore",
+      artist_count: 5,
+      cover_url: null,
+      top_artist_ids: [7, 8],
+    },
+  ],
+  labels: [
+    {
+      kind: "label",
+      slug: "factory-records",
+      name: "Factory Records",
+      artist_count: 9,
+      cover_url: svgDataUrl("FACTORY", 3),
+      top_artist_ids: [],
+    },
+  ],
 };
 
 const genreDetail = {

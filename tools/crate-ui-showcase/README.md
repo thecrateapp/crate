@@ -214,13 +214,21 @@ stay in Listen. Browser cases cover375/1200/1920px in both hosts, plus affected 
 ### 1BB Home and Library — first batch
 
 `Reviews/1BB/Home and Library` and `review-1bb-home-library.html` share HomeLibraryReview.
-Listen/Home and Library documents actual app-local HomeGreeting/HeroActions, LibrarySection,
+Listen/Home and Library documents actual app-local HeroActions, LibrarySection,
 LibraryContributionRow/ContributionWithdrawDialog, LibraryBandcampHeader and CrateIndexGrid.
 Read-state controls and local callbacks cover ready/loading/error/retry/empty, missing export
 capability and confirmation/pending/cancel. Grid slots document geometry, not a replacement 3D
 CrateCard. Details/editors/coverflow/collaborators remain next; see the scope matrix in the plan.
 MonoLabel/ContextualMetrics documents Diego's counts/captions amendment. Only mono-label's
 documented catalogue entry is refreshed; no pending baseline is regenerated.
+
+The "Your map" group mirrors Home's FacetMapSection (`home.facetMap.*`): the All, Genres, Scenes
+and Labels chips (only the kinds present), twelve tiles on All, view all, and the Full, Genres only
+and Empty data control (one kind shows no chip row; empty renders nothing). The real section needs
+Listen's `@/` alias, which neither review host resolves, so the scene mounts the same views
+(GenreTileView, FacetBackdropView, MediaRail, SegmentedControl) through the shared
+`reviews/FacetTileReview.tsx` mirror of FacetTile, with fixture photos and local callbacks. The
+removed HomeGreeting (298c8f97b) is no longer part of the scene.
 
 ### 1BB Collection details and editors — second batch
 
@@ -309,6 +317,11 @@ No new shared component/foundation variant or catalogue hash is required for the
 | Genre detail       | FacetHeroView keeps PageHero background, original gradient and approved offset; genre counts use MonoLabel                                                                         | Actual hero/actions with local callbacks, zero counts, unchanged image authority; existing artist/album/show card grids are retained                 |
 | Decade/category    | BrowseDetailFrame composes PageHeader/BackLink/MonoLabel; real pages keep their ArtistCard/PlaylistCard grids                                                                      | Read states/zero counts/identity casing and Back; no simulated data fetches                                                                          |
 | Route/read state   | Exclusive browse selections preserve unrelated query values/hash; initial failures retry rather than masquerading as empty/not-found; cached content survives revalidation failure | Route-level tests and shared fixture callbacks, genuine404 remains distinct                                                                          |
+
+The Scene and label rooms group mirrors Explore's FacetRooms: Scenes and Labels sections of room
+tiles (cover, 2 to 4 photo mosaic, and tiles with no artists, no count and no backdrop) that open
+`/scenes/{slug}` and `/labels/{slug}`; the Empty read state hides both sections, heading included.
+It uses the same FacetTileReview mirror as the Home review.
 
 This batch covers R02 only. Artist, upcoming/show/release, Radio/Paths and future wheel/maps stay
 in their later1BC/H3 batches. The historical mockup is unchanged; no API/audio/preference writes

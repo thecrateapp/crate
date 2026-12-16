@@ -79,6 +79,7 @@ export function HomeSection() {
   const navigate = useNavigate();
   const { playAll } = usePlayerActions();
   const { sectionId } = useParams<{ sectionId: HomeSectionId }>();
+  // The limit is fixed; the facet-map section is capped at 24 server-side.
   const { data, loading, error, status, refetch } =
     useApi<HomeSectionDetailPayload>(
       sectionId ? `/api/me/home/sections/${sectionId}?limit=42` : null,

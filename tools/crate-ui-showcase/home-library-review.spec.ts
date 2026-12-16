@@ -18,7 +18,7 @@ for (const host of ["storybook", "standalone"] as const) {
           : "http://127.0.0.1:5186/review-1bb-home-library.html",
       );
       await expect(
-        page.getByRole("heading", { name: "Good evening, Alex" }),
+        page.getByRole("heading", { name: "Home and Library" }),
       ).toHaveCSS("font-family", /Bricolage Grotesque/);
       for (const text of [
         "84 plays",
@@ -59,6 +59,68 @@ for (const host of ["storybook", "standalone"] as const) {
       const follow = page.getByRole("button", { name: "Follow Chelsea Wolfe" });
       await follow.focus();
       await expect(page.getByRole("tooltip")).toHaveText("Follow");
+
+      // "Your map": All shows twelve of the interleaved tiles, the chips pick
+      // one kind, and each tile opens its own page.
+      const map = page.getByTestId("facet-map");
+      await expect(
+        map.getByRole("heading", { name: "Your map", exact: true }),
+      ).toBeVisible();
+      await expect(
+        map.getByText("Genres, scenes and labels, drawn from what you play."),
+      ).toBeVisible();
+      const mapTiles = map.locator('[data-variant="room"]');
+      await expect(mapTiles).toHaveCount(12);
+      const chips = map.getByRole("radiogroup", { name: "Your map" });
+      await expect(chips.getByRole("radio")).toHaveText([
+        "All",
+        "Genres",
+        "Scenes",
+        "Labels",
+      ]);
+      await expect(chips.getByRole("radio", { name: "All" })).toBeChecked();
+      await expect(
+        map.getByRole("button", { name: /^Genre\s*Hardcore\s*12 artists$/ }),
+      ).toBeVisible();
+      await chips.getByRole("radio", { name: "Scenes", exact: true }).click();
+      await expect(mapTiles).toHaveCount(5);
+      await expect(map.getByText("Scene", { exact: true })).toHaveCount(5);
+      await chips.getByRole("radio", { name: "Labels", exact: true }).click();
+      await expect(mapTiles).toHaveCount(4);
+      const heavenly = map.locator("article").filter({
+        has: page.getByRole("button", { name: /^Label\s*Heavenly$/ }),
+      });
+      await expect(heavenly).toHaveText("LabelHeavenly");
+      await expect(heavenly.locator("img")).toHaveCount(0);
+      await map.getByRole("button", { name: /Sub Pop/ }).click();
+      await expect(page.getByLabel("Fixture action")).toHaveText(
+        "/labels/sub-pop",
+      );
+      await chips.getByRole("radio", { name: "Genres", exact: true }).click();
+      await expect(mapTiles).toHaveCount(5);
+      await chips.getByRole("radio", { name: "All", exact: true }).click();
+      await expect(mapTiles).toHaveCount(12);
+      const mosaic = map
+        .locator("article")
+        .filter({
+          has: page.getByRole("button", { name: /^Genre\s*Post-punk/ }),
+        })
+        .locator("[data-mosaic-count]");
+      await expect(mosaic).toHaveAttribute("data-mosaic-count", "3");
+      await map.getByRole("button", { name: "View All", exact: true }).click();
+      await expect(page.getByLabel("Fixture action")).toHaveText(
+        "Open /home/sections/facet-map",
+      );
+      // One kind only: no chip row. Nothing at all: no section.
+      const data = page.getByRole("radiogroup", { name: "Map data" });
+      await data.getByRole("radio", { name: "Genres only" }).click();
+      await expect(map.getByRole("radiogroup")).toHaveCount(0);
+      await expect(mapTiles).toHaveCount(5);
+      await data.getByRole("radio", { name: "Empty" }).click();
+      await expect(map).toHaveCount(0);
+      await data.getByRole("radio", { name: "Full" }).click();
+      await expect(map).toBeVisible();
+
       const exports = page.getByRole("button", {
         name: "Export: Night music",
         exact: true,
