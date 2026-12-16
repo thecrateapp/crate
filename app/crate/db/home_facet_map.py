@@ -89,6 +89,8 @@ def _resolve_entities(
     candidates = ranked[: per_kind * 2]
     if not candidates:
         return []
+    # TEST_GAP: EXPLAIN ANALYZE of entity_tiles on production-shaped data is pending;
+    # pg_db tests only prove correctness on a tiny library.
     tiles = entity_tiles(kind, candidates, reviewed_only=True, session=session)
     return _first_resolved(candidates, tiles, per_kind)
 

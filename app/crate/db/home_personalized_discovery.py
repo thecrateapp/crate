@@ -44,6 +44,13 @@ from crate.db.releases import get_new_releases
 
 log = logging.getLogger(__name__)
 
+# Home context limits of the discovery payload (and of the facet-map section).
+_PAYLOAD_CONTEXT_LIMITS = {
+    "top_artist_limit": 28,
+    "top_album_limit": 12,
+    "top_genre_limit": 8,
+}
+
 
 def _build_home_recommended_tracks(
     user_id: int,
@@ -200,11 +207,13 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
         }
 
     if section_id == "facet-map":
+        # The Home payload's context limits, so "View all" ranks like the Home rail.
+        payload_context = get_cached_home_context(user_id, **_PAYLOAD_CONTEXT_LIMITS)
         return {
             "id": section_id,
             "title": "Your map",
             "subtitle": "Genres, scenes and labels you listen to",
-            "items": _safe_facet_map(user_id, context)[:limit],
+            "items": _safe_facet_map(user_id, payload_context)[:limit],
         }
 
     return None
@@ -247,9 +256,7 @@ def _precomputed_new_arrivals_mix(
 
 
 def build_home_discovery_payload(user_id: int) -> dict:
-    context = get_cached_home_context(
-        user_id, top_artist_limit=28, top_album_limit=12, top_genre_limit=8
-    )
+    context = get_cached_home_context(user_id, **_PAYLOAD_CONTEXT_LIMITS)
     top_albums = context["top_albums"]
     followed_names_lower = context["followed_names_lower"]
     followed = context["followed"]

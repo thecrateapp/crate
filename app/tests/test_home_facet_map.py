@@ -379,12 +379,30 @@ def test_facet_map_section_returns_the_sliced_map(monkeypatch):
     from crate.db import home_personalized_discovery as discovery
 
     _stub_discovery_payload(monkeypatch, discovery)
+    contexts = {
+        28: _context(followed=["Payload"]) | {"top_albums": [], "top_genres_lower": []},
+        84: _context(followed=["Section"]) | {"top_albums": [], "top_genres_lower": []},
+    }
+    monkeypatch.setattr(
+        discovery,
+        "get_cached_home_context",
+        lambda _user_id, *, top_artist_limit, **_kwargs: contexts[top_artist_limit],
+    )
     tiles = [_tile("scene", f"scene-{index}") for index in range(5)]
-    monkeypatch.setattr(discovery, "build_facet_map", lambda _context: tiles)
+    seen: list[dict] = []
+    monkeypatch.setattr(
+        discovery,
+        "build_facet_map",
+        lambda context: seen.append(context) or tiles,
+    )
 
-    section = discovery.get_home_section(7, "facet-map", limit=3)
+    section = discovery.get_home_section(7, "facet-map", limit=42)
+    sliced = discovery.get_home_section(7, "facet-map", limit=3)
 
-    assert section["items"] == tiles[:3]
+    assert section["items"] == tiles
+    assert sliced["items"] == tiles[:3]
+    # "View all" ranks from the Home payload's context, not the section's wider one.
+    assert seen == [contexts[28], contexts[28]]
 
 
 # ── PostgreSQL: genre tiles and slug round trips ─────────────────────
@@ -415,7 +433,9 @@ def _core_genre(
         ),
         {"slug": slug, "name": name, "cover_path": cover_path, "origin": origin},
     ).scalar_one()
-    for raw_slug in (slug, *raw_slugs):
+    # No self-alias here on purpose: the core seed writes the node's own slug as an
+    # alias, and the tests rely on that seeded row rather than a fixture copy of it.
+    for raw_slug in raw_slugs:
         session.execute(
             text(
                 """
