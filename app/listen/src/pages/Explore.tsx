@@ -21,6 +21,7 @@ import {
 import {
   ExploreCratePlaylists,
   ExploreFeatureCard,
+  FacetRooms,
   GenreExplorer,
   MoodBrowseSection,
 } from "./ExploreLandingSections";
@@ -138,6 +139,10 @@ function ExploreBrowse() {
               genres={filters.genres}
               onOpen={(genre) => navigate(genrePagePath(genre))}
             />
+
+            <FacetRooms kind="scene" tiles={explorePage?.scenes} />
+
+            <FacetRooms kind="label" tiles={explorePage?.labels} />
 
             <ExploreDecades
               decades={filters.decades}

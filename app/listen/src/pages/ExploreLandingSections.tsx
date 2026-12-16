@@ -11,6 +11,8 @@ import {
   type SystemPlaylist,
 } from "@/components/explore/explore-model";
 import { GenreTile } from "@/components/explore/GenreTile";
+import { FacetTile } from "@/components/facet/FacetTile";
+import type { FacetTileData } from "@/components/facet/facet-types";
 import { PlaylistCard } from "@/components/playlists/PlaylistCard";
 import { usePlayerActions } from "@/contexts/PlayerContext";
 import { api, resolveMaybeApiAssetUrl } from "@/lib/api";
@@ -136,6 +138,41 @@ export function GenreExplorer({
             />
           );
         })}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Scenes or labels as rooms, after the genre rooms. Hidden entirely, heading
+ * included, when the list is empty or absent (a cached bundle that predates it).
+ */
+export function FacetRooms({
+  kind,
+  tiles,
+}: {
+  kind: "scene" | "label";
+  tiles: FacetTileData[] | undefined;
+}) {
+  const { t } = useTranslation();
+  if (!tiles?.length) return null;
+  const section = kind === "scene" ? "scenes" : "labels";
+
+  return (
+    <section className="space-y-4">
+      <SectionHeader
+        title={t(`explore.facetRooms.${section}.title`)}
+        subtitle={t(`explore.facetRooms.${section}.subtitle`)}
+      />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {tiles.map((tile) => (
+          <FacetTile
+            key={`${tile.kind}:${tile.slug}`}
+            tile={tile}
+            variant="room"
+            kicker={t(`facet.kind.${kind}`)}
+          />
+        ))}
       </div>
     </section>
   );

@@ -1743,6 +1743,22 @@
     "sourceHash": "sha256:f30ff928a657926b25fbc24bba71e543a2b15a8ab5b48f8384b20307cc395d3c",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "explore.facetRooms.labels.subtitle": {
+    "sourceHash": "sha256:790f3215751c99c39cf7dc074a501ff238430cd53167379b4343ea966d34ebc0",
+    "reviewedAt": "2026-12-16T12:17:00.249Z"
+  },
+  "explore.facetRooms.labels.title": {
+    "sourceHash": "sha256:0d2dc87fde77872e3d606d1df0111a33c395bf21da005245324b2f2a5ea34e1c",
+    "reviewedAt": "2026-12-16T12:17:00.249Z"
+  },
+  "explore.facetRooms.scenes.subtitle": {
+    "sourceHash": "sha256:11fa490400f79eb587907c89f7ff8ed5b32744de1eab2efc529771759d01a573",
+    "reviewedAt": "2026-12-16T12:17:00.249Z"
+  },
+  "explore.facetRooms.scenes.title": {
+    "sourceHash": "sha256:5f5b315fc6f47708880e5e80e24feb48ee566f677a315a5fad60ac78fb915f01",
+    "reviewedAt": "2026-12-16T12:17:00.249Z"
+  },
   "explore.features.paths.subtitle": {
     "sourceHash": "sha256:45c73233301d0ff27117fabb214957caa66429b0f15a401978bd35de213a5050",
     "reviewedAt": "2026-07-07T15:39:22.141Z"

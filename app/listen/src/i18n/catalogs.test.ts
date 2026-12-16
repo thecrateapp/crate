@@ -218,6 +218,7 @@ const completedArtistAllFallbackAllowlist = new Set<string>([
 const fullyLocalizedExplorePrefixes = ["explore."] as const;
 const completedExploreFallbackAllowlist = new Set<string>([
   "explore.features.radio.title",
+  "explore.facetRooms.labels.title",
   "explore.moods.names.intense",
 ]);
 const fullyLocalizedServerSetupPrefixes = ["serverSetup."] as const;
