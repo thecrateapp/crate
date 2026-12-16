@@ -425,7 +425,14 @@ final class CrateNativePlaybackPluginTests: XCTestCase {
             error: { _ in }
         )!
         nonisolated(unsafe) let plugin = self.plugin!
-        DispatchQueue.global().async { plugin.addListener(call) }
+        // Wait for the bridge-queue call to return before draining the main queue it hops to;
+        // on a slow runner the global queue may not have run yet after two drains.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                plugin.addListener(call)
+                done.resume()
+            }
+        }
         await drainMainQueue()
         await drainMainQueue()
         XCTAssertTrue(call.keepAlive)
