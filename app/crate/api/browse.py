@@ -11,6 +11,7 @@ from crate.api.openapi_responses import AUTH_ERROR_RESPONSES
 from crate.api.schemas import BrowseExplorePageResponse
 from crate.db.cache_store import get_cache, set_cache
 from crate.db.home_builder_upcoming_artists import _build_recent_global_artists
+from crate.db.queries.entities import explore_entity_tiles
 from crate.db.queries.global_catalog import list_global_catalog_genres
 from crate.db.repositories.global_catalog_state import (
     catalog_serves_global,
@@ -83,7 +84,7 @@ def _explore_genres(local_genres: list[dict]) -> list[dict]:
 )
 def api_browse_explore_page(request: Request):
     user = _require_auth(request)
-    cache_key = f"listen:explore_page:v2:{user['id']}"
+    cache_key = f"listen:explore_page:v3:{user['id']}"
     cached = get_cache(cache_key, max_age_seconds=_EXPLORE_PAGE_CACHE_TTL_SECONDS)
     if cached is not None:
         return cached
@@ -95,11 +96,20 @@ def api_browse_explore_page(request: Request):
     except Exception:
         log.warning("Recent global artists unavailable for Explore", exc_info=True)
         recent_global_artists = []
+    try:
+        scenes = explore_entity_tiles("scene")
+        labels = explore_entity_tiles("label")
+    except Exception:
+        log.warning("Scene and label tiles unavailable for Explore", exc_info=True)
+        scenes = []
+        labels = []
     payload = {
         "filters": filters,
         "playlists": curated_playlists(request)[:8],
         "moods": api_browse_moods(request),
         "recent_global_artists": recent_global_artists,
+        "scenes": scenes,
+        "labels": labels,
     }
     set_cache(cache_key, payload, ttl=_EXPLORE_PAGE_CACHE_TTL_SECONDS)
     return payload

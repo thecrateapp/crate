@@ -374,3 +374,83 @@ class TestExploreSearchContract:
             assert data["albums"][0]["name"] == "Jane Doe"
             assert data["albums"][0]["artist"] == "Converge"
             assert data["tracks"][0]["title"] == "Concubine"
+
+
+class TestExploreEntityTiles:
+    def test_explore_page_includes_reviewed_scenes_and_labels(self, test_app):
+        scene = {
+            "kind": "scene",
+            "slug": "canterbury-scene",
+            "name": "Canterbury Scene",
+            "artist_count": 5,
+            "cover_url": "/api/scenes/canterbury-scene/cover?size=640&format=webp",
+            "top_artist_ids": [3, 2],
+        }
+        label = {
+            "kind": "label",
+            "slug": "warp",
+            "name": "Warp",
+            "artist_count": 4,
+            "cover_url": None,
+            "top_artist_ids": [],
+        }
+        cache_keys: list[str] = []
+
+        def fake_tiles(kind, **_kwargs):
+            return [scene] if kind == "scene" else [label]
+
+        def fake_get_cache(key, **_kwargs):
+            cache_keys.append(key)
+            return None
+
+        with (
+            patch(
+                "crate.api.browse.api_browse_filters",
+                return_value={
+                    "genres": [],
+                    "countries": [],
+                    "decades": [],
+                    "formats": [],
+                },
+            ),
+            patch("crate.api.browse.curated_playlists", return_value=[]),
+            patch("crate.api.browse.api_browse_moods", return_value=[]),
+            patch("crate.api.browse._build_recent_global_artists", return_value=[]),
+            patch("crate.api.browse.explore_entity_tiles", side_effect=fake_tiles),
+            patch("crate.api.browse.get_cache", side_effect=fake_get_cache),
+            patch("crate.api.browse.set_cache"),
+        ):
+            resp = test_app.get("/api/browse/explore-page")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["scenes"] == [scene]
+        assert data["labels"] == [label]
+        assert cache_keys and cache_keys[0].startswith("listen:explore_page:v3:")
+
+    def test_explore_page_falls_back_to_empty_entity_tiles(self, test_app):
+        with (
+            patch(
+                "crate.api.browse.api_browse_filters",
+                return_value={
+                    "genres": [],
+                    "countries": [],
+                    "decades": [],
+                    "formats": [],
+                },
+            ),
+            patch("crate.api.browse.curated_playlists", return_value=[]),
+            patch("crate.api.browse.api_browse_moods", return_value=[]),
+            patch("crate.api.browse._build_recent_global_artists", return_value=[]),
+            patch(
+                "crate.api.browse.explore_entity_tiles",
+                side_effect=RuntimeError("db down"),
+            ),
+            patch("crate.api.browse.get_cache", return_value=None),
+            patch("crate.api.browse.set_cache"),
+        ):
+            resp = test_app.get("/api/browse/explore-page")
+
+        assert resp.status_code == 200
+        assert resp.json()["scenes"] == []
+        assert resp.json()["labels"] == []

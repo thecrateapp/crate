@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from crate.db.tx import read_scope
 from crate.entities import slugify_entity
+from crate.entity_covers import entity_cover_public_url
 
 EntityKind = Literal["scene", "label"]
 _KINDS: tuple[EntityKind, ...] = ("scene", "label")
@@ -18,6 +19,9 @@ _PRIORITY = "CASE assignment.source WHEN 'manual' THEN 0 WHEN 'seed' THEN 1 WHEN
 # Member ordering shared by the members page and the related-entity top artists.
 _MEMBER_ORDER = "artist.album_count DESC NULLS LAST, artist.name, artist.id"
 _TOP_RELATED_ARTISTS = 4
+# Explore tiles: reviewed entities with at least this many artists, at most this many per kind.
+EXPLORE_ENTITY_MIN_ARTISTS = 3
+EXPLORE_ENTITY_LIMIT = 8
 # Relation fields on a detail row and the kind of entity each one points at.
 RELATED_ENTITY_FIELDS: dict[EntityKind, dict[str, EntityKind]] = {
     "scene": {"broader": "scene", "narrower": "scene", "anchors": "label"},
@@ -302,6 +306,79 @@ def summarize_related_entities(
             "top_artist_ids": list(row["top_artist_ids"] or []),
         }
     return summaries
+
+
+def entity_tiles(
+    kind: EntityKind,
+    slugs: Sequence[str],
+    *,
+    reviewed_only: bool = True,
+    session: Session | None = None,
+) -> dict[str, dict]:
+    """Tile payloads for the existing (and, by default, reviewed) entities among ``slugs``.
+
+    Each tile is ``{kind, slug, name, artist_count, cover_url, top_artist_ids}``. Missing
+    slugs are omitted. One select for the entity rows and one
+    ``summarize_related_entities`` call for every surviving slug.
+    """
+    table = _entity_table(kind)
+    wanted = list(dict.fromkeys(slugs))
+    if not wanted:
+        return {}
+    with _read(session) as current:
+        rows = (
+            current.execute(
+                text(f"""
+                SELECT entity.slug, entity.name
+                FROM {table} entity
+                WHERE entity.slug = ANY(:slugs)
+                  AND (NOT :reviewed_only OR entity.reviewed)
+            """),
+                {"slugs": wanted, "reviewed_only": reviewed_only},
+            )
+            .mappings()
+            .all()
+        )
+        names = {row["slug"]: row["name"] for row in rows}
+        if not names:
+            return {}
+        summaries = summarize_related_entities(kind, list(names), session=current)
+    return {
+        slug: {
+            "kind": kind,
+            "slug": slug,
+            "name": name,
+            "artist_count": summaries[slug]["artist_count"],
+            "cover_url": entity_cover_public_url(kind, slug)
+            if summaries[slug]["cover_path"]
+            else None,
+            "top_artist_ids": list(summaries[slug]["top_artist_ids"]),
+        }
+        for slug, name in names.items()
+    }
+
+
+def explore_entity_tiles(
+    kind: EntityKind,
+    *,
+    min_artists: int = EXPLORE_ENTITY_MIN_ARTISTS,
+    limit: int = EXPLORE_ENTITY_LIMIT,
+    session: Session | None = None,
+) -> list[dict]:
+    """Reviewed entities of ``kind`` for the Explore bundle, biggest first."""
+    table = _entity_table(kind)
+    with _read(session) as current:
+        slugs = list(
+            current.execute(
+                text(f"SELECT entity.slug FROM {table} entity WHERE entity.reviewed")
+            ).scalars()
+        )
+        tiles = entity_tiles(kind, slugs, session=current)
+    ranked = [tile for tile in tiles.values() if tile["artist_count"] >= min_artists]
+    ranked.sort(
+        key=lambda tile: (-tile["artist_count"], tile["name"].casefold(), tile["slug"])
+    )
+    return ranked[:limit]
 
 
 def _related_items(value: object) -> list[dict]:
