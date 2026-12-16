@@ -2111,6 +2111,34 @@
     "sourceHash": "sha256:26e451ee1f748cffbe437bd547fdf19fbb376a58dd7759fb221d5647907f89c2",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "home.facetMap.chips.all": {
+    "sourceHash": "sha256:39a4f0fabb242c3066d96d7fd5ed7acdab6ec9a9aac4e8b919d6c5e9d15b9da0",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
+  "home.facetMap.chips.genre": {
+    "sourceHash": "sha256:e23beda1cd002a0a9623f6ddd1b7007468b472b26facd1452142ca3039ad3f74",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
+  "home.facetMap.chips.label": {
+    "sourceHash": "sha256:dba774a2ae2e23b58303cfa3862885809d5e2f9de0b8f4237ef96c3531010e44",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
+  "home.facetMap.chips.scene": {
+    "sourceHash": "sha256:c043e9ffda44dd4ccf2af1233f0121f33ee5f5d1db051100d4eb1555b1f0f040",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
+  "home.facetMap.empty": {
+    "sourceHash": "sha256:e0dc9a92b5e7519e97cc17f148825d45daf4d2f2304e17b8292742084e15080e",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
+  "home.facetMap.subtitle": {
+    "sourceHash": "sha256:3c52dad644bb8c60245a41e6506d0bb21e5d7b6119d863134e13b91f6f79c696",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
+  "home.facetMap.title": {
+    "sourceHash": "sha256:8d69696bfdeb81361939e21c3ddd92128984eb2a84f6d51ea8a21b42158d2b8e",
+    "reviewedAt": "2026-12-16T12:21:43.535Z"
+  },
   "home.hero.featuredArtist": {
     "sourceHash": "sha256:2d66e581be9ad0616936cbacd67e98584ce9e09fddc04e4e942295fee85c4ca1",
     "reviewedAt": "2026-10-07T13:21:25.887Z"

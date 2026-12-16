@@ -1,3 +1,4 @@
+import type { FacetTileData } from "@/components/facet/facet-types";
 import type {
   HomeDiscoveryPayload,
   HomeHeroArtist,
@@ -19,6 +20,7 @@ export interface HomePageViewModel {
   currentDiscovery: HomeDiscoveryPayload;
   heroes: HomeHeroArtist[];
   recentGlobalArtists: HomeDiscoveryPayload["recent_global_artists"];
+  facetMap: FacetTileData[];
   upcoming: HomeDiscoveryPayload["upcoming"];
   replay: ReplayMix | undefined;
   replayMonth: string | undefined;
@@ -54,6 +56,7 @@ export function buildHomePageViewModel(
     currentDiscovery,
     heroes,
     recentGlobalArtists: currentDiscovery.recent_global_artists || [],
+    facetMap: currentDiscovery.facet_map || [],
     upcoming,
     replay,
     replayMonth,

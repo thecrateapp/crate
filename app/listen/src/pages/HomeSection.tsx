@@ -10,6 +10,11 @@ import { notify } from "@crate/ui/lib/notify";
 import { AlbumCard } from "@/components/cards/AlbumCard";
 import { ArtistCard } from "@/components/cards/ArtistCard";
 import { TrackRow, type TrackRowData } from "@/components/cards/TrackRow";
+import { FacetTile } from "@/components/facet/FacetTile";
+import {
+  facetKindKickerKey,
+  facetTileKey,
+} from "@/components/home/HomeFacetMap";
 import { CrateLoader } from "@/components/ui/CrateLoader";
 import {
   CoreTracksPlaylistCard,
@@ -223,7 +228,11 @@ export function HomeSection() {
           variant="panel"
           icon={null}
           title={t("home.section.empty.title")}
-          message={t("home.section.empty.description")}
+          message={
+            data.id === "facet-map"
+              ? t("home.facetMap.empty")
+              : t("home.section.empty.description")
+          }
         />
       ) : null}
 
@@ -343,6 +352,19 @@ export function HomeSection() {
               subtitle={t("common.playCount", { count: artist.play_count })}
               layout="grid"
               fillGrid
+            />
+          ))}
+        </MediaGrid>
+      ) : null}
+
+      {data.id === "facet-map" ? (
+        <MediaGrid>
+          {data.items.map((tile) => (
+            <FacetTile
+              key={facetTileKey(tile)}
+              tile={tile}
+              variant="room"
+              kicker={t(facetKindKickerKey(tile.kind))}
             />
           ))}
         </MediaGrid>
