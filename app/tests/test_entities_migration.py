@@ -1,6 +1,7 @@
 from importlib import import_module
 
 import pytest
+from crate.db.schema_sections.activity_v185 import drop_user_facet_stats_v185_schema
 from crate.db.tx import transaction_scope
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -285,7 +286,10 @@ def test_downgrade_restores_v180_view(pg_db, monkeypatch):
             {"artist": artist, "scene": scene},
         )
         migration = import_module(MODULE)
-        monkeypatch.setattr(migration, "op", SessionExecutor(session))
+        executor = SessionExecutor(session)
+        # Alembic downgrades the later revisions first; 185 references labels.
+        drop_user_facet_stats_v185_schema(executor)
+        monkeypatch.setattr(migration, "op", executor)
         migration.downgrade()
         view = session.execute(
             text("SELECT pg_get_viewdef('artist_facet_assignments'::regclass)")
@@ -307,6 +311,7 @@ def legacy_entities(pg_db):
 
     with transaction_scope() as session:
         executor = SessionExecutor(session)
+        drop_user_facet_stats_v185_schema(executor)
         drop_entities_v183_schema(executor)
         create_entity_tables_v183(executor)
         yield session, executor

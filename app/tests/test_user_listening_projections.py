@@ -11,7 +11,14 @@ from crate.db.repositories.user_library_aggregate_runner import (
 )
 from crate.db.tx import read_scope, transaction_scope
 from tests.conftest import PG_AVAILABLE
-from tests.stats_history import seed_listening_history
+from tests.stats_history import (
+    FACET_MBID,
+    catalog_label,
+    hybrid_tag,
+    seed_listening_history,
+    seed_stats_facets,
+    tag_artists,
+)
 
 pytestmark = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
 
@@ -25,6 +32,8 @@ _TABLES = {
     "user_artist_stats": "stat_window, artist_name",
     "user_album_stats": "stat_window, entity_key",
     "user_genre_stats": "stat_window, genre_name",
+    "user_scene_stats": "stat_window, scene_id",
+    "user_label_stats": "stat_window, label_id",
 }
 
 
@@ -94,7 +103,9 @@ def _play(pg_db, track_id: int, ended_at: str, seconds: float = 200.0, n: int = 
 def test_incremental_refresh_matches_a_full_rebuild(pg_db):
     _set_timezone("Europe/Madrid")
     history = seed_listening_history(events=600, days=90)
+    seed_stats_facets()
     recompute_user_listening_aggregates(1)
+    assert _snapshot()["user_scene_stats"] and _snapshot()["user_label_stats"]
 
     track_a, track_b = history.track_ids[0], history.track_ids[5]
     for n, ended_at in enumerate(
@@ -281,3 +292,247 @@ def test_refresh_survives_tracks_removed_from_the_library(pg_db):
             {"id": removed},
         ).scalar_one()
     assert stale == 0
+
+
+_METRICS = (
+    "play_count",
+    "complete_play_count",
+    "minutes_listened",
+    "first_played_at",
+    "last_played_at",
+)
+
+
+def _artist_ids(*names: str) -> list[int]:
+    with read_scope() as session:
+        ids = dict(
+            session.execute(
+                text("SELECT name, id FROM library_artists WHERE name = ANY(:names)"),
+                {"names": list(names)},
+            ).all()
+        )
+    return [ids[name] for name in names]
+
+
+def _artist_track(artist: str, offset: int = 0) -> int:
+    with read_scope() as session:
+        return session.execute(
+            text(
+                "SELECT id FROM library_tracks WHERE artist = :artist "
+                "ORDER BY id OFFSET :offset LIMIT 1"
+            ),
+            {"artist": artist, "offset": offset},
+        ).scalar_one()
+
+
+def _recent(days_ago: int) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    moment = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return moment.replace(microsecond=0).isoformat()
+
+
+def _facet_rows(kind: str) -> dict[tuple[str, str], tuple]:
+    with read_scope() as session:
+        rows = session.execute(
+            text(f"""
+                SELECT entity.slug, stats.stat_window, stats.play_count,
+                       stats.complete_play_count, stats.minutes_listened,
+                       stats.first_played_at, stats.last_played_at, stats.artist_count
+                FROM user_{kind}_stats stats
+                JOIN {kind}s entity ON entity.id = stats.{kind}_id
+                WHERE stats.user_id = 1
+            """)
+        ).all()
+    return {
+        (row[0], row[1]): (row[2], row[3], round(row[4], 6), row[5], row[6], row[7])
+        for row in rows
+    }
+
+
+def _expected(members: dict[str, list[str]]) -> dict[tuple[str, str], tuple]:
+    """Oracle: each window's artist stats summed over the entity's distinct members."""
+    with read_scope() as session:
+        rows = (
+            session.execute(
+                text(
+                    f"SELECT stat_window, artist_name, {', '.join(_METRICS)} "
+                    "FROM user_artist_stats WHERE user_id = 1"
+                )
+            )
+            .mappings()
+            .all()
+        )
+    expected = {}
+    for slug, names in members.items():
+        for window in sorted({row["stat_window"] for row in rows}):
+            heard = [
+                row
+                for row in rows
+                if row["stat_window"] == window and row["artist_name"] in set(names)
+            ]
+            if not heard:
+                continue
+            expected[(slug, window)] = (
+                sum(row["play_count"] for row in heard),
+                sum(row["complete_play_count"] for row in heard),
+                round(sum(row["minutes_listened"] for row in heard), 6),
+                min(row["first_played_at"] for row in heard),
+                max(row["last_played_at"] for row in heard),
+                len(heard),
+            )
+    return expected
+
+
+def test_scene_rollup_counts_plays_and_distinct_artists_per_window(pg_db):
+    from crate.db.repositories.entities import assign_artist, create_entity
+
+    _set_timezone("UTC")
+    seed_listening_history(events=400, days=400)
+    # Dredg's plays carry a name that is not in library_artists: the name
+    # bridge drops them, so Dredg is a member nobody has heard.
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE user_play_events SET artist = 'Dredg Live' WHERE artist = 'Dredg'"
+            )
+        )
+    _play(pg_db, _artist_track("Converge"), _recent(1))
+    converge, birds, dredg = _artist_ids("Converge", "Birds In Row", "Dredg")
+    create_entity("scene", {"name": "Scene One", "kind": "collective"}, source="manual")
+    create_entity("scene", {"name": "Scene Two", "kind": "collective"}, source="manual")
+    for artist in (converge, birds, dredg):
+        assign_artist("scene", artist, "scene-one", source="manual")
+    assign_artist("scene", converge, "scene-two", source="manual")
+
+    recompute_user_listening_aggregates(1)
+
+    rows = _facet_rows("scene")
+    assert rows == _expected(
+        {
+            "scene-one": ["Converge", "Birds In Row", "Dredg"],
+            "scene-two": ["Converge"],
+        }
+    )
+    assert rows[("scene-one", "all_time")][5] == 2
+    assert rows[("scene-two", "all_time")][5] == 1
+    assert rows[("scene-one", "7d")][0] == rows[("scene-two", "7d")][0] == 1
+    assert {window for _slug, window in rows} >= {"7d", "90d", "365d", "all_time"}
+
+
+def test_label_rollup_uses_the_label_view_branches(pg_db):
+    from crate.db.repositories.entities import assign_artist, create_entity
+
+    _set_timezone("UTC")
+    seed_listening_history(events=400, days=400)
+    converge, birds, curse = _artist_ids("Converge", "Birds In Row", "Black Curse")
+    create_entity("label", {"name": "Three Ways"}, source="manual")
+    # Converge is a member three times (stored, tag, catalog); each other
+    # artist arrives through one branch only.
+    assign_artist("label", converge, "three-ways", source="manual")
+    hybrid_tag("three-ways-tag", label="three-ways")
+    tag_artists("three-ways-tag", [converge, birds])
+    catalog_label(converge, "three-ways", FACET_MBID)
+    with transaction_scope() as session:
+        session.execute(
+            text("""
+                INSERT INTO library_artist_catalog_facets
+                    (artist_id, dimension, slug, name, confidence, active,
+                     catalog_version, label_mbid)
+                VALUES (:artist, 'label', 'three-ways', 'Three Ways', 'high', true,
+                        'fixture', :mbid)
+            """),
+            {"artist": curse, "mbid": FACET_MBID},
+        )
+
+    recompute_user_listening_aggregates(1)
+
+    rows = _facet_rows("label")
+    assert rows == _expected(
+        {"three-ways": ["Converge", "Birds In Row", "Black Curse"]}
+    )
+    assert rows[("three-ways", "all_time")][5] == 3
+
+
+def test_rollup_rows_vanish_when_the_entity_is_deleted(pg_db):
+    from crate.db.repositories.entities import (
+        assign_artist,
+        create_entity,
+        delete_entity,
+        unassign_artist,
+    )
+
+    seed_listening_history(events=200, days=200)
+    (converge,) = _artist_ids("Converge")
+    create_entity(
+        "scene", {"name": "Gone Scene", "kind": "collective"}, source="manual"
+    )
+    create_entity("label", {"name": "Gone Label"}, source="manual")
+    assign_artist("scene", converge, "gone-scene", source="manual")
+    assign_artist("label", converge, "gone-label", source="manual")
+    recompute_user_listening_aggregates(1)
+    assert _facet_rows("scene") and _facet_rows("label")
+
+    for kind, slug in (("scene", "gone-scene"), ("label", "gone-label")):
+        unassign_artist(kind, converge, slug)
+        delete_entity(kind, slug)
+
+    with read_scope() as session:
+        left = session.execute(
+            text(
+                "SELECT (SELECT count(*) FROM user_scene_stats) "
+                "+ (SELECT count(*) FROM user_label_stats)"
+            )
+        ).scalar_one()
+    assert left == 0
+
+
+def test_removed_track_updates_the_facet_rollups(pg_db):
+    _set_timezone("UTC")
+    seed_listening_history(events=300, days=120)
+    seed_stats_facets()
+    recompute_user_listening_aggregates(1)
+    before = _facet_rows("scene")[("boston-hardcore", "all_time")]
+
+    with transaction_scope() as session:
+        session.execute(
+            text("DELETE FROM library_tracks WHERE id = :id"),
+            {"id": _artist_track("Converge")},
+        )
+    _play(pg_db, _artist_track("Converge"), _recent(2))
+
+    assert refresh_user_listening_aggregates(1)["mode"] == "incremental"
+    incremental = _facet_snapshot()
+    after = _facet_rows("scene")
+    # The removed track's plays keep counting: the artist name is the bridge.
+    assert after[("boston-hardcore", "all_time")][0] == before[0] + 1
+    assert after[("boston-hardcore", "7d")][0] == 1
+
+    recompute_user_listening_aggregates(1)
+    assert _facet_snapshot() == incremental
+
+
+def _facet_snapshot() -> dict:
+    # Only the facet rollups and their source: a full rebuild re-resolves the
+    # genre of a removed track's old plays, which the incremental path keeps.
+    snapshot = _snapshot()
+    return {
+        table: snapshot[table]
+        for table in ("user_artist_stats", "user_scene_stats", "user_label_stats")
+    }
+
+
+def test_rebuilding_one_user_twice_in_one_transaction_keeps_the_rollups(pg_db):
+    from crate.db.repositories.user_library_aggregate_runner import (
+        recompute_users_listening_aggregates_in_session,
+    )
+
+    seed_listening_history(events=200, days=200)
+    seed_stats_facets()
+    recompute_user_listening_aggregates(1)
+    built = _snapshot()
+
+    with transaction_scope() as session:
+        recompute_users_listening_aggregates_in_session(session, [1, 1])
+
+    assert _snapshot() == built

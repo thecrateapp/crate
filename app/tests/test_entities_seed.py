@@ -179,6 +179,9 @@ def test_import_shipped_vocabulary_in_empty_library(pg_db):
 
 
 def test_can_preseed_revision_182_without_changing_legacy_view(pg_db, tmp_path):
+    from crate.db.schema_sections.activity_v185 import (
+        drop_user_facet_stats_v185_schema,
+    )
     from crate.db.schema_sections.entities_v183 import (
         create_entities_v183_schema,
         drop_entities_v183_schema,
@@ -189,6 +192,7 @@ def test_can_preseed_revision_182_without_changing_legacy_view(pg_db, tmp_path):
 
     with transaction_scope() as session:
         executor = SessionExecutor(session)
+        drop_user_facet_stats_v185_schema(executor)
         drop_entities_v183_schema(executor)
         session.execute(text("UPDATE alembic_version SET version_num = '182'"))
         artist = insert_artist(session)

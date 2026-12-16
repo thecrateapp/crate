@@ -1,0 +1,105 @@
+"""Migration 185 replays its schema section and the bootstrap builds the same tables."""
+
+from importlib import import_module
+
+import pytest
+from sqlalchemy import text
+
+from crate.db.tx import read_scope
+from tests.conftest import PG_AVAILABLE
+from tests.test_listening_projection_migrations import RecordingExecutor
+
+MODULE = "crate.db.migrations.versions.185_user_facet_stats"
+
+
+def test_migration_replays_the_schema_section(monkeypatch):
+    from crate.db.schema_sections.activity_v185 import (
+        create_user_facet_stats_v185_schema,
+    )
+
+    migration = import_module(MODULE)
+    migrated, section = RecordingExecutor(), RecordingExecutor()
+    monkeypatch.setattr(migration, "op", migrated)
+
+    migration.upgrade()
+    create_user_facet_stats_v185_schema(section)
+
+    assert migrated.statements == section.statements
+    sql = "\n".join(section.statements)
+    for kind in ("scene", "label"):
+        assert f"CREATE TABLE IF NOT EXISTS user_{kind}_stats" in sql
+        assert (
+            f"{kind}_id INTEGER NOT NULL REFERENCES {kind}s(id) ON DELETE CASCADE"
+        ) in sql
+        assert f"PRIMARY KEY (user_id, stat_window, {kind}_id)" in sql
+        assert (
+            f"CREATE INDEX IF NOT EXISTS idx_user_{kind}_stats_lookup "
+            f"ON user_{kind}_stats(user_id, stat_window, play_count DESC)"
+        ) in section.statements
+    assert "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE" in sql
+    assert "artist_count INTEGER NOT NULL DEFAULT 0" in sql
+
+
+def test_bootstrap_runs_the_section_after_the_entity_tables():
+    from crate.db.schema_bootstrap import create_schema
+    from crate.db.schema_sections.activity_v185 import (
+        create_user_facet_stats_v185_schema,
+    )
+
+    bootstrap, section = RecordingExecutor(), RecordingExecutor()
+    create_schema(bootstrap)
+    create_user_facet_stats_v185_schema(section)
+
+    assert all(statement in bootstrap.statements for statement in section.statements)
+    scenes = next(
+        index
+        for index, statement in enumerate(bootstrap.statements)
+        if statement.startswith("CREATE TABLE IF NOT EXISTS scenes")
+    )
+    first = bootstrap.statements.index(section.statements[0])
+    assert first > scenes
+
+
+def test_downgrade_drops_both_rollups(monkeypatch):
+    migration = import_module(MODULE)
+    recorder = RecordingExecutor()
+    monkeypatch.setattr(migration, "op", recorder)
+
+    migration.downgrade()
+
+    assert recorder.statements == [
+        "DROP TABLE IF EXISTS user_label_stats",
+        "DROP TABLE IF EXISTS user_scene_stats",
+    ]
+
+
+def test_revisions():
+    migration = import_module(MODULE)
+    assert (migration.revision, migration.down_revision) == ("185", "184")
+
+
+@pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
+def test_migrated_head_has_both_rollups_keyed_by_entity(pg_db):
+    with read_scope() as session:
+        rows = session.execute(
+            text("""
+                SELECT table_name, column_name FROM information_schema.columns
+                WHERE table_name IN ('user_scene_stats', 'user_label_stats')
+                ORDER BY table_name, ordinal_position
+            """)
+        ).all()
+    columns: dict[str, list[str]] = {}
+    for table, column in rows:
+        columns.setdefault(table, []).append(column)
+    metrics = [
+        "play_count",
+        "complete_play_count",
+        "minutes_listened",
+        "first_played_at",
+        "last_played_at",
+        "artist_count",
+    ]
+    assert columns == {
+        "user_label_stats": ["user_id", "stat_window", "label_id", *metrics],
+        "user_scene_stats": ["user_id", "stat_window", "scene_id", *metrics],
+    }

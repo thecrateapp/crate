@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import event
 
 from tests.conftest import PG_AVAILABLE
-from tests.stats_history import seed_listening_history
+from tests.stats_history import seed_listening_history, seed_stats_facets
 
 pytestmark = [
     pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available"),
@@ -75,6 +75,7 @@ def test_stats_projection_baseline(pg_db):
     results: dict = {"events": events}
     with _measure("seed", results):
         seed_listening_history(events=events, days=4 * 365)
+        seed_stats_facets()
     with _measure("rebuild_projections", results):
         recompute_user_listening_aggregates(1)
     _mark_recent_day_dirty()

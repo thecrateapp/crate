@@ -29,7 +29,7 @@ def test_covers_migration_matches_bootstrap(monkeypatch):
     create_schema(bootstrap)
 
     assert migrated.statements == section.statements
-    assert section.statements == bootstrap.statements[-len(section.statements) :]
+    assert all(statement in bootstrap.statements for statement in section.statements)
     sql = "\n".join(migrated.statements)
     assert "ALTER TABLE scenes ADD COLUMN IF NOT EXISTS cover_path TEXT" in sql
     assert "ALTER TABLE labels ADD COLUMN IF NOT EXISTS cover_path TEXT" in sql

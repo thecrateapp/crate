@@ -431,6 +431,75 @@ _WINDOW_STATS_SQL = (
 )
 
 
+_FACET_KINDS = ("scene", "label")
+
+
+def _rebuild_facet_stats(session, user_id: int) -> None:
+    """Scene and label rollups from every window's just-rebuilt artist stats.
+
+    The artist name is the bridge to ``library_artists``, as in every other
+    rollup. The assignment views (stored, tag-derived and catalog rows) cannot
+    use an index on the entity id, so each is read once per refresh, restricted
+    to the user's heard artists, and the result serves all windows. One artist
+    can reach an entity through several branches, so the membership is
+    deduplicated before the metrics are summed.
+
+    TEST_GAP: the bench library has six artists; the cost of the tag branch
+    (``artist_raw_tag_assignments_v183`` over ~1,050 artists) needs an
+    ``EXPLAIN ANALYZE`` on a production-size dataset, recorded in the PR.
+    """
+    artist_ids = list(
+        session.execute(
+            text(
+                """
+                SELECT artist.id
+                FROM user_artist_stats stats
+                JOIN library_artists artist ON artist.name = stats.artist_name
+                WHERE stats.user_id = :user_id AND stats.stat_window = 'all_time'
+                """
+            ),
+            {"user_id": user_id},
+        ).scalars()
+    )
+    params = {"user_id": user_id, "artist_ids": artist_ids}
+    for kind in _FACET_KINDS:
+        session.execute(
+            text(f"DELETE FROM user_{kind}_stats WHERE user_id = :user_id"), params
+        )
+        if not artist_ids:
+            continue
+        session.execute(
+            text(
+                f"""
+                WITH membership AS MATERIALIZED (
+                    SELECT DISTINCT artist.name AS artist_name,
+                           assignment.{kind}_id AS entity_id
+                    FROM artist_{kind}_assignments assignment
+                    JOIN library_artists artist ON artist.id = assignment.artist_id
+                    WHERE assignment.artist_id = ANY(:artist_ids)
+                )
+                INSERT INTO user_{kind}_stats (
+                    user_id, stat_window, {kind}_id, play_count, complete_play_count,
+                    minutes_listened, first_played_at, last_played_at, artist_count
+                )
+                SELECT
+                    :user_id, stats.stat_window, membership.entity_id,
+                    SUM(stats.play_count)::INTEGER,
+                    SUM(stats.complete_play_count)::INTEGER,
+                    SUM(stats.minutes_listened), MIN(stats.first_played_at),
+                    MAX(stats.last_played_at),
+                    COUNT(DISTINCT stats.artist_name)::INTEGER
+                FROM membership
+                JOIN user_artist_stats stats
+                  ON stats.artist_name = membership.artist_name
+                WHERE stats.user_id = :user_id
+                GROUP BY stats.stat_window, membership.entity_id
+                """
+            ),
+            params,
+        )
+
+
 def local_today(tz: str) -> date:
     return datetime.now(ZoneInfo(tz)).date()
 
@@ -482,6 +551,9 @@ def _rebuild_window_stats(session, user_id: int, tz: str) -> None:
                 params,
             )
             session.execute(text(insert_sql.format(cutoff="".join(clauses))), params)
+    # After every window's artist stats, including all_time, which names the
+    # heard artists the facet membership is read for.
+    _rebuild_facet_stats(session, user_id)
 
 
 def _save_state(session, user_id: int, tz: str, *, rebuilt: bool) -> None:
