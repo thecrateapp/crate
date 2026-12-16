@@ -85,14 +85,17 @@ def _rank_entities(
 def _resolve_entities(
     kind: str, ranked: list[str], per_kind: int, *, session: Session
 ) -> list[dict]:
-    """The first ``per_kind`` reviewed tiles among the top ``per_kind * 2`` slugs."""
-    candidates = ranked[: per_kind * 2]
-    if not candidates:
+    """The first ``per_kind`` reviewed tiles in rank order.
+
+    Every ranked slug is looked up in one read: unreviewed entities, and catalog labels
+    with no entity row, can fill any number of top ranks above the reviewed ones.
+    """
+    if not ranked:
         return []
     # TEST_GAP: EXPLAIN ANALYZE of entity_tiles on production-shaped data is pending;
     # pg_db tests only prove correctness on a tiny library.
-    tiles = entity_tiles(kind, candidates, reviewed_only=True, session=session)
-    return _first_resolved(candidates, tiles, per_kind)
+    tiles = entity_tiles(kind, ranked, reviewed_only=True, session=session)
+    return _first_resolved(ranked, tiles, per_kind)
 
 
 def _first_resolved(

@@ -90,6 +90,34 @@ describe("HomeSection", () => {
     expect(screen.getByText("Section not found")).toBeInTheDocument();
   });
 
+  it("titles the facet map from the catalog, not the server strings", () => {
+    vi.mocked(useApi).mockReturnValue({
+      data: {
+        id: "facet-map",
+        title: "Server English title",
+        subtitle: "Server English subtitle",
+        items: [],
+      },
+      loading: false,
+      error: null,
+      status: 200,
+      refetch: vi.fn(),
+    });
+
+    renderSection("facet-map");
+
+    expect(
+      screen.getByRole("heading", { name: "Your map" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Genres, scenes and labels, drawn from what you play."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Server English title")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Server English subtitle"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the map empty state when the section has no items", () => {
     vi.mocked(useApi).mockReturnValue({
       data: {

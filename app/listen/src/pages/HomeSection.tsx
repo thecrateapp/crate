@@ -220,8 +220,10 @@ export function HomeSection() {
         back={
           <BackLink label={t("common.back")} onClick={() => navigate(-1)} />
         }
-        title={data.title}
-        subtitle={data.subtitle}
+        title={data.id === "facet-map" ? t("home.facetMap.title") : data.title}
+        subtitle={
+          data.id === "facet-map" ? t("home.facetMap.subtitle") : data.subtitle
+        }
       />
 
       {!data.items.length ? (

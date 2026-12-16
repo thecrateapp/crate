@@ -218,12 +218,12 @@ def test_each_kind_capped_at_eight(monkeypatch):
     }
     assert by_kind["genre"] == [f"genre-{index:02d}" for index in range(8)]
     assert by_kind["label"] == [f"label-{index:02d}" for index in range(8)]
-    # The first four scenes are unreviewed: the 16 candidates still fill 8 tiles,
-    # and only per_kind * 2 of the 20 ranked scenes are looked up.
+    # The first four scenes are unreviewed: the whole ranked list is looked up in one
+    # read, so the reviewed ones below them still fill 8 tiles.
     assert by_kind["scene"] == [f"scene-{index:02d}" for index in range(4, 12)]
     assert len(items) == 24
     scene_lookup = next(call for call in calls["entity"] if call[0] == "scene")
-    assert len(scene_lookup[1]) == 16
+    assert len(scene_lookup[1]) == 20
 
 
 def test_empty_context_returns_empty_list(monkeypatch):
@@ -286,7 +286,15 @@ def test_all_reads_share_the_given_session(monkeypatch):
 # ── Payload and section isolation ────────────────────────────────────
 
 
-def _stub_discovery_payload(monkeypatch, discovery) -> None:
+def _stub_discovery_payload(monkeypatch, discovery, *, snapshot=None) -> None:
+    from crate.db import home_discovery_surface
+
+    # The per-user Home snapshot the "facet-map" section reads first; cold by default.
+    monkeypatch.setattr(
+        home_discovery_surface,
+        "get_home_discovery_snapshot",
+        lambda _user_id: snapshot or home_discovery_surface._cold_home_payload(7),
+    )
     context = _context(top=[("A", 3)], genres=["trip-hop"])
     context.update(
         {
@@ -412,6 +420,62 @@ def test_facet_map_section_returns_the_sliced_map(monkeypatch):
     )
 
 
+def test_facet_map_section_serves_a_warm_snapshot_without_building(monkeypatch):
+    from crate.db import home_personalized_discovery as discovery
+
+    tiles = [_tile("label", f"label-{index}") for index in range(5)]
+    _stub_discovery_payload(
+        monkeypatch,
+        discovery,
+        snapshot={"facet_map": tiles, "snapshot": {"version": 3, "stale": False}},
+    )
+    monkeypatch.setattr(
+        discovery,
+        "build_facet_map",
+        lambda _context: (_ for _ in ()).throw(AssertionError("built in request")),
+    )
+    monkeypatch.setattr(
+        discovery,
+        "get_cached_home_context",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("context read in request")
+        ),
+    )
+
+    section = discovery.get_home_section(7, "facet-map", limit=3)
+
+    assert section["items"] == tiles[:3]
+
+
+def test_facet_map_section_builds_when_the_snapshot_is_cold(monkeypatch):
+    from crate.db import home_personalized_discovery as discovery
+
+    _stub_discovery_payload(monkeypatch, discovery)
+    tiles = [_tile("genre", "trip-hop")]
+    built: list[dict] = []
+    monkeypatch.setattr(
+        discovery, "build_facet_map", lambda context: built.append(context) or tiles
+    )
+
+    section = discovery.get_home_section(7, "facet-map", limit=3)
+
+    assert section["items"] == tiles
+    assert len(built) == 1
+
+
+def test_genres_from_later_seeds_fill_the_cut(monkeypatch):
+    _stub(
+        monkeypatch,
+        facets={},
+        known_genres={"g3", "g4", "g5"},
+    )
+    context = _context(genres=["g1", "g2", "g3", "g4", "g5"])
+
+    items = home_facet_map.build_facet_map(context, per_kind=2, session=_SESSION)
+
+    assert _slugs(items) == ["genre:g3", "genre:g4"]
+
+
 # ── PostgreSQL: genre tiles and slug round trips ─────────────────────
 
 
@@ -475,6 +539,8 @@ def genre_library(pg_db):
     pg_db.set_artist_genres("Massive Attack", [("bristol sound", 0.95, "test")])
     pg_db.set_artist_genres("Tricky", [("trip hop", 0.2, "test")])
     pg_db.set_artist_genres("My Bloody Valentine", [("shoegaze", 1.0, "test")])
+    pg_db.upsert_artist({"name": "Nameless Band"})
+    pg_db.set_artist_genres("Nameless Band", [("nameless gaze", 1.0, "test")])
     with transaction_scope() as session:
         _core_genre(
             session,
@@ -486,6 +552,7 @@ def genre_library(pg_db):
         _core_genre(session, "shoegaze", "Shoegaze")
         _core_genre(session, "dreamgaze", "Dreamgaze", origin="overlay")
         _core_genre(session, "nameless-gaze", "", raw_slugs=("nameless-gaze",))
+        _core_genre(session, "silent-gaze", "Silent Gaze", raw_slugs=("silent-gaze",))
     invalidate_runtime_taxonomy_cache()
     with transaction_scope() as session:
         return {
@@ -528,6 +595,13 @@ def test_genre_tile_name_falls_back_to_the_display_name(genre_library):
 
     assert tiles["nameless-gaze"]["name"] == get_genre_display_name("nameless-gaze")
     assert tiles["nameless-gaze"]["name"] == "nameless gaze"
+
+
+def test_genre_tiles_omit_nodes_without_library_artists(genre_library):
+    from crate.db.queries.genre_tiles import genre_tiles
+
+    # "silent-gaze" is a core node with an alias but no artist: a dead tile.
+    assert set(genre_tiles(["silent-gaze", "shoegaze"])) == {"shoegaze"}
 
 
 def test_genre_tiles_skip_nodes_the_genre_page_cannot_open(genre_library):
@@ -597,3 +671,74 @@ def test_facet_slugs_resolve_to_scene_and_label_tiles(pg_db):
     assert by_dimension["label"] == "virgin-records"
     assert set(entity_tiles("scene", [by_dimension["scene"]])) == {"canterbury-scene"}
     assert set(entity_tiles("label", [by_dimension["label"]])) == {"virgin-records"}
+
+
+# ── PostgreSQL: reviewed entities below unreviewed ones ──────────────
+
+
+def _artist_ids(names: list[str]) -> dict[str, int]:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        return {
+            name: session.execute(
+                text(
+                    "INSERT INTO library_artists (slug, name) "
+                    "VALUES (:slug, :name) RETURNING id"
+                ),
+                {"slug": name.lower().replace(" ", "-"), "name": name},
+            ).scalar_one()
+            for name in names
+        }
+
+
+def test_a_reviewed_scene_below_many_unreviewed_ones_still_appears(pg_db):
+    from crate.db.repositories.entities import assign_artist, create_entity
+
+    loud = [f"Loud {index:02d}" for index in range(17)]
+    ids = _artist_ids([*loud, "Quiet One"])
+    for index, name in enumerate(loud):
+        create_entity(
+            "scene",
+            {"name": f"Draft Scene {index:02d}", "kind": "collective"},
+            source="manual",
+        )
+        assign_artist("scene", ids[name], f"draft-scene-{index:02d}", source="manual")
+    create_entity(
+        "scene",
+        {"name": "Reviewed Scene", "kind": "collective", "reviewed": True},
+        source="manual",
+    )
+    assign_artist("scene", ids["Quiet One"], "reviewed-scene", source="manual")
+    context = _context(top=[*[(name, 100) for name in loud], ("Quiet One", 1)])
+
+    items = home_facet_map.build_facet_map(context)
+
+    assert _slugs(items) == ["scene:reviewed-scene"]
+
+
+def test_a_catalog_label_without_an_entity_row_is_skipped(pg_db):
+    from crate.db.repositories.entities import assign_artist, create_entity
+    from crate.db.tx import transaction_scope
+
+    ids = _artist_ids(["Catalog Band", "Warp Band"])
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                """
+                INSERT INTO library_artist_catalog_facets
+                    (artist_id, dimension, slug, name, confidence, label_mbid,
+                     active, catalog_version)
+                VALUES (:artist_id, 'label', 'ghost-records', 'Ghost Records', 'high',
+                        'not-a-known-mbid', TRUE, 'test')
+                """
+            ),
+            {"artist_id": ids["Catalog Band"]},
+        )
+    create_entity("label", {"name": "Warp", "reviewed": True}, source="manual")
+    assign_artist("label", ids["Warp Band"], "warp", source="manual")
+    context = _context(top=[("Catalog Band", 50), ("Warp Band", 1)])
+
+    items = home_facet_map.build_facet_map(context)
+
+    assert _slugs(items) == ["label:warp"]

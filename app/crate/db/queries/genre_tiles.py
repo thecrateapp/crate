@@ -14,6 +14,8 @@ from crate.genre_taxonomy import get_genre_display_name
 
 # Only core crate-core nodes: the Listen genre page (`GET /api/catalog/genres/{slug}`,
 # `get_global_genre_detail`) opens nothing else, so any other node would be a dead tile.
+# Nodes without a library artist are dropped too: the local-fallback page has no raw
+# genre to open for them.
 # Members and cover fallback mirror `get_browse_filter_genres`: raw genres reached through
 # the node's aliases, artists at or above the membership bar, the strongest member's
 # background when the node has no cover of its own.
@@ -58,13 +60,16 @@ _GENRE_TILES_SQL = text("""
     FROM node
     LEFT JOIN member ON member.node_id = node.id
     GROUP BY node.slug, node.name, node.cover_path
+    HAVING COUNT(member.artist_id) > 0
 """)
 
 
 def genre_tiles(
     slugs: Sequence[str], *, session: Session | None = None
 ) -> dict[str, dict]:
-    """Tile payloads for the canonical genres among ``slugs``; unknown slugs are omitted.
+    """Tiles for the canonical genres among ``slugs`` that have library artists.
+
+    Unknown slugs and genres without a member artist are omitted.
 
     Each tile is ``{kind: "genre", slug, name, artist_count, cover_url, top_artist_ids}``,
     the same shape as the scene and label tiles. One query for every slug.

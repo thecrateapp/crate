@@ -102,14 +102,19 @@ def _global_home_track_rows(context: dict, *, limit: int) -> list[dict]:
 
 def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | None:
     if section_id == "facet-map":
-        # Only the Home payload's context: "View all" ranks like the Home rail, and a
-        # cold request never builds the wider section context below.
-        payload_context = get_cached_home_context(user_id, **_PAYLOAD_CONTEXT_LIMITS)
+        items = _snapshot_facet_map(user_id)
+        if items is None:
+            # No Home snapshot yet: build from the Home payload's context only, so
+            # "View all" ranks like the Home rail and skips the wider context below.
+            payload_context = get_cached_home_context(
+                user_id, **_PAYLOAD_CONTEXT_LIMITS
+            )
+            items = _safe_facet_map(user_id, payload_context)
         return {
             "id": section_id,
             "title": "Your map",
             "subtitle": "Genres, scenes and labels you listen to",
-            "items": _safe_facet_map(user_id, payload_context)[:limit],
+            "items": items[:limit],
         }
 
     context = get_cached_home_context(
@@ -220,6 +225,31 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
         }
 
     return None
+
+
+def _snapshot_facet_map(user_id: int) -> list[dict] | None:
+    """The facet map of the warm per-user Home snapshot, or None when there is none.
+
+    Reads (and never builds) the snapshot, so a warm "View all" runs no facet reads.
+    """
+    # home_discovery_surface imports this module (through home_personalized_sections).
+    from crate.db.home_discovery_surface import get_home_discovery_snapshot
+
+    try:
+        payload = get_home_discovery_snapshot(user_id)
+    except Exception:
+        log.warning(
+            "Home snapshot unavailable for the facet map of user %s",
+            user_id,
+            exc_info=True,
+        )
+        return None
+    snapshot = payload.get("snapshot") if isinstance(payload, dict) else None
+    items = payload.get("facet_map") if isinstance(payload, dict) else None
+    if not isinstance(snapshot, dict) or snapshot.get("pending"):
+        return None
+    # A snapshot built before the facet map existed has no key: build instead.
+    return list(items) if isinstance(items, list) else None
 
 
 def _safe_facet_map(user_id: int, context: dict) -> list[dict]:

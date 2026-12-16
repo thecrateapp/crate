@@ -454,3 +454,117 @@ class TestExploreEntityTiles:
         assert resp.status_code == 200
         assert resp.json()["scenes"] == []
         assert resp.json()["labels"] == []
+
+
+@contextmanager
+def _explore_page_patches(tiles, cache: dict, sets: list):
+    """The Explore bundle with a dict-backed cache and fake tile reads."""
+    from contextlib import ExitStack
+
+    def fake_get_cache(key, **_kwargs):
+        return cache.get(key)
+
+    def fake_set_cache(key, value, **_kwargs):
+        sets.append(key)
+        cache[key] = value
+
+    with ExitStack() as stack:
+        for target, kwargs in (
+            (
+                "api_browse_filters",
+                {
+                    "return_value": {
+                        "genres": [],
+                        "countries": [],
+                        "decades": [],
+                        "formats": [],
+                    }
+                },
+            ),
+            ("curated_playlists", {"return_value": []}),
+            ("api_browse_moods", {"return_value": []}),
+            ("_build_recent_global_artists", {"return_value": []}),
+            ("explore_entity_tiles", {"side_effect": tiles}),
+            ("get_cache", {"side_effect": fake_get_cache}),
+            ("set_cache", {"side_effect": fake_set_cache}),
+        ):
+            stack.enter_context(patch(f"crate.api.browse.{target}", **kwargs))
+        yield
+
+
+_SCENE_TILE = {
+    "kind": "scene",
+    "slug": "canterbury-scene",
+    "name": "Canterbury Scene",
+    "artist_count": 5,
+    "cover_url": None,
+    "top_artist_ids": [],
+}
+_LABEL_TILE = {
+    "kind": "label",
+    "slug": "warp",
+    "name": "Warp",
+    "artist_count": 4,
+    "cover_url": None,
+    "top_artist_ids": [],
+}
+
+
+class TestExploreFacetTileCaching:
+    def test_a_label_failure_keeps_the_scenes(self, test_app):
+        def tiles(kind, **_kwargs):
+            if kind == "label":
+                raise RuntimeError("labels view down")
+            return [_SCENE_TILE]
+
+        cache: dict = {}
+        sets: list[str] = []
+        with _explore_page_patches(tiles, cache, sets):
+            resp = test_app.get("/api/browse/explore-page")
+
+        assert resp.status_code == 200
+        assert resp.json()["scenes"] == [_SCENE_TILE]
+        assert resp.json()["labels"] == []
+
+    def test_a_failed_tile_read_is_not_cached(self, test_app):
+        def tiles(kind, **_kwargs):
+            if kind == "scene":
+                raise RuntimeError("scenes view down")
+            return [_LABEL_TILE]
+
+        cache: dict = {}
+        sets: list[str] = []
+        with _explore_page_patches(tiles, cache, sets):
+            resp = test_app.get("/api/browse/explore-page")
+
+        assert resp.status_code == 200
+        assert resp.json()["labels"] == [_LABEL_TILE]
+        assert sets == []
+
+    def test_the_global_facet_cache_is_shared_across_users(self, test_app):
+        from crate.api import browse
+
+        calls: list[str] = []
+
+        def tiles(kind, **_kwargs):
+            calls.append(kind)
+            return [_SCENE_TILE] if kind == "scene" else [_LABEL_TILE]
+
+        cache: dict = {}
+        sets: list[str] = []
+        users = iter([{"id": 1}, {"id": 2}])
+        with _explore_page_patches(tiles, cache, sets):
+            with patch.object(
+                browse, "_require_auth", side_effect=lambda _r: next(users)
+            ):
+                first = test_app.get("/api/browse/explore-page")
+                second = test_app.get("/api/browse/explore-page")
+
+        assert first.json()["scenes"] == second.json()["scenes"] == [_SCENE_TILE]
+        assert second.json()["labels"] == [_LABEL_TILE]
+        assert calls == ["scene", "label"]
+        assert cache["listen:explore_page:facets:v1"] == {
+            "scenes": [_SCENE_TILE],
+            "labels": [_LABEL_TILE],
+        }
+        assert {"listen:explore_page:v3:1", "listen:explore_page:v3:2"} <= set(sets)
