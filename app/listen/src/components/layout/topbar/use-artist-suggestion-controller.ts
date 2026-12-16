@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { notify } from "@crate/ui/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 export function useArtistSuggestionController() {
   const { t } = useTranslation();
@@ -34,9 +35,7 @@ export function useArtistSuggestionController() {
       setOpen(false);
     } catch (err) {
       notify.error(
-        err instanceof ApiError
-          ? err.message
-          : t("userMenu.suggest.toasts.failed"),
+        userFacingErrorMessage(err, t, "userMenu.suggest.toasts.failed"),
       );
     } finally {
       setSending(false);

@@ -69,10 +69,9 @@ describe("OAuthButtons", () => {
       await screen.findByRole("button", { name: "Continue with Google" }),
     );
 
+    // The internal diagnostic stays out of the UI; the toast is translated.
     await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith(
-        "Native OAuth exchange is not enabled",
-      ),
+      expect(mocks.toastError).toHaveBeenCalledWith("Connection error"),
     );
   });
 

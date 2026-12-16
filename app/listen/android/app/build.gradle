@@ -75,6 +75,13 @@ android {
         // Robolectric service tests (the media library service) read the
         // app's strings and manifest.
         unitTests.includeAndroidResources = true
+        // The JS↔native contract fixtures are shared with Vitest and XCTest:
+        // tests read them in place from the Listen sources, never a copy.
+        unitTests.all { test ->
+            def contractFixtures = file("../../src/lib/native-playback-contract.fixtures.json")
+            test.inputs.file(contractFixtures)
+            test.systemProperty("crate.nativePlaybackContractFixtures", contractFixtures.absolutePath)
+        }
     }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {

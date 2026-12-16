@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { ApiError } from "@/lib/api";
 import { getTrackCacheKey } from "./player-utils";
 import {
@@ -31,8 +31,8 @@ const CURSOR_ACK_TIMEOUT_MS = 10_000;
 export function nativeOwnsBackgroundRefill(): boolean {
   return (
     document.visibilityState === "hidden" &&
-    shouldUseAndroidNativePlayer() &&
-    androidNativeEngine.hasBackgroundContinuation()
+    isNativePlayerAvailable() &&
+    nativePlaybackEngine.hasBackgroundContinuation()
   );
 }
 
@@ -280,7 +280,7 @@ export function usePlaybackRefillRuntime(options: Options) {
       if (synchronize) await synchronize();
       if (!isCurrent()) return;
       if (runtime.nativeHandoff) {
-        const native = await androidNativeEngine.getState();
+        const native = await nativePlaybackEngine.getState();
         if (!isCurrent()) return;
         if (!native) throw new Error("Native continuation state unavailable");
         if (native.playbackState === "paused") {
@@ -489,7 +489,7 @@ export function usePlaybackRefillRuntime(options: Options) {
       if (
         state.current.waitingAtEnd &&
         document.visibilityState === "hidden" &&
-        shouldUseAndroidNativePlayer()
+        isNativePlayerAvailable()
       )
         state.current.nativeHandoff = state.current.waitingAtEnd;
       if (yieldToNative()) return;

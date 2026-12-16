@@ -14,6 +14,7 @@ const {
   ensureAssetIndexMock,
   updateAssetIndexMock,
   verifyNativeOfflineAssetsMock,
+  removeAssetFilesMock,
 } = vi.hoisted(() => ({
   apiMock: vi.fn(),
   statMock: vi.fn(),
@@ -23,6 +24,7 @@ const {
   ensureAssetIndexMock: vi.fn(),
   updateAssetIndexMock: vi.fn(),
   verifyNativeOfflineAssetsMock: vi.fn(),
+  removeAssetFilesMock: vi.fn(async () => undefined),
 }));
 
 vi.mock(import("@capacitor/core"), async (importOriginal) => {
@@ -65,6 +67,7 @@ vi.mock("@/lib/offline-storage", () => ({
 vi.mock("@/lib/offline-native", () => ({
   excludeNativeOfflineAssetFromBackup: vi.fn(),
   verifyNativeOfflineAssets: verifyNativeOfflineAssetsMock,
+  removeNativeOfflineAssetFiles: removeAssetFilesMock,
 }));
 
 import {
@@ -127,7 +130,84 @@ describe("assertNativeTrackIntegrity", () => {
     expect(Object.values(persistedAssets)).toEqual(
       aliases.map(() => replacement),
     );
+    expect(removeAssetFilesMock).toHaveBeenCalledWith([]);
   });
+
+  it("deletes an invalid file once its index entries are pruned", async () => {
+    const track = {
+      entity_uid: "track-invalid",
+      title: "Track",
+      artist: "Artist",
+      stream_url: "/stream/track-invalid",
+      download_url: "/download/track-invalid",
+      byte_length: 4096,
+    };
+    const aliases = getOfflineTrackAssetAliases(track);
+    const staleEntry = {
+      assetKey: aliases[0],
+      path: "offline-media/profile/truncated.flac",
+      state: "ready" as const,
+      byteLength: 4096,
+    };
+    const unrelated = {
+      assetKey: "entity:other",
+      path: "offline-media/profile/other.flac",
+      state: "ready" as const,
+      byteLength: 10,
+    };
+    let persistedAssets: Record<string, typeof staleEntry> = {
+      ...Object.fromEntries(aliases.map((alias) => [alias, staleEntry])),
+      "entity:other": unrelated,
+    };
+    ensureAssetIndexMock.mockImplementation(async () => persistedAssets);
+    verifyNativeOfflineAssetsMock.mockResolvedValue([
+      { exists: true, valid: false },
+    ]);
+    updateAssetIndexMock.mockImplementation(async (_profileKey, mutate) => {
+      persistedAssets = await mutate(persistedAssets);
+    });
+
+    await hasCachedNativeTrackAssets("profile", [track]);
+
+    expect(Object.keys(persistedAssets)).toEqual(["entity:other"]);
+    expect(removeAssetFilesMock).toHaveBeenCalledWith([staleEntry.path]);
+    expect(deleteFileMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pruned file that another index entry still references", async () => {
+    const track = {
+      entity_uid: "track-shared",
+      title: "Track",
+      artist: "Artist",
+      stream_url: "/stream/track-shared",
+      download_url: "/download/track-shared",
+      byte_length: 4096,
+    };
+    const aliases = getOfflineTrackAssetAliases(track);
+    const staleEntry = {
+      assetKey: aliases[0],
+      path: "offline-media/profile/shared.flac",
+      state: "ready" as const,
+      byteLength: 4096,
+    };
+    let persistedAssets: Record<string, typeof staleEntry> = {
+      ...Object.fromEntries(aliases.map((alias) => [alias, staleEntry])),
+      "entity:other": { ...staleEntry, assetKey: "entity:other" },
+    };
+    ensureAssetIndexMock.mockImplementation(async () => persistedAssets);
+    verifyNativeOfflineAssetsMock.mockResolvedValue([
+      { exists: true, valid: false },
+    ]);
+    updateAssetIndexMock.mockImplementation(async (_profileKey, mutate) => {
+      persistedAssets = await mutate(persistedAssets);
+    });
+
+    await hasCachedNativeTrackAssets("profile", [track]);
+
+    expect(Object.keys(persistedAssets)).toEqual(["entity:other"]);
+    expect(removeAssetFilesMock).toHaveBeenCalledWith([]);
+  });
+
   it("rejects and deletes a 0-byte file even with no expected size on record", async () => {
     statMock.mockResolvedValue({ uri: "file:///track.flac", size: 0 });
 

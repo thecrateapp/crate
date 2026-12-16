@@ -45,4 +45,7 @@ def test_capabilities_keep_smart_mix_contract_stable(test_app, monkeypatch):
         "android_beatmatch": False,
         "android_bass_handoff": False,
         "android_long_beatmatch": False,
+        "native_beatmatch": False,
+        "native_bass_handoff": False,
+        "ios_beatmatch": False,
     }

@@ -6,9 +6,9 @@ const engine = vi.hoisted(() => ({
   play: vi.fn(),
   fadeInAndPlay: vi.fn(),
 }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => false,
-  androidNativeEngine: {},
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => false,
+  nativePlaybackEngine: {},
 }));
 vi.mock("@/lib/capacitor-runtime", () => ({ isNative: false }));
 vi.mock("@/lib/gapless-player", () => ({
@@ -27,10 +27,6 @@ vi.mock("@/lib/cast-sender", () => ({
   castSeek: vi.fn(),
   castSetVolume: vi.fn(),
   isCastSessionActive: () => false,
-}));
-vi.mock("@/lib/native-media-session", () => ({
-  cancelNativeMediaSessionResume: vi.fn(),
-  markNativeMediaSessionPlayingIntent: vi.fn(),
 }));
 
 import { usePlayerTransportControls } from "./use-player-transport-controls";

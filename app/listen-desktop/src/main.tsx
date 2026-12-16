@@ -17,7 +17,8 @@ import { migrateLegacyTauriLastfmRecord } from "@/lib/native-lastfm-oauth";
 import { migrateLegacyTauriOAuthRecords } from "@/lib/capacitor-oauth";
 import { captureRuntimeError, initSentry } from "@/lib/sentry";
 import { bootstrapNativeSessionStore } from "@/lib/server-store";
-import { renderSecureSessionError } from "@/lib/secure-session-error";
+import { renderSecureSessionRecovery } from "@/lib/secure-session-recovery";
+import { applyDocumentLocale, resolveBootLocale } from "@/i18n/boot-locale";
 
 import { initTauriRuntime, startTauriOAuthRuntime } from "./lib/tauri-init";
 import { DesktopControlNavigator } from "./components/DesktopControlNavigator";
@@ -39,6 +40,7 @@ if (hasLinuxWindowTitlebar) {
   document.documentElement.dataset.crateLinuxWindowChrome = "true";
 }
 
+applyDocumentLocale(resolveBootLocale());
 initTauriRuntime();
 initSentry();
 applyCrateIdentity();
@@ -54,7 +56,7 @@ async function bootstrapDesktopApp(): Promise<void> {
     await migrateLegacyTauriLastfmRecord();
   } catch (error) {
     void captureRuntimeError(error, "secure_session.bootstrap");
-    renderSecureSessionError(root);
+    await renderSecureSessionRecovery(root, error);
     return;
   }
 

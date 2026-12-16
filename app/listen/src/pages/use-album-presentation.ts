@@ -22,6 +22,7 @@ import {
 } from "@/pages/album-presentation-model";
 
 import { ALBUM_MOBILE_HERO_SPACING } from "@/components/album/AlbumHeroFrame";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 function trackPreviewId(track: AlbumTrack) {
   return track.entity_uid ? `track-${track.entity_uid}` : undefined;
@@ -195,7 +196,7 @@ export function useAlbumPresentation({
       );
     } catch (error) {
       notify.error(
-        (error as Error).message || t("playlist.toasts.offlineUpdateFailed"),
+        userFacingErrorMessage(error, t, "playlist.toasts.offlineUpdateFailed"),
       );
     }
   }

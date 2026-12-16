@@ -7,6 +7,7 @@ import { CredentialsForm } from "@/components/auth/CredentialsForm";
 import { api, ApiError, setAuthTokens } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { waitForPendingSecureSessionWrites } from "@/lib/server-store";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 export function Register() {
   const navigate = useNavigate();
@@ -69,16 +70,12 @@ export function Register() {
       await refetch();
       navigate(returnTo, { replace: true });
     } catch (err) {
-      if (err instanceof ApiError) {
-        try {
-          const parsed = JSON.parse(err.message);
-          setError(parsed.detail || t("auth.register.failed"));
-        } catch {
-          setError(err.message || t("auth.register.failed"));
-        }
-      } else {
-        setError(t("auth.register.failed"));
-      }
+      // The API detail is English diagnostics; the UI maps the status instead.
+      setError(
+        err instanceof ApiError && err.status === 409
+          ? t("auth.register.emailTaken")
+          : userFacingErrorMessage(err, t, "auth.register.failed"),
+      );
     } finally {
       setLoading(false);
     }

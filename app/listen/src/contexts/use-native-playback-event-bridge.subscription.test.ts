@@ -26,10 +26,10 @@ vi.mock("@/contexts/subscribe-native-player-events", () => ({
   },
 }));
 
-vi.mock("@/lib/android-native-engine", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/android-native-engine")>()),
-  shouldUseAndroidNativePlayer: () => true,
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/native-playback-engine")>()),
+  isNativePlayerAvailable: () => true,
+  nativePlaybackEngine: {
     acknowledgeEvents: vi.fn().mockResolvedValue(undefined),
     drainEvents: vi.fn().mockResolvedValue([]),
     getDurableEvents: vi.fn().mockResolvedValue([]),
@@ -86,8 +86,9 @@ describe("useNativePlaybackEventBridge subscription", () => {
     await vi.waitFor(() => expect(subscriptions).toHaveLength(1));
     subscriptions[0]?.handlers.trackChanged?.({ index: 3 });
     expect(latestTrackChange).toHaveBeenCalledWith({ index: 3 });
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
-    expect(androidNativeEngine.planAhead).toHaveBeenCalledWith(3);
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
+    expect(nativePlaybackEngine.planAhead).toHaveBeenCalledWith(3);
     expect(first.applyNativeTrackChange).not.toHaveBeenCalled();
 
     unmount();
@@ -97,9 +98,10 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("adopts natively appended tracks before reconciling on resume", async () => {
     const { useNativePlaybackEventBridge } =
       await import("@/contexts/use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const order: string[] = [];
-    vi.mocked(androidNativeEngine.getState).mockImplementation(() => {
+    vi.mocked(nativePlaybackEngine.getState).mockImplementation(() => {
       order.push("reconcile");
       return Promise.resolve(null);
     });
@@ -153,8 +155,9 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("knows when a native-owned queue is not what the app shows", async () => {
     const { nativeQueueNeedsAdoption } =
       await import("@/contexts/use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
-    const engine = androidNativeEngine as unknown as {
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
+    const engine = nativePlaybackEngine as unknown as {
       isCurrentQueueRevision: (revision: string) => boolean;
     };
     const original = engine.isCurrentQueueRevision;
@@ -182,14 +185,15 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("applies events buffered by native before the first reconcile learns the queue revision", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
-    const engine = androidNativeEngine as unknown as {
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
+    const engine = nativePlaybackEngine as unknown as {
       isCurrentQueueRevision: (revision: string) => boolean;
     };
     const original = engine.isCurrentQueueRevision;
     let known = "";
     engine.isCurrentQueueRevision = (revision) => !known || revision === known;
-    vi.mocked(androidNativeEngine.drainEvents).mockResolvedValueOnce([
+    vi.mocked(nativePlaybackEngine.drainEvents).mockResolvedValueOnce([
       {
         event: "playEventCheckpoint",
         payload: { revision: "queue-a", nativeSequence: 1, positionMs: 30000 },
@@ -199,10 +203,12 @@ describe("useNativePlaybackEventBridge subscription", () => {
         payload: { revision: "queue-a", nativeSequence: 2, index: 1 },
       },
     ] as never);
-    vi.mocked(androidNativeEngine.getState).mockImplementationOnce(async () => {
-      known = "queue-a";
-      return null;
-    });
+    vi.mocked(nativePlaybackEngine.getState).mockImplementationOnce(
+      async () => {
+        known = "queue-a";
+        return null;
+      },
+    );
     const applyNativePosition = vi.fn();
     const applyNativeTrackChange = vi.fn();
     const { unmount } = renderHook(() =>
@@ -288,7 +294,8 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("clears uncertain execution immediately on resume before applying the native snapshot", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const setMixState = vi.fn();
     const applyNativeState = vi.fn();
     const { unmount } = renderHook(() =>
@@ -297,7 +304,7 @@ describe("useNativePlaybackEventBridge subscription", () => {
     await vi.waitFor(() => expect(setMixState).toHaveBeenCalledWith(null));
     setMixState.mockClear();
     let resolve!: (state: never) => void;
-    vi.mocked(androidNativeEngine.getState).mockImplementationOnce(
+    vi.mocked(nativePlaybackEngine.getState).mockImplementationOnce(
       () =>
         new Promise((done) => {
           resolve = done;
@@ -315,7 +322,8 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("forwards live and drained actual mix envelopes without recreating listeners", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const event = {
       revision: "queue-a",
       nativeSequence: 7,
@@ -327,7 +335,7 @@ describe("useNativePlaybackEventBridge subscription", () => {
         bassHandoff: false,
       },
     };
-    vi.mocked(androidNativeEngine.drainEvents).mockResolvedValueOnce([
+    vi.mocked(nativePlaybackEngine.drainEvents).mockResolvedValueOnce([
       { event: "mixStateChanged", payload: event },
     ]);
     const applyNativeMixState = vi.fn();
@@ -365,7 +373,8 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("replays durable events from a previous process before any live listener attaches", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
     const checkpoint = {
       revision: "queue-a",
       nativeSequence: 40,
@@ -380,7 +389,7 @@ describe("useNativePlaybackEventBridge subscription", () => {
       positionMs: 0,
       isPlaying: true,
     };
-    vi.mocked(androidNativeEngine.getDurableEvents).mockResolvedValueOnce([
+    vi.mocked(nativePlaybackEngine.getDurableEvents).mockResolvedValueOnce([
       { event: "playEventCheckpoint", payload: checkpoint },
       { event: "trackChanged", payload: trackChanged },
     ] as never);
@@ -402,15 +411,16 @@ describe("useNativePlaybackEventBridge subscription", () => {
       "trackChanged",
       trackChanged,
     );
-    expect(androidNativeEngine.acknowledgeEvents).toHaveBeenCalledWith(41);
+    expect(nativePlaybackEngine.acknowledgeEvents).toHaveBeenCalledWith(41);
     unmount();
   });
 
   it("still attaches live listeners when the durable log cannot be read", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
-    vi.mocked(androidNativeEngine.getDurableEvents).mockRejectedValueOnce(
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
+    vi.mocked(nativePlaybackEngine.getDurableEvents).mockRejectedValueOnce(
       new Error("bridge down"),
     );
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -427,8 +437,9 @@ describe("useNativePlaybackEventBridge subscription", () => {
   it("acknowledges handled live play events before the WebView is hidden", async () => {
     const { useNativePlaybackEventBridge } =
       await import("./use-native-playback-event-bridge");
-    const { androidNativeEngine } = await import("@/lib/android-native-engine");
-    vi.mocked(androidNativeEngine.acknowledgeEvents).mockClear();
+    const { nativePlaybackEngine } =
+      await import("@/lib/native-playback-engine");
+    vi.mocked(nativePlaybackEngine.acknowledgeEvents).mockClear();
     const { unmount } = renderHook(() =>
       useNativePlaybackEventBridge(params()),
     );
@@ -459,7 +470,7 @@ describe("useNativePlaybackEventBridge subscription", () => {
     visibility.mockRestore();
 
     expect(
-      androidNativeEngine.acknowledgeEvents,
+      nativePlaybackEngine.acknowledgeEvents,
     ).toHaveBeenCalledExactlyOnceWith(52);
     unmount();
   });

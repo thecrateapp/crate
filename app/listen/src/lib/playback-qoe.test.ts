@@ -21,9 +21,24 @@ vi.mock("@/lib/server-store", () => ({
   getCurrentServerId: () => null,
 }));
 
+const runtime = vi.hoisted(() => ({ android: false, ios: false }));
+
+vi.mock("@/lib/capacitor-runtime", () => ({
+  get isAndroidNative() {
+    return runtime.android;
+  },
+  get isIosNative() {
+    return runtime.ios;
+  },
+  isAndroidBrowser: false,
+  isIosBrowser: false,
+}));
+
 import {
   __resetPlaybackQoeForTests,
   flushPlaybackQoe,
+  getPlaybackQoeEngine,
+  getPlaybackQoeRuntime,
   installPlaybackQoeFlush,
   recordPlaybackQoe,
   shapePlaybackQoeEvent,
@@ -233,5 +248,46 @@ describe("playback QoE", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
     uninstall();
+  });
+});
+
+describe("playback QoE engine", () => {
+  afterEach(() => {
+    runtime.android = false;
+    runtime.ios = false;
+  });
+
+  it("names the engine that plays on each platform", () => {
+    expect(getPlaybackQoeEngine(false)).toBe("gapless");
+
+    runtime.android = true;
+    expect(getPlaybackQoeRuntime()).toBe("android_native");
+    expect(getPlaybackQoeEngine(true)).toBe("media3");
+
+    runtime.android = false;
+    runtime.ios = true;
+    expect(getPlaybackQoeRuntime()).toBe("ios_native");
+    expect(getPlaybackQoeEngine(true)).toBe("avplayer");
+    expect(getPlaybackQoeEngine(false)).toBe("gapless");
+  });
+
+  it("keeps the iOS engine through shaping", () => {
+    expect(
+      shapePlaybackQoeEvent({
+        ...base,
+        event: "startup",
+        durationMs: 180,
+        runtime: "ios_native",
+        engine: "avplayer",
+      }),
+    ).toMatchObject({ runtime: "ios_native", engine: "avplayer" });
+    expect(
+      shapePlaybackQoeEvent({
+        ...base,
+        event: "startup",
+        durationMs: 180,
+        engine: "exoplayer",
+      }),
+    ).not.toHaveProperty("engine");
   });
 });

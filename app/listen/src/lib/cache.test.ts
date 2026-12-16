@@ -696,6 +696,136 @@ describe("LRU eviction", () => {
   });
 });
 
+describe("persisted byte budget", () => {
+  const BUDGET_BYTES = 2 * 1024 * 1024;
+  // ~400 KiB per entry once stored as UTF-16, under the per-entry cap.
+  const payload = (tag: string) => tag.repeat(200 * 1024);
+
+  function storedCacheBytes(): number {
+    let total = 0;
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)!;
+      if (!key.startsWith(`${STORAGE_KEY}:`)) continue;
+      total += (key.length + (localStorage.getItem(key) ?? "").length) * 2;
+    }
+    return total;
+  }
+
+  function seedPreviousSession(url: string, timestamp: number, data: string) {
+    localStorage.setItem(
+      cacheStorageKey(url),
+      JSON.stringify({
+        timestamp,
+        url,
+        context: "web:anonymous",
+        scopes: [],
+        data,
+      }),
+    );
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("evicts least recently used entries from earlier sessions to stay under budget", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    // Entries written by a previous session exist only in localStorage.
+    for (let index = 0; index < 5; index += 1) {
+      seedPreviousSession(
+        `/api/old-${index}`,
+        now - (10 - index) * 1000,
+        payload("o"),
+      );
+    }
+
+    cacheSet("/api/new", payload("n"));
+    await vi.runAllTimersAsync();
+
+    expect(storedCacheBytes()).toBeLessThanOrEqual(BUDGET_BYTES);
+    expect(localStorage.getItem(cacheStorageKey("/api/new"))).not.toBeNull();
+    expect(localStorage.getItem(cacheStorageKey("/api/old-0"))).toBeNull();
+    expect(localStorage.getItem(cacheStorageKey("/api/old-4"))).not.toBeNull();
+  });
+
+  it("keeps an entry read this session over newer unread ones", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    for (let index = 0; index < 5; index += 1) {
+      seedPreviousSession(
+        `/api/old-${index}`,
+        now - (10 - index) * 1000,
+        payload("o"),
+      );
+    }
+    expect(cacheGet("/api/old-0")).toBe(payload("o"));
+
+    cacheSet("/api/new", payload("n"));
+    await vi.runAllTimersAsync();
+
+    expect(localStorage.getItem(cacheStorageKey("/api/old-0"))).not.toBeNull();
+    expect(localStorage.getItem(cacheStorageKey("/api/old-1"))).toBeNull();
+  });
+
+  it("evicts entries from older builds before timestamped ones", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    localStorage.setItem(
+      cacheStorageKey("/api/legacy"),
+      JSON.stringify({ data: payload("l"), timestamp: now, scopes: [] }),
+    );
+    for (let index = 0; index < 4; index += 1) {
+      seedPreviousSession(`/api/old-${index}`, now - 5000, payload("o"));
+    }
+
+    cacheSet("/api/new", payload("n"));
+    await vi.runAllTimersAsync();
+
+    expect(localStorage.getItem(cacheStorageKey("/api/legacy"))).toBeNull();
+    expect(localStorage.getItem(cacheStorageKey("/api/old-0"))).not.toBeNull();
+  });
+
+  it("keeps oversized responses in memory only", async () => {
+    vi.useFakeTimers();
+    seedPreviousSession("/api/huge", Date.now() - 1000, "stale");
+
+    cacheSet("/api/huge", "x".repeat(300 * 1024));
+    await vi.runAllTimersAsync();
+
+    expect(localStorage.getItem(cacheStorageKey("/api/huge"))).toBeNull();
+    expect(cacheGet("/api/huge")).toHaveLength(300 * 1024);
+  });
+
+  it("evicts until the write fits when the shared quota is exhausted", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    seedPreviousSession("/api/old-0", now - 3000, "a");
+    seedPreviousSession("/api/old-1", now - 2000, "b");
+    const realSetItem = localStorage.setItem.bind(localStorage);
+    let failures = 2;
+    const setItem = vi
+      .spyOn(localStorage, "setItem")
+      .mockImplementation((key, value) => {
+        if (key === cacheStorageKey("/api/new") && failures > 0) {
+          failures -= 1;
+          throw new DOMException("quota", "QuotaExceededError");
+        }
+        realSetItem(key, value);
+      });
+
+    cacheSet("/api/new", "fresh");
+    await vi.runAllTimersAsync();
+    setItem.mockRestore();
+
+    expect(localStorage.getItem(cacheStorageKey("/api/old-0"))).toBeNull();
+    expect(localStorage.getItem(cacheStorageKey("/api/old-1"))).toBeNull();
+    expect(
+      JSON.parse(localStorage.getItem(cacheStorageKey("/api/new"))!).data,
+    ).toBe("fresh");
+  });
+});
+
 // ─── Idle-time writes (requestIdleCallback / setTimeout) ─────────
 
 describe("storage write scheduling", () => {

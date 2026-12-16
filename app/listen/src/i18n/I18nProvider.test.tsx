@@ -38,6 +38,28 @@ describe("I18nProvider", () => {
     expect(await screen.findByText("Reproducir")).toBeInTheDocument();
   });
 
+  it("keeps the document language in sync with the active locale", async () => {
+    document.documentElement.lang = "en";
+    let changeLanguage: ((locale: string) => Promise<unknown>) | null = null;
+    function LanguageProbe() {
+      const { t, i18n } = useTranslation();
+      changeLanguage = (locale) => i18n.changeLanguage(locale);
+      return <span>{t("player.play")}</span>;
+    }
+
+    render(
+      <I18nProvider initialLocale="es">
+        <LanguageProbe />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Reproducir")).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("es");
+
+    await changeLanguage!("fr");
+    await waitFor(() => expect(document.documentElement.lang).toBe("fr"));
+  });
+
   it("uses the stored local preference when no initial locale is provided", async () => {
     localStorage.setItem("crate-listen-locale", "ca");
 

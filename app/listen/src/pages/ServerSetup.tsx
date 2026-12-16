@@ -11,6 +11,7 @@ import {
   setCurrentServerId,
 } from "@/lib/server-store";
 import { FIXED_SERVER_URL } from "@/lib/mobile-build-config";
+import { isNetworkFailure } from "@/lib/user-facing-error";
 
 /**
  * First-run setup for Capacitor builds. Lets the user point the app at
@@ -29,11 +30,10 @@ type ProbeState =
   | { status: "not-crate" }
   | {
       status: "error";
-      messageKey?:
+      messageKey:
         | "serverSetup.errors.connect"
         | "serverSetup.errors.host"
         | "serverSetup.errors.required";
-      message?: string;
     };
 
 async function probe(url: string): Promise<ProbeState> {
@@ -61,16 +61,11 @@ async function probe(url: string): Promise<ProbeState> {
       inviteOnly: Boolean((data as { invite_only?: boolean }).invite_only),
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "";
     return {
       status: "error",
-      messageKey:
-        message === "Load failed" || message === "Failed to fetch"
-          ? "serverSetup.errors.connect"
-          : message
-            ? undefined
-            : "serverSetup.errors.host",
-      message: message || undefined,
+      messageKey: isNetworkFailure(err)
+        ? "serverSetup.errors.connect"
+        : "serverSetup.errors.host",
     };
   }
 }
@@ -154,7 +149,7 @@ function StatusLine({ state }: { state: ProbeState }) {
   return (
     <div className="flex items-center gap-2 text-caption text-state-danger-text">
       <AlertCircle size={CRATE_ICON_SIZE.xs} />
-      {state.messageKey ? t(state.messageKey) : state.message}
+      {t(state.messageKey)}
     </div>
   );
 }

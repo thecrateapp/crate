@@ -87,6 +87,29 @@ async function initKeyboardHandling() {
   });
 }
 
+/** Dispatched by the iOS BridgeViewController for a left-edge back swipe. */
+export const IOS_BACK_GESTURE_EVENT = "crate:native-back-gesture";
+
+/**
+ * One path for every native back request (Android back button, iOS edge
+ * swipe): open overlays such as the player and its sheets intercept
+ * `crate:native-back` first; otherwise the SPA goes back in its own history,
+ * and only when there is none does the platform exit (Android) or ignore it.
+ */
+function routeNativeBack(canGoBack: boolean, exit: (() => void) | null) {
+  const nativeBackEvent = new CustomEvent("crate:native-back", {
+    cancelable: true,
+  });
+  window.dispatchEvent(nativeBackEvent);
+  if (nativeBackEvent.defaultPrevented) return;
+
+  if (canGoBack) {
+    window.history.back();
+  } else {
+    exit?.();
+  }
+}
+
 async function initializeCapacitor(): Promise<string | null> {
   initViewportHeightFallback();
   if (!isNative) return null;
@@ -108,18 +131,17 @@ async function initializeCapacitor(): Promise<string | null> {
   }
 
   App.addListener("backButton", ({ canGoBack }) => {
-    const nativeBackEvent = new CustomEvent("crate:native-back", {
-      cancelable: true,
-    });
-    window.dispatchEvent(nativeBackEvent);
-    if (nativeBackEvent.defaultPrevented) return;
-
-    if (canGoBack) {
-      window.history.back();
-    } else {
-      App.exitApp();
-    }
+    routeNativeBack(canGoBack, () => App.exitApp());
   });
+  if (platform === "ios") {
+    // The iOS shell recognizes the left-edge swipe natively and forwards it
+    // here instead of letting WebKit traverse history on its own.
+    window.addEventListener(IOS_BACK_GESTURE_EVENT, (event) => {
+      const detail = (event as CustomEvent<{ canGoBack?: unknown }>).detail;
+      // iOS apps never exit themselves; with no history the swipe does nothing.
+      routeNativeBack(detail?.canGoBack === true, null);
+    });
+  }
 
   App.addListener("appUrlOpen", ({ url }) => {
     void consumeOAuthCallbackAndNotify(url);

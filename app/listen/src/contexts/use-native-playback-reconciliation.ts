@@ -9,9 +9,9 @@ import type {
   NativeEventMetadata,
 } from "@/lib/playback-engine";
 import {
-  androidNativeEngine,
+  nativePlaybackEngine,
   isNativeOwnedQueueRevision,
-} from "@/lib/android-native-engine";
+} from "@/lib/native-playback-engine";
 import { actualNativeMixState } from "@/lib/native-mix-state";
 
 type ValueRef<T> = { readonly current: T };
@@ -223,7 +223,7 @@ export function useNativePlaybackReconciliation({
     (event: EnginePositionEvent & { checkpointMs?: number }) => {
       if (
         setMixState &&
-        !androidNativeEngine.isCurrentQueueRevision?.(event.revision)
+        !nativePlaybackEngine.isCurrentQueueRevision?.(event.revision)
       )
         return;
       if (isNativeEventStale(event)) {
@@ -274,13 +274,13 @@ export function useNativePlaybackReconciliation({
     ) => {
       if (
         setMixState &&
-        !androidNativeEngine.isCurrentQueueRevision?.(state.revision)
+        !nativePlaybackEngine.isCurrentQueueRevision?.(state.revision)
       )
         return;
       if (isNativeEventStale(state)) {
         return;
       }
-      if (androidNativeEngine.isCurrentQueueRevision?.(state.revision)) {
+      if (nativePlaybackEngine.isCurrentQueueRevision?.(state.revision)) {
         setMixState?.(
           state.queueSize > 0
             ? actualNativeMixState(state.mixState, state.revision)
@@ -389,7 +389,7 @@ export function useNativePlaybackReconciliation({
   const applyNativeMixState = useCallback(
     (event: EngineMixStateChangedEvent) => {
       if (
-        !androidNativeEngine.isCurrentQueueRevision?.(event.revision) ||
+        !nativePlaybackEngine.isCurrentQueueRevision?.(event.revision) ||
         isNativeEventStale(event)
       )
         return;
@@ -402,7 +402,7 @@ export function useNativePlaybackReconciliation({
     (event: EnginePositionEvent & { reason?: string }) => {
       if (
         setMixState &&
-        !androidNativeEngine.isCurrentQueueRevision?.(event.revision)
+        !nativePlaybackEngine.isCurrentQueueRevision?.(event.revision)
       )
         return;
       if (isNativeEventStale(event)) {
@@ -512,7 +512,7 @@ export function useNativePlaybackReconciliation({
         track &&
         event.isPlaying &&
         event.index === currentIndexRef.current &&
-        androidNativeEngine.isCurrentQueueRevision?.(event.revision) !== false
+        nativePlaybackEngine.isCurrentQueueRevision?.(event.revision) !== false
       ) {
         ensureTrackerSession(track, playSourceRef.current);
       }

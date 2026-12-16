@@ -16,7 +16,7 @@ import {
   useCrossfadeAwareProgress,
   useCrossfadeProgress,
 } from "@/hooks/use-crossfade-progress";
-import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
+import { useEqualizerRuntimeAvailable } from "@/components/player/use-equalizer-availability";
 import { useIsDesktop } from "@crate/ui/lib/use-breakpoint";
 import { useDismissibleLayer } from "@crate/ui/lib/use-dismissible-layer";
 import {
@@ -64,7 +64,7 @@ export function ExtendedPlayer({ open, onClose }: ExtendedPlayerProps) {
   const [tab, setTab] = useState<ExtendedPlayerTabId>("queue");
   const [showVizSettings, setShowVizSettings] = useState(false);
   const [showEqualizer, setShowEqualizer] = useState(false);
-  const equalizerAvailable = canUseWebAudioEffects;
+  const equalizerAvailable = useEqualizerRuntimeAvailable();
   const { resolvedArtist, artistAvatarUrl, markArtistPhotoFailed } =
     useResolvedPlayerArtist(currentTrack, queue);
   const sourceLabel = getPlaySourceLabel(playSource);

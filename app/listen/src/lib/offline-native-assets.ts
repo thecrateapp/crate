@@ -4,15 +4,25 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 
 import { api, apiUrl, getApiAuthHeaders } from "@/lib/api";
 import { isAndroidNative, isIosNative } from "@/lib/capacitor-runtime";
+import { nativePlayerPlatform } from "@/lib/native-playback-runtime";
 import { recordDevLog } from "@/lib/dev-logs";
 import { isOfflineNativeRuntime } from "@/lib/offline-runtime";
 import { isTauriRuntime } from "@/lib/platform";
 import {
   excludeNativeOfflineAssetFromBackup,
+  removeNativeOfflineAssetFiles,
   verifyNativeOfflineAssets,
 } from "@/lib/offline-native";
 import type { PlaybackResolution } from "@/lib/track-playback";
 import { downloadTauriOfflineAsset } from "@/lib/offline-tauri-transfer";
+import {
+  cancelNativeBackgroundDownloads,
+  downloadWithNativeBackgroundSession,
+  enqueueNativeBackgroundDownloads,
+  cancelNativeBackgroundDownloadsForProfile,
+  nativeBackgroundDownloadsAvailable,
+  type NativeBackgroundDownload,
+} from "@/lib/offline-native-downloads";
 import {
   getOfflineTrackAssetAliases,
   getOfflineTrackAssetKey,
@@ -113,9 +123,12 @@ export async function hasCachedNativeTrackAssets(
     // the index from inside the atomic update instead of reusing the
     // snapshot captured before it, so a concurrent cache/delete that
     // landed in the meantime isn't clobbered by this stale-entry prune.
+    // Files are deleted only once their entries are gone from the index, and
+    // only when no remaining alias still points at the same path.
+    let orphanedPaths: string[] = [];
     await updateOfflineNativeAssetIndex(profileKey, (current) => {
       const next = { ...current };
-      let changed = false;
+      const prunedPaths = new Set<string>();
       for (const [alias, staleEntry] of staleEntries) {
         const currentEntry = next[alias];
         if (
@@ -124,10 +137,13 @@ export async function hasCachedNativeTrackAssets(
         )
           continue;
         delete next[alias];
-        changed = true;
+        prunedPaths.add(staleEntry.path);
       }
-      return changed ? next : current;
+      const referenced = new Set(Object.values(next).map(({ path }) => path));
+      orphanedPaths = [...prunedPaths].filter((path) => !referenced.has(path));
+      return prunedPaths.size ? next : current;
     });
+    await removeNativeOfflineAssetFiles(orphanedPaths);
   }
   return found;
 }
@@ -354,6 +370,83 @@ async function resolveNativeOfflineDownloadTarget(
   };
 }
 
+/**
+ * The background download key: stable across launches for the same asset, source and
+ * delivery, so iOS claims a download that finished while JS was not running.
+ */
+function nativeBackgroundDownloadKey(
+  profileKey: string,
+  assetKey: string,
+  track: OfflineManifestTrack,
+  target: NativeOfflineDownloadTarget,
+): string {
+  return [
+    profileKey,
+    assetKey,
+    target.effectivePolicy,
+    target.streamUrl,
+    offlineSourceFingerprint(track),
+  ].join("|");
+}
+
+function nativeBackgroundDownload(
+  profileKey: string,
+  assetKey: string,
+  track: OfflineManifestTrack,
+  target: NativeOfflineDownloadTarget,
+): NativeBackgroundDownload {
+  return {
+    key: nativeBackgroundDownloadKey(profileKey, assetKey, track, target),
+    url: apiUrl(target.streamUrl),
+    headers: getApiAuthHeaders(),
+    expectedBytes: target.expectedBytes ?? 0,
+  };
+}
+
+export interface NativeTrackDownloadKey {
+  assetKey: string;
+  key: string;
+}
+
+/**
+ * On iOS, starts the background downloads of every pending track up front: JS stops starting
+ * transfers while the app is hidden, and these keep going until `cacheNativeTrackAsset` claims
+ * them. Returns their keys so the sync can cancel what it did not claim. Elsewhere it does nothing.
+ */
+export async function enqueueNativeTrackDownloads(
+  profileKey: string,
+  tracks: OfflineManifestTrack[],
+): Promise<NativeTrackDownloadKey[]> {
+  if (!isOfflineNativeRuntime || !nativeBackgroundDownloadsAvailable())
+    return [];
+  const downloads: NativeBackgroundDownload[] = [];
+  const keys: NativeTrackDownloadKey[] = [];
+  const seen = new Set<string>();
+  for (const track of tracks) {
+    const assetKey = getOfflineTrackAssetKey(track);
+    if (!assetKey || !track.stream_url || seen.has(assetKey)) continue;
+    seen.add(assetKey);
+    const target = await resolveNativeOfflineDownloadTarget(track);
+    const download = nativeBackgroundDownload(
+      profileKey,
+      assetKey,
+      track,
+      target,
+    );
+    downloads.push(download);
+    keys.push({ assetKey, key: download.key });
+  }
+  await enqueueNativeBackgroundDownloads(downloads);
+  return keys;
+}
+
+export async function cancelNativeTrackDownloads(
+  keys: string[],
+): Promise<void> {
+  if (!keys.length || !nativeBackgroundDownloadsAvailable()) return;
+  await cancelNativeBackgroundDownloads(keys);
+}
+
 export function cacheNativeTrackAsset(
   profileKey: string,
   track: OfflineManifestTrack,
@@ -439,7 +532,20 @@ async function cacheNativeAsset(
     });
     throwIfOfflineTransferAborted(signal);
 
-    if (isTauriRuntime) {
+    if (nativeBackgroundDownloadsAvailable()) {
+      await downloadWithNativeBackgroundSession(
+        {
+          ...nativeBackgroundDownload(
+            profileKey,
+            assetKey,
+            track,
+            downloadTarget,
+          ),
+          path: stagePath,
+        },
+        signal,
+      );
+    } else if (isTauriRuntime) {
       await downloadTauriOfflineAsset({
         profileKey,
         assetKey,
@@ -630,6 +736,9 @@ export async function clearNativeOfflineAssets(
   profileKey: string,
 ): Promise<void> {
   if (!isOfflineNativeRuntime) return;
+  if (nativeBackgroundDownloadsAvailable()) {
+    await cancelNativeBackgroundDownloadsForProfile(profileKey);
+  }
   const failures: unknown[] = [];
   let markedAssets: Record<string, OfflineNativeAssetRecord> = {};
   await updateOfflineNativeAssetIndex(profileKey, (assets) => {
@@ -684,7 +793,7 @@ export async function clearNativeOfflineAssets(
 export function getNativeOfflinePlaybackUrl(
   track: OfflineTrackIdentityInput,
   storageId?: string | null,
-  options: { target?: "webview" | "android-native" } = {},
+  options: { target?: "webview" | "native" } = {},
 ): string | null {
   if (!isOfflineNativeRuntime) return null;
   const profileKey = getActiveOfflineProfileKey();
@@ -694,7 +803,8 @@ export function getNativeOfflinePlaybackUrl(
     .map((alias) => assets[alias])
     .find(Boolean);
   if (!entry || entry.state === "deleting") return null;
-  return options.target === "android-native"
+  // A native engine opens the file itself; the WebView needs its bridged URL.
+  return options.target === "native" && nativePlayerPlatform() !== null
     ? entry.uri || null
     : entry.playbackUrl || null;
 }

@@ -2,10 +2,10 @@ import { useCallback, useRef, type MutableRefObject } from "react";
 
 import type { PlaySource, Track } from "@/contexts/player-types";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
   type NativeQueueTrack,
-} from "@/lib/android-native-engine";
+} from "@/lib/native-playback-engine";
 
 import type { PlaybackQueueReadiness } from "./playback-intelligence-model";
 
@@ -94,12 +94,12 @@ export function useNativeOwnedQueueAdoption({
   const inFlightRef = useRef<Promise<boolean> | null>(null);
 
   return useCallback((): Promise<boolean> => {
-    if (!shouldUseAndroidNativePlayer()) return Promise.resolve(false);
+    if (!isNativePlayerAvailable()) return Promise.resolve(false);
     if (inFlightRef.current) return inFlightRef.current;
     const adopt = async (): Promise<boolean> => {
-      const revisionAtStart = androidNativeEngine.currentQueueRevision();
+      const revisionAtStart = nativePlaybackEngine.currentQueueRevision();
       const queueAtStart = queueRef.current;
-      const snapshot = await androidNativeEngine.getNativeOwnedQueueSnapshot();
+      const snapshot = await nativePlaybackEngine.getNativeOwnedQueueSnapshot();
       if (!snapshot) return false;
       // Already adopted: appended tracks follow through the continuation
       // adoption instead.
@@ -107,7 +107,7 @@ export function useNativeOwnedQueueAdoption({
         return false;
       // The listener started something else while native answered, a queue
       // is being prepared, or a Jam owns the queue.
-      const revisionNow = androidNativeEngine.currentQueueRevision();
+      const revisionNow = nativePlaybackEngine.currentQueueRevision();
       if (
         queueRef.current !== queueAtStart ||
         // A state read may have taken the same native revision meanwhile.
@@ -121,7 +121,7 @@ export function useNativeOwnedQueueAdoption({
       const index = Math.max(0, Math.min(snapshot.index, tracks.length - 1));
       const current = tracks[index];
       endPlaySession?.();
-      androidNativeEngine.adoptNativeOwnedQueue(
+      nativePlaybackEngine.adoptNativeOwnedQueue(
         snapshot.revision,
         snapshot.appendedSequence,
       );

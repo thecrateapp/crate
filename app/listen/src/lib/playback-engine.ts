@@ -1,16 +1,8 @@
 export type EngineRepeatMode = "off" | "one" | "all";
 export type EnginePlaybackState =
-  | "idle"
-  | "buffering"
-  | "ready"
-  | "playing"
-  | "paused"
-  | "ended";
+  "idle" | "buffering" | "ready" | "playing" | "paused" | "ended";
 export type EngineTransitionType =
-  | "gapless"
-  | "crossfade"
-  | "manual-skip"
-  | "seek";
+  "gapless" | "crossfade" | "manual-skip" | "seek";
 
 export interface NativeEventMetadata {
   nativeSequence?: number;
@@ -146,6 +138,8 @@ export interface EnginePositionEvent extends NativeEventMetadata {
 export interface EngineTransitionEvent extends NativeEventMetadata {
   revision: string;
   type: EngineTransitionType;
+  /** Native mix execution the event belongs to. */
+  executionId?: number;
   outgoingTrackId?: string;
   incomingTrackId?: string;
   outgoingIndex?: number;
@@ -177,6 +171,7 @@ export interface EngineErrorEvent extends NativeEventMetadata {
 
 export interface EngineTransitionCancelledEvent extends NativeEventMetadata {
   revision: string;
+  executionId?: number;
   reason: string;
   afterHandoff: boolean;
 }
@@ -208,6 +203,27 @@ export interface EngineEventMap {
     playWhenReady: boolean;
   };
   error: EngineErrorEvent;
+  /** The background continuation token was rejected; JS mints a new one. */
+  continuationAuthorizationRequired: NativeEventMetadata & {
+    revision: string;
+  };
+  crossfadeChanged: NativeEventMetadata & {
+    revision: string;
+    crossfadeMs: number;
+  };
+  eqChanged: EngineEqChangedEvent;
+}
+
+export interface EngineEqChangedEvent extends NativeEventMetadata {
+  revision: string;
+  enabled: boolean;
+  /** False when the platform effect could not be attached (flat gains, failure). */
+  applied: boolean;
+  trackId: string;
+  source: "track" | "global";
+  /** Android's audio session; other platforms may omit it. */
+  audioSessionId?: number;
+  gains: number[];
 }
 
 export type EngineEventName = keyof EngineEventMap;

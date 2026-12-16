@@ -9,9 +9,9 @@ import {
 } from "@/lib/gapless-player";
 import { getTrackCacheKey } from "@/contexts/player-utils";
 import {
-  androidNativeEngine as nativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import {
   isCustomCastSessionActive,
   syncCustomCastQueue,
@@ -94,10 +94,10 @@ export function usePlayerQueueMutationActions({
         return;
       }
 
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void (async () => {
           const engineTrack = await toFreshEngineTrack(track, undefined, {
-            target: "android-native",
+            target: "native",
           });
           return nativeEngine.insertTrack(insertAt, engineTrack);
         })().catch((error) => {
@@ -140,10 +140,10 @@ export function usePlayerQueueMutationActions({
         });
         return;
       }
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void (async () => {
           const engineTrack = await toFreshEngineTrack(track, undefined, {
-            target: "android-native",
+            target: "native",
           });
           return nativeEngine.appendTracks([engineTrack]);
         })().catch((error) => {
@@ -226,7 +226,7 @@ export function usePlayerQueueMutationActions({
         return;
       }
 
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.removeTrack(index).catch((error) => {
           console.error("[native-player] failed to remove track:", error);
         });
@@ -313,7 +313,7 @@ export function usePlayerQueueMutationActions({
         return;
       }
 
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.reorderTrack(fromIndex, toIndex).catch((error) => {
           console.error("[native-player] failed to reorder queue:", error);
         });

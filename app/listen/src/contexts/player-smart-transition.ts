@@ -55,14 +55,14 @@ export function getEffectiveCrossfadeSeconds(
   configuredSeconds: number,
   smartCrossfadeEnabled: boolean,
   options: {
-    androidNative?: boolean;
+    nativePlayer?: boolean;
     html5OnlyPlayback?: boolean;
     mobileEnhancedAudio?: boolean;
   } = {},
 ): number {
   if (
     isMobileAudioRuntime ||
-    options.androidNative ||
+    options.nativePlayer ||
     options.html5OnlyPlayback
   ) {
     return 0;
@@ -75,7 +75,7 @@ export function getEffectiveCrossfadeSeconds(
     shuffle,
   );
   const mobileHtml5Pipeline =
-    (options.androidNative || stableMobileAudioPipeline) &&
+    (options.nativePlayer || stableMobileAudioPipeline) &&
     !options.mobileEnhancedAudio;
   const shouldMaskHtml5Gap = options.html5OnlyPlayback ?? mobileHtml5Pipeline;
 

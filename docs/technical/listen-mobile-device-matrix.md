@@ -96,6 +96,40 @@ uninstall/reinstall. Verify that server-side library data is preserved and
 warn that device-local offline downloads and app settings are removed. Every
 later candidate signed by the stable release key must upgrade in place.
 
+## Motor nativo de iOS y descargas en segundo plano
+
+Filas del plan `docs/plans/2026-12-11-listen-ios-native-playback-plan.md` («Pendientes de
+dispositivo»), que solo se pueden comprobar en un iPhone: el motor nativo (`CrateNativePlayback`)
+es el único camino de reproducción en iOS y el simulador no mide CPU, clics audibles ni rutas
+físicas. Referencia: iPhone 13 con iOS 18 (columna IP). D-18 es de Android (columna AC). Se
+marcan en la columna de la plataforma y se copia el resultado a la tabla del plan.
+
+| ID   | Fase | Comprobación                                                                                                 | Procedimiento                                                                                                              | AC  | IP  | Evidencia |
+| ---- | ---- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | --- | --- | --------- |
+| D-01 | 0    | Cast: conectar, cola, saltos y desconexión sin cuelgues ni promesas pendientes                               | Chromecast en la misma red; checklist de `ios-release-and-cast.md`                                                         | NA  |     |           |
+| D-02 | 0    | Llamada y Siri: pausa y reanuda una vez, sin recuperar la sesión durante la llamada                          | Llamada entrante y Siri con música sonando                                                                                 | NA  |     |           |
+| D-03 | 3    | Botón de auriculares con cable y Bluetooth: play/pause                                                       | EarPods y auriculares Bluetooth                                                                                            | NA  |     |           |
+| D-04 | 3    | Desconectar auriculares pausa                                                                                | Quitar auriculares con música sonando                                                                                      | NA  |     |           |
+| D-05 | 1    | Mezcla sin clics; CPU < 10 % con dos decks y EQ, con `.spectral` y con `.timeDomain`                         | Instruments (Time Profiler) durante una mezcla; si `.spectral` no cabe, cambiar `NativeStartSchedule.stretchAlgorithm`     | NA  |     |           |
+| D-06 | 3    | Álbum completo con la pantalla bloqueada                                                                     | Álbum de ≥ 60 min, pantalla bloqueada, sin tocar el teléfono                                                               | NA  |     |           |
+| D-07 | 3    | AirPlay                                                                                                      | Enviar a un receptor AirPlay y volver                                                                                      | NA  |     |           |
+| D-08 | 4    | Radio de 2 h con la pantalla bloqueada sin parar ni perder escuchas                                          | Radio de artista; comparar las escuchas del servidor con las pistas sonadas                                                | NA  |     |           |
+| D-09 | 4    | Cambio de Wi-Fi a datos y túnel sin red                                                                      | Desactivar la Wi-Fi a mitad de pista; modo avión 30 s                                                                      | NA  |     |           |
+| D-10 | 6    | Beatmatch audible y estable, con bass handoff                                                                | Radio de electrónica con `CRATE_IOS_BEATMATCH_ENABLED`; pulsos alineados, un solo bajo y vuelta al tempo en unos 4 s       | NA  |     |           |
+| D-11 | 7    | Descarga de un álbum con la app suspendida y tras matarla: lo terminado se reclama sin volver a transferirse | Álbum de ≥ 10 pistas; bloquear 10 min; repetir hasta que iOS mate Listen y forzando el cierre; comparar con las peticiones | NA  |     |           |
+| D-12 | 1    | Constante c (≈ 0,24 s) de `setRate(_:time:atHostTime:)` y latencia de 8 ms de `.timeDomain`                  | `testScheduledStartLeadByRate` y `testStartLatencyByRate` en el iPhone                                                     | NA  |     |           |
+| D-13 | 3    | `mediaServicesWereReset`: los decks se reconstruyen y la reproducción sigue donde estaba                     | Ajustes > Desarrollador > Restablecer servicios multimedia, con música sonando                                             | NA  |     |           |
+| D-14 | 3    | Un solo Now Playing y cada comando remoto actúa una vez                                                      | Pantalla de bloqueo, Centro de control y auriculares                                                                       | NA  |     |           |
+| D-15 | 3    | El selector de salida abre AirPlay y VoiceOver lee su etiqueta traducida                                     | Menú Salida > rutas del sistema con VoiceOver, en dos idiomas                                                              | NA  |     |           |
+| D-16 | 5    | Crossfade sin clics al empezar, en el relevo, al completar y al cancelar; lead de 500 ms suficiente          | Radio con Smart Mix; pausa, seek y siguiente a mitad de una mezcla                                                         | NA  |     |           |
+| D-17 | 5    | EQ sin clics al mover bandas, al aplicar un preset y al activarla o desactivarla                             | Arrastrar bandas y cambiar presets con un tono y con música                                                                | NA  |     |           |
+| D-18 | 5    | Una pista revocada en caché falla; en modo avión la cacheada suena; latencia desde caché con red lenta       | Precargar un álbum, revocar la sesión y reproducir; modo avión y reproducir; perfil de red lenta, arrancar y hacer seek    |     | NA  |           |
+
+La columna Fase es la fase del plan que añadió la fila. Estas filas aún no tienen prioridad de
+release: el plan las deja fuera de las puertas de sus fases y del corte al motor nativo (riesgo
+aceptado, plan §Restricciones globales). Antes de promocionar una build de iOS fuera de la cohorte
+interna hay que asignarles P0 o P1 aquí, y las P0 pasan a bloquear como el resto de la matriz.
+
 ## Sign-off
 
 Release sign-off requires:
