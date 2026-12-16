@@ -433,6 +433,12 @@ _WINDOW_STATS_SQL = (
 
 _FACET_KINDS = ("scene", "label")
 
+# Bump when the scene/label rollups change shape: every user whose state row
+# carries a lower ``facet_stats_version`` is pending until a refresh rebuilds
+# them. The sweep queues at most FACET_BACKFILL_PER_SWEEP such users per run.
+FACET_STATS_VERSION = 1
+FACET_BACKFILL_PER_SWEEP = 25
+
 
 def _rebuild_facet_stats(session, user_id: int) -> None:
     """Scene and label rollups from every window's just-rebuilt artist stats.
@@ -561,16 +567,17 @@ def _save_state(session, user_id: int, tz: str, *, rebuilt: bool) -> None:
         text(
             f"""
             INSERT INTO user_listening_projection_state (
-                user_id, timezone, built_at, refreshed_at
+                user_id, timezone, built_at, refreshed_at, facet_stats_version
             )
-            VALUES (:user_id, :tz, NOW(), NOW())
+            VALUES (:user_id, :tz, NOW(), NOW(), :facet_version)
             ON CONFLICT (user_id) DO UPDATE SET
                 timezone = EXCLUDED.timezone,
+                facet_stats_version = EXCLUDED.facet_stats_version,
                 {"built_at = EXCLUDED.built_at," if rebuilt else ""}
                 refreshed_at = EXCLUDED.refreshed_at
             """
         ),
-        {"user_id": user_id, "tz": tz},
+        {"user_id": user_id, "tz": tz, "facet_version": FACET_STATS_VERSION},
     )
 
 
@@ -667,6 +674,7 @@ def user_listening_projections_pending(session, user_id: int) -> bool:
                         JOIN users u ON u.id = state.user_id
                         WHERE state.user_id = :user_id
                           AND state.timezone = COALESCE(NULLIF(u.timezone, ''), 'UTC')
+                          AND state.facet_stats_version >= :facet_version
                     )
                     OR EXISTS (
                         SELECT 1 FROM user_listening_dirty_days
@@ -674,12 +682,47 @@ def user_listening_projections_pending(session, user_id: int) -> bool:
                     )
                 """
             ),
-            {"user_id": user_id},
+            {"user_id": user_id, "facet_version": FACET_STATS_VERSION},
         ).scalar()
     )
 
 
+def users_pending_facet_backfill(
+    session, limit: int = FACET_BACKFILL_PER_SWEEP
+) -> list[int]:
+    """Users built before the current facet rollups, oldest id first.
+
+    Only users with a projection state row qualify: one with no state has never
+    played, and the first refresh builds it at the current version. Users whose
+    refresh task is still active are skipped, so a queue that has not drained
+    yet does not occupy the whole batch on every sweep.
+    """
+    return list(
+        session.execute(
+            text(
+                """
+                SELECT state.user_id
+                FROM user_listening_projection_state state
+                WHERE state.facet_stats_version < :facet_version
+                  AND NOT EXISTS (
+                      SELECT 1 FROM tasks
+                      WHERE type = 'refresh_user_listening_stats'
+                        AND dedup_key = 'listening-stats:' || state.user_id::text
+                        AND status IN ('pending', 'running', 'delegated', 'completing')
+                  )
+                ORDER BY state.user_id
+                LIMIT :limit
+                """
+            ),
+            {"facet_version": FACET_STATS_VERSION, "limit": limit},
+        ).scalars()
+    )
+
+
 __all__ = [
+    "FACET_BACKFILL_PER_SWEEP",
+    "FACET_STATS_VERSION",
+    "users_pending_facet_backfill",
     "users_with_dirty_listening_days",
     "SESSION_GAP_MINUTES",
     "local_today",

@@ -536,3 +536,62 @@ def test_rebuilding_one_user_twice_in_one_transaction_keeps_the_rollups(pg_db):
         recompute_users_listening_aggregates_in_session(session, [1, 1])
 
     assert _snapshot() == built
+
+
+def _facet_marker(user_id: int = 1) -> int | None:
+    with read_scope() as session:
+        return session.execute(
+            text(
+                "SELECT facet_stats_version FROM user_listening_projection_state "
+                "WHERE user_id = :u"
+            ),
+            {"u": user_id},
+        ).scalar_one_or_none()
+
+
+def _clear_facet_marker(user_id: int = 1) -> None:
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE user_listening_projection_state "
+                "SET facet_stats_version = 0 WHERE user_id = :u"
+            ),
+            {"u": user_id},
+        )
+
+
+def _pending(user_id: int = 1) -> bool:
+    from crate.db.jobs.user_listening_projections import (
+        user_listening_projections_pending,
+    )
+
+    with read_scope() as session:
+        return user_listening_projections_pending(session, user_id)
+
+
+def test_user_without_facet_marker_is_pending(pg_db):
+    from crate.db.jobs.user_listening_projections import FACET_STATS_VERSION
+
+    seed_listening_history(events=50, days=30)
+    recompute_user_listening_aggregates(1)
+    assert _facet_marker() == FACET_STATS_VERSION
+    assert not _pending()
+
+    # A user built before migration 185 has a state row at the column default.
+    _clear_facet_marker()
+
+    assert _pending()
+
+
+def test_refresh_sets_the_marker_and_clears_pending(pg_db):
+    from crate.db.jobs.user_listening_projections import FACET_STATS_VERSION
+
+    seed_listening_history(events=50, days=30)
+    recompute_user_listening_aggregates(1)
+    _clear_facet_marker()
+    assert _pending()
+
+    assert refresh_user_listening_aggregates(1)["mode"] == "incremental"
+
+    assert _facet_marker() == FACET_STATS_VERSION
+    assert not _pending()

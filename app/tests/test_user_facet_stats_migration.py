@@ -38,6 +38,11 @@ def test_migration_replays_the_schema_section(monkeypatch):
         ) in section.statements
     assert "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE" in sql
     assert "artist_count INTEGER NOT NULL DEFAULT 0" in sql
+    marker = section.statements[-1]
+    assert "to_regclass('user_listening_projection_state') IS NOT NULL" in marker
+    assert (
+        "ADD COLUMN IF NOT EXISTS facet_stats_version INTEGER NOT NULL DEFAULT 0"
+    ) in marker
 
 
 def test_bootstrap_runs_the_section_after_the_entity_tables():
@@ -70,6 +75,8 @@ def test_downgrade_drops_both_rollups(monkeypatch):
     assert recorder.statements == [
         "DROP TABLE IF EXISTS user_label_stats",
         "DROP TABLE IF EXISTS user_scene_stats",
+        "ALTER TABLE user_listening_projection_state "
+        "DROP COLUMN IF EXISTS facet_stats_version",
     ]
 
 
@@ -103,3 +110,17 @@ def test_migrated_head_has_both_rollups_keyed_by_entity(pg_db):
         "user_label_stats": ["user_id", "stat_window", "label_id", *metrics],
         "user_scene_stats": ["user_id", "stat_window", "scene_id", *metrics],
     }
+
+
+@pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
+def test_migrated_head_has_the_facet_marker_on_the_projection_state(pg_db):
+    with read_scope() as session:
+        row = session.execute(
+            text("""
+                SELECT data_type, is_nullable, column_default
+                FROM information_schema.columns
+                WHERE table_name = 'user_listening_projection_state'
+                  AND column_name = 'facet_stats_version'
+            """)
+        ).one()
+    assert tuple(row) == ("integer", "NO", "0")

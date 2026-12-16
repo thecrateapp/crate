@@ -4,10 +4,17 @@ from datetime import date
 
 from sqlalchemy import text
 
+from crate.db.jobs.user_listening_projections import (
+    FACET_BACKFILL_PER_SWEEP,
+    FACET_STATS_VERSION,
+)
 from crate.db.repositories.tasks import release_task_dedup_key
 from crate.db.repositories.user_library_aggregate_runner import (
     schedule_dirty_listening_refreshes,
     schedule_user_listening_refresh,
+)
+from crate.db.repositories.user_library_aggregate_runner import (
+    refresh_user_listening_aggregates,
 )
 from crate.db.repositories.user_library_playback_writes import (
     _schedule_stats_refresh,
@@ -98,3 +105,82 @@ def test_the_sweep_is_scheduled_every_five_minutes():
 
     assert DEFAULT_SCHEDULES["refresh_dirty_listening_stats"] == 300
     assert "refresh_dirty_listening_stats" in ANALYSIS_TASK_HANDLERS
+
+
+def _legacy_users(count: int) -> list[int]:
+    """Users built before migration 185: a state row, no facet marker."""
+    with transaction_scope() as session:
+        ids = [
+            session.execute(
+                text(
+                    "INSERT INTO users (email, name, created_at) "
+                    "VALUES (:email, :name, NOW()) RETURNING id"
+                ),
+                {"email": f"legacy-{index}@test.local", "name": f"Legacy {index}"},
+            ).scalar_one()
+            for index in range(count)
+        ]
+        session.execute(
+            text(
+                "INSERT INTO user_listening_projection_state "
+                "(user_id, timezone, built_at, refreshed_at, facet_stats_version) "
+                "SELECT id, 'UTC', NOW(), NOW(), 0 FROM unnest(:ids) AS id"
+            ),
+            {"ids": ids},
+        )
+    return ids
+
+
+def test_sweep_queues_at_most_the_backfill_batch(pg_db):
+    ids = _legacy_users(FACET_BACKFILL_PER_SWEEP + 5)
+
+    first = schedule_dirty_listening_refreshes()
+
+    assert FACET_BACKFILL_PER_SWEEP == 25
+    assert len(first) == FACET_BACKFILL_PER_SWEEP
+    assert set(first) <= set(ids)
+    tasks = _refresh_tasks()
+    assert len(tasks) == FACET_BACKFILL_PER_SWEEP
+    assert {task["dedup_key"] for task in tasks} == {
+        f"listening-stats:{user_id}" for user_id in first
+    }
+
+    # Users whose refresh is still queued do not eat the next sweep's batch.
+    second = schedule_dirty_listening_refreshes()
+    assert set(second).isdisjoint(first)
+    assert len(second) == 5
+    assert len(_refresh_tasks()) == len(ids)
+
+
+def test_a_refresh_takes_a_user_out_of_the_backfill(pg_db):
+    [user_id] = _legacy_users(1)
+    assert schedule_dirty_listening_refreshes() == [user_id]
+
+    refresh_user_listening_aggregates(user_id)
+    for task in _refresh_tasks():
+        pg_db.update_task(task["id"], status="completed")
+
+    assert schedule_dirty_listening_refreshes() == []
+    with read_scope() as session:
+        marker = session.execute(
+            text(
+                "SELECT facet_stats_version FROM user_listening_projection_state "
+                "WHERE user_id = :u"
+            ),
+            {"u": user_id},
+        ).scalar_one()
+    assert marker == FACET_STATS_VERSION
+
+
+def test_new_user_without_plays_is_not_swept(pg_db):
+    # A user who never played has no projection state, so nothing is stale.
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "INSERT INTO users (email, name, created_at) "
+                "VALUES ('quiet@test.local', 'Quiet', NOW())"
+            )
+        )
+
+    assert schedule_dirty_listening_refreshes() == []
+    assert _refresh_tasks() == []

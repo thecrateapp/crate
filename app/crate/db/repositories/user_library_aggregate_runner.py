@@ -5,6 +5,7 @@ from crate.db.jobs.user_listening_projections import (
     rebuild_user_listening_projections,
     refresh_user_listening_projections,
     user_listening_projections_pending,
+    users_pending_facet_backfill,
     users_with_dirty_listening_days,
 )
 from crate.db.repositories.tasks import create_task_dedup
@@ -31,9 +32,15 @@ def schedule_dirty_listening_refreshes() -> list[int]:
     Play events debounce their refresh, so the last play inside a debounce
     window, or one that lands while the refresh runs, leaves a dirty day
     without a task. This sweep is the trailing edge for those days.
+
+    It also backfills the facet rollups: a bounded batch of users built before
+    the current ``FACET_STATS_VERSION`` is queued per run, through the same
+    per-user dedup key, so a refresh rebuilds them and sets the marker.
     """
     with read_scope() as session:
         user_ids = users_with_dirty_listening_days(session)
+        backfill = users_pending_facet_backfill(session)
+    user_ids = user_ids + [user_id for user_id in backfill if user_id not in user_ids]
     for user_id in user_ids:
         schedule_user_listening_refresh(user_id)
     return user_ids
