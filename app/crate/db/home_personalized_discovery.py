@@ -33,6 +33,7 @@ from crate.db.home_builder_global_recommendations import (
     merge_suggested_albums,
 )
 from crate.db.home_album_surfaces import merge_upcoming_albums
+from crate.db.home_facet_map import build_facet_map
 from crate.db.home_personalized_collections import (
     get_home_favorite_artists,
     get_home_recently_played,
@@ -198,7 +199,28 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
             ),
         }
 
+    if section_id == "facet-map":
+        return {
+            "id": section_id,
+            "title": "Your map",
+            "subtitle": "Genres, scenes and labels you listen to",
+            "items": _safe_facet_map(user_id, context)[:limit],
+        }
+
     return None
+
+
+def _safe_facet_map(user_id: int, context: dict) -> list[dict]:
+    # Home stays useful without the map, so a failure here only empties it.
+    try:
+        return build_facet_map(context)
+    except Exception:
+        log.warning(
+            "Home facet map failed for user %s; leaving it empty",
+            user_id,
+            exc_info=True,
+        )
+        return []
 
 
 def _precomputed_new_arrivals_mix(
@@ -297,6 +319,7 @@ def build_home_discovery_payload(user_id: int) -> dict:
         "upcoming": _build_home_upcoming(
             user_id, lookup_limit=120, item_limit=12, followed=followed
         ),
+        "facet_map": _safe_facet_map(user_id, context),
     }
 
 

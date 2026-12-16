@@ -21,6 +21,7 @@ from crate.api.schemas.common import (
 )
 
 
+from crate.api.schemas.browse import EntityTileResponse
 from crate.api.schemas.playlists import PlaylistSummaryResponse
 
 
@@ -992,6 +993,7 @@ class HomeDiscoveryResponse(BaseModel):
     favorite_artists: list[dict[str, Any]] = Field(default_factory=list)
     essentials: list[HomeCardResponse] = Field(default_factory=list)
     listening_history: list[dict[str, Any]] = Field(default_factory=list)
+    facet_map: list[EntityTileResponse] = Field(default_factory=list)
 
 
 class HomeSectionResponse(BaseModel):

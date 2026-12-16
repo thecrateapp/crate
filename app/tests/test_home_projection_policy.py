@@ -85,6 +85,10 @@ def test_cold_home_request_returns_schema_valid_minimal_payload(monkeypatch):
     assert payload["hero"] is None
     assert payload["recently_played"] == []
     assert payload["custom_mixes"] == []
+    assert payload["facet_map"] == []
+    from crate.api.schemas.me import HomeDiscoveryResponse
+
+    assert HomeDiscoveryResponse.model_validate(payload).facet_map == []
     assert payload["snapshot"]["pending"] is True
     assert queued == [7]
 

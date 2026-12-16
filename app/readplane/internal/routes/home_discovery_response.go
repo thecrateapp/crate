@@ -14,6 +14,7 @@ var homeDiscoveryListDefaults = []string{
 	"favorite_artists",
 	"essentials",
 	"listening_history",
+	"facet_map",
 }
 
 var homeCardNilDefaults = []string{
