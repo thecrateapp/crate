@@ -162,3 +162,78 @@ def test_local_decade_artists_serializes_canonical_page(monkeypatch):
             "healthy": True,
         },
     }
+
+
+def _seed_canonical_genre_with_raw_tags(pg_db) -> None:
+    from sqlalchemy import text
+
+    from crate.db.tx import transaction_scope
+    from crate.genre_taxonomy import invalidate_runtime_taxonomy_cache
+
+    for name in ("Wave One", "Wave Two", "Wave Three"):
+        pg_db.upsert_artist({"name": name})
+    pg_db.set_artist_genres("Wave One", [("obscure tag wave", 1.0, "test")])
+    pg_db.set_artist_genres("Wave Two", [("obscure tag wave", 0.9, "test")])
+    pg_db.set_artist_genres("Wave Three", [("rare wave", 1.0, "test")])
+    with transaction_scope() as session:
+        node_id = session.execute(
+            text(
+                """
+                INSERT INTO genre_taxonomy_nodes (slug, name, taxonomy_id, origin)
+                VALUES ('canon-wave', 'Canon Wave', 'crate-core', 'core')
+                RETURNING id
+                """
+            )
+        ).scalar_one()
+        for alias_slug in ("obscure-tag-wave", "rare-wave"):
+            session.execute(
+                text(
+                    """
+                    INSERT INTO genre_taxonomy_aliases (alias_slug, alias_name, genre_id)
+                    VALUES (:alias_slug, :alias_name, :genre_id)
+                    """
+                ),
+                {
+                    "alias_slug": alias_slug,
+                    "alias_name": alias_slug.replace("-", " "),
+                    "genre_id": node_id,
+                },
+            )
+    invalidate_runtime_taxonomy_cache()
+
+
+def test_local_genre_detail_still_opens_a_raw_genre_slug(pg_db):
+    from crate.db.queries.catalog_local_browse import get_local_catalog_genre_detail
+
+    _seed_canonical_genre_with_raw_tags(pg_db)
+
+    detail = get_local_catalog_genre_detail("rare-wave")
+
+    assert detail is not None
+    assert detail["slug"] == "rare-wave"
+    assert [artist["artist_name"] for artist in detail["artists"]] == ["Wave Three"]
+
+
+def test_local_genre_detail_resolves_a_canonical_taxonomy_slug(pg_db):
+    from crate.db.queries.catalog_local_browse import get_local_catalog_genre_detail
+
+    _seed_canonical_genre_with_raw_tags(pg_db)
+
+    detail = get_local_catalog_genre_detail("canon-wave")
+
+    # No raw genre carries the canonical slug: the strongest raw alias opens instead.
+    assert detail is not None
+    assert detail["slug"] == "obscure-tag-wave"
+    assert detail["canonical_slug"] == "canon-wave"
+    assert sorted(artist["artist_name"] for artist in detail["artists"]) == [
+        "Wave One",
+        "Wave Two",
+    ]
+
+
+def test_local_genre_detail_unknown_slug_is_still_missing(pg_db):
+    from crate.db.queries.catalog_local_browse import get_local_catalog_genre_detail
+
+    _seed_canonical_genre_with_raw_tags(pg_db)
+
+    assert get_local_catalog_genre_detail("no-such-wave") is None

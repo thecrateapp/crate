@@ -100,6 +100,17 @@ def _global_home_track_rows(context: dict, *, limit: int) -> list[dict]:
 
 
 def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | None:
+    if section_id == "facet-map":
+        # Only the Home payload's context: "View all" ranks like the Home rail, and a
+        # cold request never builds the wider section context below.
+        payload_context = get_cached_home_context(user_id, **_PAYLOAD_CONTEXT_LIMITS)
+        return {
+            "id": section_id,
+            "title": "Your map",
+            "subtitle": "Genres, scenes and labels you listen to",
+            "items": _safe_facet_map(user_id, payload_context)[:limit],
+        }
+
     context = get_cached_home_context(
         user_id,
         top_artist_limit=max(limit * 2, 28),
@@ -204,16 +215,6 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
                 min(limit, 7),
                 discovery_artists=discovery_artists,
             ),
-        }
-
-    if section_id == "facet-map":
-        # The Home payload's context limits, so "View all" ranks like the Home rail.
-        payload_context = get_cached_home_context(user_id, **_PAYLOAD_CONTEXT_LIMITS)
-        return {
-            "id": section_id,
-            "title": "Your map",
-            "subtitle": "Genres, scenes and labels you listen to",
-            "items": _safe_facet_map(user_id, payload_context)[:limit],
         }
 
     return None

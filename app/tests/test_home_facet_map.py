@@ -383,11 +383,13 @@ def test_facet_map_section_returns_the_sliced_map(monkeypatch):
         28: _context(followed=["Payload"]) | {"top_albums": [], "top_genres_lower": []},
         84: _context(followed=["Section"]) | {"top_albums": [], "top_genres_lower": []},
     }
-    monkeypatch.setattr(
-        discovery,
-        "get_cached_home_context",
-        lambda _user_id, *, top_artist_limit, **_kwargs: contexts[top_artist_limit],
-    )
+    reads: list[dict] = []
+
+    def read_context(_user_id, **limits):
+        reads.append(limits)
+        return contexts[limits["top_artist_limit"]]
+
+    monkeypatch.setattr(discovery, "get_cached_home_context", read_context)
     tiles = [_tile("scene", f"scene-{index}") for index in range(5)]
     seen: list[dict] = []
     monkeypatch.setattr(
@@ -401,8 +403,13 @@ def test_facet_map_section_returns_the_sliced_map(monkeypatch):
 
     assert section["items"] == tiles
     assert sliced["items"] == tiles[:3]
-    # "View all" ranks from the Home payload's context, not the section's wider one.
+    # "View all" ranks from the Home payload's context, not the section's wider one,
+    # and a cold "View all" never builds the wide context at all.
     assert seen == [contexts[28], contexts[28]]
+    assert (
+        reads
+        == [{"top_artist_limit": 28, "top_album_limit": 12, "top_genre_limit": 8}] * 2
+    )
 
 
 # ── PostgreSQL: genre tiles and slug round trips ─────────────────────
@@ -478,6 +485,7 @@ def genre_library(pg_db):
         )
         _core_genre(session, "shoegaze", "Shoegaze")
         _core_genre(session, "dreamgaze", "Dreamgaze", origin="overlay")
+        _core_genre(session, "nameless-gaze", "", raw_slugs=("nameless-gaze",))
     invalidate_runtime_taxonomy_cache()
     with transaction_scope() as session:
         return {
@@ -498,8 +506,8 @@ def test_genre_tiles_counts_artists_and_builds_cover_url(genre_library):
     assert tiles["trip-hop"] == {
         "kind": "genre",
         "slug": "trip-hop",
-        # get_genre_display_name: the taxonomy name, lowercased like every Home genre.
-        "name": "trip hop",
+        # The taxonomy node's own name, cased as curated.
+        "name": "Trip Hop",
         "artist_count": 2,
         "cover_url": "/api/genres/trip-hop/cover?size=640&format=webp",
         "top_artist_ids": [],
@@ -510,6 +518,16 @@ def test_genre_tiles_counts_artists_and_builds_cover_url(genre_library):
         "/background?size=640&format=webp"
     )
     assert genre_tiles([]) == {}
+
+
+def test_genre_tile_name_falls_back_to_the_display_name(genre_library):
+    from crate.db.queries.genre_tiles import genre_tiles
+    from crate.genre_taxonomy import get_genre_display_name
+
+    tiles = genre_tiles(["nameless-gaze"])
+
+    assert tiles["nameless-gaze"]["name"] == get_genre_display_name("nameless-gaze")
+    assert tiles["nameless-gaze"]["name"] == "nameless gaze"
 
 
 def test_genre_tiles_skip_nodes_the_genre_page_cannot_open(genre_library):

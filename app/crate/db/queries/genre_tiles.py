@@ -21,7 +21,8 @@ from crate.genre_taxonomy import get_genre_display_name
 # still pending; the pg_db tests only cover correctness on a tiny library.
 _GENRE_TILES_SQL = text("""
     WITH node AS (
-        SELECT tn.id, tn.slug, NULLIF(tn.cover_path, '') AS cover_path
+        SELECT tn.id, tn.slug, NULLIF(btrim(tn.name), '') AS name,
+               NULLIF(tn.cover_path, '') AS cover_path
         FROM genre_taxonomy_nodes tn
         WHERE tn.slug = ANY(:slugs)
           AND tn.taxonomy_id = 'crate-core'
@@ -46,6 +47,7 @@ _GENRE_TILES_SQL = text("""
     )
     SELECT
         node.slug,
+        node.name,
         node.cover_path,
         COUNT(member.artist_id) AS artist_count,
         (ARRAY_AGG(
@@ -55,7 +57,7 @@ _GENRE_TILES_SQL = text("""
         ) FILTER (WHERE member.artist_id IS NOT NULL))[1] AS top_artist_id
     FROM node
     LEFT JOIN member ON member.node_id = node.id
-    GROUP BY node.slug, node.cover_path
+    GROUP BY node.slug, node.name, node.cover_path
 """)
 
 
@@ -84,7 +86,7 @@ def genre_tiles(
         row["slug"]: {
             "kind": "genre",
             "slug": row["slug"],
-            "name": get_genre_display_name(row["slug"]),
+            "name": row["name"] or get_genre_display_name(row["slug"]),
             "artist_count": int(row["artist_count"] or 0),
             "cover_url": _cover_url(row),
             "top_artist_ids": [],
