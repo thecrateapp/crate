@@ -45,12 +45,14 @@
 ### Task 1: Entity tile queries and the Explore bundle
 
 **Files:**
+
 - Modify: `app/crate/db/queries/entities.py` (add after `summarize_related_entities`)
 - Modify: `app/crate/api/browse.py` (`api_browse_explore_page`, cache key `v3`)
 - Modify: `app/crate/api/schemas/browse.py` (`BrowseExplorePageResponse`)
 - Test: `app/tests/test_entity_tiles.py` (new), plus the existing explore-page test (find with `grep -rn "explore-page" app/tests`)
 
 **Interfaces:**
+
 - Produces (Python):
   - `EXPLORE_ENTITY_MIN_ARTISTS = 3`, `EXPLORE_ENTITY_LIMIT = 8` in `crate.db.queries.entities`.
   - `entity_tiles(kind: EntityKind, slugs: Sequence[str], *, reviewed_only: bool = True, session: Session | None = None) -> dict[str, dict]` returning `{slug: {"kind", "slug", "name", "artist_count", "cover_url", "top_artist_ids"}}` for existing entities only (and reviewed ones when `reviewed_only`); missing slugs are omitted. `cover_url` is `entity_cover_public_url(kind, slug)` when `cover_path` is set, else `None`.
@@ -67,6 +69,7 @@
 ### Task 2: Home `facet_map` in the discovery snapshot
 
 **Files:**
+
 - Create: `app/crate/db/home_facet_map.py`
 - Modify: `app/crate/db/home_personalized_discovery.py` (`build_home_discovery_payload` adds `"facet_map"`; `get_home_section` gets a `"facet-map"` branch)
 - Modify: `app/crate/db/home_discovery_surface.py` (`_cold_home_payload`: `"facet_map": []`)
@@ -76,8 +79,10 @@
 - Test: `app/tests/test_home_facet_map.py` (new), `app/tests/test_home_surfaces.py` (cold payload + section), `app/tests/test_home_projection_policy.py` (cold keys)
 
 **Interfaces:**
+
 - Consumes: `entity_tiles` (Task 1), `get_artist_facets_by_names`, the Home context dict (`top_artists` rows with `artist_name` and `play_count`, `interest_artists_lower`, `mix_seed_genres` items with `slug` and `score`).
 - Produces:
+
   - `genre_tiles(slugs: Sequence[str], *, session: Session | None = None) -> dict[str, dict]` with the same tile shape (`kind: "genre"`, `name` from `get_genre_display_name`, `artist_count` = distinct library artists through `genre_taxonomy_nodes` -> aliases -> `genres` -> `artist_genres` -> `library_artists`, `cover_url` mirroring `get_browse_filter_genres`: taxonomy cover when set, else the top artist's background URL, `top_artist_ids: []`), one query with `ANY(:slugs)`.
   - `plays_by_artist(context: dict) -> dict[str, int]` in `app/crate/db/home_context.py`: lowercase `artist_name` to `play_count` from `context["top_artists"]` (shared with Task 3).
   - `build_facet_map(context: dict, *, per_kind: int = 8, session: Session | None = None) -> list[dict]` in `home_facet_map.py`.
@@ -96,10 +101,12 @@
 ### Task 3: Weight facet mix seeds by plays
 
 **Files:**
+
 - Modify: `app/crate/db/home_builder_mix_generation.py` (`_facet_mix_seeds`, caller `_build_custom_mix_summaries`) and `get_home_mix` in `app/crate/db/home_personalized_collections.py`
 - Test: `app/tests/test_home_mix_generation.py`
 
 **Interfaces:**
+
 - Changes: `_facet_mix_seeds(interest_artists_lower: list[str], *, limit: int = 3, plays_by_artist: Mapping[str, int] | None = None) -> list[dict]`. Each artist adds `max(plays_by_artist.get(name, 0), 1)` (1 when the mapping is omitted, which keeps current behaviour). The sort key keeps the dimension order first and uses `-weight` instead of `-artist_count`; returned items keep `artist_count` (number of artists) and do not expose the weight.
 - Consumes: `plays_by_artist(context)` from Task 2.
 
@@ -110,10 +117,12 @@
 ### Task 4: Shared `FacetTile` in Listen
 
 **Files:**
+
 - Create: `app/listen/src/components/facet/FacetTile.tsx`, `FacetTile.test.tsx`
 - Modify: `app/listen/src/components/facet/FacetPage.tsx` (replace the private `ContextTile`), `facet-types.ts`, `facet-page-model.ts`
 
 **Interfaces:**
+
 - Produces:
   - `FacetTileData = { kind: FacetPageKind; slug: string; name: string; artist_count: number; cover_url: string | null; top_artist_ids: number[] }` (API shape) in `facet-types.ts`.
   - `FacetTile({ tile: FacetTileData; variant?: "room" | "related"; kicker: string })`: renders `GenreTileView` with `detail` = `t("common.artistCountLabel", { count })` when `artist_count > 0`, the `FacetBackdrop variant="tile"` when there is a cover or mosaic ids, `href = facetPagePath(kind, slug)`, navigation through `useNavigate`.
@@ -126,12 +135,14 @@
 ### Task 5: Explore Scenes and Labels sections
 
 **Files:**
+
 - Modify: `app/listen/src/components/explore/explore-model.ts` (`ExplorePageData` gains `scenes?: FacetTileData[]`, `labels?: FacetTileData[]`)
 - Modify: `app/listen/src/pages/ExploreLandingSections.tsx` (new `FacetRooms({ kind, tiles })`), `app/listen/src/pages/Explore.tsx` (render right after `GenreExplorer`)
 - Modify: i18n catalogs + metadata
 - Test: `app/listen/src/pages/ExploreLandingSections.test.tsx`, `ExploreBrowse.test.tsx`, `Explore.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `FacetTile` (Task 4), the `scenes` / `labels` keys from Task 1.
 - Produces i18n keys (all 7 catalogs): `explore.facetRooms.scenes.title`, `.scenes.subtitle`, `explore.facetRooms.labels.title`, `.labels.subtitle`; the tile kicker reuses the phase 1 kind eyebrow keys (look them up in `en.json`; add only if absent).
 
@@ -143,11 +154,13 @@
 ### Task 6: Home "Your map" rail and see-all view
 
 **Files:**
+
 - Create: `app/listen/src/components/home/HomeFacetMap.tsx`, `HomeFacetMap.test.tsx`
 - Modify: `app/listen/src/components/home/home-types.ts` (`HomeDiscoveryPayload.facet_map?`, `HomeSectionId` + `HomeSectionDetailPayload` gain `"facet-map"`), `app/listen/src/pages/HomeContent.tsx`, `app/listen/src/pages/HomeSection.tsx`, `app/listen/src/pages/home-page-model.ts`, i18n catalogs + metadata
 - Test: `app/listen/src/pages/Home.test.tsx` (fixture gains `facet_map`), new `app/listen/src/pages/HomeSection.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `FacetTile`, `FacetTileData`, `openHomeSection`.
 - Produces: `FacetMapSection({ items: FacetTileData[]; onViewAll: (id: HomeSectionId) => void })` with chips All / Genres / Scenes / Labels (a `SegmentedControl` from `@crate/ui`; a chip for a kind with no items is not shown; "All" shows the first 12 of the server order; a kind chip shows that kind's items). Returns `null` when `items` is empty. i18n: `home.facetMap.title` ("Your map"), `home.facetMap.subtitle`, `home.facetMap.chips.{all,genre,scene,label}`, `home.facetMap.empty`.
 
@@ -159,6 +172,7 @@
 ### Task 7: Showcase, visual fixtures, docs and full validation
 
 **Files:**
+
 - Modify: `tools/crate-ui-showcase/reviews/ExploreBrowseReview.tsx` and `explore-browse-review.spec.ts` (Scenes and Labels groups)
 - Modify: `tools/crate-ui-showcase/reviews/HomeLibraryReview.tsx` and its spec (a "Your map" scene)
 - Modify: `tests/listen-visual/fixtures.ts` (`homeDiscovery.facet_map`, explore page `scenes` / `labels`), `docs/plans/2026-12-11-listen-facet-pages-design.md` (status, section 4 as implemented, deviations)
