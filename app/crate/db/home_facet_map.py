@@ -34,9 +34,9 @@ FACET_MAP_PER_KIND = 8
 _INTEREST_ARTISTS = 40
 _ENTITY_KINDS = ("scene", "label")
 _ROLLUP_WINDOW = "90d"
-# Rollup rows read per kind. Well above ``per_kind`` because unreviewed (or since
-# deleted) entities can fill top ranks: the trim to ``per_kind`` happens only after
-# ``entity_tiles`` resolves the reviewed ones.
+# Reviewed rollup rows read per kind. The read skips unreviewed entities before the
+# limit, so they can never crowd reviewed ones out; the trim to ``per_kind`` happens
+# after ``entity_tiles`` resolves the tiles.
 _ROLLUP_CANDIDATES = 200
 
 
@@ -87,10 +87,12 @@ def build_facet_map(
 def read_heard_entities(
     kind: str, user_id: int, *, limit: int, session: Session
 ) -> list[dict]:
-    """``{id, slug}`` of the user's 90-day rollup rows for ``kind``, most played first.
+    """``{id, slug}`` of the user's 90-day rollup rows for reviewed ``kind`` entities,
+    most played first.
 
-    Rows are not filtered here: unreviewed entities are dropped by ``entity_tiles``,
-    and deleted ones are gone with their rollup rows (FK cascade).
+    Unreviewed entities are skipped before the limit; deleted ones are gone with
+    their rollup rows (FK cascade). A kind whose rows are all unreviewed reads as
+    empty, so it falls back to the phase 2 weighting.
     """
     if kind not in _ENTITY_KINDS:
         raise ValueError(f"Unknown entity kind: {kind}")
@@ -100,6 +102,7 @@ def read_heard_entities(
             FROM user_{kind}_stats stats
             JOIN {kind}s entity ON entity.id = stats.{kind}_id
             WHERE stats.user_id = :user_id AND stats.stat_window = :window
+              AND entity.reviewed
             ORDER BY stats.play_count DESC, stats.last_played_at DESC NULLS LAST,
                      entity.slug
             LIMIT :limit

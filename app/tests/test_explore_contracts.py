@@ -424,9 +424,8 @@ class TestExploreEntityTiles:
 
         assert resp.status_code == 200
         data = resp.json()
-        # The shared tile model defaults ``reason`` to "heard" (Home "Your map").
-        assert data["scenes"] == [scene | {"reason": "heard"}]
-        assert data["labels"] == [label | {"reason": "heard"}]
+        assert data["scenes"] == [scene]
+        assert data["labels"] == [label]
         assert cache_keys and cache_keys[0].startswith("listen:explore_page:v3:")
 
     def test_explore_page_falls_back_to_empty_entity_tiles(self, test_app):
@@ -509,9 +508,6 @@ _LABEL_TILE = {
     "cover_url": None,
     "top_artist_ids": [],
 }
-# The response tile: the shared tile model defaults ``reason`` to "heard".
-_SCENE_OUT = _SCENE_TILE | {"reason": "heard"}
-_LABEL_OUT = _LABEL_TILE | {"reason": "heard"}
 
 
 class TestExploreFacetTileCaching:
@@ -527,7 +523,7 @@ class TestExploreFacetTileCaching:
             resp = test_app.get("/api/browse/explore-page")
 
         assert resp.status_code == 200
-        assert resp.json()["scenes"] == [_SCENE_OUT]
+        assert resp.json()["scenes"] == [_SCENE_TILE]
         assert resp.json()["labels"] == []
 
     def test_a_failed_tile_read_is_not_cached(self, test_app):
@@ -542,7 +538,7 @@ class TestExploreFacetTileCaching:
             resp = test_app.get("/api/browse/explore-page")
 
         assert resp.status_code == 200
-        assert resp.json()["labels"] == [_LABEL_OUT]
+        assert resp.json()["labels"] == [_LABEL_TILE]
         assert sets == []
 
     def test_the_global_facet_cache_is_shared_across_users(self, test_app):
@@ -564,8 +560,8 @@ class TestExploreFacetTileCaching:
                 first = test_app.get("/api/browse/explore-page")
                 second = test_app.get("/api/browse/explore-page")
 
-        assert first.json()["scenes"] == second.json()["scenes"] == [_SCENE_OUT]
-        assert second.json()["labels"] == [_LABEL_OUT]
+        assert first.json()["scenes"] == second.json()["scenes"] == [_SCENE_TILE]
+        assert second.json()["labels"] == [_LABEL_TILE]
         assert calls == ["scene", "label"]
         assert cache["listen:explore_page:facets:v1"] == {
             "scenes": [_SCENE_TILE],

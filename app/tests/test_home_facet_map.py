@@ -981,62 +981,119 @@ def _rollup(
         )
 
 
-def test_rollup_rows_rank_heard_scenes_and_near_ones_follow(pg_db):
+def _scene_factory(ids: dict[str, int]):
     from crate.db.repositories.entities import assign_artist, create_entity
 
-    ids = _artist_ids(["Hatfield", "Caravan", "Can", "Neu"])
-    user_id = _create_user()
-
-    def scene(name: str, members: list[str], **attrs) -> int:
+    def scene(name: str, members: list[str], *, reviewed: bool = True, **attrs) -> int:
         entity = create_entity(
             "scene",
-            {"name": name, "kind": "collective", "reviewed": True, **attrs},
+            {"name": name, "kind": "collective", "reviewed": reviewed, **attrs},
             source="manual",
         )
         for member in members:
             assign_artist("scene", ids[member], entity["slug"], source="manual")
         return entity["id"]
 
-    root = scene("Progressive", [])
+    return scene
+
+
+def test_rollup_rows_rank_heard_scenes_and_near_ones_follow(pg_db):
+    ids = _artist_ids(["Hatfield", "Caravan", "Can", "Neu"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+
+    scene("Progressive", ["Caravan"])
     canterbury = scene("Canterbury", ["Hatfield", "Caravan"], broader="progressive")
     kraut = scene("Krautrock", ["Can"], broader="progressive")
+    jazz = scene("Jazz Rock", [])
     scene("Cosmic", ["Can", "Neu"], broader="krautrock")
+    scene("Empty Neighbour", ["Neu"], broader="progressive")
     old = scene("Old Favourite", ["Neu"])
-    draft = create_entity(
-        "scene", {"name": "Draft", "kind": "collective"}, source="manual"
-    )["id"]
-    _rollup(user_id, "scene", kraut, "90d", 9, days_ago=5)
-    _rollup(user_id, "scene", canterbury, "90d", 9, days_ago=1)
+    draft = scene("Draft", ["Can"], reviewed=False)
+    # Canterbury has the most plays but the oldest last play: ascending plays or
+    # recency alone would both put it last.
+    _rollup(user_id, "scene", canterbury, "90d", 12, days_ago=5)
+    _rollup(user_id, "scene", kraut, "90d", 9, days_ago=1)
+    _rollup(user_id, "scene", jazz, "90d", 9, days_ago=3)
     _rollup(user_id, "scene", draft, "90d", 50)
     # Only the 90-day window ranks: an all-time favourite is not a heard tile.
     _rollup(user_id, "scene", old, "all_time", 500)
-    assert root
 
     items = home_facet_map.build_facet_map(
-        _context(followed=["Hatfield"]), user_id=user_id, per_kind=4
+        _context(followed=["Hatfield"]), user_id=user_id, per_kind=5
     )
 
-    # Ties on plays break on the most recent play; the unreviewed rollup row is
-    # dropped by the tile resolution, not by the rollup read.
+    # Most plays first, ties on plays break on the most recent play; the unreviewed
+    # rollup row is skipped.
     assert [(item["slug"], item["reason"]) for item in items] == [
         ("canterbury", "heard"),
         ("krautrock", "heard"),
-        # Cosmic shares Can with Krautrock; Progressive shares no artist.
+        ("jazz-rock", "heard"),
+        # Cosmic shares Can, Progressive shares Caravan; Empty Neighbour shares no
+        # heard artist (Neu is never heard), so it is not near.
         ("cosmic", "near"),
         ("progressive", "near"),
     ]
 
 
-def test_entity_tile_response_carries_the_reason():
+def test_unreviewed_rollup_rows_above_the_cap_do_not_hide_a_reviewed_one(
+    pg_db, monkeypatch
+):
+    ids = _artist_ids(["Loud", "Quiet"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    monkeypatch.setattr(home_facet_map, "_ROLLUP_CANDIDATES", 3)
+    for index in range(4):
+        draft = scene(f"Draft {index}", ["Loud"], reviewed=False)
+        _rollup(user_id, "scene", draft, "90d", 100 - index)
+    quiet = scene("Quiet Scene", ["Quiet"])
+    _rollup(user_id, "scene", quiet, "90d", 1)
+
+    items = home_facet_map.build_facet_map(
+        _context(followed=["Quiet"]), user_id=user_id
+    )
+
+    assert _slugs(items) == ["scene:quiet-scene"]
+    assert items[0]["reason"] == "heard"
+
+
+def test_a_kind_with_only_unreviewed_rollup_rows_keeps_the_phase2_ranking(pg_db):
+    ids = _artist_ids(["Hatfield", "Can"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    scene("Canterbury", ["Hatfield"])
+    draft = scene("Draft", ["Can"], reviewed=False)
+    _rollup(user_id, "scene", draft, "90d", 50)
+
+    items = home_facet_map.build_facet_map(
+        _context(top=[("Hatfield", 3)]), user_id=user_id
+    )
+
+    # No reviewed rollup row: the scene column is ranked from the interest artists.
+    assert _slugs(items) == ["scene:canterbury"]
+
+
+def test_facet_map_tile_response_carries_the_reason():
     from pydantic import ValidationError
 
     from crate.api.schemas.browse import EntityTileResponse
+    from crate.api.schemas.me import FacetMapTileResponse, HomeDiscoveryResponse
 
-    near = EntityTileResponse.model_validate(
+    near = FacetMapTileResponse.model_validate(
         _tile("scene", "cosmic") | {"reason": "near"}
     )
     assert near.reason == "near"
-    # Tiles built without a reason (Explore lists, older snapshots) read as heard.
-    assert EntityTileResponse.model_validate(_tile("label", "warp")).reason == "heard"
+    # Tiles from a snapshot built before ``reason`` existed read as heard.
+    assert FacetMapTileResponse.model_validate(_tile("label", "warp")).reason == "heard"
     with pytest.raises(ValidationError):
-        EntityTileResponse.model_validate(_tile("scene", "x") | {"reason": "plays"})
+        FacetMapTileResponse.model_validate(_tile("scene", "x") | {"reason": "plays"})
+    home = HomeDiscoveryResponse.model_validate(
+        {"facet_map": [_tile("scene", "cosmic") | {"reason": "near"}]}
+    )
+    assert home.model_dump()["facet_map"][0]["reason"] == "near"
+    # The shared catalog tile (Explore) never carries a reason.
+    assert "reason" not in EntityTileResponse.model_fields
+    assert (
+        "reason"
+        not in EntityTileResponse.model_validate(_tile("scene", "x")).model_dump()
+    )

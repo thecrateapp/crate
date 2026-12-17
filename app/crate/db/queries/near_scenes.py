@@ -2,8 +2,9 @@
 
 Candidates are the broader scene of each heard scene, its narrower scenes, its
 siblings (same ``broader_id``) and the scenes that share a ``scene_labels`` anchor
-with it. Heard and unreviewed scenes are excluded. Candidates rank by how many
-distinct artists they share with the heard scenes, then by name.
+with it. Heard and unreviewed scenes are excluded, and so are candidates that share
+no artist with the heard scenes. Candidates rank by how many distinct artists they
+share with the heard scenes, then by name.
 
 ``artist_scene_assignments`` is a view (stored rows UNION ALL a tag-derived branch)
 that cannot use an index on ``scene_id``, so the membership of the heard scenes and
@@ -55,8 +56,8 @@ _NEAR_SCENES_SQL = """
     SELECT eligible.id AS scene_id, eligible.slug,
            count(DISTINCT heard_artists.artist_id) AS shared_artists
     FROM eligible
-    LEFT JOIN members ON members.scene_id = eligible.id
-    LEFT JOIN heard_artists ON heard_artists.artist_id = members.artist_id
+    JOIN members ON members.scene_id = eligible.id
+    JOIN heard_artists ON heard_artists.artist_id = members.artist_id
     GROUP BY eligible.id, eligible.slug, eligible.name
     ORDER BY shared_artists DESC, eligible.name, eligible.slug
     LIMIT :limit
@@ -71,8 +72,9 @@ def near_scenes(
 ) -> list[dict]:
     """Up to ``limit`` reviewed scenes near ``heard_scene_ids``, closest first.
 
-    Each row is ``{scene_id, slug, shared_artists}``. The read runs in a savepoint,
-    so a failure leaves a caller's shared session usable for its other reads.
+    Each row is ``{scene_id, slug, shared_artists}`` with ``shared_artists >= 1``. The
+    read runs in a savepoint, so a failure leaves a caller's shared session usable
+    for its other reads.
     """
     ids = sorted({int(scene_id) for scene_id in heard_scene_ids})
     if not ids or limit <= 0:

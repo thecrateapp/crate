@@ -53,14 +53,15 @@ def scene_tree(pg_db):
     ├── detroit-techno (heard) ── anchor: tresor
     │   └── berlin-techno (narrower)
     ├── chicago-house (sibling)
-    └── draft-sibling (unreviewed sibling)
+    ├── draft-sibling (unreviewed sibling)
+    └── empty-sibling (sibling sharing no heard artist)
     anchored-scene (root) ──────── anchor: tresor
     other-label-scene (root) ───── anchor: warp
     unrelated-scene (root)
     """
     ids = _artists(["A", "B", "C", "D", "E"])
     scenes = {
-        "electronic": _scene("Electronic", members=("E",), ids=ids),
+        "electronic": _scene("Electronic", members=("A", "E"), ids=ids),
         "detroit": _scene(
             "Detroit Techno", broader="electronic", members=("A", "B", "C"), ids=ids
         ),
@@ -74,10 +75,11 @@ def scene_tree(pg_db):
             members=("A", "B", "C"),
             ids=ids,
         ),
+        "empty": _scene("Empty Sibling", broader="electronic", members=("D",), ids=ids),
         "berlin": _scene(
             "Berlin Techno", broader="detroit-techno", members=("C", "D"), ids=ids
         ),
-        "anchored": _scene("Anchored Scene"),
+        "anchored": _scene("Anchored Scene", members=("C",), ids=ids),
         "other_label": _scene("Other Label Scene", members=("A",), ids=ids),
         "unrelated": _scene("Unrelated Scene", members=("A", "B", "C"), ids=ids),
     }
@@ -102,19 +104,21 @@ def test_near_scenes_exclude_heard_and_unreviewed(scene_tree):
         "berlin-techno",
         "anchored-scene",
     }
+    # A related scene that shares no artist with the heard ones is not near.
+    assert "empty-sibling" not in _by_slug(rows)
     assert all(set(row) == {"scene_id", "slug", "shared_artists"} for row in rows)
 
 
 def test_near_scenes_rank_by_shared_artists(scene_tree):
     rows = near_scenes([scene_tree["detroit"]])
 
-    # Chicago shares A and B, Berlin shares C; the rest share no artist and fall back
-    # to name order. D is not an artist of the heard scene, so it never counts.
+    # Chicago shares A and B; the rest share one artist each and fall back to name
+    # order. D is not an artist of the heard scene, so it never counts.
     assert [(row["slug"], row["shared_artists"]) for row in rows] == [
         ("chicago-house", 2),
+        ("anchored-scene", 1),
         ("berlin-techno", 1),
-        ("anchored-scene", 0),
-        ("electronic", 0),
+        ("electronic", 1),
     ]
     assert rows[0]["scene_id"] == scene_tree["chicago"]
 
@@ -122,7 +126,7 @@ def test_near_scenes_rank_by_shared_artists(scene_tree):
 def test_near_scenes_use_label_anchors(scene_tree):
     rows = _by_slug(near_scenes([scene_tree["detroit"]]))
 
-    # Anchored Scene has no tree relation and no members: only Tresor links it.
+    # Anchored Scene has no tree relation: only Tresor links it.
     assert "anchored-scene" in rows
     # Other Label Scene shares an artist but only a different label: not a neighbour.
     assert "other-label-scene" not in rows
@@ -134,15 +138,17 @@ def test_near_scenes_exclude_every_heard_scene(scene_tree):
     slugs = [row["slug"] for row in rows]
     assert "detroit-techno" not in slugs
     assert "chicago-house" not in slugs
-    # D is heard now (through Chicago House), so Berlin shares C and D.
+    # D is heard now (through Chicago House), so Berlin shares C and D, and the
+    # Empty Sibling (D) becomes near.
     assert slugs[0] == "berlin-techno"
     assert rows[0]["shared_artists"] == 2
+    assert "empty-sibling" in slugs
 
 
 def test_near_scenes_limit_and_empty_input(scene_tree):
     assert [row["slug"] for row in near_scenes([scene_tree["detroit"]], limit=2)] == [
         "chicago-house",
-        "berlin-techno",
+        "anchored-scene",
     ]
     assert near_scenes([]) == []
     assert near_scenes([scene_tree["detroit"]], limit=0) == []

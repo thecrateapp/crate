@@ -976,6 +976,13 @@ class HomeHeroSurfaceResponse(BaseModel):
     artists: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class FacetMapTileResponse(EntityTileResponse):
+    """A Home "Your map" tile: a facet the user plays ("heard") or a scene next to
+    those ("near"). Only the per-user Home payload carries ``reason``."""
+
+    reason: Literal["heard", "near"] = "heard"
+
+
 class HomeDiscoveryResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -993,7 +1000,7 @@ class HomeDiscoveryResponse(BaseModel):
     favorite_artists: list[dict[str, Any]] = Field(default_factory=list)
     essentials: list[HomeCardResponse] = Field(default_factory=list)
     listening_history: list[dict[str, Any]] = Field(default_factory=list)
-    facet_map: list[EntityTileResponse] = Field(default_factory=list)
+    facet_map: list[FacetMapTileResponse] = Field(default_factory=list)
 
 
 class HomeSectionResponse(BaseModel):

@@ -55,9 +55,6 @@ class EntityTileResponse(BaseModel):
     artist_count: int
     cover_url: str | None = None
     top_artist_ids: list[int] = Field(default_factory=list)
-    # Home "Your map": a facet the user plays ("heard") or a scene next to those
-    # ("near"). Other tile lists keep the default.
-    reason: Literal["heard", "near"] = "heard"
 
 
 class BrowseExplorePageResponse(BaseModel):
