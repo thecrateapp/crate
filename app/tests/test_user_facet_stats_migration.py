@@ -75,7 +75,7 @@ def test_downgrade_drops_both_rollups(monkeypatch):
     assert recorder.statements == [
         "DROP TABLE IF EXISTS user_label_stats",
         "DROP TABLE IF EXISTS user_scene_stats",
-        "ALTER TABLE user_listening_projection_state "
+        "ALTER TABLE IF EXISTS user_listening_projection_state "
         "DROP COLUMN IF EXISTS facet_stats_version",
     ]
 

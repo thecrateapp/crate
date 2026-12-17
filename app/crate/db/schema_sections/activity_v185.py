@@ -53,7 +53,7 @@ def drop_user_facet_stats_v185_schema(cur) -> None:
     for kind in reversed(_FACET_KINDS):
         cur.execute(f"DROP TABLE IF EXISTS user_{kind}_stats")
     cur.execute(
-        "ALTER TABLE user_listening_projection_state "
+        "ALTER TABLE IF EXISTS user_listening_projection_state "
         "DROP COLUMN IF EXISTS facet_stats_version"
     )
 

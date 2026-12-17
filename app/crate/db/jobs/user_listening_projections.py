@@ -687,34 +687,59 @@ def user_listening_projections_pending(session, user_id: int) -> bool:
     )
 
 
+_ACTIVE_TASK_STATUSES = ("pending", "running", "delegated", "completing")
+
+
 def users_pending_facet_backfill(
     session, limit: int = FACET_BACKFILL_PER_SWEEP
 ) -> list[int]:
-    """Users built before the current facet rollups, oldest id first.
+    """Users built before the current facet rollups, least recently tried first.
 
     Only users with a projection state row qualify: one with no state has never
-    played, and the first refresh builds it at the current version. Users whose
-    refresh task is still active are skipped, so a queue that has not drained
-    yet does not occupy the whole batch on every sweep.
+    played, and the first refresh builds it at the current version.
+
+    Users whose refresh task is active (pending, running, delegated or
+    completing) are skipped, so a queue that has not drained yet does not
+    occupy the whole batch on every sweep. The task's dedup key cannot say so:
+    the handler releases it on start. The check reads the task params instead,
+    in one pass over this task type that also yields each user's latest
+    attempt.
+
+    Order is the latest refresh attempt first (users never tried, then the
+    longest ago), then the oldest successful refresh, then the id. A refresh
+    that keeps failing leaves its state untouched, so it would stay first by
+    refresh time or id forever; ranking by the attempt sends it behind the
+    users that have not been tried yet, and each sweep retries it in turn.
     """
     return list(
         session.execute(
             text(
                 """
+                WITH attempts AS (
+                    SELECT params_json->>'user_id' AS user_id,
+                           MAX(created_at) AS last_attempt,
+                           BOOL_OR(status = ANY(:active)) AS active
+                    FROM tasks
+                    WHERE type = 'refresh_user_listening_stats'
+                      AND params_json->>'user_id' IS NOT NULL
+                    GROUP BY 1
+                )
                 SELECT state.user_id
                 FROM user_listening_projection_state state
+                LEFT JOIN attempts ON attempts.user_id = state.user_id::text
                 WHERE state.facet_stats_version < :facet_version
-                  AND NOT EXISTS (
-                      SELECT 1 FROM tasks
-                      WHERE type = 'refresh_user_listening_stats'
-                        AND dedup_key = 'listening-stats:' || state.user_id::text
-                        AND status IN ('pending', 'running', 'delegated', 'completing')
-                  )
-                ORDER BY state.user_id
+                  AND NOT COALESCE(attempts.active, FALSE)
+                ORDER BY attempts.last_attempt ASC NULLS FIRST,
+                         state.refreshed_at ASC NULLS FIRST,
+                         state.user_id
                 LIMIT :limit
                 """
             ),
-            {"facet_version": FACET_STATS_VERSION, "limit": limit},
+            {
+                "facet_version": FACET_STATS_VERSION,
+                "limit": limit,
+                "active": list(_ACTIVE_TASK_STATUSES),
+            },
         ).scalars()
     )
 

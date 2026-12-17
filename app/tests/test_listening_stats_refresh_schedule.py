@@ -7,14 +7,13 @@ from sqlalchemy import text
 from crate.db.jobs.user_listening_projections import (
     FACET_BACKFILL_PER_SWEEP,
     FACET_STATS_VERSION,
+    users_pending_facet_backfill,
 )
 from crate.db.repositories.tasks import release_task_dedup_key
 from crate.db.repositories.user_library_aggregate_runner import (
+    refresh_user_listening_aggregates,
     schedule_dirty_listening_refreshes,
     schedule_user_listening_refresh,
-)
-from crate.db.repositories.user_library_aggregate_runner import (
-    refresh_user_listening_aggregates,
 )
 from crate.db.repositories.user_library_playback_writes import (
     _schedule_stats_refresh,
@@ -184,3 +183,54 @@ def test_new_user_without_plays_is_not_swept(pg_db):
 
     assert schedule_dirty_listening_refreshes() == []
     assert _refresh_tasks() == []
+
+
+def test_a_user_whose_refresh_is_running_is_not_swept(pg_db):
+    [user_id, other] = _legacy_users(2)
+    task_id = schedule_user_listening_refresh(user_id)
+    assert task_id is not None
+    pg_db.update_task(task_id, status="running")
+    # The handler releases the dedup key on start, so only the task params and
+    # status still say that this user is being refreshed.
+    release_task_dedup_key(task_id)
+
+    assert schedule_dirty_listening_refreshes() == [other]
+
+
+def test_users_whose_last_attempt_is_oldest_are_swept_first(pg_db):
+    first, second, third = _legacy_users(3)
+    # A user whose refresh keeps failing is retried after the users that have
+    # not been tried yet, so it cannot hold the front of every batch.
+    failed = schedule_user_listening_refresh(first)
+    assert failed is not None
+    pg_db.update_task(failed, status="failed")
+
+    with read_scope() as session:
+        batch = users_pending_facet_backfill(session, limit=2)
+
+    assert batch == [second, third]
+    with read_scope() as session:
+        assert users_pending_facet_backfill(session, limit=3) == [
+            second,
+            third,
+            first,
+        ]
+
+
+def test_equal_attempts_fall_back_to_the_oldest_refresh_then_the_id(pg_db):
+    first, second, third = _legacy_users(3)
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE user_listening_projection_state "
+                "SET refreshed_at = NOW() - INTERVAL '2 days' WHERE user_id = :u"
+            ),
+            {"u": third},
+        )
+
+    with read_scope() as session:
+        assert users_pending_facet_backfill(session, limit=3) == [
+            third,
+            first,
+            second,
+        ]

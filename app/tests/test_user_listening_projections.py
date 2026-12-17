@@ -595,3 +595,41 @@ def test_refresh_sets_the_marker_and_clears_pending(pg_db):
 
     assert _facet_marker() == FACET_STATS_VERSION
     assert not _pending()
+
+
+def test_a_failed_refresh_leaves_the_marker_unchanged(pg_db, monkeypatch):
+    seed_listening_history(events=50, days=30)
+    recompute_user_listening_aggregates(1)
+    _clear_facet_marker()
+
+    def broken(session, user_id):
+        raise RuntimeError("rollup failed")
+
+    monkeypatch.setattr(
+        "crate.db.jobs.user_listening_projections._rebuild_facet_stats", broken
+    )
+    with pytest.raises(RuntimeError, match="rollup failed"):
+        refresh_user_listening_aggregates(1)
+
+    # The transaction rolled back, so the user is still pending a backfill.
+    assert _facet_marker() == 0
+    assert _pending()
+
+
+def test_a_user_with_plays_and_no_state_is_built_at_the_current_version(pg_db):
+    from crate.db.jobs.user_listening_projections import FACET_STATS_VERSION
+
+    seed_listening_history(events=50, days=30)
+    seed_stats_facets()
+    with transaction_scope() as session:
+        session.execute(
+            text("DELETE FROM user_listening_projection_state WHERE user_id = 1")
+        )
+    assert _facet_marker() is None
+
+    # The sweep skips such a user; the first refresh (or dashboard open) builds it.
+    assert _pending()
+    refresh_user_listening_aggregates(1)
+
+    assert _facet_marker() == FACET_STATS_VERSION
+    assert not _pending()
