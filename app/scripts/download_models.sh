@@ -7,39 +7,108 @@ set -euo pipefail
 # The historical Essentia TensorFlow classifier heads are not referenced by the
 # runtime anymore, so they are opt-in to avoid shipping hundreds of MB of dead
 # model files in every analysis image.
+#
+# The PANNs files come from Crate's own `build-assets` release first and from
+# their upstream hosts second: Zenodo has answered HTTP 403 to GitHub-hosted
+# runners. Either way a file is kept only if its SHA-256 matches the value pinned
+# here. The URL and checksum variables can be overridden for tests.
 MODEL_DIR="${1:-/app/models}"
-BASE_URL="https://essentia.upf.edu/models"
+BASE_URL="${ESSENTIA_MODELS_URL:-https://essentia.upf.edu/models}"
 PANNS_DIR="${PANNS_DIR:-/app/panns_data}"
 DOWNLOAD_ESSENTIA_MODELS="${CRATE_DOWNLOAD_ESSENTIA_MODELS:-0}"
+# curl retries each URL this many times with exponential backoff.
+DOWNLOAD_RETRIES="${DOWNLOAD_RETRIES:-5}"
+BUILD_ASSETS_URL="https://github.com/thecrateapp/crate/releases/download/build-assets"
+
+# PANNs CNN14 (Kong et al., Zenodo record 3987831, CC BY 4.0).
+PANNS_CHECKPOINT_URLS="${PANNS_CHECKPOINT_URLS:-$BUILD_ASSETS_URL/Cnn14_mAP-0.431.pth https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth?download=1}"
+PANNS_CHECKPOINT_SHA256="${PANNS_CHECKPOINT_SHA256:-0dc499e40e9761ef5ea061ffc77697697f277f6a960894903df3ada000e34b31}"
+# AudioSet class labels (Google; dataset CC BY 4.0, ontology CC BY-SA 4.0).
+PANNS_LABELS_URLS="${PANNS_LABELS_URLS:-$BUILD_ASSETS_URL/class_labels_indices.csv https://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/class_labels_indices.csv}"
+PANNS_LABELS_SHA256="${PANNS_LABELS_SHA256:-cdd1049833c4b86127c2773ac0d14a2754b6a6d0d1798002ed5c66e699708429}"
 
 mkdir -p "$MODEL_DIR"
+
+# fetch URL DEST: one curl with retries and exponential backoff. On failure it
+# names the URL and the last HTTP status and returns non-zero.
+fetch() {
+    local url="$1"
+    local dest="$2"
+    local status rc=0
+    status=$(curl \
+        --fail \
+        --silent \
+        --show-error \
+        --location \
+        --retry "$DOWNLOAD_RETRIES" \
+        --retry-all-errors \
+        --retry-max-time 600 \
+        --connect-timeout 20 \
+        --max-time 900 \
+        --write-out '%{http_code}' \
+        --output "$dest" \
+        "$url") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        rm -f "$dest"
+        echo "  ERROR: GET $url failed: HTTP ${status:-000} (curl exit $rc)" >&2
+        return 1
+    fi
+}
+
+sha256_of() {
+    sha256sum "$1" | cut -d' ' -f1
+}
 
 download() {
     local url="$1"
     local dest="$2"
     local min_size="${3:-1000}"
     local required="${4:-1}"
-    if [ ! -f "$dest" ] || [ $(stat -c%s "$dest" 2>/dev/null || echo 0) -lt "$min_size" ]; then
+    if [ ! -f "$dest" ] || [ "$(stat -c%s "$dest" 2>/dev/null || echo 0)" -lt "$min_size" ]; then
         echo "Downloading: $(basename "$dest")"
-        if ! curl \
-            --fail \
-            --location \
-            --retry 5 \
-            --retry-all-errors \
-            --connect-timeout 20 \
-            --max-time 900 \
-            "$url" \
-            -o "$dest"; then
-            rm -f "$dest"
-        fi
-        if [ $(stat -c%s "$dest" 2>/dev/null || echo 0) -lt "$min_size" ]; then
-            echo "  ERROR: Failed to download $(basename "$dest")"
+        fetch "$url" "$dest" || true
+        if [ "$(stat -c%s "$dest" 2>/dev/null || echo 0)" -lt "$min_size" ]; then
+            echo "  ERROR: Failed to download $(basename "$dest") from $url" >&2
             rm -f "$dest"
             if [ "$required" = "1" ]; then
                 exit 1
             fi
         fi
     fi
+}
+
+# download_verified DEST SHA256 URL...: keep DEST if it already has the pinned
+# checksum, else try each URL in order and keep the first file that matches.
+# A mismatch is reported and the file discarded; no match from any URL exits 1.
+download_verified() {
+    local dest="$1"
+    local expected="$2"
+    shift 2
+    local name actual tmp
+    name=$(basename "$dest")
+    if [ -f "$dest" ] && [ "$(sha256_of "$dest")" = "$expected" ]; then
+        echo "Verified existing: $name"
+        return 0
+    fi
+    rm -f "$dest"
+    tmp="$dest.part"
+    for url in "$@"; do
+        echo "Downloading: $name from $url"
+        if ! fetch "$url" "$tmp"; then
+            continue
+        fi
+        actual=$(sha256_of "$tmp")
+        if [ "$actual" != "$expected" ]; then
+            echo "  ERROR: SHA-256 mismatch for $name from $url: expected $expected, got $actual" >&2
+            rm -f "$tmp"
+            continue
+        fi
+        mv "$tmp" "$dest"
+        echo "  Verified: $name (sha256 $expected)"
+        return 0
+    done
+    echo "  ERROR: no source served $name with SHA-256 $expected (tried: $*)" >&2
+    exit 1
 }
 
 if [ "$DOWNLOAD_ESSENTIA_MODELS" = "1" ]; then
@@ -73,14 +142,11 @@ fi
 # PANNs CNN14 model (~300MB) + AudioSet labels
 mkdir -p "$PANNS_DIR"
 
-download \
-    "https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth?download=1" \
-    "$PANNS_DIR/Cnn14_mAP=0.431.pth" \
-    100000000
-
-download \
-    "http://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/class_labels_indices.csv" \
-    "$PANNS_DIR/class_labels_indices.csv"
+# The URL lists are space-separated; read -a splits them without globbing the "?".
+read -r -a checkpoint_urls <<< "$PANNS_CHECKPOINT_URLS"
+read -r -a labels_urls <<< "$PANNS_LABELS_URLS"
+download_verified "$PANNS_DIR/Cnn14_mAP=0.431.pth" "$PANNS_CHECKPOINT_SHA256" "${checkpoint_urls[@]}"
+download_verified "$PANNS_DIR/class_labels_indices.csv" "$PANNS_LABELS_SHA256" "${labels_urls[@]}"
 
 echo "PANNs model downloaded to $PANNS_DIR"
 
