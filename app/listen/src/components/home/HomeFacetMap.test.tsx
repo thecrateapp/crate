@@ -157,4 +157,17 @@ describe("FacetMapSection", () => {
     expect(screen.getAllByText("Scene").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Label").length).toBeGreaterThan(0);
   });
+
+  it("labels a near tile as near what you play, and heard tiles by kind", () => {
+    renderSection([
+      tile("scene", 1, { name: "Madchester", reason: "heard" }),
+      tile("scene", 2, { name: "Baggy", reason: "near" }),
+    ]);
+    const near = screen.getByRole("button", { name: /Baggy/ });
+    expect(near).toHaveTextContent("Near what you play");
+    expect(near).not.toHaveTextContent("Scene");
+    const heard = screen.getByRole("button", { name: /Madchester/ });
+    expect(heard).toHaveTextContent("Scene");
+    expect(heard).not.toHaveTextContent("Near what you play");
+  });
 });

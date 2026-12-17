@@ -87,6 +87,45 @@ export interface FacetTileData {
   artist_count: number;
   cover_url: string | null;
   top_artist_ids: number[];
+  /**
+   * Home "Your map" only: a facet the user plays ("heard") or a scene next to
+   * those ("near"). Explore tiles do not carry it.
+   */
+  reason?: "heard" | "near";
+}
+
+/**
+ * `GET /api/me/facets/{kind}/{slug}/summary`: the signed-in user's listening.
+ * `plays` and `heard_artists` cover the last 90 days; `new_artists` counts the
+ * artists never heard. For a genre `slug` may be the raw genre slug, not the
+ * one requested, so nothing is keyed on it.
+ */
+export interface FacetSummary {
+  kind: FacetPageKind;
+  slug: string;
+  window: string;
+  plays: number;
+  heard_artists: number;
+  total_artists: number;
+  new_artists: number;
+  last_played_at: string | null;
+}
+
+/** The artist list filter on facet pages; Heard and New are all time. */
+export type FacetArtistFilter = "all" | "heard" | "new";
+
+/**
+ * A genre item of `GET /api/me/facets/genre/{slug}/artists`: the genre page's
+ * artist shape. Scene and label items are `EntityMember`s.
+ */
+export interface FacetGenreArtist {
+  artist_name: string;
+  artist_id?: number | null;
+  artist_slug?: string | null;
+  album_count?: number | null;
+  track_count?: number | null;
+  has_photo?: boolean | number | null;
+  listeners?: number | null;
 }
 
 export interface FacetMember {

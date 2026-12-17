@@ -132,7 +132,8 @@ export function toFacetTileData(tile: FacetContextTile): FacetTileData {
   };
 }
 
-function membersFor(members: EntityMember[]): FacetMember[] {
+/** Entity members as the page's artist cards; also maps filtered reads. */
+export function toFacetMembers(members: EntityMember[]): FacetMember[] {
   return members.map((member) => ({
     artistId: member.artist_id,
     slug: member.slug ?? null,
@@ -183,7 +184,7 @@ export function buildFacetPageModel(
     },
     membersTitle: t(`facet.${kind}.membersTitle`),
     albumsTitle: t(`facet.${kind}.albumsTitle`),
-    members: membersFor(members),
+    members: toFacetMembers(members),
     albums: albumsFor(members),
     coverUrl: detail.cover_url ?? null,
     mosaicArtistIds: members

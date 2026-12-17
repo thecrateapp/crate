@@ -648,6 +648,134 @@ describe("Genre", () => {
     expect(within(hero!).getByText("1 album")).toBeInTheDocument();
     expect(within(hero!).getByText("3 tracks")).toBeInTheDocument();
   });
+  describe("your listening", () => {
+    const SUMMARY_URL = "/api/me/facets/genre/hardcore/summary";
+    const HEARD_URL =
+      "/api/me/facets/genre/hardcore/artists?filter=heard&limit=50";
+
+    function withListening(extra: Record<string, unknown>) {
+      const base = vi.mocked(useApi).getMockImplementation()!;
+      vi.mocked(useApi).mockImplementation(((
+        url: string | null,
+        ...rest: unknown[]
+      ) =>
+        url && url in extra
+          ? {
+              data: extra[url],
+              loading: false,
+              error: null,
+              refetch: vi.fn(),
+            }
+          : (base as (...args: unknown[]) => unknown)(
+              url,
+              ...rest,
+            )) as typeof useApi);
+    }
+
+    function artistsSection() {
+      const section = screen
+        .getByRole("heading", { name: "Artists" })
+        .closest("section");
+      if (!section) throw new Error("no artists section");
+      return section;
+    }
+
+    const SUMMARY = {
+      kind: "genre",
+      slug: "hardcore",
+      window: "90d",
+      plays: 40,
+      heard_artists: 4,
+      total_artists: 13,
+      new_artists: 8,
+      last_played_at: null,
+    };
+
+    it("shows the line under the hero", () => {
+      mockGenreDetail();
+      withListening({ [SUMMARY_URL]: SUMMARY });
+
+      renderWithListenProviders(<Genre />, {
+        route: "/genres/hardcore",
+        path: "/genres/:slug",
+      });
+
+      expect(useApi).toHaveBeenCalledWith(SUMMARY_URL);
+      const line = screen.getByTestId("facet-listening-line");
+      expect(line).toHaveTextContent("Last 90 days: 40 plays");
+      expect(line).toHaveTextContent("4 of 13 artists heard");
+      const hero = screen.getByRole("heading", { level: 1, name: "hardcore" });
+      expect(
+        hero.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        line.compareDocumentPosition(
+          screen.getByRole("heading", { name: "Artists" }),
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("renders no line and no filter without a summary", () => {
+      mockGenreDetail();
+
+      renderWithListenProviders(<Genre />, {
+        route: "/genres/hardcore",
+        path: "/genres/:slug",
+      });
+
+      expect(screen.queryByTestId("facet-listening-line")).toBeNull();
+      expect(within(artistsSection()).queryByRole("radiogroup")).toBeNull();
+    });
+
+    it("filters the genre artists through the heard list", () => {
+      mockGenreDetail();
+      withListening({
+        [SUMMARY_URL]: SUMMARY,
+        [HEARD_URL]: [
+          {
+            artist_id: 77,
+            artist_name: "Heard Genre Artist",
+            artist_slug: "heard-genre-artist",
+            weight: 1,
+            membership_score: 0.9,
+            membership_tier: "core",
+            source: "tags",
+            album_count: 2,
+            track_count: 9,
+            has_photo: 0,
+            spotify_popularity: null,
+            listeners: null,
+          },
+        ],
+      });
+
+      renderWithListenProviders(<Genre />, {
+        route: "/genres/hardcore",
+        path: "/genres/:slug",
+      });
+
+      const chips = within(artistsSection()).getByRole("radiogroup");
+      fireEvent.click(within(chips).getByRole("radio", { name: "Heard" }));
+
+      expect(useApi).toHaveBeenCalledWith(HEARD_URL);
+      let artists = artistsSection();
+      expect(
+        within(artists).getByRole("link", { name: "Open Heard Genre Artist" }),
+      ).toHaveAttribute("href", expect.stringContaining("/artists/"));
+      expect(within(artists).getByText("2 albums")).toBeInTheDocument();
+      expect(within(artists).queryByText("Genre Artist 1")).toBeNull();
+
+      fireEvent.click(
+        within(within(artistsSection()).getByRole("radiogroup")).getByRole(
+          "radio",
+          { name: "All" },
+        ),
+      );
+      artists = artistsSection();
+      expect(within(artists).getByText("Genre Artist 1")).toBeInTheDocument();
+      expect(within(artists).queryByText("Heard Genre Artist")).toBeNull();
+    });
+  });
 });
 
 function mockGenreDetail(

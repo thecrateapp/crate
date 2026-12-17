@@ -200,6 +200,17 @@ describe("scopesForUrl", () => {
     expect(scopesForUrl("/api/me/stats")).toEqual(["history"]);
   });
 
+  it("returns history scope for the per-user facet listening", () => {
+    expect(scopesForUrl("/api/me/facets/scene/madchester/summary")).toEqual([
+      "history",
+    ]);
+    expect(
+      scopesForUrl(
+        "/api/me/facets/genre/shoegaze/artists?filter=heard&limit=50",
+      ),
+    ).toEqual(["history"]);
+  });
+
   it("returns upcoming scopes", () => {
     expect(scopesForUrl("/api/me/upcoming")).toEqual([
       "upcoming",

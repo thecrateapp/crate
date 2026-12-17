@@ -27,6 +27,16 @@ export function facetKindKickerKey(kind: FacetPageKind): string {
   return KICKER_KEY[kind];
 }
 
+/**
+ * The i18n key of a Home map tile's kicker: "Near what you play" for a scene
+ * next to the user's listening, otherwise its kind.
+ */
+export function facetMapKickerKey(tile: FacetTileData): string {
+  return tile.reason === "near"
+    ? "home.facetMap.near"
+    : facetKindKickerKey(tile.kind);
+}
+
 export function facetTileKey(tile: FacetTileData): string {
   return `${tile.kind}:${tile.slug}`;
 }
@@ -99,7 +109,7 @@ export function FacetMapSection({
             key={facetTileKey(tile)}
             tile={tile}
             variant="room"
-            kicker={t(facetKindKickerKey(tile.kind))}
+            kicker={t(facetMapKickerKey(tile))}
           />
         ))}
       </MediaRail>

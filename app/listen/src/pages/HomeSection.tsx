@@ -12,7 +12,7 @@ import { ArtistCard } from "@/components/cards/ArtistCard";
 import { TrackRow, type TrackRowData } from "@/components/cards/TrackRow";
 import { FacetTile } from "@/components/facet/FacetTile";
 import {
-  facetKindKickerKey,
+  facetMapKickerKey,
   facetTileKey,
 } from "@/components/home/HomeFacetMap";
 import { CrateLoader } from "@/components/ui/CrateLoader";
@@ -367,7 +367,7 @@ export function HomeSection() {
               key={facetTileKey(tile)}
               tile={tile}
               variant="room"
-              kicker={t(facetKindKickerKey(tile.kind))}
+              kicker={t(facetMapKickerKey(tile))}
             />
           ))}
         </MediaGrid>

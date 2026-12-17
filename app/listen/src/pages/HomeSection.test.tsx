@@ -136,4 +136,48 @@ describe("HomeSection", () => {
 
     expect(screen.getByText(/map will start to fill in/i)).toBeInTheDocument();
   });
+
+  it("labels near tiles in the see-all grid", () => {
+    vi.mocked(useApi).mockReturnValue({
+      data: {
+        id: "facet-map",
+        title: "Your map",
+        subtitle: "",
+        items: [
+          {
+            kind: "scene",
+            slug: "madchester",
+            name: "Madchester",
+            artist_count: 12,
+            cover_url: null,
+            top_artist_ids: [],
+            reason: "heard",
+          },
+          {
+            kind: "scene",
+            slug: "baggy",
+            name: "Baggy",
+            artist_count: 4,
+            cover_url: null,
+            top_artist_ids: [],
+            reason: "near",
+          },
+        ],
+      },
+      loading: false,
+      error: null,
+      status: 200,
+      refetch: vi.fn(),
+    });
+
+    renderSection("facet-map");
+
+    const grid = screen.getByTestId("media-grid");
+    expect(
+      within(grid).getByRole("button", { name: /Baggy/ }),
+    ).toHaveTextContent("Near what you play");
+    expect(
+      within(grid).getByRole("button", { name: /Madchester/ }),
+    ).toHaveTextContent("Scene");
+  });
 });

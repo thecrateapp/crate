@@ -6,7 +6,10 @@ import type { PlaylistArtworkTrack } from "@/components/playlists/PlaylistArtwor
 import type { UpcomingItem } from "@/components/upcoming/upcoming-model";
 import { albumCoverApiUrl } from "@/lib/library-routes";
 import { toPlayableTrack } from "@/lib/playable-track";
-import type { FacetTileData } from "@/components/facet/facet-types";
+import type {
+  FacetGenreArtist,
+  FacetTileData,
+} from "@/components/facet/facet-types";
 import type { GlobalArtist } from "@/components/home/home-model";
 
 export interface SearchArtist {
@@ -186,6 +189,21 @@ export interface GenreDetail {
     top_artist_id?: number | null;
     top_artist_photo_url?: string | null;
   }[];
+}
+
+export type GenreArtist = GenreDetail["artists"][number];
+
+/** A filtered genre artist (`/api/me/facets/genre/...`) as a genre page row. */
+export function toGenreArtist(artist: FacetGenreArtist): GenreArtist {
+  return {
+    artist_name: artist.artist_name,
+    artist_id: artist.artist_id ?? undefined,
+    artist_slug: artist.artist_slug ?? undefined,
+    album_count: artist.album_count ?? 0,
+    track_count: artist.track_count ?? 0,
+    has_photo: Boolean(artist.has_photo),
+    listeners: artist.listeners ?? null,
+  };
 }
 
 export interface DecadeArtists {
