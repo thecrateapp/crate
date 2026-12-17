@@ -128,16 +128,22 @@ limit and is not evicted. The small web images (Admin, Listen, Cast receiver,
 Docs, Site, Ryoku and Decks sites) still use the Actions cache; the agent image
 uses none, because it only copies files onto a pinned base.
 
-Every cache export sets `ignore-error=true`, so a failed export costs the next
-build its cache but never fails a release. In `build-image.yml` a failed build
-is retried once with `no-cache` (no cache read at all, export kept), which
-rebuilds every layer and re-seeds the cache; a genuine build error is reported
-after both attempts. The two architectures build with `fail-fast: false`, so one
-failing does not cancel the other.
+Only runs on `main` export a cache, to the registry or the Actions cache; a
+workflow run on any other ref may read the caches but never writes layers that
+`main` reuses. Every export sets `ignore-error=true`, so a failed export costs
+the next build its cache but never fails a release. In `build-image.yml` a failed
+build is retried once with `no-cache` (no cache read at all, export kept), which
+rebuilds every layer and re-seeds the cache; the job then shows a warning and a
+summary line, and a genuine build error is reported after both attempts. The two
+architectures build with `fail-fast: false`, so one failing does not cancel the
+other. The web images have no in-job retry; they read the Actions cache only on
+a run's first attempt, so "Re-run failed jobs" builds them uncached.
 
-The first push creates the `crate-buildcache` package. It must be public like
-the image packages (package settings, Danger Zone), otherwise its storage
-counts against the organisation's private package quota. Each export leaves the
+The first cache export from `main` creates the `crate-buildcache` package.
+Make it public right after that run, like the image packages (package settings,
+Danger Zone): a new package starts private, and private storage counts against
+the organisation's small free-plan package quota; once that is used up, cache
+exports fail (quietly, because of `ignore-error`) and builds run uncached. Each export leaves the
 previous cache manifest untagged; untagged versions of `crate-buildcache` (and
 only that package, never an image package, whose per-architecture manifests
 are untagged too) can be deleted at any time.
@@ -149,12 +155,24 @@ or prune by hand:
 ```bash
 gh api repos/thecrateapp/crate/actions/cache/usage
 gh cache list --limit 500 --sort last_accessed_at --order asc
-gh cache delete <key>        # deleting an index-<scope>-... entry drops that scope's cache safely
-gh cache delete --all        # the next builds of every scope run cold
 ```
 
-Delete `index-*` entries rather than individual `buildkit-blob-*` entries: a
-blob deleted while an index still points at it is exactly the failure above.
+Moving the worker images to the registry left about 9.5 GiB of their old
+`buildkit-blob-*` entries in the Actions cache. Deleting only `index-*` entries
+frees nothing and does not stop eviction, so delete both kinds once, while no
+`Build & Push Docker Images` run is in progress:
+
+```bash
+gh cache list --limit 1000 --json key \
+  --jq '.[].key | select(startswith("index-") or startswith("buildkit-blob-"))' |
+  xargs -n1 gh cache delete
+```
+
+Every scope that still uses the Actions cache then builds cold once. The first
+`main` build after the move to the registry cache is also cold: every image
+rebuilds (the reusable workflow changed) and `crate-buildcache` starts empty.
+Never delete single `buildkit-blob-*` entries while builds use the cache: a blob
+deleted while an index still points at it is exactly the failure above.
 
 Third-party files the analysis image downloads are mirrored on the
 `build-assets` GitHub release (a prerelease, never "latest"; its tag points at
