@@ -31,6 +31,8 @@ def test_the_uncached_retry_builds_what_the_first_build_builds() -> None:
     # Only the first attempt may read the cache, and it may not fail the job.
     assert first.get("continue-on-error") is True
     assert retry["if"] == "steps.build.outcome == 'failure'"
+    # A failed retry must still fail the job.
+    assert "continue-on-error" not in retry
     assert retry["with"]["no-cache"] is True
     assert "cache-from" not in retry["with"]
     assert "cache-from" in first["with"]
@@ -64,6 +66,9 @@ def test_a_saved_by_retry_build_is_reported_and_keeps_the_retry_digest() -> None
         < names.index("build-uncached")
     )
     assert report["if"] == "steps.build.outcome == 'failure'"
+    # The retry runs only if this step succeeds, so nothing in it may fail.
+    assert "continue-on-error" not in report
+    assert "docker buildx prune --all --force || true" in report["run"]
     assert "::warning::" in report["run"]
     assert "GITHUB_STEP_SUMMARY" in report["run"]
     # build-push-action sets the digest before it rethrows, so a failed first

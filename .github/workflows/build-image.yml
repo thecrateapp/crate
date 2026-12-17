@@ -83,11 +83,12 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ inputs.image }}
 
       # Only main writes the cache (github.ref is the caller's ref): a run on any
-      # other ref may read it but never replace layers main reuses. A failed
-      # cache export only costs the next build its cache (ignore-error=true). A failed build is retried once without reading any
-      # cache, in case a cache entry is what broke it; the retry rebuilds every
-      # layer and re-seeds the cache. It also retries genuine build failures,
-      # which then take twice as long to report.
+      # other ref may read it but never replace layers main reuses. A failed cache
+      # export only costs the next build its cache (ignore-error=true). A failed
+      # build is retried once without reading any cache, in case a cache entry is
+      # what broke it; the retry rebuilds every layer and re-seeds the cache. It
+      # also retries genuine build failures, which then take twice as long to
+      # report.
       - uses: docker/build-push-action@v7
         id: build
         continue-on-error: true
@@ -112,7 +113,8 @@ jobs:
         run: |
           echo "::warning::$IMAGE ($ARCH): the first build failed; retrying once without the cache"
           echo "### $IMAGE ($ARCH): first build failed, uncached retry ran" >> "$GITHUB_STEP_SUMMARY"
-          docker buildx prune --all --force
+          # A prune failure (say the builder died) must not skip the retry.
+          docker buildx prune --all --force || true
 
       - uses: docker/build-push-action@v7
         id: build-uncached
