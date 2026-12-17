@@ -43,6 +43,8 @@ on:
       - "app/tests/test_postgres_backup_compose.py"
       - "app/scripts/download_models.sh"
       - "app/tests/test_download_models_script.py"
+      - ".github/workflows/build-image.yml"
+      - "app/tests/test_build_image_workflow_contract.py"
       - ".github/workflows/test-deploy-tooling.yml"
   push:
     branches: [main]
@@ -86,6 +88,8 @@ on:
       - "app/tests/test_postgres_backup_compose.py"
       - "app/scripts/download_models.sh"
       - "app/tests/test_download_models_script.py"
+      - ".github/workflows/build-image.yml"
+      - "app/tests/test_build_image_workflow_contract.py"
       - ".github/workflows/test-deploy-tooling.yml"
 
 permissions:
@@ -114,4 +118,5 @@ jobs:
           app/tests/test_observability_remote_deploy.py
           app/tests/test_application_orphans.py
           app/tests/test_postgres_backup_compose.py
-          app/tests/test_download_models_script.py -q
+          app/tests/test_download_models_script.py
+          app/tests/test_build_image_workflow_contract.py -q
