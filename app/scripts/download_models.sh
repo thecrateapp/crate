@@ -148,6 +148,20 @@ read -r -a labels_urls <<< "$PANNS_LABELS_URLS"
 download_verified "$PANNS_DIR/Cnn14_mAP=0.431.pth" "$PANNS_CHECKPOINT_SHA256" "${checkpoint_urls[@]}"
 download_verified "$PANNS_DIR/class_labels_indices.csv" "$PANNS_LABELS_SHA256" "${labels_urls[@]}"
 
+# The image redistributes both files, so their attribution ships beside the
+# other model licences in $MODEL_DIR.
+printf '%s\n' \
+    "Cnn14_mAP=0.431.pth: PANNs CNN14 by Qiuqiang Kong, Yin Cao, Turab Iqbal, Yuxuan" \
+    "Wang, Wenwu Wang and Mark D. Plumbley, \"PANNs: Large-Scale Pretrained Audio Neural" \
+    "Networks for Audio Pattern Recognition (Pretrained Models)\", Zenodo record 3987831," \
+    "https://doi.org/10.5281/zenodo.3987831, licensed CC BY 4.0" \
+    "(https://creativecommons.org/licenses/by/4.0/). Unmodified." \
+    "class_labels_indices.csv: AudioSet class labels by Google LLC," \
+    "https://research.google.com/audioset/download.html; the AudioSet dataset is" \
+    "licensed CC BY 4.0 and its ontology CC BY-SA 4.0" \
+    "(https://creativecommons.org/licenses/by-sa/4.0/). Unmodified." \
+    > "$MODEL_DIR/panns.NOTICE"
+
 echo "PANNs model downloaded to $PANNS_DIR"
 
 ls -la "$PANNS_DIR"

@@ -112,6 +112,10 @@ def test_the_mirror_is_tried_first_and_upstream_is_not_contacted(
     assert (tmp_path / "panns" / CHECKPOINT_NAME).read_bytes() == CHECKPOINT
     assert (tmp_path / "panns" / "class_labels_indices.csv").read_bytes() == LABELS
     assert server.requests == ["/mirror/cnn14.pth", "/mirror/labels.csv"]
+    # CC BY attribution ships beside the other model licences.
+    notice = (tmp_path / "models" / "panns.NOTICE").read_text()
+    assert "10.5281/zenodo.3987831" in notice
+    assert "CC BY 4.0" in notice
 
 
 def test_a_refused_mirror_falls_back_upstream_and_names_url_and_status(
