@@ -1,0 +1,56 @@
+name: Actions cache report
+
+# Reports what fills the repository's GitHub Actions cache (10 GiB limit). Over
+# the limit GitHub evicts the least recently used entries, which can delete
+# BuildKit blobs a cache index still points at. Read-only: it deletes nothing.
+# Pruning commands are in docs/technical/deployment-profiles.md.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarise cache usage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # Warn well before the 10 GiB limit, while there is room to act.
+          WARN_GIB: "8"
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/caches?per_page=100" --paginate \
+            --jq '.actions_caches[] | [.key, .size_in_bytes, .last_accessed_at] | @tsv' > caches.tsv
+          python3 - <<'PY' > report.md
+          import collections, csv, os, re
+          rows = list(csv.reader(open("caches.tsv"), delimiter="\t"))
+          groups = collections.defaultdict(lambda: [0, 0])
+          for key, size, _ in rows:
+              if key.startswith("buildkit-blob-"):
+                  group = "buildkit blobs (all gha scopes)"
+              elif key.startswith("index-"):
+                  group = "buildkit index " + re.sub(r"-1-[0-9a-f]+#\d+$", "", key[6:])
+              else:
+                  group = re.split(r"[-_]", key, maxsplit=1)[0]
+              groups[group][0] += 1
+              groups[group][1] += int(size)
+          total = sum(int(size) for _, size, _ in rows)
+          gib = 1024 ** 3
+          print(f"## Actions cache: {total / gib:.2f} GiB in {len(rows)} entries\n")
+          print("| Group | Entries | GiB |\n| --- | ---: | ---: |")
+          for group, (count, size) in sorted(groups.items(), key=lambda kv: -kv[1][1]):
+              print(f"| {group} | {count} | {size / gib:.2f} |")
+          if total > float(os.environ["WARN_GIB"]) * gib:
+              open("over-limit", "w").write(f"{total / gib:.2f}")
+          PY
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          cat report.md
+          if [ -f over-limit ]; then
+            echo "::warning::Actions cache holds $(cat over-limit) GiB of 10 GiB"
+          fi

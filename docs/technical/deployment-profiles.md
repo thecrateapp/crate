@@ -114,6 +114,65 @@ database and durable-Redis recovery path.
 Do not replace the image-first flow with a repository-wide `rsync --delete`:
 the server owns media and data outside the checkout.
 
+### Image build cache and build assets
+
+The images built by the reusable `build-image.yml` (API, readplane, the worker
+families and the media worker) keep their BuildKit layer cache in GHCR, as
+`ghcr.io/thecrateapp/crate-buildcache:<scope>-<arch>` (`mode=max`). The GitHub
+Actions cache has a 10 GiB limit per repository and evicts least recently used
+entries once it is over; in December 2026 these images filled it (the analysis
+worker alone held about 3.6 GiB of final layers per build, plus intermediate
+stages) and eviction removed blobs that a cache index still referenced, so a
+build failed with `blob sha256:... not found`. The registry cache has no such
+limit and is not evicted. The small web images (Admin, Listen, Cast receiver,
+Docs, Site, Ryoku and Decks sites) still use the Actions cache; the agent image
+uses none, because it only copies files onto a pinned base.
+
+Every cache export sets `ignore-error=true`, so a failed export costs the next
+build its cache but never fails a release. In `build-image.yml` a failed build
+is retried once with `no-cache` (no cache read at all, export kept), which
+rebuilds every layer and re-seeds the cache; a genuine build error is reported
+after both attempts. The two architectures build with `fail-fast: false`, so one
+failing does not cancel the other.
+
+The first push creates the `crate-buildcache` package. It must be public like
+the image packages (package settings, Danger Zone), otherwise its storage
+counts against the organisation's private package quota. Each export leaves the
+previous cache manifest untagged; untagged versions of `crate-buildcache` (and
+only that package, never an image package, whose per-architecture manifests
+are untagged too) can be deleted at any time.
+
+The Actions cache report workflow (`actions-cache-report.yml`, weekly and on
+demand) summarises what fills the Actions cache and warns above 8 GiB. To look
+or prune by hand:
+
+```bash
+gh api repos/thecrateapp/crate/actions/cache/usage
+gh cache list --limit 500 --sort last_accessed_at --order asc
+gh cache delete <key>        # deleting an index-<scope>-... entry drops that scope's cache safely
+gh cache delete --all        # the next builds of every scope run cold
+```
+
+Delete `index-*` entries rather than individual `buildkit-blob-*` entries: a
+blob deleted while an index still points at it is exactly the failure above.
+
+Third-party files the analysis image downloads are mirrored on the
+`build-assets` GitHub release (a prerelease, never "latest"; its tag points at
+the repository's first commit, which has no workflows, so it starts no CI). The
+release notes carry their attribution:
+
+| Asset                      | Upstream                                  | Licence                                        |
+| -------------------------- | ----------------------------------------- | ---------------------------------------------- |
+| `Cnn14_mAP-0.431.pth`      | PANNs, Kong et al., Zenodo record 3987831 | CC BY 4.0                                      |
+| `class_labels_indices.csv` | AudioSet class labels, Google             | dataset CC BY 4.0, ontology names CC BY-SA 4.0 |
+
+`app/scripts/download_models.sh` tries the release asset first and the upstream
+host second (Zenodo has answered HTTP 403 to GitHub-hosted runners), keeps a file
+only if its SHA-256 matches the value pinned in the script, and names the URL and
+HTTP status of every failed download. To mirror a new file, upload it to that
+release (`gh release upload build-assets <file>`), read the asset URL back with
+`gh release view build-assets --json assets`, and pin its SHA-256 in the script.
+
 ## Docker API access
 
 In the home and project profiles `crate-api` does not mount the Docker socket.
