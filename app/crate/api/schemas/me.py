@@ -1040,3 +1040,16 @@ class MeUpcomingResponse(BaseModel):
     items: list[dict[str, Any]] = Field(default_factory=list)
     insights: list[MeUpcomingInsightResponse] = Field(default_factory=list)
     summary: MeUpcomingSummaryResponse
+
+
+class FacetSummaryResponse(BaseModel):
+    """The signed-in user's listening on a genre, scene or label page."""
+
+    kind: Literal["genre", "scene", "label"]
+    slug: str
+    window: str
+    plays: int
+    heard_artists: int
+    total_artists: int
+    new_artists: int
+    last_played_at: str | None = None

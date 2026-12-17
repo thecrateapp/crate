@@ -677,6 +677,8 @@ HTTP_ROUTES = frozenset(
         "/api/me/devices/current/presence",
         "/api/me/export",
         "/api/me/export/:param/download",
+        "/api/me/facets/:param/:param/artists",
+        "/api/me/facets/:param/:param/summary",
         "/api/me/feed",
         "/api/me/followed-playlists",
         "/api/me/follows",
