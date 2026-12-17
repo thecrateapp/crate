@@ -540,3 +540,23 @@ def test_rotated_key_authenticates_a_later_re_offer(node):
     assert response.status_code == 202, response.text
     assert _inbound_pairings(peer.node_uid) == [offer["pairing_uid"]]
     assert _rejections(peer.node_uid) == []
+
+
+def test_is_offer_signed_by_accepts_only_the_signing_key(tmp_path, monkeypatch):
+    from crate.api.schemas.federation import PairingOfferV1
+    from crate.federation import identity
+    from crate.federation.pairing import is_offer_signed_by
+
+    monkeypatch.setattr(identity, "KEYS_DIR", tmp_path / "keys")
+    source = Identity.create(
+        node_uid=str(uuid.uuid4()), name="A", url="https://a.example.test", key_id="a"
+    )
+    target = Identity.create(
+        node_uid=str(uuid.uuid4()), name="B", url="https://b.example.test", key_id="b"
+    )
+    offer = PairingOfferV1.model_validate(source.offer(target.descriptor()))
+
+    assert is_offer_signed_by(offer, source.public_key()) is True
+    assert is_offer_signed_by(offer, target.public_key()) is False
+    assert is_offer_signed_by(offer, "not-base64!") is False
+    assert is_offer_signed_by(offer, "") is False
