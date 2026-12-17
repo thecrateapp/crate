@@ -393,6 +393,51 @@ def test_forged_offer_cannot_plant_a_key_on_a_pending_outbound_peer(node):
     assert after["peer_keys"] == before["peer_keys"]
 
 
+def test_key_squatted_before_pairing_is_revoked_when_the_real_peer_accepts(node):
+    from crate.api.schemas.federation import PairingOfferV1
+    from crate.db.repositories import federation_trust as trust_repo
+    from crate.federation.pairing import build_acceptance
+
+    peer = Identity.create(
+        node_uid=str(uuid.uuid4()),
+        name="Friend",
+        url="https://friend.example.test",
+        key_id="peer-key",
+    )
+    attacker = Identity.create(
+        node_uid=peer.node_uid,
+        name=peer.name,
+        url="https://attacker.example.test",
+        key_id="attacker-key",
+    )
+    # First contact for an unknown node_uid is allowed: it only creates a
+    # pending request for the operator, but it stores the attacker's key.
+    squat = node.client.post(OFFERS, json=attacker.offer(node.descriptor()))
+    assert squat.status_code == 202, squat.text
+
+    # The operator later pairs with the real peer from its own URL.
+    outbound_offer = _seed_outbound_pending_peer(node, peer)
+    acceptance = build_acceptance(
+        offer=PairingOfferV1.model_validate(outbound_offer),
+        source_descriptor=peer.descriptor(),
+        challenge=secrets.token_hex(16),
+        private_key=peer.keys["peer-key"],
+        outbound_grant="discovery",
+    )
+    accepted = node.client.post(ACCEPTANCES, json=acceptance)
+    assert accepted.status_code == 200, accepted.text
+
+    impersonation = node.client.get(
+        CAPABILITIES, headers=attacker.signed_headers("GET", CAPABILITIES)
+    )
+    assert impersonation.status_code == 401, impersonation.text
+    assert trust_repo.get_peer_verification_key(peer.node_uid, "attacker-key") is None
+    genuine = node.client.get(
+        CAPABILITIES, headers=peer.signed_headers("GET", CAPABILITIES)
+    )
+    assert genuine.status_code == 200, genuine.text
+
+
 def test_same_name_and_url_under_a_new_node_uid_leaves_the_peer_alone(node):
     peer = Identity.create(
         node_uid=str(uuid.uuid4()),
