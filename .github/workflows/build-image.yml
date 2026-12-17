@@ -102,6 +102,18 @@ jobs:
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.OWNER }}/crate-buildcache:${{ inputs.cache-scope }}-${{ matrix.arch }}
           cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}/crate-buildcache:{2}-{3},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true', env.REGISTRY, env.OWNER, inputs.cache-scope, matrix.arch) || '' }}
 
+      # Make a build the retry saved visible, and free the runner disk the failed
+      # attempt used (this job's own docker-container builder holds only its cache).
+      - name: Report the failed first build
+        if: steps.build.outcome == 'failure'
+        env:
+          IMAGE: ${{ inputs.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "::warning::$IMAGE ($ARCH): the first build failed; retrying once without the cache"
+          echo "### $IMAGE ($ARCH): first build failed, uncached retry ran" >> "$GITHUB_STEP_SUMMARY"
+          docker buildx prune --all --force
+
       - uses: docker/build-push-action@v7
         id: build-uncached
         if: steps.build.outcome == 'failure'
@@ -118,7 +130,7 @@ jobs:
 
       - name: Keep the digest
         env:
-          DIGEST: ${{ steps.build.outputs.digest || steps.build-uncached.outputs.digest }}
+          DIGEST: ${{ steps.build.outcome == 'success' && steps.build.outputs.digest || steps.build-uncached.outputs.digest }}
         run: |
           test -n "$DIGEST"
           mkdir -p /tmp/digests

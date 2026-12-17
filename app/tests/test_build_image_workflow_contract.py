@@ -49,3 +49,26 @@ def test_only_main_exports_the_registry_cache() -> None:
         steps["build"]["with"]["cache-to"]
         == steps["build-uncached"]["with"]["cache-to"]
     )
+
+
+def test_a_saved_by_retry_build_is_reported_and_keeps_the_retry_digest() -> None:
+    steps = load_compose(WORKFLOW.read_text())["jobs"]["build"]["steps"]
+    names = [step.get("id") or step.get("name") for step in steps]
+    report = next(s for s in steps if s.get("name") == "Report the failed first build")
+    keep = next(s for s in steps if s.get("name") == "Keep the digest")
+
+    # The report runs between the failed build and the retry.
+    assert (
+        names.index("build")
+        < names.index(report["name"])
+        < names.index("build-uncached")
+    )
+    assert report["if"] == "steps.build.outcome == 'failure'"
+    assert "::warning::" in report["run"]
+    assert "GITHUB_STEP_SUMMARY" in report["run"]
+    # build-push-action sets the digest before it rethrows, so a failed first
+    # build's digest must not win over the retry's.
+    assert keep["env"]["DIGEST"] == (
+        "${{ steps.build.outcome == 'success' && steps.build.outputs.digest"
+        " || steps.build-uncached.outputs.digest }}"
+    )
