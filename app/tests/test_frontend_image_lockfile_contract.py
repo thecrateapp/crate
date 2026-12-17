@@ -150,8 +150,11 @@ def test_ci_builds_the_image_from_the_repository_root(image: str) -> None:
     assert build["context"] == "."
     assert build["file"] == f"./{IMAGES[image]}/Dockerfile"
     assert build["cache-from"] == f"type=gha,scope={image}"
-    # A failed cache export must not fail the release build.
-    assert build["cache-to"] == f"type=gha,scope={image},mode=max,ignore-error=true"
+    # Only main writes the cache, and a failed export must not fail the build.
+    assert build["cache-to"] == (
+        "${{ github.ref == 'refs/heads/main' && "
+        f"'type=gha,scope={image},mode=max,ignore-error=true' || '' }}}}"
+    )
 
 
 def test_compose_builds_the_images_from_the_repository_root() -> None:
