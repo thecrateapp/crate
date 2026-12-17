@@ -131,22 +131,23 @@ uses none, because it only copies files onto a pinned base.
 Only runs on `main` export a cache, to the registry or the Actions cache; a
 workflow run on any other ref may read the caches but never writes layers that
 `main` reuses. Every export sets `ignore-error=true`, so a failed export costs
-the next build its cache but never fails a release. In `build-image.yml` a failed
-build is retried once with `no-cache` (no cache read at all, export kept), which
-rebuilds every layer and re-seeds the cache; the job then shows a warning and a
-summary line, and a genuine build error is reported after both attempts. The two
-architectures build with `fail-fast: false`, so one failing does not cancel the
-other. The web images have no in-job retry; they read the Actions cache only on
-a run's first attempt, so "Re-run failed jobs" builds them uncached.
+the next build its cache but never fails a release. In `build-image.yml` a
+failed build is retried once with `no-cache` (no cache read at all, export
+kept), which rebuilds every layer and re-seeds the cache; the job then shows a
+warning and a summary line, and a genuine build error is reported after both
+attempts. The two architectures build with `fail-fast: false`, so one failing
+does not cancel the other. The web images have no in-job retry; they read the
+Actions cache only on a run's first attempt, so "Re-run failed jobs" builds them
+uncached.
 
-The first cache export from `main` creates the `crate-buildcache` package.
-Make it public right after that run, like the image packages (package settings,
+The first cache export from `main` creates the `crate-buildcache` package. Make
+it public right after that run, like the image packages (package settings,
 Danger Zone): a new package starts private, and private storage counts against
 the organisation's small free-plan package quota; once that is used up, cache
-exports fail (quietly, because of `ignore-error`) and builds run uncached. Each export leaves the
-previous cache manifest untagged; untagged versions of `crate-buildcache` (and
-only that package, never an image package, whose per-architecture manifests
-are untagged too) can be deleted at any time.
+exports fail (quietly, because of `ignore-error`) and builds run uncached. Each
+export leaves the previous cache manifest untagged; untagged versions of
+`crate-buildcache` (and only that package, never an image package, whose
+per-architecture manifests are untagged too) can be deleted at any time.
 
 The Actions cache report workflow (`actions-cache-report.yml`, weekly and on
 demand) summarises what fills the Actions cache and warns above 8 GiB. To look
@@ -185,11 +186,12 @@ release notes carry their attribution:
 | `class_labels_indices.csv` | AudioSet class labels, Google             | dataset CC BY 4.0, ontology names CC BY-SA 4.0 |
 
 `app/scripts/download_models.sh` tries the release asset first and the upstream
-host second (Zenodo has answered HTTP 403 to GitHub-hosted runners), keeps a file
-only if its SHA-256 matches the value pinned in the script, and names the URL and
-HTTP status of every failed download. To mirror a new file, upload it to that
-release (`gh release upload build-assets <file>`), read the asset URL back with
-`gh release view build-assets --json assets`, and pin its SHA-256 in the script.
+host second (Zenodo has answered HTTP 403 to GitHub-hosted runners), keeps a
+file only if its SHA-256 matches the value pinned in the script, and names the
+URL and HTTP status of every failed download. To mirror a new file, upload it to
+that release (`gh release upload build-assets <file>`), read the asset URL back
+with `gh release view build-assets --json assets`, and pin its SHA-256 in the
+script.
 
 ## Docker API access
 
