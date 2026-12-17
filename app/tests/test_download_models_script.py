@@ -34,12 +34,19 @@ class _Server:
 
     def __init__(self) -> None:
         self.routes: dict[str, list[tuple[int, bytes]]] = {}
+        self.redirects: dict[str, str] = {}
         self.requests: list[str] = []
         server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 server.requests.append(self.path)
+                if self.path in server.redirects:
+                    self.send_response(302)
+                    self.send_header("Location", server.redirects[self.path])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 answers = server.routes.get(self.path) or [(404, b"not found")]
                 status, body = answers.pop(0) if len(answers) > 1 else answers[0]
                 self.send_response(status)
@@ -76,6 +83,8 @@ def _run(
         "PATH": os.environ["PATH"],
         "PANNS_DIR": str(tmp_path / "panns"),
         "DOWNLOAD_RETRIES": "0",
+        # The local server speaks http; production keeps redirects https-only.
+        "DOWNLOAD_REDIRECT_PROTOCOLS": "=http,https",
         "PANNS_CHECKPOINT_URLS": f"{server.url('/mirror/cnn14.pth')} "
         f"{server.url('/zenodo/cnn14.pth?download=1')}",
         "PANNS_CHECKPOINT_SHA256": _sha256(CHECKPOINT),
@@ -226,3 +235,30 @@ def test_the_defaults_pin_the_published_assets() -> None:
     # Published on the build-assets release; Zenodo lists MD5 541141fa2ee191a8...
     assert "0dc499e40e9761ef5ea061ffc77697697f277f6a960894903df3ada000e34b31" in script
     assert "cdd1049833c4b86127c2773ac0d14a2754b6a6d0d1798002ed5c66e699708429" in script
+
+
+def test_redirects_are_followed_and_by_default_only_to_https(
+    tmp_path: Path, server: _Server
+) -> None:
+    server.redirects["/mirror/cnn14.pth"] = server.url("/objects/cnn14.pth")
+    server.routes["/objects/cnn14.pth"] = [(200, CHECKPOINT)]
+    server.routes["/mirror/labels.csv"] = [(200, LABELS)]
+
+    followed = _run(tmp_path / "widened", server)
+    assert followed.returncode == 0, followed.stderr
+    assert "/objects/cnn14.pth" in server.requests
+
+    server.requests.clear()
+    strict = _run(tmp_path / "strict", server, DOWNLOAD_REDIRECT_PROTOCOLS="=https")
+    # The http redirect is refused, so the upstream fallback (404 here) is tried.
+    assert strict.returncode != 0
+    assert "/objects/cnn14.pth" not in server.requests
+    assert f"GET {server.url('/mirror/cnn14.pth')} failed" in strict.stderr
+
+
+def test_the_script_defaults_to_https_only_redirects() -> None:
+    script = SCRIPT.read_text()
+    assert (
+        'DOWNLOAD_REDIRECT_PROTOCOLS="${DOWNLOAD_REDIRECT_PROTOCOLS:-=https}"' in script
+    )
+    assert '--proto-redir "$DOWNLOAD_REDIRECT_PROTOCOLS"' in script

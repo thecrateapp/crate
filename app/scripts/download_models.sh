@@ -18,6 +18,9 @@ PANNS_DIR="${PANNS_DIR:-/app/panns_data}"
 DOWNLOAD_ESSENTIA_MODELS="${CRATE_DOWNLOAD_ESSENTIA_MODELS:-0}"
 # curl retries each URL this many times with exponential backoff.
 DOWNLOAD_RETRIES="${DOWNLOAD_RETRIES:-5}"
+# Protocols a redirect may switch to (curl --proto-redir). Strict by default;
+# the tests widen it to reach their local http server.
+DOWNLOAD_REDIRECT_PROTOCOLS="${DOWNLOAD_REDIRECT_PROTOCOLS:-=https}"
 BUILD_ASSETS_URL="https://github.com/thecrateapp/crate/releases/download/build-assets"
 
 # PANNs CNN14 (Kong et al., Zenodo record 3987831, CC BY 4.0).
@@ -40,6 +43,7 @@ fetch() {
         --silent \
         --show-error \
         --location \
+        --proto-redir "$DOWNLOAD_REDIRECT_PROTOCOLS" \
         --retry "$DOWNLOAD_RETRIES" \
         --retry-all-errors \
         --retry-max-time 600 \
