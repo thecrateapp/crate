@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
@@ -29,9 +29,23 @@ describe("FacetListeningLine", () => {
     renderWithListenProviders(<FacetListeningLine summary={summary()} />);
     const line = screen.getByTestId("facet-listening-line");
     expect(line).toHaveTextContent("Your listening");
-    expect(line).toHaveTextContent("Last 90 days: 12 plays");
-    expect(line).toHaveTextContent("3 of 20 artists heard");
-    expect(line).toHaveTextContent("10 new to you");
+    expect(
+      within(line).getByText(
+        "12 plays and 3 of 20 artists heard in the last 90 days",
+      ),
+    ).toBeInTheDocument();
+    expect(within(line).getByText("10 new to you")).toBeInTheDocument();
+  });
+
+  it("keeps the all-time new count out of the 90-day clause", () => {
+    renderWithListenProviders(<FacetListeningLine summary={summary()} />);
+    const line = screen.getByTestId("facet-listening-line");
+    const windowed = within(line).getByText(/in the last 90 days/);
+    expect(windowed).not.toHaveTextContent("new to you");
+    expect(within(line).getByText("10 new to you")).not.toHaveTextContent(
+      "90 days",
+    );
+    expect(line).not.toHaveTextContent("Last 90 days:");
   });
 
   it("uses the singular forms", () => {
@@ -46,18 +60,26 @@ describe("FacetListeningLine", () => {
       />,
     );
     const line = screen.getByTestId("facet-listening-line");
-    expect(line).toHaveTextContent("Last 90 days: 1 play");
-    expect(line).not.toHaveTextContent("1 plays");
-    expect(line).toHaveTextContent("1 of 1 artist heard");
-    expect(line).toHaveTextContent("1 new to you");
+    expect(
+      within(line).getByText(
+        "1 play and 1 of 1 artist heard in the last 90 days",
+      ),
+    ).toBeInTheDocument();
+    expect(within(line).getByText("1 new to you")).toBeInTheDocument();
+    expect(screen.getByTestId("facet-listening-bar")).toHaveAttribute(
+      "title",
+      "1 of 1 artist heard in the last 90 days",
+    );
   });
 
   it("draws the bar as heard over total", () => {
     renderWithListenProviders(<FacetListeningLine summary={summary()} />);
     expect(barFill().style.width).toBe("15%");
-    expect(screen.getByTestId("facet-listening-bar")).toHaveAttribute(
-      "aria-hidden",
-      "true",
+    const bar = screen.getByTestId("facet-listening-bar");
+    expect(bar).toHaveAttribute("aria-hidden", "true");
+    expect(bar).toHaveAttribute(
+      "title",
+      "3 of 20 artists heard in the last 90 days",
     );
   });
 
@@ -113,8 +135,11 @@ describe("FacetListeningLine", () => {
     });
     const line = screen.getByTestId("facet-listening-line");
     expect(line).toHaveTextContent("Tu escucha");
-    expect(line).toHaveTextContent("Últimos 90 días: 12 reproducciones");
-    expect(line).toHaveTextContent("3 de 20 artistas escuchados");
-    expect(line).toHaveTextContent("10 nuevos para ti");
+    expect(
+      within(line).getByText(
+        "12 reproducciones y 3 de 20 artistas escuchados en los últimos 90 días",
+      ),
+    ).toBeInTheDocument();
+    expect(within(line).getByText("10 nuevos para ti")).toBeInTheDocument();
   });
 });

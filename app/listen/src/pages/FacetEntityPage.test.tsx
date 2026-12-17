@@ -650,8 +650,10 @@ describe("FacetEntityPage", () => {
 
       expect(useFacetSummary).toHaveBeenCalledWith("scene", "madchester");
       const line = screen.getByTestId("facet-listening-line");
-      expect(line).toHaveTextContent("Last 90 days: 12 plays");
-      expect(line).toHaveTextContent("2 of 23 artists heard");
+      expect(line).toHaveTextContent(
+        "12 plays and 2 of 23 artists heard in the last 90 days",
+      );
+      expect(line).toHaveTextContent("20 new to you");
       const pills = document.querySelector('[data-slot="facet-pill-row"]');
       expect(pills).not.toBeNull();
       expect(
@@ -709,12 +711,15 @@ describe("FacetEntityPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("notes that the filter is all time", () => {
+    it("shows a visible all-time caption while the filter is shown", () => {
       mockPage({ data: scene() });
       mockSummary(summary());
 
       renderPage("scene", "/scenes/madchester");
 
+      expect(
+        within(sectionByHeading("Artists")).getByText("Filters: all time"),
+      ).toBeVisible();
       expect(artistFilter()).toHaveAccessibleName(/all-time/i);
     });
 
@@ -728,6 +733,7 @@ describe("FacetEntityPage", () => {
       expect(
         within(sectionByHeading("Artists")).queryByRole("radiogroup"),
       ).toBeNull();
+      expect(screen.queryByText("Filters: all time")).toBeNull();
     });
 
     it("hides New to you when every artist has been heard", () => {

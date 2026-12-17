@@ -14,6 +14,7 @@ import {
   FacetFilteredArtistsBody,
   type FacetFilteredArtists,
   type FacetListening,
+  useFacetArtistFilterCaption,
 } from "./FacetArtistFilter";
 import { FacetHeroView } from "./FacetHeroView";
 import { FacetListeningLine } from "./FacetListeningLine";
@@ -110,6 +111,7 @@ export function FacetPage({
     ? model.members
     : model.members.slice(0, MOBILE_GRID_LIMIT);
   const filter = listening?.filter ?? "all";
+  const filterCaption = useFacetArtistFilterCaption(listening?.summary);
   const albums = isDesktop
     ? model.albums
     : model.albums.slice(0, MOBILE_GRID_LIMIT);
@@ -165,6 +167,7 @@ export function FacetPage({
         <section className="space-y-3">
           <SectionHeader
             title={model.membersTitle}
+            subtitle={filterCaption}
             action={
               listening ? (
                 <FacetArtistFilterControl

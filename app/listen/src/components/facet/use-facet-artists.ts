@@ -67,29 +67,21 @@ export function useFacetArtists<T>(
   slug: string,
   filter: FacetArtistFilter,
 ) {
-  const canRead = useCanReadOwnListening() && slug !== "";
-  const urlFor = (wanted: "heard" | "new") =>
-    canRead && filter === wanted
+  const canRead = useCanReadOwnListening();
+  // `useApi` serves only the current URL's data (or its cache) on the render
+  // where the URL changes, so one read covers both filters.
+  const url =
+    canRead && slug !== "" && filter !== "all"
       ? `${facetListeningPath(
           kind,
           slug,
-        )}/artists?filter=${wanted}&limit=${FACET_FILTERED_ARTISTS_LIMIT}`
+        )}/artists?filter=${filter}&limit=${FACET_FILTERED_ARTISTS_LIMIT}`
       : null;
-  // One read per filter: `useApi` keeps the previous URL's data for a render
-  // after its URL changes, so a shared read would paint the Heard list under
-  // New to you for a frame. Each slot only moves between null and its own URL.
-  const heard = useApi<T[]>(urlFor("heard"));
-  const fresh = useApi<T[]>(urlFor("new"));
-  const active = filter === "heard" ? heard : filter === "new" ? fresh : null;
-  if (!canRead || !active) {
-    return { artists: null, loading: false, error: null, refetch: noop };
-  }
+  const { data, loading, error, refetch } = useApi<T[]>(url);
   return {
-    artists: active.data,
-    loading: active.loading,
-    error: active.error,
-    refetch: active.refetch,
+    artists: url ? data : null,
+    loading: url ? loading : false,
+    error: url ? error : null,
+    refetch,
   };
 }
-
-function noop() {}

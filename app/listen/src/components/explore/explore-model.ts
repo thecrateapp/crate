@@ -152,7 +152,7 @@ export interface GenreDetail {
     artist_slug?: string;
     album_count: number;
     track_count: number;
-    has_photo: boolean;
+    has_photo?: boolean;
     photo_url?: string | null;
     listeners: number | null;
     membership?: "direct" | "inherited";
@@ -201,7 +201,8 @@ export function toGenreArtist(artist: FacetGenreArtist): GenreArtist {
     artist_slug: artist.artist_slug ?? undefined,
     album_count: artist.album_count ?? 0,
     track_count: artist.track_count ?? 0,
-    has_photo: Boolean(artist.has_photo),
+    // Unknown stays undefined so the card keeps its normal photo fallback.
+    has_photo: artist.has_photo == null ? undefined : Boolean(artist.has_photo),
     listeners: artist.listeners ?? null,
   };
 }

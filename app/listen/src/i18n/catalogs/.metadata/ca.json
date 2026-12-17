@@ -1943,6 +1943,10 @@
     "sourceHash": "sha256:019e15b9c42a1ff33c52e338cd208d6a12c8eb4db7ca3d30e3df2b3ccb9ac81d",
     "reviewedAt": "2026-12-17T21:58:24.127Z"
   },
+  "facet.filter.allTime": {
+    "sourceHash": "sha256:ed5a847305e2d9aa452d7f6f2773be9620882932d37b5d496be81bd425780435",
+    "reviewedAt": "2026-12-17T22:17:03.381Z"
+  },
   "facet.filter.empty": {
     "sourceHash": "sha256:3f3448a382b46b5c53a6156ae5eab654288a7f395bcbe36de30383ba9b4019ce",
     "reviewedAt": "2026-12-17T21:58:24.127Z"
@@ -1984,16 +1988,12 @@
     "reviewedAt": "2026-12-12T09:44:00.752Z"
   },
   "facet.listening.bar": {
-    "sourceHash": "sha256:9cb13119df5c0da4bc9d8bea551db82fd099285148a0df87185889be9f7a371f",
-    "reviewedAt": "2026-12-17T21:58:24.127Z"
-  },
-  "facet.listening.heard": {
-    "sourceHash": "sha256:290640eea058f1b4c70a98a01f08b4439bae65247a983727d83abcc9fa571207",
-    "reviewedAt": "2026-12-17T21:58:24.127Z"
+    "sourceHash": "sha256:f74bb67cdcdefa90a682653611522776808fad90a6f8a1873f8be3e69bec2c8c",
+    "reviewedAt": "2026-12-17T22:17:03.381Z"
   },
   "facet.listening.line": {
-    "sourceHash": "sha256:63e0c9ef237df4c6e29fe3e1cb91b2f31aeea2e14dba65a6e86d59fdeec151a0",
-    "reviewedAt": "2026-12-17T21:58:24.127Z"
+    "sourceHash": "sha256:4abe0790a43bc2892b9d01435c3f84d28eabc162c6a16ddeaf8598f123f59ec7",
+    "reviewedAt": "2026-12-17T22:17:03.381Z"
   },
   "facet.listening.new": {
     "sourceHash": "sha256:77fa180cde4814d759c46862b6a7d6aa9bb4e870235f86649c35ac45e08e269e",

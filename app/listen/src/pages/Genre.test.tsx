@@ -702,8 +702,10 @@ describe("Genre", () => {
 
       expect(useApi).toHaveBeenCalledWith(SUMMARY_URL);
       const line = screen.getByTestId("facet-listening-line");
-      expect(line).toHaveTextContent("Last 90 days: 40 plays");
-      expect(line).toHaveTextContent("4 of 13 artists heard");
+      expect(line).toHaveTextContent(
+        "40 plays and 4 of 13 artists heard in the last 90 days",
+      );
+      expect(line).toHaveTextContent("8 new to you");
       const hero = screen.getByRole("heading", { level: 1, name: "hardcore" });
       expect(
         hero.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -725,6 +727,7 @@ describe("Genre", () => {
 
       expect(screen.queryByTestId("facet-listening-line")).toBeNull();
       expect(within(artistsSection()).queryByRole("radiogroup")).toBeNull();
+      expect(screen.queryByText("Filters: all time")).toBeNull();
     });
 
     it("filters the genre artists through the heard list", () => {
@@ -754,6 +757,9 @@ describe("Genre", () => {
         path: "/genres/:slug",
       });
 
+      expect(
+        within(artistsSection()).getByText("Filters: all time"),
+      ).toBeVisible();
       const chips = within(artistsSection()).getByRole("radiogroup");
       fireEvent.click(within(chips).getByRole("radio", { name: "Heard" }));
 

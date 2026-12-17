@@ -59,6 +59,19 @@ export function FacetArtistFilterControl({
 }
 
 /**
+ * The visible all-time note for the artists section header while the filter
+ * shows: the line above counts 90 days, the chips count all time.
+ */
+export function useFacetArtistFilterCaption(
+  summary: FacetSummary | null | undefined,
+): string | undefined {
+  const { t } = useTranslation();
+  return summary !== undefined && showsFacetArtistFilter(summary)
+    ? t("facet.filter.allTime")
+    : undefined;
+}
+
+/**
  * The artist grid under the filter: the loaded artists on All, otherwise the
  * filtered read, with its loading, retry and empty states. The loaded artists
  * never stand in for a filtered list that is still loading.

@@ -9,6 +9,7 @@ import {
   FacetFilteredArtistsBody,
   type FacetFilteredArtists,
   type FacetListening,
+  useFacetArtistFilterCaption,
 } from "@/components/facet/FacetArtistFilter";
 import { FacetListeningLine } from "@/components/facet/FacetListeningLine";
 import {
@@ -145,11 +146,13 @@ function ArtistsSection({
 }) {
   const { t } = useTranslation();
   const filter = listening?.filter ?? "all";
+  const filterCaption = useFacetArtistFilterCaption(listening?.summary);
   if (!artists.length && filter === "all") return null;
   return (
     <section className="space-y-3">
       <SectionHeader
         title={t("nav.collection.artists")}
+        subtitle={filterCaption}
         action={
           listening ? (
             <FacetArtistFilterControl

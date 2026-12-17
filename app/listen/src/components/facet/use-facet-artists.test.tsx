@@ -92,52 +92,29 @@ describe("useFacetArtists", () => {
     renderHook(() => useFacetArtists("scene", "madchester", "heard"), {
       wrapper: wrapperFor({ user: null, accessMode: "unauthenticated" }),
     });
-    expect(mocks.useApi.mock.calls.map(([url]) => url)).toEqual([null, null]);
-  });
-
-  // TEST_GAP: the mocked useApi is stateless, so it cannot reproduce the real
-  // hook's one stale render after a URL change. This pins the shape that
-  // prevents it instead: one read per filter, the inactive one parked on null.
-  it("keeps one read per filter so New never shows the Heard data", () => {
-    const { rerender } = renderHook(
-      ({ filter }) => useFacetArtists("scene", "madchester", filter),
-      {
-        wrapper: wrapperFor(),
-        initialProps: { filter: "heard" as "heard" | "new" },
-      },
+    expect(mocks.useApi).toHaveBeenCalledWith(null);
+    expect(mocks.useApi).not.toHaveBeenCalledWith(
+      expect.stringContaining("/artists"),
     );
-    const heardUrl =
-      "/api/me/facets/scene/madchester/artists?filter=heard&limit=50";
-    const newUrl =
-      "/api/me/facets/scene/madchester/artists?filter=new&limit=50";
-    expect(mocks.useApi.mock.calls.map(([url]) => url)).toEqual([
-      heardUrl,
-      null,
-    ]);
-
-    mocks.useApi.mockClear();
-    rerender({ filter: "new" });
-    expect(mocks.useApi.mock.calls.map(([url]) => url)).toEqual([null, newUrl]);
   });
 
-  it("returns the active filter's read state", () => {
-    const heardRefetch = vi.fn();
-    const newRefetch = vi.fn();
-    mocks.useApi.mockImplementation((url: string | null) => ({
-      data: url?.includes("filter=new") ? [{ artist_id: 2 }] : null,
+  it("returns the read state and refetch of the filtered read", () => {
+    const refetch = vi.fn();
+    mocks.useApi.mockReturnValue({
+      data: null,
       loading: false,
-      error: url?.includes("filter=heard") ? "boom" : null,
-      status: null,
-      refetch: url?.includes("filter=new") ? newRefetch : heardRefetch,
-    }));
+      error: "boom",
+      status: 500,
+      refetch,
+    });
     const { result } = renderHook(
       () => useFacetArtists("scene", "madchester", "new"),
       { wrapper: wrapperFor() },
     );
-    expect(result.current.artists).toEqual([{ artist_id: 2 }]);
-    expect(result.current.error).toBeNull();
+    expect(result.current.artists).toBeNull();
+    expect(result.current.error).toBe("boom");
     result.current.refetch();
-    expect(newRefetch).toHaveBeenCalled();
+    expect(refetch).toHaveBeenCalled();
   });
 });
 

@@ -5,7 +5,8 @@ import type { FacetSummary } from "./facet-types";
 
 /**
  * "Your listening" on a genre, scene or label page: plays and heard artists
- * in the last 90 days and how many artists are new to the user, with a small
+ * in the last 90 days, then (all time) how many artists are new to the user,
+ * with a small
  * heard-over-total bar. A quiet metadata line, not a card; nothing without
  * plays or heard artists.
  */
@@ -32,8 +33,9 @@ export function FacetListeningLine({
       <MonoLabel
         accent={t("facet.listening.title")}
         meta={[
-          t("facet.listening.line", { plays: summary.plays }),
-          t("facet.listening.heard", { heard, total }),
+          // The 90-day window covers plays and heard artists only; the new
+          // count is all time, so it stays a separate clause without it.
+          t("facet.listening.line", { plays: summary.plays, heard, total }),
           summary.new_artists > 0
             ? t("facet.listening.new", { count: summary.new_artists })
             : null,
