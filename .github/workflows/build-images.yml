@@ -226,7 +226,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           # The JavaScript bundle builds once; only nginx differs per architecture.
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha,scope=ui
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=ui' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=ui,mode=max,ignore-error=true' || '' }}
           secrets: |
             sentry_auth_token=${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -276,7 +277,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           # The JavaScript bundle builds once; only nginx differs per architecture.
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha,scope=listen
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=listen' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=listen,mode=max,ignore-error=true' || '' }}
           secrets: |
             sentry_auth_token=${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -326,7 +328,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=cast-receiver
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=cast-receiver' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=cast-receiver,mode=max,ignore-error=true' || '' }}
           secrets: |
             sentry_auth_token=${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -374,7 +377,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=docs
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=docs' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=docs,mode=max,ignore-error=true' || '' }}
           secrets: |
             sentry_auth_token=${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -423,7 +427,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=site
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=site' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=site,mode=max,ignore-error=true' || '' }}
 
   build-ryoku-site:
@@ -463,7 +468,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=ryoku-site
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=ryoku-site' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=ryoku-site,mode=max,ignore-error=true' || '' }}
 
   build-decks-site:
@@ -508,7 +514,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=decks-site
+          # A rerun of a failed job builds uncached, in case a cache entry broke it.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=decks-site' || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=decks-site,mode=max,ignore-error=true' || '' }}
 
   build-agent:
