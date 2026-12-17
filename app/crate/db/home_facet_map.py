@@ -1,32 +1,49 @@
 """Home "Your map": the genres, scenes and labels a user listens to, as tiles.
 
-Scenes and labels are ranked by how much the user plays their artists; genres keep the
-Home mix-seed order, which is already breadth-first by family. The payload carries
-only catalog tiles: no per-user numbers leave this module.
+Scenes and labels rank by the user's 90-day plays in the ``user_scene_stats`` /
+``user_label_stats`` rollups. A user with no rollup rows for a kind (rollups can be
+pending backfill) keeps the phase 2 weighting for that kind: the plays of the
+entity's artists among the user's interest artists. Genres keep the Home mix-seed
+order, which is already breadth-first by family. Scenes heard from the rollups are
+followed by "near what you hear" scenes when they leave room.
+
+The payload carries only catalog tiles plus ``reason`` ("heard" or "near"): no
+per-user numbers leave this module.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from contextlib import nullcontext
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from crate.db.home_context import plays_by_artist
 from crate.db.queries.artist_facets import get_artist_facets_by_names
 from crate.db.queries.entities import entity_tiles
 from crate.db.queries.genre_tiles import genre_tiles
+from crate.db.queries.near_scenes import near_scenes
 from crate.db.tx import read_scope
+
+log = logging.getLogger(__name__)
 
 FACET_MAP_PER_KIND = 8
 # Interest artists read for scene and label weights (top played first, then followed).
 _INTEREST_ARTISTS = 40
 _ENTITY_KINDS = ("scene", "label")
+_ROLLUP_WINDOW = "90d"
+# Rollup rows read per kind. Well above ``per_kind`` because unreviewed (or since
+# deleted) entities can fill top ranks: the trim to ``per_kind`` happens only after
+# ``entity_tiles`` resolves the reviewed ones.
+_ROLLUP_CANDIDATES = 200
 
 
 def build_facet_map(
     context: dict,
     *,
+    user_id: int,
     per_kind: int = FACET_MAP_PER_KIND,
     session: Session | None = None,
 ) -> list[dict]:
@@ -43,12 +60,76 @@ def build_facet_map(
         genres = _first_resolved(
             genre_slugs, genre_tiles(genre_slugs, session=current), per_kind
         )
-        ranked = _rank_entities(context, artists, session=current)
+        heard = {
+            kind: read_heard_entities(
+                kind, user_id, limit=_ROLLUP_CANDIDATES, session=current
+            )
+            for kind in _ENTITY_KINDS
+        }
+        ranked = {kind: [row["slug"] for row in heard[kind]] for kind in _ENTITY_KINDS}
+        if not all(ranked.values()):
+            fallback = _rank_entities(context, artists, session=current)
+            ranked = {kind: ranked[kind] or fallback[kind] for kind in _ENTITY_KINDS}
         entities = {
             kind: _resolve_entities(kind, ranked[kind], per_kind, session=current)
             for kind in _ENTITY_KINDS
         }
+        # Near scenes need rollup ids: a phase 2 ranking adds none.
+        entities["scene"] += _near_tiles(
+            [row["id"] for row in heard["scene"]],
+            per_kind - len(entities["scene"]),
+            user_id=user_id,
+            session=current,
+        )
     return _interleave([genres, entities["scene"], entities["label"]])
+
+
+def read_heard_entities(
+    kind: str, user_id: int, *, limit: int, session: Session
+) -> list[dict]:
+    """``{id, slug}`` of the user's 90-day rollup rows for ``kind``, most played first.
+
+    Rows are not filtered here: unreviewed entities are dropped by ``entity_tiles``,
+    and deleted ones are gone with their rollup rows (FK cascade).
+    """
+    if kind not in _ENTITY_KINDS:
+        raise ValueError(f"Unknown entity kind: {kind}")
+    rows = session.execute(
+        text(f"""
+            SELECT entity.id, entity.slug
+            FROM user_{kind}_stats stats
+            JOIN {kind}s entity ON entity.id = stats.{kind}_id
+            WHERE stats.user_id = :user_id AND stats.stat_window = :window
+            ORDER BY stats.play_count DESC, stats.last_played_at DESC NULLS LAST,
+                     entity.slug
+            LIMIT :limit
+        """),
+        {"user_id": user_id, "window": _ROLLUP_WINDOW, "limit": limit},
+    ).mappings()
+    return [{"id": int(row["id"]), "slug": str(row["slug"])} for row in rows]
+
+
+def _near_tiles(
+    heard_scene_ids: list[int], room: int, *, user_id: int, session: Session
+) -> list[dict]:
+    """Near scene tiles for the ``room`` scene slots the heard scenes left.
+
+    Home stays useful without them, so a failure only drops the near tiles.
+    """
+    if not heard_scene_ids or room <= 0:
+        return []
+    try:
+        near = near_scenes(heard_scene_ids, limit=room, session=session)
+        slugs = [row["slug"] for row in near]
+        tiles = entity_tiles("scene", slugs, reviewed_only=True, session=session)
+    except Exception:
+        log.warning(
+            "Home near scenes failed for user %s; keeping the heard scenes",
+            user_id,
+            exc_info=True,
+        )
+        return []
+    return [{**tile, "reason": "near"} for tile in _first_resolved(slugs, tiles, room)]
 
 
 def _rank_entities(
@@ -101,7 +182,11 @@ def _resolve_entities(
 def _first_resolved(
     slugs: Iterable[str], tiles: dict[str, dict], limit: int
 ) -> list[dict]:
-    resolved = [dict(tiles[slug]) for slug in dict.fromkeys(slugs) if slug in tiles]
+    resolved = [
+        {**tiles[slug], "reason": "heard"}
+        for slug in dict.fromkeys(slugs)
+        if slug in tiles
+    ]
     return resolved[:limit]
 
 
@@ -112,4 +197,4 @@ def _interleave(columns: list[list[dict]]) -> list[dict]:
     return items
 
 
-__all__ = ["FACET_MAP_PER_KIND", "build_facet_map"]
+__all__ = ["FACET_MAP_PER_KIND", "build_facet_map", "read_heard_entities"]
