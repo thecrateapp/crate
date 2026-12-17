@@ -183,6 +183,43 @@ def get_entity_cover_path(
         ).scalar_one_or_none()
 
 
+def _members_sql(kind: EntityKind, *, artist_filter: str = "") -> str:
+    """One page of members of the entity ``_find`` resolves, in member order.
+
+    ``artist_filter`` is an extra SQL condition on ``artist`` (``library_artists``)
+    applied before the page is cut, so a filtered page keeps the member order and
+    shape. Parameters: ``slug``, ``name``, ``limit``, ``offset`` and whatever the
+    filter names.
+    """
+    role = ", assignment.role" if kind == "label" else ", NULL::text AS role"
+    role_order = ", assignment.role NULLS LAST" if kind == "label" else ""
+    where = f"WHERE {artist_filter}" if artist_filter else ""
+    return f"""
+        WITH entity AS ({_find(kind)}), best AS (
+            SELECT DISTINCT ON (assignment.artist_id)
+                   assignment.artist_id, assignment.source, assignment.model,
+                   assignment.evidence {role}
+            FROM artist_{kind}_assignments assignment
+            JOIN entity ON entity.id = assignment.{kind}_id
+            ORDER BY assignment.artist_id, {_PRIORITY}{role_order}
+        ), page AS (
+            SELECT best.*, artist.name, artist.slug, artist.album_count
+            FROM best JOIN library_artists artist ON artist.id = best.artist_id
+            {where}
+            ORDER BY {_MEMBER_ORDER}
+            LIMIT :limit OFFSET :offset
+        )
+        SELECT page.*, ARRAY(
+            SELECT jsonb_build_object('id', album.id, 'slug', album.slug,
+                                      'name', album.name, 'year', album.year)
+            FROM library_albums album WHERE album.artist = page.name
+            ORDER BY album.popularity DESC NULLS LAST, album.year DESC NULLS LAST, album.id
+            LIMIT 3
+        ) AS top_albums
+        FROM page ORDER BY album_count DESC NULLS LAST, name, artist_id
+    """
+
+
 def list_entity_members(
     kind: EntityKind,
     slug: str,
@@ -191,34 +228,10 @@ def list_entity_members(
     offset: int = 0,
     session: Session | None = None,
 ) -> list[dict]:
-    role = ", assignment.role" if kind == "label" else ", NULL::text AS role"
-    role_order = ", assignment.role NULLS LAST" if kind == "label" else ""
     with _read(session) as current:
         rows = (
             current.execute(
-                text(f"""
-                WITH entity AS ({_find(kind)}), best AS (
-                    SELECT DISTINCT ON (assignment.artist_id)
-                           assignment.artist_id, assignment.source, assignment.model,
-                           assignment.evidence {role}
-                    FROM artist_{kind}_assignments assignment
-                    JOIN entity ON entity.id = assignment.{kind}_id
-                    ORDER BY assignment.artist_id, {_PRIORITY}{role_order}
-                ), page AS (
-                    SELECT best.*, artist.name, artist.slug, artist.album_count
-                    FROM best JOIN library_artists artist ON artist.id = best.artist_id
-                    ORDER BY {_MEMBER_ORDER}
-                    LIMIT :limit OFFSET :offset
-                )
-                SELECT page.*, ARRAY(
-                    SELECT jsonb_build_object('id', album.id, 'slug', album.slug,
-                                              'name', album.name, 'year', album.year)
-                    FROM library_albums album WHERE album.artist = page.name
-                    ORDER BY album.popularity DESC NULLS LAST, album.year DESC NULLS LAST, album.id
-                    LIMIT 3
-                ) AS top_albums
-                FROM page ORDER BY album_count DESC NULLS LAST, name, artist_id
-            """),
+                text(_members_sql(kind)),
                 {
                     "slug": slugify_entity(slug),
                     "name": slug,
