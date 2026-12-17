@@ -414,6 +414,10 @@ def test_key_squatted_before_pairing_is_revoked_when_the_real_peer_accepts(node)
     # pending request for the operator, but it stores the attacker's key.
     squat = node.client.post(OFFERS, json=attacker.offer(node.descriptor()))
     assert squat.status_code == 202, squat.text
+    # The real node's own inbound offer is now refused: its key is not the one
+    # stored for its node_uid. Recovery is operator-initiated outbound pairing.
+    real_offer = node.client.post(OFFERS, json=peer.offer(node.descriptor()))
+    assert real_offer.status_code == 409, real_offer.text
 
     # The operator later pairs with the real peer from its own URL.
     outbound_offer = _seed_outbound_pending_peer(node, peer)
@@ -560,3 +564,61 @@ def test_is_offer_signed_by_accepts_only_the_signing_key(tmp_path, monkeypatch):
     assert is_offer_signed_by(offer, target.public_key()) is False
     assert is_offer_signed_by(offer, "not-base64!") is False
     assert is_offer_signed_by(offer, "") is False
+
+
+def test_forged_offer_cannot_rewrite_a_pending_inbound_request(node):
+    peer = Identity.create(
+        node_uid=str(uuid.uuid4()),
+        name="Friend",
+        url="https://friend.example.test",
+        key_id="peer-key",
+    )
+    real = peer.offer(node.descriptor())
+    first_contact = node.client.post(OFFERS, json=real)
+    assert first_contact.status_code == 202, first_contact.text
+    before = _peer_state(peer.node_uid)
+    assert before["trust_state"] == "pending"
+    attacker = Identity(
+        node_uid=peer.node_uid,
+        name=peer.name,
+        api_base_url="https://attacker.example.test",
+        keys={"attacker-key": Ed25519PrivateKey.generate()},
+        statuses={"attacker-key": "active"},
+        active_key_id="attacker-key",
+    )
+
+    forged = node.client.post(OFFERS, json=attacker.offer(node.descriptor()))
+
+    assert forged.status_code == 409, forged.text
+    assert _peer_state(peer.node_uid) == before
+    assert _inbound_pairings(peer.node_uid) == [real["pairing_uid"]]
+    assert len(_rejections(peer.node_uid)) == 1
+
+
+def test_local_only_rotation_needs_operator_re_pairing(node):
+    """A peer that switched keys without announcing them cannot re-offer.
+
+    Public keys can be copied, so an offer signed only by a key the node has
+    never stored is indistinguishable from a forgery. The counterpart operator
+    re-pairs outbound instead (start_pairing is admin-authenticated).
+    """
+    from crate.federation.identity import store_private_key
+
+    peer = Identity.create(
+        node_uid=str(uuid.uuid4()),
+        name="Friend",
+        url="https://friend.example.test",
+        key_id="peer-key",
+    )
+    _seed_approved_peer(peer)
+    before = _peer_state(peer.node_uid)
+    new_key = Ed25519PrivateKey.generate()
+    store_private_key("peer-key-2", new_key)
+    peer.keys = {"peer-key-2": new_key}
+    peer.statuses = {"peer-key-2": "active"}
+    peer.active_key_id = "peer-key-2"
+
+    response = node.client.post(OFFERS, json=peer.offer(node.descriptor()))
+
+    assert response.status_code == 409, response.text
+    assert _peer_state(peer.node_uid) == before
