@@ -107,7 +107,7 @@ def test_the_sweep_is_scheduled_every_five_minutes():
 
 
 def _legacy_users(count: int) -> list[int]:
-    """Users built before migration 185: a state row, no facet marker."""
+    """Users built before migration 190: a state row, no facet marker."""
     with transaction_scope() as session:
         ids = [
             session.execute(

@@ -16,6 +16,7 @@
 - All SQL stays in `app/crate/db/`; reads use `read_scope()` with `session=` passed down; batch with `ANY(:ids)`; never COUNT/SUM/AVG over `library_tracks` in a request; never build snapshots in a request.
 - Projections: the incremental path and the full rebuild change together, and a test compares them (`test_incremental_refresh_matches_a_full_rebuild`, `_TABLES` in `test_user_listening_projections.py`).
 - Migrations (`app/crate/db/AGENTS.md`): next id is head + 1 (head on this branch is `184`, so `185`), raw SQL through `op.execute`, idempotent DDL, feature DDL in `schema_sections/<feature>_v185.py` called from both `upgrade()` and `schema_bootstrap.py`; shipped migrations are immutable; new indexes on large tables `CREATE INDEX CONCURRENTLY`. `origin/main` may take 184/185 first: the renumber list is the migration file, its section file and function, `schema_bootstrap.py`, `tests/test_crate_schema_definition.py` (`test_crate_migration_follows_the_current_main_head`) and the per-feature migration test.
+  - Stack renumber (2026-12-18): the rollup shipped on this branch as `185` and is now `190_user_facet_stats` (`down_revision = "189"`), section `activity_v190.py` with `create_/drop_user_facet_stats_v190_schema`. `main` took 184-188 (federation) and entity covers became 189. The steps below keep the ids they were written with except where they name files and functions.
 - Privacy (spec 6.4): per-user numbers never enter public or federated payloads or any `/api/scenes`, `/api/labels`, `/api/catalog` response; new tables use `user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE` (account erasure is FK cascade; there is no table list to update); per-user endpoints live under `/api/me` and are never cached publicly.
 - No emojis in UI text. i18n: 7 catalogs (en, es, fr, de, it, ca, eu), flat dotted keys, ICU plurals; after editing run `node scripts/i18n-check.mjs --write-metadata` then `npm run i18n:check` from `app/listen`. Prettier 3.1.0 only. New glyphs use Solar via `@crate/ui/icons`. Listen-local components need no showcase catalogue entry; extend the existing reviews and run `npm run design-system:showcase:check`.
 - Backend tests from `app/`: `PYTHONPATH=/home/diego/Code/Ninja/crate/.venv/lib/python3.13/site-packages:. /home/diego/.local/bin/python3.13 -m pytest <files> -q -p no:cacheprovider`; ruff via `/home/diego/Code/Ninja/crate/.venv/bin/ruff`. Scoped tests while iterating; one full validation at the end. The committed visual PNG baselines come only from the `update-listen-visual` CI job.
@@ -29,7 +30,7 @@
 5. **Filter is server-side.** `GET /api/me/facets/{kind}/{slug}/artists?filter=heard|new` returns the same artist shape as the members list, because the pages load only 50 members. "All" keeps using the already loaded members.
 6. **Backfill.** Existing users get rollup rows through a versioned state check in the projection state plus the existing sweep (a bounded number of users per sweep). Until a user has rows, Home falls back to the phase 2 weighting.
 7. **Near what you hear.** Scenes only (spec 6.3), through `broader`, `narrower` and shared `scene_labels` anchors, minus heard scenes, ranked by artists shared with the user's heard artists; tiles carry `reason: "near"`.
-8. **Facet mix link** stays deferred. Migration id `185` is renumbered when this stack retargets to `main`.
+8. **Facet mix link** stays deferred. Migration id `185` is renumbered when this stack retargets to `main` (done: final id `190`).
 
 ## Review Focus
 
@@ -48,19 +49,19 @@
 
 **Files:**
 
-- Create: `app/crate/db/schema_sections/activity_v185.py`, `app/crate/db/migrations/versions/185_user_facet_stats.py`
+- Create: `app/crate/db/schema_sections/activity_v190.py`, `app/crate/db/migrations/versions/190_user_facet_stats.py` (drafted as `activity_v185.py` / `185_user_facet_stats.py`)
 - Modify: `app/crate/db/schema_bootstrap.py`, `app/crate/db/jobs/user_listening_projections.py`, `app/tests/test_crate_schema_definition.py`, `app/tests/test_entity_covers_migration.py` (relax the bootstrap-tail assertion to `all(... in ...)` as the v183 test does)
 - Test: `app/tests/test_user_facet_stats_migration.py` (new), `app/tests/test_user_listening_projections.py`
 
 **Interfaces:**
 
 - Produces tables `user_scene_stats(user_id, stat_window, scene_id, play_count, complete_play_count, minutes_listened, first_played_at, last_played_at, artist_count)` and `user_label_stats(... label_id ...)`, primary key `(user_id, stat_window, scene_id|label_id)`, index `(user_id, stat_window, play_count DESC)`.
-- Produces `create_user_facet_stats_v185_schema(cur)` / `drop_user_facet_stats_v185_schema(cur)`.
+- Produces `create_user_facet_stats_v190_schema(cur)` / `drop_user_facet_stats_v190_schema(cur)` (drafted with the `_v185_` suffix).
 - Changes `_rebuild_window_stats` in `user_listening_projections.py`: after the artist table of a window is rebuilt, also fill both facet tables from that window's `user_artist_stats`.
 
 - [ ] **Step 1: Failing tests.** Migration test (replay against the section, bootstrap tail, downgrade; model on `test_listening_projection_migrations.py`). Projection tests: add both tables to `_TABLES` so `test_incremental_refresh_matches_a_full_rebuild` covers them; `test_scene_rollup_counts_plays_and_distinct_artists_per_window` (two artists in one scene, one in two scenes, one outside `library_artists`); `test_label_rollup_uses_the_label_view_branches`; `test_rollup_rows_vanish_when_the_entity_is_deleted`; `test_removed_track_updates_the_facet_rollups`. Create scenes/labels and memberships with `create_entity` / `assign_artist` from `crate.db.repositories.entities`; plays with `seed_listening_history`.
 - [ ] **Step 2: Run to confirm failure.**
-- [ ] **Step 3: Implement the DDL** (idempotent, `CREATE TABLE IF NOT EXISTS`) and the migration `185` (`down_revision = "184"`), wired into `schema_bootstrap.py`, and update the schema-head test to `185`.
+- [ ] **Step 3: Implement the DDL** (idempotent, `CREATE TABLE IF NOT EXISTS`) and the migration `185` (`down_revision = "184"`; final id `190`, `down_revision = "189"`), wired into `schema_bootstrap.py`, and update the schema-head test to `185`.
 - [ ] **Step 4: Implement the rollup SQL.** Once per refresh, materialize the user's membership: heard artist ids from the all-time `user_artist_stats` joined by exact name to `library_artists`, then one read of `artist_scene_assignments` and one of `artist_label_assignments` restricted with `artist_id = ANY(:ids)` into temp tables (`ON COMMIT DROP`) or a MATERIALIZED CTE reused by every window; per window aggregate `user_artist_stats` of that window joined to the membership, `SUM` the metric columns, `COUNT(DISTINCT artist)` into `artist_count`. Mind the literal-brace escaping of `insert_sql.format(...)`. If the planner does not push `artist_id = ANY` through the view, keep the temp-table approach.
 - [ ] **Step 5: Measure.** Run `CRATE_STATS_BENCH=1 pytest tests/test_stats_projection_bench.py -s` before and after (extend the bench library with scenes and labels if cheap) and record both numbers in the task report; note that production-size `EXPLAIN ANALYZE` is a PR item (`TEST_GAP:` comment in the module).
 - [ ] **Step 6: Run** the migration, projection, entity and schema tests; ruff.
@@ -70,12 +71,12 @@
 
 **Files:**
 
-- Modify: `app/crate/db/jobs/user_listening_projections.py` (`user_listening_projections_pending`, state), the projection state table's schema section (in the same migration `185` if a column is needed), `app/crate/worker_handlers/analysis.py` (`schedule_dirty_listening_refreshes` sweep)
+- Modify: `app/crate/db/jobs/user_listening_projections.py` (`user_listening_projections_pending`, state), the projection state table's schema section (in the same migration `185`, final id `190`, if a column is needed), `app/crate/worker_handlers/analysis.py` (`schedule_dirty_listening_refreshes` sweep)
 - Test: `app/tests/test_user_listening_projections.py`, a sweep test next to the existing `schedule_dirty_listening_refreshes` tests
 
 **Interfaces:**
 
-- Produces `FACET_STATS_VERSION = 1` and a persisted per-user marker (version column on the existing projection state row, added in migration 185 idempotently); `user_listening_projections_pending(user_id)` is true when the marker is below the constant; a successful refresh sets it. The sweep queues at most `FACET_BACKFILL_PER_SWEEP = 25` such users per 300 s run through the existing `refresh_user_listening_stats` task dedup key.
+- Produces `FACET_STATS_VERSION = 1` and a persisted per-user marker (version column on the existing projection state row, added in migration 185, final id 190, idempotently); `user_listening_projections_pending(user_id)` is true when the marker is below the constant; a successful refresh sets it. The sweep queues at most `FACET_BACKFILL_PER_SWEEP = 25` such users per 300 s run through the existing `refresh_user_listening_stats` task dedup key.
 
 - [ ] **Step 1: Failing tests**: `test_user_without_facet_marker_is_pending`, `test_refresh_sets_the_marker_and_clears_pending`, `test_sweep_queues_at_most_the_backfill_batch`, `test_new_user_without_plays_is_not_swept` (no events, nothing to build).
 - [ ] **Step 2: Implement, run, ruff.** First read the projection state table and the timezone-state path so the marker reuses it; if there is no per-user state row to extend, say so in the report and use a small dedicated column on the user stats state instead.

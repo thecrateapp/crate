@@ -577,7 +577,7 @@ def test_user_without_facet_marker_is_pending(pg_db):
     assert _facet_marker() == FACET_STATS_VERSION
     assert not _pending()
 
-    # A user built before migration 185 has a state row at the column default.
+    # A user built before migration 190 has a state row at the column default.
     _clear_facet_marker()
 
     assert _pending()
@@ -695,7 +695,7 @@ def test_facet_only_rebuild_sets_the_marker_for_a_legacy_user(pg_db, monkeypatch
     seed_stats_facets()
     recompute_user_listening_aggregates(1)
     built = _snapshot()
-    # Built before migration 185: no rollup rows, marker at the default.
+    # built before migration 190: no rollup rows, marker at the default.
     with transaction_scope() as session:
         session.execute(text("DELETE FROM user_scene_stats"))
         session.execute(text("DELETE FROM user_label_stats"))

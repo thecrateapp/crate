@@ -1,4 +1,4 @@
-"""Migration 185 replays its schema section and the bootstrap builds the same tables."""
+"""Migration 190 replays its schema section and the bootstrap builds the same tables."""
 
 from importlib import import_module
 
@@ -9,12 +9,12 @@ from crate.db.tx import read_scope
 from tests.conftest import PG_AVAILABLE
 from tests.test_listening_projection_migrations import RecordingExecutor
 
-MODULE = "crate.db.migrations.versions.185_user_facet_stats"
+MODULE = "crate.db.migrations.versions.190_user_facet_stats"
 
 
 def test_migration_replays_the_schema_section(monkeypatch):
-    from crate.db.schema_sections.activity_v185 import (
-        create_user_facet_stats_v185_schema,
+    from crate.db.schema_sections.activity_v190 import (
+        create_user_facet_stats_v190_schema,
     )
 
     migration = import_module(MODULE)
@@ -22,7 +22,7 @@ def test_migration_replays_the_schema_section(monkeypatch):
     monkeypatch.setattr(migration, "op", migrated)
 
     migration.upgrade()
-    create_user_facet_stats_v185_schema(section)
+    create_user_facet_stats_v190_schema(section)
 
     assert migrated.statements == section.statements
     sql = "\n".join(section.statements)
@@ -47,13 +47,13 @@ def test_migration_replays_the_schema_section(monkeypatch):
 
 def test_bootstrap_runs_the_section_after_the_entity_tables():
     from crate.db.schema_bootstrap import create_schema
-    from crate.db.schema_sections.activity_v185 import (
-        create_user_facet_stats_v185_schema,
+    from crate.db.schema_sections.activity_v190 import (
+        create_user_facet_stats_v190_schema,
     )
 
     bootstrap, section = RecordingExecutor(), RecordingExecutor()
     create_schema(bootstrap)
-    create_user_facet_stats_v185_schema(section)
+    create_user_facet_stats_v190_schema(section)
 
     assert all(statement in bootstrap.statements for statement in section.statements)
     scenes = next(
@@ -82,7 +82,7 @@ def test_downgrade_drops_both_rollups(monkeypatch):
 
 def test_revisions():
     migration = import_module(MODULE)
-    assert (migration.revision, migration.down_revision) == ("185", "184")
+    assert (migration.revision, migration.down_revision) == ("190", "189")
 
 
 @pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")

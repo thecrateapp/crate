@@ -34,7 +34,7 @@ minutes come from `played_seconds`, and completions and skips are separate metri
 | `user_listening_sessions`               | user, session start                  | Gaps-and-islands with a 30 minute gap                       |
 | `user_listening_projection_state`       | user                                 | Timezone, `built_at`, `refreshed_at`, `facet_stats_version` |
 | `user_{track,artist,album,genre}_stats` | user, `stat_window`                  | Rebuilt from `user_track_daily`, including `year:YYYY`      |
-| `user_scene_stats`, `user_label_stats`  | user, `stat_window`, scene or label  | Migration `185`; see Facet rollups below                    |
+| `user_scene_stats`, `user_label_stats`  | user, `stat_window`, scene or label  | Migration `190`; see Facet rollups below                    |
 
 `crate/db/jobs/user_listening_projections.py` owns the writes:
 
@@ -66,7 +66,7 @@ track. `crate/db/jobs/instance_listening_rollups.py` owns the writes:
   (`crate/db/queries/instance_listening_status.py`, a read-only probe) is true: listening exists
   but the rollups miss its earliest day.
 
-## Facet rollups (migration `185`)
+## Facet rollups (migration `190`)
 
 `user_scene_stats` and `user_label_stats` give Listen's scene, label and Home pages the user's
 listening per facet without joining on a request. Each has the `user_genre_stats` metric columns

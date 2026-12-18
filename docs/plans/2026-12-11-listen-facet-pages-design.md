@@ -238,7 +238,8 @@ Decisions taken for phase 3:
 5. The Heard and New filters are server-side routes that return the page's artist shape.
 6. Backfill through a versioned marker on the projection state plus the existing sweep.
 7. Near scenes only, through `broader`, `narrower` and `scene_labels`, ranked by shared artists.
-8. The facet mix link stays deferred. Migration `185` is renumbered if `main` takes it first.
+8. The facet mix link stays deferred. The rollup migration is `190`: it was drafted as `185` and
+   renumbered when the stack merged `main` (federation took 184-188, entity covers took 189).
 
 Deviations from the first draft of this section:
 
@@ -253,7 +254,7 @@ Deviations from the first draft of this section:
 - The line's copy was split so no all-time count sits under the 90-day phrase, and the filter shows
   the note "Filters: all time".
 - The backfill marker is a column on `user_listening_projection_state` (added idempotently by
-  migration `185`'s section), not a separate table.
+  migration `190`'s section), not a separate table.
 
 Known limits:
 
