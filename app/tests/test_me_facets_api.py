@@ -200,3 +200,49 @@ def test_openapi_contract_includes_the_facet_routes(test_app):
     assert params["filter"]["schema"]["enum"] == ["heard", "new"]
     assert params["limit"]["schema"]["maximum"] == 200
     assert params["limit"]["schema"]["minimum"] == 1
+
+
+def test_unknown_genre_summary_is_404(test_app):
+    with patch(SUMMARY_FN, return_value=None) as summary:
+        resp = test_app.get("/api/me/facets/genre/nope/summary")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Facet not found"}
+    assert summary.call_args.args == (1, "genre", "nope")
+
+
+def test_unknown_genre_summary_is_404_against_the_database(pg_db, test_app):
+    # Unpatched: the genre resolver finds no local genre for the slug, so the
+    # query returns None and the route answers 404 (the UI hides the line).
+    resp = test_app.get("/api/me/facets/genre/no-such-genre/summary")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Facet not found"}
+
+
+def test_an_encoded_slash_in_the_slug_never_reaches_the_handler(test_app):
+    # The ASGI server decodes %2F before routing, so ``a%2Fb`` becomes two
+    # path segments and matches no route: Starlette's own 404 ("Not Found"),
+    # not the handler's "Facet not found". Slugs never contain a slash.
+    with patch(SUMMARY_FN, return_value=SUMMARY) as summary:
+        resp = test_app.get("/api/me/facets/scene/a%2Fb/summary")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Not Found"}
+    summary.assert_not_called()
+
+    with patch(ARTISTS_FN, return_value=[]) as artists:
+        resp = test_app.get("/api/me/facets/scene/a%2Fb/artists?filter=heard")
+    assert resp.status_code == 404
+    artists.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("raw", "decoded"),
+    [("caf%C3%A9", "café"), ("a%20b", "a b"), ("a.b", "a.b")],
+)
+def test_special_characters_reach_the_query_decoded(test_app, raw, decoded):
+    # Percent-encoded characters other than "/" arrive decoded; an unknown
+    # slug is the query's None, so the handler's 404.
+    with patch(SUMMARY_FN, return_value=None) as summary:
+        resp = test_app.get(f"/api/me/facets/scene/{raw}/summary")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Facet not found"}
+    assert summary.call_args.args == (1, "scene", decoded)
