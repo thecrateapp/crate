@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const nativeActive = vi.hoisted(() => ({ value: true, configured: true }));
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: {
     hasBackgroundContinuation: () => nativeActive.configured,
   },
-  shouldUseAndroidNativePlayer: () => nativeActive.value,
+  isNativePlayerAvailable: () => nativeActive.value,
 }));
 
 import { nativeOwnsBackgroundRefill } from "./use-playback-refill-runtime";

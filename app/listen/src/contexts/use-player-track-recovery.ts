@@ -14,9 +14,9 @@ import {
   toStartupEngineTracks,
 } from "@/contexts/player-engine-adapter";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import {
   getTrackIndex as gpGetTrackIndex,
   getTracks as gpGetTracks,
@@ -91,7 +91,7 @@ export function usePlayerTrackRecovery({
       recoveryQueue.length,
     );
     const positionMs = Math.max(0, Math.round(currentTimeRef.current * 1000));
-    const nativePlayerActive = shouldUseAndroidNativePlayer();
+    const nativePlayerActive = isNativePlayerAvailable();
 
     if (nativePlayerActive) {
       const revision = createQueueRevision();
@@ -106,9 +106,9 @@ export function usePlayerTrackRecovery({
         volume: lastNonZeroVolumeRef.current,
         playSource: playSourceRef.current,
         shuffle: shuffleRef.current,
-        target: "android-native",
+        target: "native",
       });
-      await androidNativeEngine.loadQueue(snapshot);
+      await nativePlaybackEngine.loadQueue(snapshot);
       return true;
     }
 
@@ -196,7 +196,7 @@ export function usePlayerTrackRecovery({
   }, [recoverActiveTrack]);
 
   const preResolveNextTrack = useCallback(() => {
-    if (shouldUseAndroidNativePlayer()) return;
+    if (isNativePlayerAvailable()) return;
 
     const queueSnapshot = queueRef.current;
     const currentIndex = currentIndexRef.current;

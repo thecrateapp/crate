@@ -36,6 +36,9 @@ import java.util.List;
 @UnstableApi
 public class CrateNativePlaybackPlugin extends Plugin {
     private static final String TAG = "CrateNativePlaybackPlugin";
+    // Bumped when a method or event changes incompatibly; JS reads it from
+    // getCapabilities (native-playback-contract.fixtures.json).
+    static final int CONTRACT_VERSION = 1;
 
     private CrateNativePlaybackService service;
     private boolean binding = false;
@@ -66,6 +69,26 @@ public class CrateNativePlaybackPlugin extends Plugin {
     public void load() {
         super.load();
         bindPlaybackService();
+    }
+
+    // What this engine supports, so JS stops inferring it from the platform.
+    // Server rollout flags still gate Smart Mix modes on top of this.
+    @PluginMethod
+    public void getCapabilities(PluginCall call) {
+        call.resolve(capabilities());
+    }
+
+    static JSObject capabilities() {
+        JSObject payload = new JSObject();
+        payload.put("platform", "android");
+        payload.put("contractVersion", CONTRACT_VERSION);
+        payload.put("crossfade", true);
+        payload.put("eq", true);
+        payload.put("beatmatch", true);
+        payload.put("bassHandoff", true);
+        payload.put("streamCache", true);
+        payload.put("nativePlayReporting", true);
+        return payload;
     }
 
     @PluginMethod
@@ -415,7 +438,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         getContext().bindService(intent, connection, Context.BIND_AUTO_CREATE);
     }
 
-    private List<NativeTrack> parseTracks(JSArray tracks)
+    static List<NativeTrack> parseTracks(JSONArray tracks)
         throws JSONException {
         List<NativeTrack> parsed = new ArrayList<>();
         if (tracks == null) return parsed;
@@ -425,7 +448,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         return parsed;
     }
 
-    private List<JSONObject> parseTransitionPlans(JSArray plans)
+    static List<JSONObject> parseTransitionPlans(JSONArray plans)
         throws JSONException {
         List<JSONObject> parsed = new ArrayList<>();
         if (plans == null) return parsed;
@@ -437,7 +460,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         return parsed;
     }
 
-    private NativeTrack parseTrack(JSONObject track)
+    static NativeTrack parseTrack(JSONObject track)
         throws JSONException {
         if (track == null) throw new JSONException("Missing track");
         return new NativeTrack(
@@ -455,11 +478,7 @@ public class CrateNativePlaybackPlugin extends Plugin {
         );
     }
 
-    private float[] parseGains(JSArray gains) throws JSONException {
-        return parseGains((JSONArray) gains);
-    }
-
-    private float[] parseGains(JSONArray gains) throws JSONException {
+    static float[] parseGains(JSONArray gains) throws JSONException {
         if (gains == null) return null;
         float[] parsed = new float[10];
         int limit = Math.min(10, gains.length());

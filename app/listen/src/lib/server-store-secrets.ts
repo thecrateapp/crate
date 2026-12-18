@@ -23,6 +23,41 @@ const writeChains = new Map<string, Promise<void>>();
 const PENDING_SECRET_REMOVALS_KEY = "crate-pending-session-removals:v1";
 const SECRET_GENERATIONS_KEY = "crate-session-generations:v1";
 
+/**
+ * A server's secure session record exists but cannot be read (not JSON, or
+ * not a session). Boot cannot continue for that server until the record is
+ * cleared; `serverId` lets the recovery screen clear exactly that one.
+ */
+export class SecureSessionCorruptError extends Error {
+  readonly serverId: string;
+
+  constructor(serverId: string, cause: unknown) {
+    super("Secure session record is unreadable");
+    this.name = "SecureSessionCorruptError";
+    this.serverId = serverId;
+    (this as Error & { cause?: unknown }).cause = cause;
+  }
+}
+
+/** Walks an error's `cause` chain for a corrupt secure session record. */
+export function findSecureSessionCorruptError(
+  error: unknown,
+): SecureSessionCorruptError | null {
+  let current: unknown = error;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    if (current instanceof SecureSessionCorruptError) return current;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/** Deletes only the unreadable record of one server, signing it out. */
+export async function clearCorruptSecureSession(
+  serverId: string,
+): Promise<void> {
+  await removeSecureSessionValue(secureSessionKey(serverId));
+}
+
 interface SecureServerSecretRecord extends ServerSecret {
   generation: number;
 }
@@ -56,11 +91,19 @@ function readSecretGenerations(): Map<string, number> {
   }
 }
 
+// Bookkeeping in localStorage is best effort. A full or blocked localStorage
+// must never stop a rotated token from reaching secure storage or a logout from
+// completing: the secure record carries its own generation and the in-memory
+// map keeps this process monotonic.
 function writeSecretGenerations(generations: Map<string, number>): void {
-  localStorage.setItem(
-    SECRET_GENERATIONS_KEY,
-    JSON.stringify(Object.fromEntries(generations)),
-  );
+  try {
+    localStorage.setItem(
+      SECRET_GENERATIONS_KEY,
+      JSON.stringify(Object.fromEntries(generations)),
+    );
+  } catch {
+    // See the note above.
+  }
 }
 
 function observeSecretGeneration(serverId: string, generation: number): void {
@@ -118,14 +161,18 @@ function readPendingSecretRemovals(): Map<string, number> {
 }
 
 function writePendingSecretRemovals(removals: Map<string, number>): void {
-  if (removals.size === 0) {
-    localStorage.removeItem(PENDING_SECRET_REMOVALS_KEY);
-    return;
+  try {
+    if (removals.size === 0) {
+      localStorage.removeItem(PENDING_SECRET_REMOVALS_KEY);
+      return;
+    }
+    localStorage.setItem(
+      PENDING_SECRET_REMOVALS_KEY,
+      JSON.stringify(Object.fromEntries(removals)),
+    );
+  } catch {
+    // Best effort: the removal itself is still queued below.
   }
-  localStorage.setItem(
-    PENDING_SECRET_REMOVALS_KEY,
-    JSON.stringify(Object.fromEntries(removals)),
-  );
 }
 
 function markSecretRemovalPending(serverId: string, generation: number): void {
@@ -320,7 +367,12 @@ export async function loadNativeServerSecrets(
     // Keychain reads stay ordered with the per-server migration below.
     // react-doctor-disable-next-line async-await-in-loop
     const secureRaw = await getSecureSessionValue(secureSessionKey(server.id));
-    const secureRecord = parseSecureServerSecret(secureRaw);
+    let secureRecord: ReturnType<typeof parseSecureServerSecret>;
+    try {
+      secureRecord = parseSecureServerSecret(secureRaw);
+    } catch (error) {
+      throw new SecureSessionCorruptError(server.id, error);
+    }
     observeSecretGeneration(server.id, secureRecord.generation);
     if (
       secureRaw !== null &&

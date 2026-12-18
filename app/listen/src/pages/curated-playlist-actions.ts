@@ -26,6 +26,7 @@ import {
   buildPlaylistPageActions,
   getPlaylistOfflineIcon,
 } from "@/pages/playlist-action-menus";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 type OpenCreatePlaylist = ReturnType<
   typeof usePlaylistComposer
@@ -206,8 +207,11 @@ export function buildCuratedPlaylistActions({
       );
     } catch (offlineError) {
       notify.error(
-        (offlineError as Error).message ||
-          t("playlist.toasts.offlineUpdateFailed"),
+        userFacingErrorMessage(
+          offlineError,
+          t,
+          "playlist.toasts.offlineUpdateFailed",
+        ),
       );
     }
   }

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 # The test session is an admin, who may upload stem analyses (Smart Mix Stems ST1).
 _DECKS_CAPABILITIES = {
     "available": True,
@@ -43,6 +45,7 @@ def test_smart_mix_capabilities_default_to_disabled(test_app, monkeypatch):
     monkeypatch.delenv("CRATE_ANDROID_NATIVE_CROSSFADE_ENABLED", raising=False)
     monkeypatch.delenv("CRATE_ANDROID_BEATMATCH_ENABLED", raising=False)
     monkeypatch.delenv("CRATE_ANDROID_BASS_HANDOFF_ENABLED", raising=False)
+    monkeypatch.delenv("CRATE_IOS_BEATMATCH_ENABLED", raising=False)
     monkeypatch.setattr("crate.api.capabilities.stem_uploads_enabled", lambda: True)
 
     response = test_app.get("/api/capabilities")
@@ -59,6 +62,9 @@ def test_smart_mix_capabilities_default_to_disabled(test_app, monkeypatch):
             "android_beatmatch": False,
             "android_bass_handoff": False,
             "android_long_beatmatch": False,
+            "native_beatmatch": False,
+            "native_bass_handoff": False,
+            "ios_beatmatch": False,
             "ai_assisted": {
                 "available": False,
                 "provider_kind": None,
@@ -103,6 +109,7 @@ def test_smart_mix_capabilities_support_local_environment_overrides(
     monkeypatch.setenv("CRATE_ANDROID_NATIVE_CROSSFADE_ENABLED", "true")
     monkeypatch.setenv("CRATE_ANDROID_BEATMATCH_ENABLED", "true")
     monkeypatch.setenv("CRATE_ANDROID_BASS_HANDOFF_ENABLED", "true")
+    monkeypatch.delenv("CRATE_IOS_BEATMATCH_ENABLED", raising=False)
     monkeypatch.delenv("CRATE_LISTEN_SMART_MIX_V3_ENABLED", raising=False)
     monkeypatch.delenv("CRATE_DECKS_BEATMATCH_ENABLED", raising=False)
     monkeypatch.delenv("CRATE_DECKS_BASS_HANDOFF_ENABLED", raising=False)
@@ -122,6 +129,9 @@ def test_smart_mix_capabilities_support_local_environment_overrides(
             "android_beatmatch": True,
             "android_bass_handoff": True,
             "android_long_beatmatch": True,
+            "native_beatmatch": True,
+            "native_bass_handoff": True,
+            "ios_beatmatch": False,
             "ai_assisted": {
                 "available": False,
                 "provider_kind": None,
@@ -157,3 +167,106 @@ def test_bass_handoff_requires_android_beatmatch(test_app, monkeypatch):
     response = test_app.get("/api/capabilities")
 
     assert response.json()["smart_mix"]["android_bass_handoff"] is False
+
+    assert response.json()["smart_mix"]["native_bass_handoff"] is False
+
+
+def _native_flags(test_app, monkeypatch, env: dict[str, bool]) -> dict[str, bool]:
+    monkeypatch.setattr(
+        "crate.api.capabilities.get_smart_mix_structure_percent", lambda: None
+    )
+    for name, enabled in env.items():
+        if enabled:
+            monkeypatch.setenv(name, "true")
+        else:
+            monkeypatch.delenv(name, raising=False)
+    smart_mix = test_app.get("/api/capabilities").json()["smart_mix"]
+    return {
+        key: smart_mix[key]
+        for key in (
+            "android_beatmatch",
+            "android_bass_handoff",
+            "native_beatmatch",
+            "native_bass_handoff",
+            "ios_beatmatch",
+        )
+    }
+
+
+_ALL_NATIVE_SWITCHES = {
+    "CRATE_SMART_MIX_ENABLED": True,
+    "CRATE_ANDROID_NATIVE_CROSSFADE_ENABLED": True,
+    "CRATE_ANDROID_BEATMATCH_ENABLED": True,
+    "CRATE_ANDROID_BASS_HANDOFF_ENABLED": True,
+    "CRATE_IOS_BEATMATCH_ENABLED": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("off", "expected"),
+    [
+        (
+            (),
+            {
+                "android_beatmatch": True,
+                "android_bass_handoff": True,
+                "native_beatmatch": True,
+                "native_bass_handoff": True,
+                "ios_beatmatch": True,
+            },
+        ),
+        (
+            ("CRATE_IOS_BEATMATCH_ENABLED",),
+            {
+                "android_beatmatch": True,
+                "android_bass_handoff": True,
+                "native_beatmatch": True,
+                "native_bass_handoff": True,
+                "ios_beatmatch": False,
+            },
+        ),
+        (
+            ("CRATE_ANDROID_BASS_HANDOFF_ENABLED",),
+            {
+                "android_beatmatch": True,
+                "android_bass_handoff": False,
+                "native_beatmatch": True,
+                "native_bass_handoff": False,
+                "ios_beatmatch": True,
+            },
+        ),
+        (
+            ("CRATE_ANDROID_BEATMATCH_ENABLED",),
+            dict.fromkeys(
+                (
+                    "android_beatmatch",
+                    "android_bass_handoff",
+                    "native_beatmatch",
+                    "native_bass_handoff",
+                    "ios_beatmatch",
+                ),
+                False,
+            ),
+        ),
+        (
+            ("CRATE_SMART_MIX_ENABLED",),
+            dict.fromkeys(
+                (
+                    "android_beatmatch",
+                    "android_bass_handoff",
+                    "native_beatmatch",
+                    "native_bass_handoff",
+                    "ios_beatmatch",
+                ),
+                False,
+            ),
+        ),
+    ],
+    ids=["all", "no_ios", "no_bass_handoff", "no_native_beatmatch", "smart_mix_off"],
+)
+def test_native_capabilities_mirror_android_gating(
+    test_app, monkeypatch, off, expected
+):
+    env = {name: name not in off for name in _ALL_NATIVE_SWITCHES}
+
+    assert _native_flags(test_app, monkeypatch, env) == expected

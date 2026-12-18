@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mockAndroidNativeEngine = vi.hoisted(() => ({
+const mockNativePlaybackEngine = vi.hoisted(() => ({
   loadQueue: vi.fn(),
   play: vi.fn(),
   pause: vi.fn(),
@@ -24,11 +24,11 @@ const mockAndroidNativeEngine = vi.hoisted(() => ({
   destroy: vi.fn(),
 }));
 
-const mockShouldUseAndroidNativePlayer = vi.hoisted(() => vi.fn(() => false));
+const mockIsNativePlayerAvailable = vi.hoisted(() => vi.fn(() => false));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: mockAndroidNativeEngine,
-  shouldUseAndroidNativePlayer: mockShouldUseAndroidNativePlayer,
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: mockNativePlaybackEngine,
+  isNativePlayerAvailable: mockIsNativePlayerAvailable,
 }));
 
 vi.mock("@/lib/gapless5/gapless5", () => ({
@@ -77,27 +77,27 @@ describe("createPlaybackEngine", () => {
   });
 
   it("creates GaplessWebEngine by default (web runtime)", () => {
-    mockShouldUseAndroidNativePlayer.mockReturnValue(false);
+    mockIsNativePlayerAvailable.mockReturnValue(false);
     const engine = createPlaybackEngine();
     // Web engine should be a different object reference than the
     // singleton native engine.
-    expect(engine).not.toBe(mockAndroidNativeEngine);
+    expect(engine).not.toBe(mockNativePlaybackEngine);
   });
 
-  it("returns native engine when shouldUseAndroidNativePlayer is true", () => {
-    mockShouldUseAndroidNativePlayer.mockReturnValue(true);
+  it("returns native engine when isNativePlayerAvailable is true", () => {
+    mockIsNativePlayerAvailable.mockReturnValue(true);
     const engine = createPlaybackEngine();
-    // The singleton androidNativeEngine is returned directly (not a copy).
-    expect(engine).toBe(mockAndroidNativeEngine);
+    // The singleton nativePlaybackEngine is returned directly (not a copy).
+    expect(engine).toBe(mockNativePlaybackEngine);
   });
 
-  it("calls shouldUseAndroidNativePlayer on each invocation", () => {
-    mockShouldUseAndroidNativePlayer.mockReturnValue(false);
+  it("calls isNativePlayerAvailable on each invocation", () => {
+    mockIsNativePlayerAvailable.mockReturnValue(false);
     createPlaybackEngine();
-    expect(mockShouldUseAndroidNativePlayer).toHaveBeenCalledTimes(1);
+    expect(mockIsNativePlayerAvailable).toHaveBeenCalledTimes(1);
 
     createPlaybackEngine();
-    expect(mockShouldUseAndroidNativePlayer).toHaveBeenCalledTimes(2);
+    expect(mockIsNativePlayerAvailable).toHaveBeenCalledTimes(2);
   });
 
   it("GaplessWebEngine satisfies the PlaybackEngine interface", () => {

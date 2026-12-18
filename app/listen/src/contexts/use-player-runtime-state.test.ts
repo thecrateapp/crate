@@ -2,8 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 vi.mock("@/lib/gapless-player", () => ({ initPlayer: () => ({}) }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => false,
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => false,
 }));
 vi.mock("@/lib/cast-sender", () => ({ isCastSessionActive: () => false }));
 

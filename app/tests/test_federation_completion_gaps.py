@@ -16,6 +16,16 @@ def catalog_sync_session(monkeypatch):
     monkeypatch.setattr(
         "crate.federation.catalog.begin_catalog_sync_session", lambda _uid: 1
     )
+    # These fake owners predate FED3 snapshots: the snapshot route is absent.
+    monkeypatch.setattr(
+        "crate.federation.snapshot_import.fetch_snapshot_manifest",
+        lambda *_args, **_kwargs: None,
+    )
+    # FED4: a completed sync renews the metadata lease on the cursor row.
+    monkeypatch.setattr(
+        "crate.db.repositories.federation_catalog.renew_catalog_lease",
+        lambda *_args, **_kwargs: True,
+    )
 
 
 def test_signed_user_assertion_round_trip_and_tamper_rejection():
@@ -1087,7 +1097,7 @@ def test_catalog_sync_without_node_uid_iterates_approved_peers(monkeypatch):
         ],
     )
 
-    def fake_sync(node_uid, params, *, on_page=None):
+    def fake_sync(node_uid, params, *, on_page=None, **_kwargs):
         synced.append(node_uid)
         on_page(2)
         return {"synced": 2, "revision": f"rev-{node_uid}"}

@@ -91,6 +91,7 @@ import type {
   CrateDetail,
   CratePlaybackTrack,
 } from "@/pages/crates-types";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 const CrateEditor = lazy(() =>
   import("@/components/CrateEditor").then((module) => ({
@@ -393,9 +394,7 @@ function AuthenticatedCrate() {
       );
     } catch (error) {
       notify.error(
-        error instanceof Error
-          ? error.message
-          : t("actions.offline.toasts.updateFailed"),
+        userFacingErrorMessage(error, t, "actions.offline.toasts.updateFailed"),
       );
     }
   }

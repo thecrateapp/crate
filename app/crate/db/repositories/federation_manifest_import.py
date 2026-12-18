@@ -17,7 +17,12 @@ from crate.db.repositories.tasks import create_task_dedup
 from crate.db.tx import optional_scope
 
 
-def _normalized_items(items: list[dict]) -> tuple[list[dict], int]:
+def normalize_manifest_items(items: list[dict]) -> tuple[list[dict], int]:
+    """Return the deduplicated upsert rows of manifest items and the applied count.
+
+    Shared by the manifest page import and the snapshot block import so both
+    write identical ``federation_catalog_items`` rows.
+    """
     # A page can repeat a remote identity; retain the final payload as the old
     # serial importer did, without PostgreSQL updating one conflict twice.
     unique = {}
@@ -70,7 +75,7 @@ def apply_federation_manifest_page(
     """
     if len(items) > 500:
         raise ValueError("Federation manifest pages cannot exceed 500 items")
-    rows, applied = _normalized_items(items)
+    rows, applied = normalize_manifest_items(items)
     parameters = {
         "node_uid": node_uid,
         "items": json.dumps(rows),
@@ -203,4 +208,4 @@ def apply_federation_manifest_page(
     return {"applied": applied, "invalidated": invalidated}
 
 
-__all__ = ["apply_federation_manifest_page"]
+__all__ = ["apply_federation_manifest_page", "normalize_manifest_items"]

@@ -148,12 +148,17 @@ export function PlaybackTargetMenu({
       actionBusyRef.current = true;
       setPendingTargetId(target.id);
       try {
-        const result = await selectPlaybackTarget(
-          target,
-          targetContextRef.current,
-        );
+        const context =
+          target.providerId === "native-output"
+            ? {
+                ...targetContextRef.current,
+                outputPickerAccessibilityLabel: t("player.output.systemPicker"),
+              }
+            : targetContextRef.current;
+        const result = await selectPlaybackTarget(target, context);
         if (!result.ok) {
-          notify.info(result.message || t("player.output.unavailableToast"));
+          // result.message is an English diagnostic from the target provider.
+          notify.info(t("player.output.unavailableToast"));
           return false;
         }
         runRefreshTargets();
@@ -179,7 +184,7 @@ export function PlaybackTargetMenu({
             ? await disconnectCastSession()
             : await stopCastSession();
         if (!result.ok) {
-          notify.info(result.message || t("player.output.cast.actionFailed"));
+          notify.info(t("player.output.cast.actionFailed"));
           return false;
         }
         runRefreshTargets();

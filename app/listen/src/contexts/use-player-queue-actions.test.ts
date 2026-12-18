@@ -5,14 +5,12 @@ const {
   androidLoadQueueMock,
   androidInsertTrackMock,
   androidRemoveTrackMock,
-  shouldUseAndroidNativePlayerMock,
+  isNativePlayerAvailableMock,
   castPauseMock,
   castPlayMock,
   castQueueNextMock,
   castSeekMock,
   castSetVolumeMock,
-  cancelNativeMediaSessionResumeMock,
-  markNativeMediaSessionPlayingIntentMock,
   isCastSessionActiveMock,
   isCustomCastSessionActiveMock,
   startCastSessionMock,
@@ -21,14 +19,12 @@ const {
   androidLoadQueueMock: vi.fn(),
   androidInsertTrackMock: vi.fn(),
   androidRemoveTrackMock: vi.fn(),
-  shouldUseAndroidNativePlayerMock: vi.fn(() => false),
+  isNativePlayerAvailableMock: vi.fn(() => false),
   castPauseMock: vi.fn(),
   castPlayMock: vi.fn(),
   castQueueNextMock: vi.fn(),
   castSeekMock: vi.fn(),
   castSetVolumeMock: vi.fn(),
-  cancelNativeMediaSessionResumeMock: vi.fn(async () => {}),
-  markNativeMediaSessionPlayingIntentMock: vi.fn(),
   isCastSessionActiveMock: vi.fn(),
   isCustomCastSessionActiveMock: vi.fn(),
   startCastSessionMock: vi.fn(),
@@ -55,16 +51,15 @@ vi.mock("@/contexts/player-engine-adapter", () => ({
   ),
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: {
     insertTrack: androidInsertTrackMock,
     loadQueue: androidLoadQueueMock,
     setContinuationContext: vi.fn().mockResolvedValue(undefined),
     removeTrack: androidRemoveTrackMock,
     stop: vi.fn(),
   },
-  isAndroidNativePlayerAvailable: vi.fn(() => false),
-  shouldUseAndroidNativePlayer: shouldUseAndroidNativePlayerMock,
+  isNativePlayerAvailable: isNativePlayerAvailableMock,
 }));
 
 vi.mock("@/lib/gapless-player", () => ({
@@ -101,11 +96,6 @@ vi.mock("@/lib/cast-sender", () => ({
   isCustomCastSessionActive: isCustomCastSessionActiveMock,
   startCastSession: startCastSessionMock,
   syncCustomCastQueue: syncCustomCastQueueMock,
-}));
-
-vi.mock("@/lib/native-media-session", () => ({
-  cancelNativeMediaSessionResume: cancelNativeMediaSessionResumeMock,
-  markNativeMediaSessionPlayingIntent: markNativeMediaSessionPlayingIntentMock,
 }));
 
 const TRACK: Track = {
@@ -214,7 +204,7 @@ describe("usePlayerQueueActions", () => {
     isCustomCastSessionActiveMock.mockReturnValue(false);
     startCastSessionMock.mockResolvedValue({ ok: true });
     syncCustomCastQueueMock.mockResolvedValue({ ok: true });
-    shouldUseAndroidNativePlayerMock.mockReturnValue(false);
+    isNativePlayerAvailableMock.mockReturnValue(false);
     androidLoadQueueMock.mockResolvedValue(undefined);
     androidInsertTrackMock.mockResolvedValue(undefined);
     androidRemoveTrackMock.mockResolvedValue(undefined);
@@ -597,7 +587,7 @@ describe("usePlayerQueueActions", () => {
   });
 
   it("waits for the native queue ACK before declaring a replacement ready", async () => {
-    shouldUseAndroidNativePlayerMock.mockReturnValue(true);
+    isNativePlayerAvailableMock.mockReturnValue(true);
     let resolveSnapshot!: (
       value: Awaited<ReturnType<typeof toStartupEngineQueueSnapshot>>,
     ) => void;
@@ -745,7 +735,7 @@ describe("usePlayerQueueActions", () => {
   });
 
   it("does not let an older native Jam queue mutation append after a newer snapshot", async () => {
-    shouldUseAndroidNativePlayerMock.mockReturnValue(true);
+    isNativePlayerAvailableMock.mockReturnValue(true);
     const params = createParams();
     const queuedTrack = {
       ...TRACK,
@@ -1060,39 +1050,6 @@ describe("usePlayerQueueActions", () => {
 
     expect(gaplessPlayer.pause).toHaveBeenCalledTimes(1);
     expect(gaplessPlayer.fadeOutAndPause).not.toHaveBeenCalled();
-  });
-
-  it("cancels a pending native resume even when playback is already paused", () => {
-    const params = createParams();
-    params.isPlayingRef.current = false;
-    const { result } = renderHook(() => usePlayerQueueActions(params));
-
-    result.current.pause();
-
-    expect(cancelNativeMediaSessionResumeMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("preserves native resume only for the interruption-originated pause", () => {
-    const params = createParams();
-    const { result } = renderHook(() => usePlayerQueueActions(params));
-
-    result.current.pause({ preserveNativeResume: true });
-
-    expect(cancelNativeMediaSessionResumeMock).not.toHaveBeenCalled();
-  });
-
-  it("restores native resume permission for an explicit resume", () => {
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "hidden",
-    });
-    const params = createParams();
-    params.queueRef.current = [TRACK];
-    const { result } = renderHook(() => usePlayerQueueActions(params));
-
-    result.current.resume();
-
-    expect(markNativeMediaSessionPlayingIntentMock).toHaveBeenCalledTimes(1);
   });
 
   it("resumes immediately when the app is hidden", () => {

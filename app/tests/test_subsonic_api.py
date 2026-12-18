@@ -1001,7 +1001,10 @@ class TestSubsonicCatalogService:
             ],
         }
         similar_lookup.assert_called_once_with(
-            ["Similar Artist"], include_not_present=True, limit=3
+            ["Similar Artist"],
+            include_not_present=True,
+            limit=3,
+            hide_lease_invalid=True,
         )
 
     def test_album_metadata_omits_unavailable_fields(self):

@@ -79,15 +79,35 @@ final class NativeStreamCache {
         return sharedCache;
     }
 
-    /** The player's data sources: cached bytes first, the network for the rest. */
+    /**
+     * The player's data sources: cached bytes first, the network for the rest.
+     * A cached track is served only after the server authorizes the request
+     * ({@link CachedStreamAuthorizationDataSource}), so a 401/403 never becomes
+     * access from cache.
+     */
     static DataSource.Factory readThrough(@Nullable Cache cache, DataSource.Factory upstream) {
+        return readThrough(cache, upstream, CachedStreamAuthorizationDataSource.CHECK_TIMEOUT_MS);
+    }
+
+    static DataSource.Factory readThrough(
+        @Nullable Cache cache,
+        DataSource.Factory upstream,
+        long checkTimeoutMs
+    ) {
         if (cache == null) return upstream;
-        return new CacheDataSource.Factory()
+        CacheDataSource.Factory cached = new CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
             .setCacheWriteDataSinkFactory(null)
             .setCacheKeyFactory(NativeStreamCacheKeys.INSTANCE)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        return new CachedStreamAuthorizationDataSource.Factory(
+            cache,
+            cached,
+            upstream,
+            NativeStreamCacheKeys.INSTANCE,
+            checkTimeoutMs
+        );
     }
 
     static boolean isFullyCached(Cache cache, String key) {

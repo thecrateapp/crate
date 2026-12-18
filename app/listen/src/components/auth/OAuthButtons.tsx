@@ -8,6 +8,7 @@ import { openExternalUrl } from "@/lib/external-links";
 import { isTauriRuntime } from "@/lib/platform";
 import { recordTauriAuthDiagnostic } from "@/lib/tauri-auth-diagnostic";
 import { OAuthButtons as OAuthButtonsBase } from "@crate/ui/domain/auth/OAuthButtons";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 interface OAuthButtonsProps {
   returnTo?: string;
@@ -79,9 +80,7 @@ export function OAuthButtons({
           })
           .catch((error) => {
             notify.error(
-              error instanceof Error && error.message
-                ? error.message
-                : t("auth.login.connectionError"),
+              userFacingErrorMessage(error, t, "auth.login.connectionError"),
             );
           });
       } else {

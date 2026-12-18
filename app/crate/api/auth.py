@@ -1494,6 +1494,9 @@ def apple_app_site_association():
         raise HTTPException(
             status_code=404, detail="Apple associated app id is not configured"
         )
+    # The association stays declared, but no path opens the app: native OAuth
+    # returns through the app's own URL scheme, and a web login that finishes
+    # on /auth/callback in Safari must stay on the web.
     return JSONResponse(
         {
             "applinks": {
@@ -1501,7 +1504,7 @@ def apple_app_site_association():
                 "details": [
                     {
                         "appID": app_id,
-                        "paths": ["/auth/callback*"],
+                        "paths": [],
                     }
                     for app_id in app_ids
                 ],

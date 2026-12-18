@@ -168,3 +168,44 @@ def peer_search_policy(peer: dict[str, Any]) -> dict[str, Any] | None:
     if not catalog_policy_allows_live_search(policy):
         return None
     return catalog_policy_for_grant(policy, decision, include_genres=False)
+
+
+def peer_sync_policy(
+    peer: dict[str, Any], *, observe: bool = True
+) -> tuple[dict[str, Any], bool] | None:
+    """Policy a peer syncs the catalog under, plus whether genres are included.
+
+    None when the peer holds no ``catalog.sync`` grant. This is the policy the
+    manifest endpoint builds, so snapshots and manifest pages agree.
+    ``observe=False`` is for background checks (the snapshot builder): a
+    denial records no ``auth_denial`` risk signal or metric.
+    """
+    grants = repo.get_peer_grants(str(peer["node_uid"]))
+    decision = authorize(
+        peer=peer,
+        grants=grants,
+        capability="catalog.sync",
+        subject_hash=None,
+        roles=set(),
+        observe=observe,
+    )
+    if not decision.allowed:
+        return None
+    metadata_decision = authorize(
+        peer=peer,
+        grants=grants,
+        capability="catalog.metadata.genres",
+        subject_hash=None,
+        roles=set(),
+        observe=observe,
+    )
+    include_genres = bool(metadata_decision.allowed)
+    return (
+        catalog_policy_for_grant(
+            catalog_share_policy(),
+            decision,
+            include_genres=include_genres,
+            metadata_decision=metadata_decision if include_genres else None,
+        ),
+        include_genres,
+    )

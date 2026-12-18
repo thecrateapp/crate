@@ -783,6 +783,40 @@ describe("AuthProvider", () => {
     );
   });
 
+  it("finishes the local logout when clearing the token throws", async () => {
+    apiMock
+      .mockResolvedValueOnce({
+        id: 12,
+        email: "full@example.test",
+        name: "Full",
+        role: "user",
+      })
+      .mockResolvedValueOnce({});
+    setAuthTokenMock.mockImplementationOnce(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    revokeOfflineIdentityForServerMock.mockImplementationOnce(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AuthProbe />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("user:12")).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "logout" }));
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith("/login"));
+    expect(setAuthTokenMock).toHaveBeenCalledWith(null);
+    expect(apiMock).toHaveBeenCalledWith("/api/auth/logout", "POST");
+    expect(clearQueueMock).toHaveBeenCalled();
+  });
+
   it("rehydrates and navigates when the native OAuth event arrives", async () => {
     apiMock.mockResolvedValueOnce(null).mockResolvedValueOnce({
       id: 9,

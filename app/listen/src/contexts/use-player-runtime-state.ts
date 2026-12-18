@@ -16,7 +16,7 @@ import {
 import type { PlaySource, RepeatMode, Track } from "@/contexts/player-types";
 import type { EngineMixState } from "@/lib/playback-engine";
 import { sameNativeMixState } from "@/lib/native-mix-state";
-import { shouldUseAndroidNativePlayer } from "@/lib/android-native-engine";
+import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
 import { isCastSessionActive } from "@/lib/cast-sender";
 import type { CrossfadeTransition } from "@/contexts/player-context";
 import { clampIndex } from "@/contexts/player-queue-helpers";
@@ -65,7 +65,7 @@ export function usePlayerRuntimeState() {
   const setMixState = useCallback((next: EngineMixState | null) => {
     const accepted =
       nativeMixAvailableRef.current &&
-      shouldUseAndroidNativePlayer() &&
+      isNativePlayerAvailable() &&
       !isCastSessionActive()
         ? next
         : null;
