@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from hashlib import md5
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -510,12 +511,13 @@ def unassign_artist(
         _lock(current)
         _require_artist(current, artist_id)
         entity = _require(current, kind, slug)
-        removed = current.execute(
+        result = current.execute(
             text(
                 f"DELETE FROM artist_{kind}s WHERE artist_id = :artist AND {kind}_id = :entity"
             ),
             {"artist": artist_id, "entity": entity["id"]},
-        ).rowcount
+        )
+        removed = cast(CursorResult, result).rowcount
         if removed:
             mark_artist_listeners_facets_stale(current, artist_id)
 
@@ -541,17 +543,16 @@ def replace_artist_assignments(
         for entity, item in resolved:
             if entity["id"] not in existing:
                 changed |= _assign(current, kind, artist_id, entity, item)
-        changed |= bool(
-            current.execute(
-                text(f"""
+        result = current.execute(
+            text(f"""
             DELETE FROM artist_{kind}s WHERE artist_id = :artist AND NOT ({kind}_id = ANY(:ids))
         """),
-                {
-                    "artist": artist_id,
-                    "ids": [entity["id"] for entity, _item in resolved],
-                },
-            ).rowcount
+            {
+                "artist": artist_id,
+                "ids": [entity["id"] for entity, _item in resolved],
+            },
         )
+        changed |= bool(cast(CursorResult, result).rowcount)
         if changed:
             mark_artist_listeners_facets_stale(current, artist_id)
 

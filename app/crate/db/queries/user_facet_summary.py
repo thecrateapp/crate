@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from crate.db.queries.catalog_local_browse import _raw_genre_slug_for_canonical
 from crate.db.queries.entities import (
+    EntityKind,
     _find,
     _members_sql,
     summarize_related_entities,
@@ -97,7 +98,7 @@ def _summary(
 # ── scenes and labels ──────────────────────────────────────────────
 
 
-def _find_entity(session: Session, kind: str, slug: str) -> dict | None:
+def _find_entity(session: Session, kind: EntityKind, slug: str) -> dict | None:
     """The entity row the entity routes open for ``slug`` (alias to canonical)."""
     row = (
         session.execute(
@@ -111,7 +112,7 @@ def _find_entity(session: Session, kind: str, slug: str) -> dict | None:
 
 
 def _entity_summary(
-    session: Session, user_id: int, kind: str, slug: str
+    session: Session, user_id: int, kind: EntityKind, slug: str
 ) -> dict | None:
     entity = _find_entity(session, kind, slug)
     if entity is None:
@@ -155,7 +156,7 @@ def _entity_summary(
 def _entity_artists(
     session: Session,
     user_id: int,
-    kind: str,
+    kind: EntityKind,
     slug: str,
     artist_filter: FacetFilter,
     limit: int,
