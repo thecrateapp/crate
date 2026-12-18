@@ -66,6 +66,11 @@ def android_bass_handoff_enabled() -> bool:
     return _env_enabled("CRATE_ANDROID_BASS_HANDOFF_ENABLED")
 
 
+def ios_beatmatch_enabled() -> bool:
+    """iOS' native beatmatch switch; it still needs the native beatmatch capability."""
+    return _env_enabled("CRATE_IOS_BEATMATCH_ENABLED")
+
+
 def decks_beatmatch_enabled() -> bool:
     """Crate Decks' Smart Mix beatmatch switch (S5); independent of Android's.
 

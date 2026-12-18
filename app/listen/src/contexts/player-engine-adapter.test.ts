@@ -71,10 +71,10 @@ describe("player engine adapter", () => {
     offlineUrlState.url = null;
     setSmartMixCapabilities({
       available: false,
-      androidNativeCrossfade: false,
-      androidBeatmatch: false,
-      androidBassHandoff: false,
-      androidLongBeatmatch: false,
+      nativeCrossfade: false,
+      nativeBeatmatch: false,
+      nativeBassHandoff: false,
+      nativeLongBeatmatch: false,
       plannerVersion: null,
     });
   });
@@ -121,7 +121,7 @@ describe("player engine adapter", () => {
         artist: "Artist",
       },
       undefined,
-      { target: "android-native" },
+      { target: "native" },
     );
 
     expect(ensureFreshAuthTokenMock).toHaveBeenCalledTimes(1);
@@ -138,7 +138,7 @@ describe("player engine adapter", () => {
       },
       undefined,
       "https://cdn.example.net/audio/track.flac",
-      { target: "android-native" },
+      { target: "native" },
     );
 
     expect(track.url).toBe("https://cdn.example.net/audio/track.flac");
@@ -155,7 +155,7 @@ describe("player engine adapter", () => {
       },
       undefined,
       undefined,
-      { target: "android-native" },
+      { target: "native" },
     );
 
     expect(track.artwork).toBe(
@@ -174,7 +174,7 @@ describe("player engine adapter", () => {
       },
       undefined,
       undefined,
-      { target: "android-native" },
+      { target: "native" },
     );
 
     expect(track.artwork).toBe("https://covers.example.net/albums/1.jpg");
@@ -206,7 +206,7 @@ describe("player engine adapter", () => {
         },
         undefined,
         undefined,
-        { target: "android-native" },
+        { target: "native" },
       );
 
       expect(track.url).toContain("/api/tracks/by-entity/entity-1/stream");
@@ -223,7 +223,7 @@ describe("player engine adapter", () => {
         { id: "remote-1", title: "Remote", artist: "Band" },
         undefined,
         "https://listen.example/api/federation/remote/streams/ticket-1",
-        { target: "android-native" },
+        { target: "native" },
       );
 
       expect(track.authorization).toBe("Bearer listen-token");
@@ -240,7 +240,7 @@ describe("player engine adapter", () => {
         { id: "track-1", entityUid: "entity-1", title: "T", artist: "A" },
         undefined,
         undefined,
-        { target: "android-native" },
+        { target: "native" },
       );
 
       expect(track.authorization).toBe("Bearer listen-token");
@@ -252,7 +252,7 @@ describe("player engine adapter", () => {
         { id: "track-1", entityUid: "entity-1", title: "T", artist: "A" },
         undefined,
         undefined,
-        { target: "android-native" },
+        { target: "native" },
       );
 
       expect(track.authorization).toBe("Bearer listen-token");
@@ -283,7 +283,7 @@ describe("player engine adapter", () => {
       artist: "Remote Band",
     };
     const track = await toFreshEngineTrack(sourceTrack, undefined, {
-      target: "android-native",
+      target: "native",
     });
 
     expect(apiMock).toHaveBeenCalledWith(
@@ -311,7 +311,7 @@ describe("player engine adapter", () => {
     };
 
     const track = await toFreshEngineTrack(sourceTrack, undefined, {
-      target: "android-native",
+      target: "native",
     });
 
     expect(apiMock).not.toHaveBeenCalled();
@@ -474,7 +474,7 @@ describe("player engine adapter", () => {
     ];
 
     const tracks = await toStartupEngineTracks(queue, 0, undefined, {
-      target: "android-native",
+      target: "native",
     });
 
     expect(tracks.map((track) => track.artwork)).toEqual([
@@ -522,7 +522,7 @@ describe("player engine adapter", () => {
       volume: 0.8,
       playSource: { type: "playlist", name: "Offline mix", id: 1 },
       shuffle: false,
-      target: "android-native",
+      target: "native",
     });
 
     expect(
@@ -568,17 +568,17 @@ describe("player engine adapter", () => {
         volume: 1,
         playSource: { type: "playlist" as const, name: "Mix", id: 1 },
         shuffle: false,
-        target: "android-native" as const,
+        target: "native" as const,
       };
     }
 
     beforeEach(() => {
       setSmartMixCapabilities({
         available: true,
-        androidNativeCrossfade: true,
-        androidBeatmatch: false,
-        androidBassHandoff: false,
-        androidLongBeatmatch: false,
+        nativeCrossfade: true,
+        nativeBeatmatch: false,
+        nativeBassHandoff: false,
+        nativeLongBeatmatch: false,
         plannerVersion: "smart-mix-v2",
       });
     });
@@ -620,10 +620,10 @@ describe("player engine adapter", () => {
     it("re-plans a cold-start queue once Smart Mix capabilities arrive", async () => {
       setSmartMixCapabilities({
         available: false,
-        androidNativeCrossfade: false,
-        androidBeatmatch: false,
-        androidBassHandoff: false,
-        androidLongBeatmatch: false,
+        nativeCrossfade: false,
+        nativeBeatmatch: false,
+        nativeBassHandoff: false,
+        nativeLongBeatmatch: false,
         plannerVersion: null,
       });
       apiMock.mockResolvedValue(null);
@@ -645,10 +645,10 @@ describe("player engine adapter", () => {
 
       setSmartMixCapabilities({
         available: true,
-        androidNativeCrossfade: true,
-        androidBeatmatch: false,
-        androidBassHandoff: false,
-        androidLongBeatmatch: false,
+        nativeCrossfade: true,
+        nativeBeatmatch: false,
+        nativeBassHandoff: false,
+        nativeLongBeatmatch: false,
         plannerVersion: "smart-mix-v2",
       });
       await snapshot.replanTransitionPlans?.();
@@ -776,10 +776,10 @@ describe("player engine adapter", () => {
     it("hands the resolved planner to the native continuation", async () => {
       setSmartMixCapabilities({
         available: true,
-        androidNativeCrossfade: true,
-        androidBeatmatch: false,
-        androidBassHandoff: false,
-        androidLongBeatmatch: false,
+        nativeCrossfade: true,
+        nativeBeatmatch: false,
+        nativeBassHandoff: false,
+        nativeLongBeatmatch: false,
         plannerVersion: "smart-mix-v2",
         plannerVersions: ["smart-mix-v2", "smart-mix-v3"],
         listenPlannerVersion: "smart-mix-v3",
@@ -809,10 +809,10 @@ describe("player engine adapter", () => {
       onTestFinished(() => setNativeBeatmatchPreference(false));
       const long = {
         available: true,
-        androidNativeCrossfade: true,
-        androidBeatmatch: true,
-        androidBassHandoff: false,
-        androidLongBeatmatch: true,
+        nativeCrossfade: true,
+        nativeBeatmatch: true,
+        nativeBassHandoff: false,
+        nativeLongBeatmatch: true,
         plannerVersion: "smart-mix-v2",
       };
       apiMock.mockResolvedValue(null);
@@ -886,10 +886,10 @@ describe("player engine adapter", () => {
       await vi.waitFor(() => expect(signals).toHaveLength(1));
       setSmartMixCapabilities({
         available: false,
-        androidNativeCrossfade: false,
-        androidBeatmatch: false,
-        androidBassHandoff: false,
-        androidLongBeatmatch: false,
+        nativeCrossfade: false,
+        nativeBeatmatch: false,
+        nativeBassHandoff: false,
+        nativeLongBeatmatch: false,
         plannerVersion: null,
       });
 

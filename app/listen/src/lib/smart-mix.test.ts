@@ -26,15 +26,15 @@ import {
   setNativeSmartMixEnabledPreference,
 } from "@/lib/player-playback-prefs";
 
-const runtime = { androidNative: false };
-registerNativeMixRuntime(() => runtime.androidNative);
+const runtime = { nativePlayer: false };
+registerNativeMixRuntime(() => runtime.nativePlayer);
 
 const ENABLED_CAPABILITIES: SmartMixCapabilities = {
   available: true,
-  androidNativeCrossfade: true,
-  androidBeatmatch: true,
-  androidBassHandoff: false,
-  androidLongBeatmatch: false,
+  nativeCrossfade: true,
+  nativeBeatmatch: true,
+  nativeBassHandoff: false,
+  nativeLongBeatmatch: false,
   plannerVersion: "smart-mix-v2",
 };
 
@@ -162,7 +162,7 @@ describe("SmartMixTransitionPlanner", () => {
       shuffle: false,
       offline: false,
       preferredDurationMs: 4000,
-      capabilities: { ...ENABLED_CAPABILITIES, androidBassHandoff: true },
+      capabilities: { ...ENABLED_CAPABILITIES, nativeBassHandoff: true },
     });
 
     const [, , body] = request.mock.calls[0]!;
@@ -217,7 +217,7 @@ describe("SmartMixTransitionPlanner", () => {
       shuffle: false,
       offline: false,
       preferredDurationMs: 4000,
-      capabilities: { ...ENABLED_CAPABILITIES, androidLongBeatmatch: true },
+      capabilities: { ...ENABLED_CAPABILITIES, nativeLongBeatmatch: true },
     });
 
     const [, , body] = request.mock.calls[0]!;
@@ -792,73 +792,73 @@ describe("legacySmartTransitionSeconds", () => {
 
 describe("effective Smart Mix capabilities", () => {
   afterEach(() => {
-    runtime.androidNative = false;
+    runtime.nativePlayer = false;
     localStorage.clear();
     setSmartMixCapabilities({
       available: false,
-      androidNativeCrossfade: false,
-      androidBeatmatch: false,
-      androidBassHandoff: false,
-      androidLongBeatmatch: false,
+      nativeCrossfade: false,
+      nativeBeatmatch: false,
+      nativeBassHandoff: false,
+      nativeLongBeatmatch: false,
     });
   });
 
   it("applies the native opt-out without hiding the server capability", () => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     setSmartMixCapabilities(ENABLED_CAPABILITIES);
     setNativeSmartMixEnabledPreference(false);
 
-    expect(getSmartMixCapabilities().androidNativeCrossfade).toBe(false);
-    expect(getSmartMixCapabilities().androidBeatmatch).toBe(false);
-    expect(getServerSmartMixCapabilities().androidNativeCrossfade).toBe(true);
+    expect(getSmartMixCapabilities().nativeCrossfade).toBe(false);
+    expect(getSmartMixCapabilities().nativeBeatmatch).toBe(false);
+    expect(getServerSmartMixCapabilities().nativeCrossfade).toBe(true);
   });
 
   it("keeps beatmatch and bass handoff opt-in", () => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     setSmartMixCapabilities({
       ...ENABLED_CAPABILITIES,
-      androidBassHandoff: true,
-      androidLongBeatmatch: false,
+      nativeBassHandoff: true,
+      nativeLongBeatmatch: false,
     });
 
-    expect(getSmartMixCapabilities().androidBeatmatch).toBe(false);
-    expect(getSmartMixCapabilities().androidBassHandoff).toBe(false);
+    expect(getSmartMixCapabilities().nativeBeatmatch).toBe(false);
+    expect(getSmartMixCapabilities().nativeBassHandoff).toBe(false);
 
     setNativeBassHandoffPreference(true);
-    expect(getSmartMixCapabilities().androidBassHandoff).toBe(false);
+    expect(getSmartMixCapabilities().nativeBassHandoff).toBe(false);
 
     setNativeBeatmatchPreference(true);
-    expect(getSmartMixCapabilities().androidBeatmatch).toBe(true);
-    expect(getSmartMixCapabilities().androidBassHandoff).toBe(true);
+    expect(getSmartMixCapabilities().nativeBeatmatch).toBe(true);
+    expect(getSmartMixCapabilities().nativeBassHandoff).toBe(true);
   });
 
   it("offers long beatmatch mixes only while beatmatch itself is on", () => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     setSmartMixCapabilities({
       ...ENABLED_CAPABILITIES,
-      androidLongBeatmatch: true,
+      nativeLongBeatmatch: true,
     });
 
-    expect(getSmartMixCapabilities().androidLongBeatmatch).toBe(false);
+    expect(getSmartMixCapabilities().nativeLongBeatmatch).toBe(false);
 
     setNativeBeatmatchPreference(true);
-    expect(getSmartMixCapabilities().androidLongBeatmatch).toBe(true);
+    expect(getSmartMixCapabilities().nativeLongBeatmatch).toBe(true);
 
     setNativeBeatmatchPreference(false);
-    expect(getSmartMixCapabilities().androidLongBeatmatch).toBe(false);
+    expect(getSmartMixCapabilities().nativeLongBeatmatch).toBe(false);
   });
 
   it("never enables bass handoff without the server capability", () => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     setSmartMixCapabilities(ENABLED_CAPABILITIES);
     setNativeBeatmatchPreference(true);
     setNativeBassHandoffPreference(true);
 
-    expect(getSmartMixCapabilities().androidBassHandoff).toBe(false);
+    expect(getSmartMixCapabilities().nativeBassHandoff).toBe(false);
   });
 
   it("notifies subscribers when the user turns Smart Mix off", () => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     setSmartMixCapabilities(ENABLED_CAPABILITIES);
     const listener = vi.fn();
     const unsubscribe = subscribeSmartMixCapabilities(listener);
@@ -867,24 +867,24 @@ describe("effective Smart Mix capabilities", () => {
     unsubscribe();
 
     expect(listener).toHaveBeenLastCalledWith(
-      expect.objectContaining({ androidNativeCrossfade: false }),
+      expect.objectContaining({ nativeCrossfade: false }),
     );
   });
 
   it("does not let a new capability re-enable an explicit opt-out", () => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     setNativeSmartMixEnabledPreference(false);
 
     setSmartMixCapabilities(ENABLED_CAPABILITIES);
 
-    expect(getSmartMixCapabilities().androidNativeCrossfade).toBe(false);
+    expect(getSmartMixCapabilities().nativeCrossfade).toBe(false);
   });
 
   it("leaves non-native runtimes on the server capability", () => {
     setSmartMixCapabilities(ENABLED_CAPABILITIES);
     setNativeSmartMixEnabledPreference(false);
 
-    expect(getSmartMixCapabilities().androidNativeCrossfade).toBe(true);
+    expect(getSmartMixCapabilities().nativeCrossfade).toBe(true);
   });
 });
 
@@ -1001,7 +1001,7 @@ describe("SmartMixTransitionPlanner with the recommended planner", () => {
     // LV-D10: the user's "Transición máxima" always wins with v3.
     const longCapabilities = {
       ...V3_CAPABILITIES,
-      androidLongBeatmatch: true,
+      nativeLongBeatmatch: true,
     };
     const v3Request = vi.fn().mockResolvedValue({
       plannerVersion: "smart-mix-v3",
@@ -1021,7 +1021,7 @@ describe("SmartMixTransitionPlanner with the recommended planner", () => {
       plans: [],
     });
     await new SmartMixTransitionPlanner(v2Request).plan(
-      planInput({ ...ENABLED_CAPABILITIES, androidLongBeatmatch: true }),
+      planInput({ ...ENABLED_CAPABILITIES, nativeLongBeatmatch: true }),
     );
     const [, , v2Body] = v2Request.mock.calls[0]!;
     expect(v2Body.edges[0].context).toMatchObject({

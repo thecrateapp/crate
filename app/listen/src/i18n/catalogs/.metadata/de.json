@@ -1007,6 +1007,10 @@
     "sourceHash": "sha256:c66ebb064edfa028c0c431a274f9ba7090f298a76b9414fdd75f23c72f37f7b7",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "auth.register.emailTaken": {
+    "sourceHash": "sha256:4746296b53b79f544d7b4b835fde6c4790171414ad0bd5bb49f557a7c154849d",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
   "auth.register.failed": {
     "sourceHash": "sha256:72b0f000ec64b31fc9fa91f4796a0fa4947c4016071cb4494b5c6c574cd7c4f1",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
@@ -1734,6 +1738,30 @@
   "crate.page.signInToListen": {
     "sourceHash": "sha256:5136f23a98e3b61d80328b3c3c3a18e1443f3eac61778cb47c45c63ebeb464cb",
     "reviewedAt": "2026-10-07T13:21:25.887Z"
+  },
+  "errors.forbidden": {
+    "sourceHash": "sha256:d9cddb70dd8265ed596a1d93de68144f8fa1e8c8ac165078fd9b32f3fd94b2dc",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.network": {
+    "sourceHash": "sha256:d9f4935e71b57ee61544662750ff0953cb49a5d0c7758835e2bc098e7b5ccf80",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.offlineStorageBudget": {
+    "sourceHash": "sha256:f416f6636253ae15e7be0e6171b9ff903ee1f8e74bca15d4f1fc8e521d70c123",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.offlineStorageFull": {
+    "sourceHash": "sha256:0a1aed87115432c7fc365813d0c609db3c14dc7b6fc04f2f32d0e71c1e0a9a9e",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.rateLimited": {
+    "sourceHash": "sha256:4dd42afddb8ec710392edd7e8df47794e69bce47bc5fefa3e1b777aea87387a9",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
+  },
+  "errors.serverUnavailable": {
+    "sourceHash": "sha256:eefdca350b039c67594680bd3a33ac4c05aad280e5cd823b78771b7a1eed4c3b",
+    "reviewedAt": "2026-12-13T21:55:54.560Z"
   },
   "explore.decade.empty": {
     "sourceHash": "sha256:acac4259e2e897ee227f25e67c6ddcd21d33707350e5f8537fdaff57666a4078",
@@ -4795,6 +4823,10 @@
     "sourceHash": "sha256:41386a143671cdf1daf4690f9b28aec3a93323e985b40be5ff8dd5e000a68e69",
     "reviewedAt": "2026-10-20T22:25:47.949Z"
   },
+  "player.output.systemPicker": {
+    "sourceHash": "sha256:cb70e6b4db8815cd4c1f4908efbca57703424447344725082263317c599f588b",
+    "reviewedAt": "2026-12-12T11:30:01.151Z"
+  },
   "player.output.targets": {
     "sourceHash": "sha256:b173dbeffa53a39d06c0de38b45078aad84e98769681ee142bb05969574416dc",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
@@ -5927,6 +5959,30 @@
     "sourceHash": "sha256:4a28ca2a153e646ca4cc8281eec2da3bdf55c8cd45fdeeb7474ba8bf2ecec6cf",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
+  "secureSession.clear": {
+    "sourceHash": "sha256:743a29680b2b89c468198f37ec24e0b912fd9c4043fe8f3d2ee8f0be46b1f09e",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.clearFailed": {
+    "sourceHash": "sha256:374f0d85917528c3ad8c7f9331d0d9b7f7e6d782deaf09026ab94cf577ab896c",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.corruptMessage": {
+    "sourceHash": "sha256:22db2bbde43fdd3a3363ac233816e2ecd3539d4f41d5ef2b2f7260b01f020466",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.message": {
+    "sourceHash": "sha256:2e4f72df678b600e1de8a6b41195400e18d40acb5844caec54c84886c517ee79",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.retry": {
+    "sourceHash": "sha256:6cf9f777c78683aa2b0fb60d2615d1e54dd13b94b7ce87609e27cca78e3222d8",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
+  "secureSession.title": {
+    "sourceHash": "sha256:514e68056070c48347824fe08399a55fccc12f5f1b2a78b5be80693807be2472",
+    "reviewedAt": "2026-12-13T22:04:20.556Z"
+  },
   "serverSetup.checking": {
     "sourceHash": "sha256:8f88f30330189be62c99359f88e0f496faa0d5c2f2d498fbed498d2ffd09fee4",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
@@ -6954,6 +7010,10 @@
   "settings.offline.toasts.removed": {
     "sourceHash": "sha256:f97f0e0a5750b43c64d880abf6c6cc8f035559c0f710e1a085bba004c50a2a75",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
+  },
+  "settings.offline.toasts.storageNotPersistent": {
+    "sourceHash": "sha256:8e866799de675612eaa32ac8d330cdaaa0bda90f15dd241fc15eec4c8e58e4ae",
+    "reviewedAt": "2026-12-13T22:02:30.281Z"
   },
   "settings.offline.toasts.synced": {
     "sourceHash": "sha256:0a3c252f8b3b50f9266c89cfa43c3a55e3ff314551aa2144cd99d9bd329a60ce",
@@ -8801,10 +8861,6 @@
   },
   "upload.errors.queue": {
     "sourceHash": "sha256:b919f28ffc5a41b00a93b53f2899a6cacc57fc5a2b08143f75b5c003414443ce",
-    "reviewedAt": "2026-07-07T15:39:22.141Z"
-  },
-  "upload.errors.queueWithMessage": {
-    "sourceHash": "sha256:f8550b0706363ca3c63fc82e5a09e98c04bb68034c53f9917812a6c9697e7bd2",
     "reviewedAt": "2026-07-07T15:39:22.141Z"
   },
   "upload.errors.tooLarge": {

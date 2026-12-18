@@ -10,6 +10,7 @@ import { usesNativeFilesystem } from "@/lib/platform";
 import { OfflineDownloadsView } from "./OfflineDownloadsView";
 import { OfflineSettingsView } from "./OfflineSettingsView";
 import { useSettingsOverlay } from "./settings-panel-activity";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 export function OfflineSection({ ruled }: { ruled?: boolean } = {}) {
   const { t } = useTranslation();
@@ -121,8 +122,11 @@ export function OfflineSection({ ruled }: { ruled?: boolean } = {}) {
             .then(() => notify.success(t("settings.offline.toasts.synced")))
             .catch((error: unknown) =>
               notify.error(
-                (error as Error).message ||
-                  t("settings.offline.toasts.syncFailed"),
+                userFacingErrorMessage(
+                  error,
+                  t,
+                  "settings.offline.toasts.syncFailed",
+                ),
               ),
             );
         }}

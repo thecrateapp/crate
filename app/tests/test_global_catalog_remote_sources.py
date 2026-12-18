@@ -209,6 +209,71 @@ def test_remote_items_from_unapproved_peers_are_not_projected(pg_db):
     assert get_remote_source(node_uid, "artist", "artist-1") is None
 
 
+def _set_replication(node_uid: str, mode: str) -> None:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                """
+                UPDATE federation_nodes
+                SET policy_json = COALESCE(policy_json, '{}'::jsonb)
+                    || jsonb_build_object('replication', CAST(:mode AS text))
+                WHERE node_uid = CAST(:node_uid AS uuid)
+                """
+            ),
+            {"node_uid": node_uid, "mode": mode},
+        )
+
+
+def test_on_demand_peer_sources_are_hidden_and_return_when_full(pg_db):
+    """R19: an on_demand peer is never refreshed, so its rows leave the global
+    catalogue sources (and the prune tombstones what was projected); its
+    federation_catalog_items stay, so switching back to full shows them again."""
+    from crate.db.jobs.global_catalog_reconciliation import (
+        prune_remote_catalog_sources_batch,
+    )
+    from crate.federation.global_reconciliation import reconcile_remote_catalog
+    from crate.federation.global_sources import get_remote_source, iter_remote_sources
+
+    node_uid = str(uuid.uuid4())
+    _insert_remote_item(
+        node_uid=node_uid,
+        remote_entity_uid="artist-1",
+        entity_type="artist",
+        title="On Demand Artist",
+    )
+    assert reconcile_remote_catalog()["status"] == "completed"
+
+    def live_sources() -> int:
+        from crate.db.tx import read_scope
+
+        with read_scope() as session:
+            return session.execute(
+                text(
+                    "SELECT count(*) FROM global_catalog_sources "
+                    "WHERE node_uid = CAST(:uid AS uuid) "
+                    "AND source_deleted_at IS NULL"
+                ),
+                {"uid": node_uid},
+            ).scalar_one()
+
+    assert live_sources() == 1
+
+    _set_replication(node_uid, "on_demand")
+    assert list(iter_remote_sources()) == []
+    assert get_remote_source(node_uid, "artist", "artist-1") is None
+    assert prune_remote_catalog_sources_batch()["sources_pruned"] == 1
+    assert live_sources() == 0
+
+    _set_replication(node_uid, "full")
+    assert [s["remote_entity_uid"] for s in iter_remote_sources()] == ["artist-1"]
+    assert get_remote_source(node_uid, "artist", "artist-1") is not None
+    assert prune_remote_catalog_sources_batch()["sources_pruned"] == 0
+    assert reconcile_remote_catalog()["status"] == "completed"
+    assert live_sources() == 1
+
+
 def test_completed_manifest_tombstones_items_missing_from_revision(pg_db):
     from crate.db.tx import read_scope, transaction_scope
     from crate.federation.catalog import (
@@ -427,9 +492,15 @@ def test_catalog_manifest_exposes_stable_snapshot_pagination(monkeypatch):
         return {"node_uid": "peer", "default_grant_preset": "catalog"}
 
     monkeypatch.setattr(federation, "_require_signed_node_request", require_peer)
-    monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
-    monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: {})
+    monkeypatch.setattr(
+        federation,
+        "peer_sync_policy",
+        lambda _peer: (
+            federation.catalog_policy_for_grant({}, None, include_genres=False),
+            False,
+        ),
+    )
     monkeypatch.setattr(
         federation,
         "_catalog_manifest_snapshot",
@@ -461,9 +532,15 @@ def test_catalog_manifest_hides_all_genre_evidence_without_metadata_grant(
         return {"node_uid": "peer", "default_grant_preset": "catalog"}
 
     monkeypatch.setattr(federation, "_require_signed_node_request", fake_peer)
-    monkeypatch.setattr(federation, "_require_capability", lambda *_args: None)
-    monkeypatch.setattr(federation, "_peer_has_capability", lambda *_args: False)
     monkeypatch.setattr(federation, "catalog_share_policy", lambda: {})
+    monkeypatch.setattr(
+        federation,
+        "peer_sync_policy",
+        lambda _peer: (
+            federation.catalog_policy_for_grant({}, None, include_genres=False),
+            False,
+        ),
+    )
     monkeypatch.setattr(
         federation,
         "_catalog_manifest_snapshot",

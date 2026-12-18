@@ -278,11 +278,11 @@ def create_schema(cur):
 
     create_entities_v183_schema(cur)
 
-    from crate.db.schema_sections.entity_covers_v184 import (
-        create_entity_covers_v184_schema,
+    from crate.db.schema_sections.entity_covers_v189 import (
+        create_entity_covers_v189_schema,
     )
 
-    create_entity_covers_v184_schema(cur)
+    create_entity_covers_v189_schema(cur)
 
     from crate.db.schema_sections.activity_v185 import (
         create_user_facet_stats_v185_schema,

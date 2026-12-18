@@ -27,9 +27,18 @@ import {
 } from "@/lib/server-store-secrets";
 import { revokeOfflineIdentityForServer } from "@/lib/offline-identity";
 import { FIXED_SERVER_URL } from "@/lib/mobile-build-config";
-import { usesConfigurableServer, usesSecureSessionStore } from "@/lib/platform";
+import { clearSecureSessionPrefix } from "@/lib/native-secure-session";
+import {
+  isCapacitorRuntime,
+  usesConfigurableServer,
+  usesSecureSessionStore,
+} from "@/lib/platform";
 
-export { waitForPendingSecureSessionWrites } from "@/lib/server-store-secrets";
+export {
+  clearCorruptSecureSession,
+  findSecureSessionCorruptError,
+  waitForPendingSecureSessionWrites,
+} from "@/lib/server-store-secrets";
 
 const SERVERS_KEY = "crate-servers";
 const CURRENT_KEY = "crate-current-server";
@@ -196,12 +205,26 @@ function writeServers(
   }
 }
 
+/**
+ * Defense in depth for credentials left behind by an earlier install: with no
+ * server registry at all, no `crate.session.*` entry can be reached, so they
+ * are cleared. Only an explicitly absent registry counts; a registry that
+ * fails to parse or read keeps every entry. Capacitor only (Tauri cannot list
+ * by prefix), best effort, and never touches pending OAuth records.
+ */
+async function clearOrphanedSecureSessions(rawServers: string | null) {
+  if (rawServers !== null || !isCapacitorRuntime) return;
+  try {
+    await clearSecureSessionPrefix("crate.session.");
+  } catch {
+    // Orphaned entries are unreachable anyway; boot must not fail on them.
+  }
+}
+
 export async function bootstrapNativeSessionStore(): Promise<void> {
   if (!usesSecureSessionStore) return;
-  const records = safeJsonParse<StoredServerConfig[]>(
-    localStorage.getItem(SERVERS_KEY),
-    [],
-  );
+  const rawServers = localStorage.getItem(SERVERS_KEY);
+  const records = safeJsonParse<StoredServerConfig[]>(rawServers, []);
   let nextSecrets: Map<string, ServerSecret>;
   try {
     nextSecrets = await loadNativeServerSecrets(records);
@@ -226,6 +249,7 @@ export async function bootstrapNativeSessionStore(): Promise<void> {
   for (const [serverId, secret] of nextSecrets) {
     setRuntimeServerSecret(serverId, secret);
   }
+  await clearOrphanedSecureSessions(rawServers);
 }
 
 function dispatchChange(): void {

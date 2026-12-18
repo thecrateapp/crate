@@ -13,8 +13,7 @@ import {
   getPlaybackDeliveryPolicyPreference,
   getEffectivePlaybackDeliveryPolicy,
   setPlaybackDeliveryPolicyPreference,
-  getMobileEnhancedAudioPreference,
-  setMobileEnhancedAudioPreference,
+  clearRetiredMobileEnhancedAudioPreference,
   PLAYER_PLAYBACK_PREFS_EVENT,
   getNativeSmartMixEnabledPreference,
   setNativeSmartMixEnabledPreference,
@@ -24,8 +23,8 @@ import {
   registerNativeMixRuntime,
 } from "./player-playback-prefs";
 
-const runtime = { androidNative: false };
-registerNativeMixRuntime(() => runtime.androidNative);
+const runtime = { nativePlayer: false };
+registerNativeMixRuntime(() => runtime.nativePlayer);
 
 beforeEach(() => {
   localStorage.clear();
@@ -227,29 +226,12 @@ describe("playback delivery policy", () => {
   });
 });
 
-describe("mobile enhanced audio", () => {
-  it("defaults to false", () => {
-    expect(getMobileEnhancedAudioPreference()).toBe(false);
-  });
-
-  it("reads true", () => {
-    localStorage.setItem("listen-player-mobile-enhanced-audio", "true");
-    expect(getMobileEnhancedAudioPreference()).toBe(true);
-  });
-
-  it("round-trips", () => {
-    setMobileEnhancedAudioPreference(true);
-    expect(getMobileEnhancedAudioPreference()).toBe(true);
-  });
-
-  it("ignores and clears the experimental pipeline on mobile", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 390,
-    });
+describe("retired mobile enhanced audio", () => {
+  it("clears the stored opt-in", () => {
     localStorage.setItem("listen-player-mobile-enhanced-audio", "true");
 
-    expect(getMobileEnhancedAudioPreference()).toBe(false);
+    clearRetiredMobileEnhancedAudioPreference();
+
     expect(
       localStorage.getItem("listen-player-mobile-enhanced-audio"),
     ).toBeNull();
@@ -258,7 +240,7 @@ describe("mobile enhanced audio", () => {
 
 describe("native Smart Mix preference", () => {
   beforeEach(() => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       value: 390,
@@ -266,7 +248,7 @@ describe("native Smart Mix preference", () => {
   });
 
   afterEach(() => {
-    runtime.androidNative = false;
+    runtime.nativePlayer = false;
   });
 
   it("defaults to enabled with a six second maximum on Android native", () => {
@@ -317,11 +299,11 @@ describe("native Smart Mix preference", () => {
     expect(getNativeSmartMixEnabledPreference()).toBe(false);
   });
 
-  it("does not mix when the native player is disabled", () => {
+  it("ignores the retired native player disabled preference", () => {
     localStorage.setItem("crate-native-player-disabled", "true");
 
-    expect(isNativeMixRuntime()).toBe(false);
-    expect(getCrossfadeDurationPreference()).toBe(0);
+    expect(isNativeMixRuntime()).toBe(true);
+    expect(getCrossfadeDurationPreference()).toBe(6);
   });
 
   it("announces changes to the player runtime", () => {

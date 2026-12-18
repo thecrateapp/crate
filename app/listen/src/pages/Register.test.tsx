@@ -1,21 +1,21 @@
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Register } from "@/pages/Register";
+import { ApiError, api } from "@/lib/api";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
 
-vi.mock("@/lib/api", () => ({
-  ApiError: class ApiError extends Error {
-    constructor(
-      public status: number,
-      message: string,
-    ) {
-      super(message);
-    }
-  },
-  api: vi.fn(() => new Promise(() => {})),
-  setAuthTokens: vi.fn(),
-}));
+vi.mock("@/lib/api", async () => {
+  const { ApiError } = await vi.importActual<
+    typeof import("../../../shared/web/api")
+  >("../../../shared/web/api");
+  return {
+    ApiError,
+    api: vi.fn(() => new Promise(() => {})),
+    setAuthTokens: vi.fn(),
+  };
+});
 
 vi.mock("@/components/auth/OAuthButtons", () => ({
   OAuthButtons: () => null,
@@ -72,5 +72,32 @@ describe("Register", () => {
       "h-10",
       "md:text-base",
     );
+  });
+
+  it("translates a taken email instead of showing the API body", async () => {
+    vi.mocked(api).mockImplementation((requestPath: string) =>
+      requestPath === "/api/auth/register"
+        ? Promise.reject(
+            new ApiError(409, '{"detail":"Email already registered"}'),
+          )
+        : new Promise(() => {}),
+    );
+    renderWithListenProviders(<Register />, {
+      auth: { user: null, loading: false },
+      locale: "es",
+      route: "/register",
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Nombre"), "Ana");
+    await user.type(screen.getByLabelText("Correo electrónico"), "a@b.c");
+    await user.type(screen.getByLabelText("Contraseña"), "secret123");
+    await user.click(screen.getByRole("button", { name: "Crear cuenta" }));
+
+    expect(
+      await screen.findByText(
+        "Ya existe una cuenta con este correo electrónico.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/already registered/)).not.toBeInTheDocument();
   });
 });

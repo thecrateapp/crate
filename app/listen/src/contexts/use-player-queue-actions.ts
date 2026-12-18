@@ -13,9 +13,9 @@ import {
   stop as gpStop,
 } from "@/lib/gapless-player";
 import {
-  androidNativeEngine as nativeEngine,
-  isAndroidNativePlayerAvailable,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import type { PlaybackDeliveryPolicy } from "@/lib/player-playback-prefs";
 import { usePlayerJamQueueSync } from "@/contexts/use-player-jam-queue-sync";
 import { usePlayerNavigationActions } from "@/contexts/use-player-navigation-actions";
@@ -36,7 +36,7 @@ function silenceGaplessEngine() {
 }
 
 function stopNativeEngineIfAvailable(context: string) {
-  if (!isAndroidNativePlayerAvailable()) return;
+  if (!isNativePlayerAvailable()) return;
   void nativeEngine.stop().catch((error) => {
     console.error(`[native-player] failed to stop ${context}:`, error);
   });

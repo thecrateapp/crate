@@ -7,8 +7,8 @@ vi.mock("@/lib/radio-continuation", () => ({
   fetchContinuationBatch: vi.fn(),
   acknowledgeContinuationBatch: vi.fn(),
 }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => false,
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => false,
 }));
 import { fetchContinuationBatch } from "@/lib/radio-continuation";
 import { usePlaybackIntelligence } from "./use-playback-intelligence";

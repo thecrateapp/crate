@@ -4,8 +4,8 @@ import type { Track } from "@/contexts/player-types";
 import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
 import {
   isPlayReportedNatively,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { isCastSessionActive, onCastSessionChanged } from "@/lib/cast-sender";
 import {
   getEffectivePlaybackDeliveryPolicy,
@@ -16,6 +16,7 @@ import {
 import { recordStablePlayback } from "@/lib/playback-network-quality";
 import { getPlaybackDeliveryProvenance } from "@/lib/playback-provenance";
 import {
+  getPlaybackQoeEngine,
   getPlaybackQoeRuntime,
   installPlaybackQoeFlush,
   recordPlaybackQoe,
@@ -96,7 +97,7 @@ export function usePlayerPlaybackObservability({
         requestedPolicy: provenance?.requestedPolicy ?? policy,
         effectivePolicy: provenance?.effectivePolicy ?? policy,
         runtime: getPlaybackQoeRuntime(),
-        engine: shouldUseAndroidNativePlayer() ? "media3" : "gapless",
+        engine: getPlaybackQoeEngine(isNativePlayerAvailable()),
         ...details,
       });
     },

@@ -19,9 +19,9 @@ import {
 } from "@/lib/player-playback-prefs";
 import { preparePlaybackDelivery } from "@/lib/playback-delivery";
 import {
-  androidNativeEngine as nativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { primeOfflineRuntimeProfile } from "@/lib/offline";
 import {
   createQueueRevision,
@@ -190,7 +190,7 @@ export function usePlayerStartActions({
           : { type: "track" as const, name: tracks[normalizedIndex]!.title });
       setPlaySource(nextSource);
 
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         const intentGeneration = beginNativePlaybackIntent();
         void nativeEngine.setContinuationContext().catch((error) => {
           console.warn(
@@ -225,7 +225,7 @@ export function usePlayerStartActions({
             volume: lastNonZeroVolumeRef.current,
             playSource: nextSource,
             shuffle: shuffleRef.current,
-            target: "android-native",
+            target: "native",
           });
           if (
             !isCurrent() ||

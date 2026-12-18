@@ -9,9 +9,9 @@ import type { PlayerPauseOptions } from "@/contexts/player-context";
 import type { Track } from "@/contexts/player-types";
 import type { PlaybackResumeOptions } from "@/contexts/playback-intelligence-model";
 import {
-  androidNativeEngine as nativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { isNative } from "@/lib/capacitor-runtime";
 import {
   fadeInAndPlay as gpFadeInAndPlay,
@@ -30,10 +30,6 @@ import {
   castSetVolume,
   isCastSessionActive,
 } from "@/lib/cast-sender";
-import {
-  cancelNativeMediaSessionResume,
-  markNativeMediaSessionPlayingIntent,
-} from "@/lib/native-media-session";
 
 const SOFT_PAUSE_FADE_MS = 220;
 
@@ -83,11 +79,10 @@ export function usePlayerTransportControls({
   const pauseLocal = useCallback(() => {
     cancelQueuePreparation?.();
     resetPlaybackIntelligence?.();
-    void cancelNativeMediaSessionResume();
     cancelSoftInterruption();
     bufferingIntentRef.current = false;
     commitIsBuffering(false);
-    if (shouldUseAndroidNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       silenceGaplessEngine();
       void nativeEngine.pause().catch((error) => {
         console.error("[native-player] failed to pause local playback:", error);
@@ -109,10 +104,9 @@ export function usePlayerTransportControls({
     cancelSoftInterruption();
     if (resumePlaybackIntelligence?.({ userGesture: true })) return;
     if (!queueRef.current.length) return;
-    markNativeMediaSessionPlayingIntent();
     bufferingIntentRef.current = true;
     commitIsBuffering(true);
-    if (shouldUseAndroidNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       silenceGaplessEngine();
       void nativeEngine.play().catch((error) => {
         console.error(
@@ -146,9 +140,6 @@ export function usePlayerTransportControls({
     (options?: PlayerPauseOptions) => {
       cancelQueuePreparation?.();
       resetPlaybackIntelligence?.();
-      if (!options?.preserveNativeResume) {
-        void cancelNativeMediaSessionResume();
-      }
       if (isCastSessionActive()) {
         void castPause()
           .then((result) => {
@@ -166,7 +157,7 @@ export function usePlayerTransportControls({
       cancelSoftInterruption();
       bufferingIntentRef.current = false;
       commitIsBuffering(false);
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         silenceGaplessEngine();
         void nativeEngine.pause().catch((error) => {
           console.error("[native-player] failed to pause:", error);
@@ -198,7 +189,6 @@ export function usePlayerTransportControls({
     cancelSoftInterruption();
     if (resumePlaybackIntelligence?.({ userGesture: true })) return;
     if (!queueRef.current.length) return;
-    markNativeMediaSessionPlayingIntent();
     if (isCastSessionActive()) {
       void castPlay()
         .then((result) => {
@@ -215,7 +205,7 @@ export function usePlayerTransportControls({
     }
     bufferingIntentRef.current = true;
     commitIsBuffering(true);
-    if (shouldUseAndroidNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       silenceGaplessEngine();
       void nativeEngine.play().catch((error) => {
         console.error("[native-player] failed to resume:", error);
@@ -262,7 +252,7 @@ export function usePlayerTransportControls({
       }
       const shouldResumeBufferingFlow = isPlayingRef.current;
       bufferingIntentRef.current = shouldResumeBufferingFlow;
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.seekTo(time * 1000).catch((error) => {
           console.error("[native-player] failed to seek:", error);
         });
@@ -307,7 +297,7 @@ export function usePlayerTransportControls({
         return;
       }
       const effectiveVolume = isNative ? 1 : volume;
-      if (shouldUseAndroidNativePlayer()) {
+      if (isNativePlayerAvailable()) {
         void nativeEngine.setVolume(effectiveVolume).catch((error) => {
           console.error("[native-player] failed to set volume:", error);
         });
@@ -329,7 +319,7 @@ export function usePlayerTransportControls({
 
   const setPlaybackRate = useCallback((rate: number) => {
     const safeRate = Math.max(0.25, Math.min(rate, 4));
-    if (shouldUseAndroidNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       void nativeEngine.setPlaybackRate(safeRate).catch((error) => {
         console.error("[native-player] failed to set playback rate:", error);
       });

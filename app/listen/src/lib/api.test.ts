@@ -800,14 +800,29 @@ describe("api", () => {
       configurable: true,
     });
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      mockFetchResponse(401, "Unauthorized"),
-    );
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockFetchResponse(401, "Unauthorized"))
+      .mockResolvedValueOnce(mockFetchResponse(401, "Unauthorized"));
 
     // path is not an auth API path but shouldAttemptRefresh checks the path, not window.location
     await expect(api("/api/admin/settings")).rejects.toBeInstanceOf(ApiError);
     expect(redirectToLoginMock).toHaveBeenCalled();
   });
+
+  it.each([
+    ["a network failure", () => Promise.reject(new TypeError("Load failed"))],
+    ["a server error", () => Promise.resolve(mockFetchResponse(503))],
+  ])(
+    "keeps the user in place when the refresh hits %s",
+    async (_label, refreshResult) => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(mockFetchResponse(401, "Unauthorized"))
+        .mockImplementationOnce(refreshResult as () => Promise<Response>);
+
+      await expect(api("/api/me")).rejects.toBeInstanceOf(ApiError);
+      expect(redirectToLoginMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects immediately when AbortSignal is already aborted", async () => {
     const controller = new AbortController();

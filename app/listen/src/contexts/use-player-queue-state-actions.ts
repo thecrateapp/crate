@@ -9,9 +9,9 @@ import type { PlaySource, RepeatMode, Track } from "@/contexts/player-types";
 import { shuffleKeepingCurrent } from "@/contexts/player-queue-helpers";
 import { getTrackCacheKey, STORAGE_KEY } from "@/contexts/player-utils";
 import {
-  androidNativeEngine as nativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine as nativeEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { getPosition as gpGetPosition } from "@/lib/gapless-player";
 import {
   castStop,
@@ -34,7 +34,7 @@ function toEngineRepeatMode(repeat: RepeatMode): EngineRepeatMode {
 }
 
 function playbackPositionMs(currentTimeSeconds: number): number {
-  if (shouldUseAndroidNativePlayer()) {
+  if (isNativePlayerAvailable()) {
     return Math.max(0, Math.round(currentTimeSeconds * 1000));
   }
   return gpGetPosition();
@@ -305,7 +305,7 @@ export function usePlayerQueueStateActions({
           if (!result.ok)
             console.error("[cast] failed to set repeat:", result.message);
         });
-      } else if (shouldUseAndroidNativePlayer()) {
+      } else if (isNativePlayerAvailable()) {
         void nativeEngine
           .setRepeat(toEngineRepeatMode(nextMode))
           .catch((error) => {

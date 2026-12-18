@@ -45,6 +45,9 @@ when changing catalog/readplane paths. Attach the generated fixture/result to
 the release evidence and update the SLO thresholds rather than embedding stale
 numbers in this page.
 
+Measured first-bootstrap time (generation, transfer, import, search) on the
+reference profile is in [Federation snapshot bootstrap](federation-snapshot-bootstrap.md).
+
 ### Catalog state feed and publication
 
 Library writes stage catalog intents in the same PostgreSQL transaction as the
@@ -104,12 +107,12 @@ characters, sized for a 1 % false-positive rate.
 `test_reference_catalog_size` (marked `slow`) builds one from a seeded synthetic
 catalogue of production size: 1,050 artists, 10,900 albums and 138,000 tracks.
 
-| Measure | Value |
-| --- | --- |
-| Distinct terms | 154,577 |
-| Filter size | 185,204 bytes (about 181 KiB), m = 1,481,630 bits, k = 7 |
-| Measured false-positive rate | 1.06 % (100,000 absent probes; the test allows 1.5 %) |
-| Build time | 3.4 to 3.7 s (token set plus filter, one process) |
+| Measure                      | Value                                                    |
+| ---------------------------- | -------------------------------------------------------- |
+| Distinct terms               | 154,577                                                  |
+| Filter size                  | 185,204 bytes (about 181 KiB), m = 1,481,630 bits, k = 7 |
+| Measured false-positive rate | 1.06 % (100,000 absent probes; the test allows 1.5 %)    |
+| Build time                   | 3.4 to 3.7 s (token set plus filter, one process)        |
 
 The summary adds the artist album counts, one 16-hex key per artist (about
 1,050 entries), so a full summary stays in the low hundreds of KiB per scope.

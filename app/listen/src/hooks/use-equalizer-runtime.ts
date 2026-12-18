@@ -12,12 +12,13 @@ import {
   type EqualizerSnapshot,
 } from "@/lib/equalizer-prefs";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { eqModeOf, reportResolvedEqualizer } from "@/lib/desktop-control";
 import { setEqualizer as engineSetEqualizer } from "@/lib/gapless-player";
 import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
+import { useNativeCapabilities } from "@/lib/native-playback-runtime";
 
 const FLAT_GAINS: EqGains = new Array(EQ_BAND_COUNT).fill(0);
 export function useEqualizerSnapshotState() {
@@ -96,6 +97,9 @@ export function useEqualizerRuntime(currentTrack: Track | undefined) {
     snapshot,
     currentTrack,
   );
+  // iOS reports `eq` only once getCapabilities answers, after this mounts;
+  // the curve is sent again then.
+  const nativeEq = useNativeCapabilities().eq;
 
   // Share what was resolved with the desktop control bridge, so a desktop
   // widget shows the same curve without fetching it a second time.
@@ -113,9 +117,10 @@ export function useEqualizerRuntime(currentTrack: Track | undefined) {
   }, [effectiveEq, effectiveGains, snapshot, trackGenre]);
 
   useEffect(() => {
-    if (shouldUseAndroidNativePlayer()) {
+    if (isNativePlayerAvailable()) {
       engineSetEqualizer(false, FLAT_GAINS);
-      void androidNativeEngine
+      if (!nativeEq) return;
+      void nativePlaybackEngine
         .setEq(snapshot.enabled, [...effectiveGains], 80)
         .catch((error) => {
           console.error("[native-player] failed to apply equalizer:", error);
@@ -126,5 +131,5 @@ export function useEqualizerRuntime(currentTrack: Track | undefined) {
       canUseWebAudioEffects && snapshot.enabled,
       effectiveGains,
     );
-  }, [effectiveGains, snapshot.enabled]);
+  }, [effectiveGains, nativeEq, snapshot.enabled]);
 }

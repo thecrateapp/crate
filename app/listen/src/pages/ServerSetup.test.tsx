@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { I18nProvider } from "@/i18n";
 import { ServerSetup } from "@/pages/ServerSetup";
@@ -46,5 +47,40 @@ describe("ServerSetup", () => {
     expect(
       screen.getByRole("link", { name: "Configura uno en unos 5 minutos" }),
     ).toBeVisible();
+  });
+
+  describe("probe failures", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      [
+        "a network failure",
+        new TypeError("Load failed"),
+        "No se pudo conectar. Revisa la URL e inténtalo de nuevo.",
+      ],
+      [
+        "any other failure",
+        new TypeError("The string did not match the expected pattern."),
+        "No se pudo acceder a ese host",
+      ],
+    ])("shows translated copy for %s", async (_label, error, text) => {
+      vi.spyOn(globalThis, "fetch").mockRejectedValue(error);
+      render(
+        <I18nProvider initialLocale="es">
+          <ServerSetup />
+        </I18nProvider>,
+      );
+      const user = userEvent.setup();
+      await user.type(
+        screen.getByLabelText("URL del servidor"),
+        "https://crate.example.test",
+      );
+      await user.click(screen.getByRole("button", { name: /Continuar/i }));
+
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(error.message)).not.toBeInTheDocument();
+    });
   });
 });

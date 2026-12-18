@@ -19,6 +19,7 @@ from crate.db.queries.federation_catalog_summaries import (
 from crate.federation import summary_builder
 from crate.federation.catalog_scope import catalog_scope_digest
 from crate.federation.summary_bloom import BloomFilter, query_probe_terms
+from tests.federation_policy_stubs import patch_sync_policy_from_router_stubs
 
 OPEN: dict = {}
 
@@ -190,6 +191,7 @@ def _delta(monkeypatch, uid: str):
     monkeypatch.setattr(federation, "_peer_has_capability", lambda *_a: False)
     monkeypatch.setattr(federation, "catalog_share_policy", dict)
     monkeypatch.setattr(federation, "catalog_policy_for_grant", lambda p, *_a, **_k: p)
+    patch_sync_policy_from_router_stubs(monkeypatch, federation)
     monkeypatch.setattr(federation, "catalog_retention_floor", lambda: 0)
     monkeypatch.setattr(federation, "list_catalog_changes", lambda **_k: [])
     monkeypatch.setattr(federation, "catalog_high_water_mark", lambda: 10)

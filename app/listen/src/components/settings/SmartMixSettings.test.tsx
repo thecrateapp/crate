@@ -1,6 +1,6 @@
 import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SmartMixSettings } from "@/components/settings/SmartMixSettings";
 import {
@@ -13,29 +13,34 @@ import {
 import { setSmartMixCapabilities } from "@/lib/smart-mix";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
 
-const runtime = { androidNative: true };
-registerNativeMixRuntime(() => runtime.androidNative);
+vi.mock("@/lib/capacitor-runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/capacitor-runtime")>()),
+  isAndroidNative: true,
+}));
+
+const runtime = { nativePlayer: true };
+registerNativeMixRuntime(() => runtime.nativePlayer);
 
 const ENABLED = {
   available: true,
-  androidNativeCrossfade: true,
-  androidBeatmatch: true,
-  androidBassHandoff: false,
-  androidLongBeatmatch: false,
+  nativeCrossfade: true,
+  nativeBeatmatch: true,
+  nativeBassHandoff: false,
+  nativeLongBeatmatch: false,
   plannerVersion: "smart-mix-v2",
 };
 const DISABLED = {
   available: false,
-  androidNativeCrossfade: false,
-  androidBeatmatch: false,
-  androidBassHandoff: false,
-  androidLongBeatmatch: false,
+  nativeCrossfade: false,
+  nativeBeatmatch: false,
+  nativeBassHandoff: false,
+  nativeLongBeatmatch: false,
   plannerVersion: null,
 };
 
 describe("SmartMixSettings", () => {
   beforeEach(() => {
-    runtime.androidNative = true;
+    runtime.nativePlayer = true;
     localStorage.clear();
     setSmartMixCapabilities(ENABLED);
   });
@@ -58,7 +63,7 @@ describe("SmartMixSettings", () => {
   });
 
   it("hides beatmatch when the server does not offer it", () => {
-    setSmartMixCapabilities({ ...ENABLED, androidBeatmatch: false });
+    setSmartMixCapabilities({ ...ENABLED, nativeBeatmatch: false });
 
     renderWithListenProviders(<SmartMixSettings />);
 
@@ -69,7 +74,7 @@ describe("SmartMixSettings", () => {
 
   it("enables the bass swap only after opting into beatmatch", async () => {
     const user = userEvent.setup();
-    setSmartMixCapabilities({ ...ENABLED, androidBassHandoff: true });
+    setSmartMixCapabilities({ ...ENABLED, nativeBassHandoff: true });
     renderWithListenProviders(<SmartMixSettings />);
 
     const bassSwap = screen.getByRole("switch", { name: "Bass swap" });
@@ -117,7 +122,7 @@ describe("SmartMixSettings", () => {
   });
 
   it("renders nothing outside the Android native player", () => {
-    runtime.androidNative = false;
+    runtime.nativePlayer = false;
 
     const { container } = renderWithListenProviders(<SmartMixSettings />);
 

@@ -219,6 +219,35 @@ describe("Upload", () => {
     });
   });
 
+  it("never shows the raw API body when queueing fails", async () => {
+    vi.mocked(api).mockRejectedValueOnce(
+      new ApiError(400, '{"detail":"Unsupported archive layout"}'),
+    );
+    const { container } = renderWithListenProviders(<Upload />, {
+      locale: "es",
+    });
+
+    const input = container.querySelector('input[type="file"]');
+    if (!(input instanceof HTMLInputElement)) {
+      throw new Error("Upload input missing");
+    }
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["abc"], "album.zip", { type: "application/zip" })],
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Importar a la biblioteca" }),
+    );
+
+    await waitFor(() => {
+      expect(toastErrorMock).toHaveBeenCalledWith(
+        "No se pudo encolar la subida",
+      );
+    });
+  });
+
   it("uses the semantic canvas token for the pending upload queue", () => {
     const { container } = renderWithListenProviders(<Upload />, {
       locale: "es",

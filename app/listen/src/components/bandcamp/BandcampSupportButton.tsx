@@ -7,6 +7,7 @@ import { BandcampLogo } from "@crate/ui/domain/brand/BandcampLogo";
 import { BandcampSecondaryActionView } from "./BandcampSecondaryActionView";
 import { api } from "@/lib/api";
 import { openExternalUrl } from "@/lib/external-links";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 interface BandcampLinkState {
   entity_type?: string;
@@ -200,7 +201,7 @@ function useBandcampActivation(
       );
     } catch (error) {
       notify.error(
-        (error as Error).message || t("bandcamp.toasts.importFailed"),
+        userFacingErrorMessage(error, t, "bandcamp.toasts.importFailed"),
       );
     } finally {
       setBusy(false);

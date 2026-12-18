@@ -1,0 +1,2 @@
+/* Spanish (Spain) strings for the usage descriptions in Info.plist. */
+"NSLocalNetworkUsageDescription" = "Crate usa la red local para encontrar y controlar receptores Cast.";

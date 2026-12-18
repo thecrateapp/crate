@@ -39,6 +39,23 @@ const pendingStorageWrites = new Map<string, ScheduledStorageWriteHandle>();
 const LOCALSTORAGE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 const STORAGE_WRITE_TIMEOUT_MS = 250;
 
+/** Byte budget for persisted API responses.
+ *
+ * localStorage is ~5 MiB per origin in WebKit and it also holds auth and
+ * session bookkeeping, so the response cache keeps well under it and evicts
+ * the least recently used entries (across sessions, not just this one) before
+ * it can fill the quota. Sizes count UTF-16 code units, as browsers do.
+ */
+const LOCALSTORAGE_BUDGET_BYTES = 2 * 1024 * 1024;
+/** A single response larger than this stays in memory only. */
+const LOCALSTORAGE_MAX_ENTRY_BYTES = 512 * 1024;
+const STORAGE_KEY_PREFIX = `${STORAGE_KEY}:`;
+// Entries are serialized with `timestamp` first so eviction can read the
+// write time without parsing whole responses.
+const STORED_TIMESTAMP = /^\{"timestamp":(\d+)/;
+/** Last read or write of each persisted entry during this session. */
+const storageAccess = new Map<string, number>();
+
 function cacheContext(): string {
   try {
     const serverId = localStorage.getItem("crate-current-server") || "web";
@@ -76,25 +93,94 @@ function _cancelPendingStorageWrite(cacheKey: string): void {
   globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>);
 }
 
+function storageBytes(key: string, value: string): number {
+  return (key.length + value.length) * 2;
+}
+
+function serializeEntry(entry: CacheEntry): string {
+  return JSON.stringify({
+    timestamp: entry.timestamp,
+    url: entry.url,
+    context: entry.context,
+    scopes: entry.scopes,
+    data: entry.data,
+  });
+}
+
+interface StoredCacheRecord {
+  key: string;
+  bytes: number;
+  usedAt: number;
+}
+
+/** Persisted cache entries, least recently used first. */
+function storedEntriesByAge(): StoredCacheRecord[] {
+  const records: StoredCacheRecord[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (!key?.startsWith(STORAGE_KEY_PREFIX)) continue;
+    const value = localStorage.getItem(key) ?? "";
+    // Entries from older builds have no leading timestamp; evict them first.
+    const writtenAt = Number(STORED_TIMESTAMP.exec(value)?.[1] ?? 0);
+    records.push({
+      key,
+      bytes: storageBytes(key, value),
+      usedAt: Math.max(writtenAt, storageAccess.get(key) ?? 0),
+    });
+  }
+  return records.sort((a, b) => a.usedAt - b.usedAt);
+}
+
+function removeStoredEntry(key: string): void {
+  storageAccess.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
 function _writeEntryToStorage(cacheKey: string): void {
   pendingStorageWrites.delete(cacheKey);
   const entry = memoryCache.get(cacheKey);
   if (!entry) return;
 
+  const key = storageCacheKey(entry.url, entry.context);
+  const value = serializeEntry(entry);
+  const bytes = storageBytes(key, value);
+  if (bytes > LOCALSTORAGE_MAX_ENTRY_BYTES) {
+    // Never keep an outdated copy of a response that no longer fits.
+    removeStoredEntry(key);
+    return;
+  }
+
+  let others: StoredCacheRecord[];
   try {
-    localStorage.setItem(
-      storageCacheKey(entry.url, entry.context),
-      JSON.stringify(entry),
-    );
+    others = storedEntriesByAge().filter((record) => record.key !== key);
   } catch {
-    _evictOldest(5);
+    return;
+  }
+  let total = others.reduce((sum, record) => sum + record.bytes, 0) + bytes;
+  while (total > LOCALSTORAGE_BUDGET_BYTES && others.length > 0) {
+    const evicted = others.shift()!;
+    removeStoredEntry(evicted.key);
+    total -= evicted.bytes;
+  }
+
+  // The quota is shared with other keys, so a write within budget can still
+  // fail; keep evicting the least recently used entry until it fits.
+  for (;;) {
     try {
-      localStorage.setItem(
-        storageCacheKey(entry.url, entry.context),
-        JSON.stringify(entry),
-      );
+      localStorage.setItem(key, value);
+      storageAccess.set(key, Date.now());
+      return;
     } catch {
-      /* give up */
+      const evicted = others.shift();
+      if (!evicted) {
+        removeStoredEntry(key);
+        return;
+      }
+      removeStoredEntry(evicted.key);
     }
   }
 }
@@ -242,19 +328,25 @@ export function scopesForUrl(url: string): string[] {
 export function cacheGet<T>(url: string): T | null {
   const context = cacheContext();
   const cacheKey = scopedCacheKey(url, context);
+  const storageKey = storageCacheKey(url, context);
   const entry = memoryCache.get(cacheKey);
-  if (entry) return entry.data as T;
+  if (entry) {
+    if (storageAccess.has(storageKey))
+      storageAccess.set(storageKey, Date.now());
+    return entry.data as T;
+  }
 
   // Fallback to localStorage with TTL check
   try {
-    const raw = localStorage.getItem(storageCacheKey(url, context));
+    const raw = localStorage.getItem(storageKey);
     if (raw) {
       const parsed: CacheEntry<T> = JSON.parse(raw);
       // Discard entries older than the safety-net TTL
       if (Date.now() - parsed.timestamp > LOCALSTORAGE_MAX_AGE_MS) {
-        localStorage.removeItem(storageCacheKey(url, context));
+        removeStoredEntry(storageKey);
         return null;
       }
+      storageAccess.set(storageKey, Date.now());
       memoryCache.set(cacheKey, parsed);
       return parsed.data;
     }
@@ -295,13 +387,7 @@ export function cacheInvalidate(scope: string): void {
     const entry = memoryCache.get(key);
     _cancelPendingStorageWrite(key);
     memoryCache.delete(key);
-    try {
-      if (entry) {
-        localStorage.removeItem(storageCacheKey(entry.url, entry.context));
-      }
-    } catch {
-      /* ignore */
-    }
+    if (entry) removeStoredEntry(storageCacheKey(entry.url, entry.context));
   }
 }
 
@@ -311,28 +397,16 @@ export function cacheClear(): void {
     _cancelPendingStorageWrite(cacheKey);
   }
   memoryCache.clear();
+  storageAccess.clear();
   try {
-    const keys = Object.keys(localStorage).filter((k) =>
-      k.startsWith(STORAGE_KEY),
-    );
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(STORAGE_KEY)) keys.push(key);
+    }
     for (const k of keys) localStorage.removeItem(k);
   } catch {
     /* ignore */
-  }
-}
-
-function _evictOldest(count: number): void {
-  const entries = [...memoryCache.entries()]
-    .sort((a, b) => a[1].timestamp - b[1].timestamp)
-    .slice(0, count);
-  for (const [key, entry] of entries) {
-    _cancelPendingStorageWrite(key);
-    memoryCache.delete(key);
-    try {
-      localStorage.removeItem(storageCacheKey(entry.url, entry.context));
-    } catch {
-      /* ignore */
-    }
   }
 }
 
