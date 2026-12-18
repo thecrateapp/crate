@@ -106,7 +106,9 @@ def ensure_user_listening_aggregates(user_id: int) -> dict | None:
         pending = user_listening_projections_pending(session, user_id)
     if not pending:
         return None
-    return refresh_user_listening_aggregates(user_id)
+    # Pending only on the facet marker (a membership edit, the backfill)
+    # rebuilds just the rollups; anything else takes the full refresh.
+    return refresh_user_listening_or_facets(user_id)
 
 
 __all__ = [

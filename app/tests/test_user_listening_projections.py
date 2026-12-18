@@ -781,3 +781,21 @@ def test_the_refresh_task_takes_the_facet_path_and_announces_once(pg_db, monkeyp
         ("broadcast", ("history",)),
     ]
     assert not _pending()
+
+
+def test_ensure_takes_the_facet_path_when_only_the_marker_is_stale(pg_db, monkeypatch):
+    from crate.db.repositories.user_library_aggregate_runner import (
+        ensure_user_listening_aggregates,
+    )
+
+    seed_listening_history(events=100, days=60)
+    seed_stats_facets()
+    recompute_user_listening_aggregates(1)
+    built = _snapshot()
+    _clear_facet_marker()
+    _forbid_full_refresh(monkeypatch)
+
+    # The stats dashboard snapshot task calls ensure_ before building.
+    assert ensure_user_listening_aggregates(1)["mode"] == "facets"
+    assert _snapshot() == built
+    assert ensure_user_listening_aggregates(1) is None
