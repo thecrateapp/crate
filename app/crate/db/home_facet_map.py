@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from crate.db.home_context import plays_by_artist
 from crate.db.queries.artist_facets import get_artist_facets_by_names
-from crate.db.queries.entities import entity_tiles
+from crate.db.queries.entities import EntityKind, entity_tiles
 from crate.db.queries.genre_tiles import genre_tiles
 from crate.db.queries.near_scenes import near_scenes
 from crate.db.tx import read_scope
@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 FACET_MAP_PER_KIND = 8
 # Interest artists read for scene and label weights (top played first, then followed).
 _INTEREST_ARTISTS = 40
-_ENTITY_KINDS = ("scene", "label")
+_ENTITY_KINDS: tuple[EntityKind, ...] = ("scene", "label")
 _ROLLUP_WINDOW = "90d"
 # Reviewed rollup rows read per kind. The read skips unreviewed entities before the
 # limit, so they can never crowd reviewed ones out; the trim to ``per_kind`` happens
@@ -172,7 +172,7 @@ def _rank_entities(
 
 
 def _resolve_entities(
-    kind: str, ranked: list[str], per_kind: int, *, session: Session
+    kind: EntityKind, ranked: list[str], per_kind: int, *, session: Session
 ) -> list[dict]:
     """The first ``per_kind`` reviewed tiles in rank order.
 

@@ -11,7 +11,7 @@ from crate.api.openapi_responses import AUTH_ERROR_RESPONSES
 from crate.api.schemas import BrowseExplorePageResponse
 from crate.db.cache_store import get_cache, set_cache
 from crate.db.home_builder_upcoming_artists import _build_recent_global_artists
-from crate.db.queries.entities import explore_entity_tiles
+from crate.db.queries.entities import EntityKind, explore_entity_tiles
 from crate.db.queries.global_catalog import list_global_catalog_genres
 from crate.db.repositories.global_catalog_state import (
     catalog_serves_global,
@@ -27,6 +27,11 @@ router.include_router(media_router)
 
 _EXPLORE_PAGE_CACHE_TTL_SECONDS = 600
 _EXPLORE_FACETS_CACHE_KEY = "listen:explore_page:facets:v1"
+# Payload key and entity kind of each Explore facet tile row.
+_EXPLORE_FACET_KINDS: tuple[tuple[str, EntityKind], ...] = (
+    ("scenes", "scene"),
+    ("labels", "label"),
+)
 _GLOBAL_GENRES_SNAPSHOT_MAX_AGE_SECONDS = 86_400
 log = logging.getLogger(__name__)
 
@@ -129,7 +134,7 @@ def _explore_facet_tiles() -> tuple[dict[str, list[dict]], bool]:
         }, True
     facets: dict[str, list[dict]] = {}
     complete = True
-    for key, kind in (("scenes", "scene"), ("labels", "label")):
+    for key, kind in _EXPLORE_FACET_KINDS:
         try:
             facets[key] = explore_entity_tiles(kind)
         except Exception:
