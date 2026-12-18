@@ -41,6 +41,10 @@ on:
       - "docker-compose.yaml"
       - ".env.example"
       - "app/tests/test_postgres_backup_compose.py"
+      - "app/scripts/download_models.sh"
+      - "app/tests/test_download_models_script.py"
+      - ".github/workflows/build-image.yml"
+      - "app/tests/test_build_image_workflow_contract.py"
       - ".github/workflows/test-deploy-tooling.yml"
   push:
     branches: [main]
@@ -82,6 +86,10 @@ on:
       - "docker-compose.yaml"
       - ".env.example"
       - "app/tests/test_postgres_backup_compose.py"
+      - "app/scripts/download_models.sh"
+      - "app/tests/test_download_models_script.py"
+      - ".github/workflows/build-image.yml"
+      - "app/tests/test_build_image_workflow_contract.py"
       - ".github/workflows/test-deploy-tooling.yml"
 
 permissions:
@@ -102,11 +110,13 @@ jobs:
           python-version: "3.13"
       - name: Install test dependencies
         run: python -m pip install pytest==8.4.2 PyYAML==6.0.3
-      - name: Validate deploy scripts, host lease, orphan retirement and backup contracts
+      - name: Validate deploy scripts, host lease, orphan retirement, backup and model download contracts
         run: >-
           python -m pytest --noconftest
           app/tests/test_deploy_release_commands.py
           app/tests/test_release_manifest.py
           app/tests/test_observability_remote_deploy.py
           app/tests/test_application_orphans.py
-          app/tests/test_postgres_backup_compose.py -q
+          app/tests/test_postgres_backup_compose.py
+          app/tests/test_download_models_script.py
+          app/tests/test_build_image_workflow_contract.py -q

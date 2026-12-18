@@ -293,6 +293,9 @@ def test_federated_post_serializes_uuid_body(monkeypatch):
         def close(self):
             pass
 
+    # federated_post reuses the process-wide shared client; an earlier test in the
+    # same worker may have cached a real one, which would bypass the fake below.
+    monkeypatch.setattr(client, "_shared_clients", {})
     monkeypatch.setattr(client, "_build_client", lambda _timeout: _Client())
     monkeypatch.setattr(client, "build_signed_headers", lambda **_kwargs: {})
 
