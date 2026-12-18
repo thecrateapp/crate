@@ -199,6 +199,24 @@ def verify_offer(
     return offer
 
 
+def is_offer_signed_by(offer: PairingOfferV1, public_key: str) -> bool:
+    """Return whether ``public_key`` (base64 Ed25519) signed this offer envelope.
+
+    The envelope signature covers the whole source descriptor, so a match with a
+    key already stored for the node authenticates every field the offer carries.
+    """
+    try:
+        Ed25519PublicKey.from_public_bytes(
+            base64.b64decode(public_key, validate=True)
+        ).verify(
+            base64.b64decode(offer.signature, validate=True),
+            _canonical_envelope(offer, PairingOfferV1),
+        )
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+    return True
+
+
 def build_acceptance(
     *,
     offer: PairingOfferV1,

@@ -289,6 +289,20 @@ def complete_outbound_pairing(
                     else None,
                 },
             )
+        # The peer's own signed descriptor is the whole key set: a key stored
+        # under this node_uid by anyone else (an earlier unauthenticated
+        # first-contact offer) must not stay verifiable once trust is granted.
+        current.execute(
+            text(
+                "UPDATE federation_peer_keys SET status = 'revoked', updated_at = NOW() "
+                "WHERE node_uid = CAST(:node_uid AS uuid) "
+                "AND NOT (key_id = ANY(:key_ids)) AND status <> 'revoked'"
+            ),
+            {
+                "node_uid": node_uid,
+                "key_ids": [str(key["key_id"]) for key in source["public_keys"]],
+            },
+        )
         current.execute(
             text(
                 "UPDATE federation_nodes SET display_name = :name, api_base_url = :url, "

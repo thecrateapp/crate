@@ -2,6 +2,10 @@ name: Build multi-arch image
 
 # Builds one image for linux/amd64 and linux/arm64 on native runners, pushes
 # each by digest and joins them in one manifest list tagged with the commit.
+#
+# The layer cache lives in GHCR (crate-buildcache:<scope>-<arch>), not in the
+# 10 GiB GitHub Actions cache: these images alone outgrew it, and its eviction
+# removed blobs a cache index still pointed at ("blob ... not found").
 on:
   workflow_call:
     inputs:
@@ -40,7 +44,8 @@ env:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      # One architecture failing must not cancel the other and its cache export.
+      fail-fast: false
       matrix:
         include:
           - platform: linux/amd64
@@ -77,8 +82,16 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ inputs.image }}
 
+      # Only main writes the cache (github.ref is the caller's ref): a run on any
+      # other ref may read it but never replace layers main reuses. A failed cache
+      # export only costs the next build its cache (ignore-error=true). A failed
+      # build is retried once without reading any cache, in case a cache entry is
+      # what broke it; the retry rebuilds every layer and re-seeds the cache. It
+      # also retries genuine build failures, which then take twice as long to
+      # report.
       - uses: docker/build-push-action@v7
         id: build
+        continue-on-error: true
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
@@ -87,14 +100,43 @@ jobs:
           build-args: ${{ inputs.build-args }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.OWNER }}/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ inputs.cache-scope }}-${{ matrix.arch }}
-          cache-to: type=gha,scope=${{ inputs.cache-scope }}-${{ matrix.arch }},mode=max,ignore-error=true
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.OWNER }}/crate-buildcache:${{ inputs.cache-scope }}-${{ matrix.arch }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}/crate-buildcache:{2}-{3},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true', env.REGISTRY, env.OWNER, inputs.cache-scope, matrix.arch) || '' }}
+
+      # Make a build the retry saved visible, and free the runner disk the failed
+      # attempt used (this job's own docker-container builder holds only its cache).
+      - name: Report the failed first build
+        if: steps.build.outcome == 'failure'
+        env:
+          IMAGE: ${{ inputs.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "::warning::$IMAGE ($ARCH): the first build failed; retrying once without the cache"
+          echo "### $IMAGE ($ARCH): first build failed, uncached retry ran" >> "$GITHUB_STEP_SUMMARY"
+          # A prune failure (say the builder died) must not skip the retry.
+          docker buildx prune --all --force || true
+
+      - uses: docker/build-push-action@v7
+        id: build-uncached
+        if: steps.build.outcome == 'failure'
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          target: ${{ inputs.target }}
+          platforms: ${{ matrix.platform }}
+          build-args: ${{ inputs.build-args }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.OWNER }}/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true
+          no-cache: true
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}/crate-buildcache:{2}-{3},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true', env.REGISTRY, env.OWNER, inputs.cache-scope, matrix.arch) || '' }}
 
       - name: Keep the digest
+        env:
+          DIGEST: ${{ steps.build.outcome == 'success' && steps.build.outputs.digest || steps.build-uncached.outputs.digest }}
         run: |
+          test -n "$DIGEST"
           mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          touch "/tmp/digests/${DIGEST#sha256:}"
 
       - uses: actions/upload-artifact@v7
         with:
