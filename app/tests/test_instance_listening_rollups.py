@@ -180,9 +180,6 @@ def _quiet_task_events(monkeypatch) -> None:
     monkeypatch.setattr(
         "crate.db.domain_events.append_domain_event", lambda *a, **k: None
     )
-    monkeypatch.setattr(
-        "crate.api.cache_events.broadcast_invalidation", lambda *scopes: None
-    )
 
 
 def _record_enqueues(monkeypatch) -> list[tuple[str, dict, str]]:
