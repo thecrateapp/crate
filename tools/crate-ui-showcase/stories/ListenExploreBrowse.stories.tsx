@@ -10,7 +10,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Actual Listen-local ExploreFeatureCard, ExploreDecades, ExploreMoodChoices, GenreTileView, GenreHeroView, BrowseReadState and BrowseDetailFrame. Canonical solid Card chrome, MonoLabel context and FilterChip navigation. Genre tile menu/managed artwork, card grids and playback remain in existing controllers. Browse selection preserves unrelated URL state. This first 1BC batch covers Explore/genre/decade/category; Artist, upcoming events, Radio and Paths follow separately. Local fixture callbacks never call the API, audio or persisted preferences.",
+          "Actual Listen-local ExploreFeatureCard, ExploreDecades, ExploreMoodChoices, GenreTileView, FacetHeroView, BrowseReadState and BrowseDetailFrame. Canonical solid Card chrome, MonoLabel context and FilterChip navigation. Genre tile menu/managed artwork, card grids and playback remain in existing controllers. Browse selection preserves unrelated URL state. This first 1BC batch covers Explore/genre/decade/category; Artist, upcoming events, Radio and Paths follow separately. Local fixture callbacks never call the API, audio or persisted preferences.",
       },
     },
   },

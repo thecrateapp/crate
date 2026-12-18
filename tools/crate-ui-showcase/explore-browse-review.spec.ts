@@ -39,7 +39,7 @@ for (const host of ["storybook", "standalone"] as const)
       );
       await room.click({ position: { x: 4, y: 4 } });
       await expect(page.getByLabel("Fixture event")).toHaveText(
-        "/explore?keep=one&keep=two&genre=mathcore#browse",
+        "/genres/mathcore",
       );
       const recovery = page.getByRole("group", {
         name: "Artwork failure and recovery",

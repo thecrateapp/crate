@@ -12,30 +12,50 @@ import {
   Upload,
   Users,
 } from "@crate/ui/icons";
+import { isFacetPagePath } from "../../lib/facet-routes";
+
 import { COLLECTION_SECTIONS } from "./CollectionTabs";
 import type { ListenNavItem } from "./ListenNavigation";
 
+/** Explore stays highlighted on the genre, scene and label pages it opens. */
+const exploreItem = {
+  to: "/explore",
+  icon: Search,
+  key: "nav.explore",
+  alsoActiveOn: isFacetPagePath,
+};
+
+/**
+ * Main destinations. Route matching marks the current item; `pathname` adds
+ * `active` for items that also own other routes (`alsoActiveOn`).
+ */
 export function listenNavigationItems(
   t: (key: string) => string,
   mobile: boolean,
+  pathname = "",
 ): ListenNavItem[] {
-  return (
-    mobile
-      ? [
-          { to: "/", icon: Home, key: "nav.home" },
-          { to: "/explore", icon: Search, key: "nav.explore" },
-          { to: "/upcoming", icon: Radar, key: "nav.radar" },
-        ]
-      : [
-          { to: "/", icon: Music, key: "nav.music" },
-          { to: "/explore", icon: Search, key: "nav.explore" },
-          { to: "/upcoming", icon: Radar, key: "nav.radar" },
-          { to: "/stats", icon: Activity, key: "nav.stats" },
-        ]
-  ).map(({ to, icon: Icon, key }) => ({
+  const items: {
+    to: string;
+    icon: typeof Home;
+    key: string;
+    alsoActiveOn?: (pathname: string) => boolean;
+  }[] = mobile
+    ? [
+        { to: "/", icon: Home, key: "nav.home" },
+        exploreItem,
+        { to: "/upcoming", icon: Radar, key: "nav.radar" },
+      ]
+    : [
+        { to: "/", icon: Music, key: "nav.music" },
+        exploreItem,
+        { to: "/upcoming", icon: Radar, key: "nav.radar" },
+        { to: "/stats", icon: Activity, key: "nav.stats" },
+      ];
+  return items.map(({ to, icon: Icon, key, alsoActiveOn }) => ({
     to,
     label: t(key),
     icon: <Icon size={CRATE_ICON_SIZE.navMobile} />,
+    active: alsoActiveOn?.(pathname) ?? false,
   }));
 }
 

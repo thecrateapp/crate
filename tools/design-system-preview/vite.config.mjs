@@ -373,6 +373,10 @@ export default defineConfig({
           import.meta.dirname,
           "review-1bc-explore.html",
         ),
+        facetPages1bf: resolve(
+          import.meta.dirname,
+          "review-1bf-facet-pages.html",
+        ),
         catalogSearch1bb: fileURLToPath(
           new URL("review-1bb-catalog-search.html", import.meta.url),
         ),

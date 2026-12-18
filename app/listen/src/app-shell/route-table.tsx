@@ -33,6 +33,14 @@ const OfflineAccessRoute = React.lazy(() =>
 const Explore = React.lazy(() =>
   import("@/pages/Explore").then((m) => ({ default: m.Explore })),
 );
+const Genre = React.lazy(() =>
+  import("@/pages/Genre").then((m) => ({ default: m.Genre })),
+);
+const FacetEntityPage = React.lazy(() =>
+  import("@/pages/FacetEntityPage").then((m) => ({
+    default: m.FacetEntityPage,
+  })),
+);
 const Library = React.lazy(() =>
   import("@/pages/Library").then((m) => ({ default: m.Library })),
 );
@@ -137,6 +145,15 @@ export const publicAppRoutes: AppRouteDefinition[] = [
 export const protectedAppRoutes: AppRouteDefinition[] = [
   { index: true, element: deferred(<Home />) },
   { path: "explore", element: deferred(<Explore />) },
+  { path: "genres/:slug", element: heroRoute(<Genre />) },
+  {
+    path: "scenes/:slug",
+    element: heroRoute(<FacetEntityPage kind="scene" />),
+  },
+  {
+    path: "labels/:slug",
+    element: heroRoute(<FacetEntityPage kind="label" />),
+  },
   { path: "search", element: deferred(<SearchResults />) },
   { path: "library", element: deferred(<Library />) },
   { path: "collection", element: deferred(<Library />) },

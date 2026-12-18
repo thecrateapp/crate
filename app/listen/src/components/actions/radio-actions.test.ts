@@ -10,7 +10,7 @@ describe("buildRadioActions", () => {
     const navigate = vi.fn();
     const onStart = vi.fn();
     const entries = buildRadioActions(
-      { onStart, seedKind: "genre", seedPath: "/explore?genre=hardcore" },
+      { onStart, seedKind: "genre", seedPath: "/genres/hardcore" },
       { t, navigate },
     );
 
@@ -18,7 +18,7 @@ describe("buildRadioActions", () => {
     expect(entries[1]).toMatchObject({ label: "actions.genre.open" });
     const openSeed = entries[1];
     if (openSeed && "onSelect" in openSeed) void openSeed.onSelect();
-    expect(navigate).toHaveBeenCalledWith("/explore?genre=hardcore");
+    expect(navigate).toHaveBeenCalledWith("/genres/hardcore");
   });
 
   it("omits open-seed without a path and disables start", () => {

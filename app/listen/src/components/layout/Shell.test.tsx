@@ -225,7 +225,7 @@ describe("Shell", () => {
       <Shell>
         <HeroPage />
       </Shell>,
-      { route: "/explore?genre=hardcore" },
+      { route: "/genres/hardcore" },
     );
 
     expect(screen.getByTestId("listen-header")).toHaveClass("bg-transparent");

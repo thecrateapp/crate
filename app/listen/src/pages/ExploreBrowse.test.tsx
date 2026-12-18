@@ -1,9 +1,11 @@
 import { fireEvent, screen } from "@testing-library/react";
-import { useLocation } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useApi } from "@/hooks/use-api";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
+import { legacyGenreRedirect } from "@/components/explore/explore-navigation";
 import { Explore } from "./Explore";
+import { Genre } from "./Genre";
 vi.mock("@/hooks/use-api", () => ({ useApi: vi.fn() }));
 const ready = {
   playlists: [],
@@ -14,6 +16,7 @@ function Location() {
   const location = useLocation();
   return (
     <output aria-label="Location">
+      {location.pathname}
       {location.search}
       {location.hash}
     </output>
@@ -26,6 +29,18 @@ function mount(route = "/explore") {
       <Location />
     </>,
     { route, path: "/explore" },
+  );
+}
+function mountGenre(route = "/genres/ambient") {
+  return renderWithListenProviders(
+    <>
+      <Routes>
+        <Route path="/genres/:slug" element={<Genre />} />
+        <Route path="*" element={null} />
+      </Routes>
+      <Location />
+    </>,
+    { route },
   );
 }
 describe("Explore browse contracts", () => {
@@ -49,13 +64,13 @@ describe("Explore browse contracts", () => {
     );
   });
   it.each([
-    "/explore",
-    "/explore?decade=1990s",
-    "/explore?playlistCategory=editorial",
-    "/explore?genre=ambient",
+    ["/explore", mount],
+    ["/explore?decade=1990s", mount],
+    ["/explore?playlistCategory=editorial", mount],
+    ["/genres/ambient", mountGenre],
   ])(
     "offers retry rather than empty/not-found on a failed read: %s",
-    (route) => {
+    (route, mountRoute) => {
       const refetch = vi.fn();
       vi.mocked(useApi).mockReturnValue({
         data: null,
@@ -64,7 +79,7 @@ describe("Explore browse contracts", () => {
         status: 503,
         refetch,
       });
-      mount(route);
+      mountRoute(route);
       expect(screen.getByRole("alert")).toBeInTheDocument();
       expect(screen.queryByText("Genre not found")).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -79,7 +94,7 @@ describe("Explore browse contracts", () => {
       status: 404,
       refetch: vi.fn(),
     });
-    mount("/explore?genre=missing&keep=one#browse");
+    mountGenre("/genres/missing?keep=one#browse");
     expect(screen.getByTestId("error-state")).toHaveAttribute(
       "data-kind",
       "notFound",
@@ -88,11 +103,9 @@ describe("Explore browse contracts", () => {
       screen.queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.getByLabelText("Location")).toHaveTextContent(
-      "?keep=one#browse",
-    );
+    expect(screen.getByLabelText("Location")).toHaveTextContent("/explore");
   });
-  it("keeps unrelated query state when opening a related genre", () => {
+  it("opens a related genre on its own page", () => {
     vi.mocked(useApi).mockImplementation((url) => ({
       data:
         url === "/api/browse/explore-page"
@@ -119,10 +132,10 @@ describe("Explore browse contracts", () => {
       error: null,
       refetch: vi.fn(),
     }));
-    mount("/explore?genre=ambient&keep=one&keep=two#browse");
+    mountGenre("/genres/ambient");
     fireEvent.click(screen.getByRole("button", { name: /Drone/ }));
     expect(screen.getByLabelText("Location")).toHaveTextContent(
-      "?keep=one&keep=two&genre=drone-music#browse",
+      "/genres/drone-music",
     );
   });
   it("renders genre counts with the shared mono role, including zero", () => {
@@ -144,7 +157,7 @@ describe("Explore browse contracts", () => {
       error: null,
       refetch: vi.fn(),
     }));
-    mount("/explore?genre=ambient");
+    mountGenre("/genres/ambient");
     expect(screen.getByText("0 artists")).toHaveClass(
       "font-mono",
       "uppercase",
@@ -163,5 +176,23 @@ describe("Explore browse contracts", () => {
     expect(screen.getByRole("button", { name: "1990s" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("legacyGenreRedirect", () => {
+  it.each([
+    ["?genre=Post Hardcore&keep=1", "#x", "/genres/Post%20Hardcore?keep=1#x"],
+    ["?genre=hardcore", "", "/genres/hardcore"],
+    ["?genre=a%2Fb&decade=1990s&keep=1", "", "/genres/a%2Fb?keep=1"],
+    [
+      "?genre=ambient&playlistCategory=editorial&keep=one&keep=two",
+      "#browse",
+      "/genres/ambient?keep=one&keep=two#browse",
+    ],
+    ["?genre=", "", null],
+    ["?decade=1990s", "", null],
+    ["", "", null],
+  ])("maps %s%s to %s", (search, hash, expected) => {
+    expect(legacyGenreRedirect({ search, hash })).toBe(expected);
   });
 });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useLocation } from "react-router";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { BackLink } from "@crate/ui/domain/navigation/BackLink";
 import { MediaGrid } from "@crate/ui/domain/lists";
@@ -9,7 +9,7 @@ import { EmptyState, ErrorState } from "@crate/ui/domain/states";
 import { ArtistCard } from "@/components/cards/ArtistCard";
 import { PlaylistCard } from "@/components/playlists/PlaylistCard";
 import { BrowseReadState, BrowseDetailFrame } from "./ExploreBrowseViews";
-import { exploreSelectionLocation } from "./explore-navigation";
+import { genrePagePath } from "@/components/actions/genre-actions";
 import { usePlayerActions } from "@/contexts/PlayerContext";
 import { useApi } from "@/hooks/use-api";
 import { api } from "@/lib/api";
@@ -33,7 +33,6 @@ export function GenreDetailView({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const location = useLocation();
   const [expandedShowId, setExpandedShowId] = useState<string | null>(null);
   const model = useGenreDetailModel(slug);
   const actions = useGenreDetailActions({
@@ -96,13 +95,7 @@ export function GenreDetailView({
           }
         }}
         onOpenRelated={(genre) =>
-          navigate(
-            exploreSelectionLocation(
-              location,
-              "genre",
-              genre.page_slug || genre.slug,
-            ),
-          )
+          navigate(genrePagePath(genre.page_slug || genre.slug))
         }
         onToggleShow={(key) =>
           setExpandedShowId(expandedShowId === key ? null : key)

@@ -1,4 +1,9 @@
-import { useNavigate, useSearchParams, useLocation } from "react-router";
+import {
+  Navigate,
+  useNavigate,
+  useSearchParams,
+  useLocation,
+} from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { EmptyState } from "@crate/ui/domain/states";
@@ -7,7 +12,6 @@ import { notify } from "@crate/ui/lib/notify";
 
 import {
   DecadeDetailView,
-  GenreDetailView,
   PlaylistCategoryView,
 } from "@/components/explore/ExploreViews";
 import {
@@ -24,18 +28,26 @@ import { JustLandedSection } from "@/components/home/HomeLibrarySections";
 import { useApi } from "@/hooks/use-api";
 import { api } from "@/lib/api";
 import { usePlayerActions } from "@/contexts/PlayerContext";
-import { useTransparentHeader } from "@/components/layout/transparent-header";
 
 import {
   BrowseReadState,
   ExploreDecades,
 } from "@/components/explore/ExploreBrowseViews";
+import { genrePagePath } from "@/components/actions/genre-actions";
 import {
   exploreSelectionLocation,
+  legacyGenreRedirect,
   type ExploreSelection,
 } from "@/components/explore/explore-navigation";
 
 export function Explore() {
+  const location = useLocation();
+  const legacyGenre = legacyGenreRedirect(location);
+  if (legacyGenre) return <Navigate to={legacyGenre} replace />;
+  return <ExploreBrowse />;
+}
+
+function ExploreBrowse() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { playAll } = usePlayerActions();
@@ -43,8 +55,6 @@ export function Explore() {
   const location = useLocation();
   const open = (key?: ExploreSelection, value?: string) =>
     navigate(exploreSelectionLocation(location, key, value));
-  const genreSlug = searchParams.get("genre");
-  useTransparentHeader(searchParams.has("genre"));
   const playlistCategory = searchParams.get("playlistCategory");
 
   const {
@@ -86,9 +96,6 @@ export function Explore() {
   }
 
   const decadeParam = searchParams.get("decade");
-  if (genreSlug) {
-    return <GenreDetailView slug={genreSlug} onBack={() => open()} />;
-  }
   if (decadeParam) {
     return <DecadeDetailView decade={decadeParam} onBack={() => open()} />;
   }
@@ -129,7 +136,7 @@ export function Explore() {
 
             <GenreExplorer
               genres={filters.genres}
-              onOpen={(genre) => open("genre", genre)}
+              onOpen={(genre) => navigate(genrePagePath(genre))}
             />
 
             <ExploreDecades

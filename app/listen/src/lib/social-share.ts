@@ -24,6 +24,8 @@ export type ShareSubjectKind =
   | "playlist"
   | "crate"
   | "genre"
+  | "scene"
+  | "label"
   | "digging";
 
 export interface CrateShareAlbum {

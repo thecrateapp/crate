@@ -102,7 +102,7 @@ describe("SoundProfileCard", () => {
     expect(screen.getByText("12%")).toBeInTheDocument();
 
     fireEvent.click(pill);
-    expect(navigate).toHaveBeenCalledWith("/explore?genre=shoegaze");
+    expect(navigate).toHaveBeenCalledWith("/genres/shoegaze");
   });
 
   it("falls back to client-side shares for legacy snapshots", () => {

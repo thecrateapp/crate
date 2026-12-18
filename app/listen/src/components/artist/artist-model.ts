@@ -31,8 +31,28 @@ export interface ArtistAlbum {
   release_type?: string | null;
   release_secondary_types?: string[];
   release_category?:
-    "album" | "ep_single" | "compilation" | "live" | "other" | null;
+    | "album"
+    | "ep_single"
+    | "compilation"
+    | "live"
+    | "other"
+    | null;
   source_url?: string | null;
+}
+
+export interface ArtistScene {
+  slug: string;
+  name: string;
+  kind: "city" | "region" | "national" | "collective" | "translocal";
+  place?: string | null;
+  source: string;
+}
+
+export interface ArtistLabel {
+  slug: string;
+  name: string;
+  role?: string | null;
+  source: string;
 }
 
 export interface ArtistData {
@@ -51,6 +71,8 @@ export interface ArtistData {
   genres: string[];
   genre_profile?: GenreProfileItem[];
   facet_profile?: GenreFacetProfileItem[];
+  scenes?: ArtistScene[];
+  labels?: ArtistLabel[];
   issue_count: number;
 }
 

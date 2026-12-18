@@ -141,6 +141,7 @@ export function SidebarNavigationView({
               end={item.to === "/"}
               aria-label={item.label}
               className="listen-nav-item"
+              data-active={item.active || undefined}
               data-collapsed={!expanded || undefined}
             >
               {item.icon}
@@ -242,6 +243,7 @@ export function MobileNavigationView({
       to={item.to}
       end={item.to === "/"}
       className="listen-mobile-nav-item"
+      data-active={item.active || undefined}
     >
       {item.icon}
       <MonoLabel as="span" className="text-inherit">

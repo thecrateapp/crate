@@ -299,14 +299,14 @@ and this amendment remain uncommitted for review.
 The complete second1BB collection/editor/search batch was approved and published as `728af01c`.
 `Listen/Explore and browse`, `Reviews/1BC/Explore and browse` and `review-1bc-explore.html`
 reuse ExploreBrowseReview and the actual Listen-local ExploreFeatureCard, ExploreDecades,
-ExploreMoodChoices, GenreTileView, GenreHeroView, BrowseDetailFrame and BrowseReadState.
+ExploreMoodChoices, GenreTileView, FacetHeroView, BrowseDetailFrame and BrowseReadState.
 No new shared component/foundation variant or catalogue hash is required for these adapters.
 
 | Surface            | Production adoption                                                                                                                                                                | Review and consumer contract                                                                                                                         |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Explore landing    | Feature destinations use solid Card; decade navigation uses FilterChip action; moods use Button/MonoLabel                                                                          | Local navigation/play request and pending completion, zero mood counts; actual controllers retain transports and playback                            |
 | Genre room/related | One GenreTileView composes Card, EntityPrimaryAction and MonoLabel; GenreTile retains managed fallback, long press and action menu                                                 | Actual presentation with/missing artwork, relation context, long names and separate action; actual menu/fallback consumer tests remain authoritative |
-| Genre detail       | GenreHeroView keeps PageHero background, original gradient and approved offset; genre counts use MonoLabel                                                                         | Actual hero/actions with local callbacks, zero counts, unchanged image authority; existing artist/album/show card grids are retained                 |
+| Genre detail       | FacetHeroView keeps PageHero background, original gradient and approved offset; genre counts use MonoLabel                                                                         | Actual hero/actions with local callbacks, zero counts, unchanged image authority; existing artist/album/show card grids are retained                 |
 | Decade/category    | BrowseDetailFrame composes PageHeader/BackLink/MonoLabel; real pages keep their ArtistCard/PlaylistCard grids                                                                      | Read states/zero counts/identity casing and Back; no simulated data fetches                                                                          |
 | Route/read state   | Exclusive browse selections preserve unrelated query values/hash; initial failures retry rather than masquerading as empty/not-found; cached content survives revalidation failure | Route-level tests and shared fixture callbacks, genuine404 remains distinct                                                                          |
 
@@ -654,3 +654,23 @@ Observability checkpoint: [Collection integrity](http://127.0.0.1:5186/review-ob
 The actual System Health page has six fixture states: observed, Redis unavailable,
 empty, partial, stale and legacy. The scene is shared with Storybook and issues no
 backend requests. See `docs/technical/evidence/observability/pr1a-checkpoint-2.md`.
+
+### 1BF Facet pages
+
+`Reviews/1BF/Facet pages` and `review-1bf-facet-pages.html` share FacetPageReview. The scene
+renders the actual Listen-local FacetHeroView, FacetBackdropView, GenreTileView and
+`buildFacetPageModel` from scene and label fixtures shaped like `GET /api/scenes/{slug}` and
+`GET /api/labels/{slug}`, plus the shared FacetPillRow, HeroActionBar, MediaGrid and EntityCard.
+Like the 1BC adapters, these components are Listen-local: no catalogue entry or hash is needed.
+
+| Surface        | Production adoption                                                                                             | Review contract                                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hero           | FacetHeroView with the scene or label eyebrow, place/country/years subtitle and only the artist count as meta   | One primary Play (facet radio); Share visible on desktop, inside the menu sheet on mobile; Copy link                                            |
+| Artwork        | FacetBackdrop wraps FacetBackdropView with CrateImage and artist photo URLs                                     | Admin cover, adaptive mosaic of 1 to 4 fixture images (Artists control), or none; the view is the same, only image loading differs              |
+| Pills, context | FacetPillRow; GenreTileView tiles with kicker, name, artist count and a dimmed FacetBackdrop (`variant="tile"`) | Fixture tiles: a cover, a 3- and 4-photo mosaic, and a tile with no artists (no count, no backdrop); Sparse hides pills, context and top albums |
+| Members        | FacetPage uses ArtistCard and AlbumCard                                                                         | The review uses EntityCard: the real cards need the player provider and `/api` artwork                                                          |
+
+The FacetPage layout itself is mirrored in the scene, not imported: it depends on `@/` modules that
+neither review host resolves for Listen. The listening line and the Heard filter are phase 3 and are
+not shown. Fixture actions report to the event line; no API, audio, share sheet or clipboard calls.
+Browser checks: `facet-pages-review.spec.ts`, both hosts at 375/1200 px.

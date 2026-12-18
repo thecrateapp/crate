@@ -40,9 +40,7 @@ describe("buildGenreActions", () => {
     ).toEqual(["open"]);
   });
 
-  it("builds explore genre paths", () => {
-    expect(genrePagePath("post hardcore")).toBe(
-      "/explore?genre=post%20hardcore",
-    );
+  it("builds genre page paths", () => {
+    expect(genrePagePath("post hardcore")).toBe("/genres/post%20hardcore");
   });
 });

@@ -5,6 +5,7 @@ import { Radio, Share2, Tag } from "@crate/ui/icons";
 import type { ItemActionMenuEntry } from "@crate/ui/domain/actions";
 import { action } from "@/components/actions/shared";
 import type { PlayerActionsValue } from "@/contexts/player-context";
+import { facetPagePath } from "@/lib/facet-routes";
 import { startShapedRadio } from "@/lib/radio";
 import { publicShareUrl } from "@/lib/share-url";
 import { openShareSheet } from "@/lib/social-share";
@@ -23,7 +24,7 @@ export interface GenreActionInput {
 }
 
 export function genrePagePath(slug: string): string {
-  return `/explore?genre=${encodeURIComponent(slug)}`;
+  return facetPagePath("genre", slug);
 }
 
 export async function startGenreRadio(

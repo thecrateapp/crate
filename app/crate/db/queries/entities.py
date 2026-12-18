@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import nullcontext
 from typing import Literal
 
@@ -14,6 +15,14 @@ from crate.entities import slugify_entity
 EntityKind = Literal["scene", "label"]
 _KINDS: tuple[EntityKind, ...] = ("scene", "label")
 _PRIORITY = "CASE assignment.source WHEN 'manual' THEN 0 WHEN 'seed' THEN 1 WHEN 'ai' THEN 2 WHEN 'tag' THEN 3 ELSE 4 END"
+# Member ordering shared by the members page and the related-entity top artists.
+_MEMBER_ORDER = "artist.album_count DESC NULLS LAST, artist.name, artist.id"
+_TOP_RELATED_ARTISTS = 4
+# Relation fields on a detail row and the kind of entity each one points at.
+RELATED_ENTITY_FIELDS: dict[EntityKind, dict[str, EntityKind]] = {
+    "scene": {"broader": "scene", "narrower": "scene", "anchors": "label"},
+    "label": {"anchored_scenes": "scene"},
+}
 
 
 def _entity_table(kind: EntityKind) -> str:
@@ -194,7 +203,7 @@ def list_entity_members(
                 ), page AS (
                     SELECT best.*, artist.name, artist.slug, artist.album_count
                     FROM best JOIN library_artists artist ON artist.id = best.artist_id
-                    ORDER BY artist.album_count DESC NULLS LAST, artist.name, artist.id
+                    ORDER BY {_MEMBER_ORDER}
                     LIMIT :limit OFFSET :offset
                 )
                 SELECT page.*, ARRAY(
@@ -219,20 +228,127 @@ def list_entity_members(
     return [dict(row) for row in rows]
 
 
+def _related_summary_defaults() -> dict:
+    return {"artist_count": 0, "cover_path": None, "top_artist_ids": []}
+
+
+def summarize_related_entities(
+    kind: EntityKind, slugs: Sequence[str], *, session: Session | None = None
+) -> dict[str, dict]:
+    """Artist count, stored cover path and top member ids for each slug, in one query.
+
+    ``artist_{kind}_assignments`` is a view: stored rows UNION ALL a tag-derived branch
+    that expands every library artist's ``tags_json`` (and, for labels, a catalog
+    branch), so it cannot use an index on ``{kind}_id``. The query therefore reads the
+    view once for all wanted entities (the MATERIALIZED ``members`` CTE) instead of once
+    or twice per slug.
+
+    ``artist_count`` counts distinct assigned artist ids, as the members page does;
+    ``top_artist_ids`` keeps only artists present in ``library_artists``, in member
+    order, at most ``_TOP_RELATED_ARTISTS``. Slugs without a row get
+    ``{artist_count: 0, cover_path: None, top_artist_ids: []}``.
+    """
+    table = _entity_table(kind)
+    wanted = list(dict.fromkeys(slugs))
+    summaries = {slug: _related_summary_defaults() for slug in wanted}
+    if not wanted:
+        return summaries
+    with _read(session) as current:
+        rows = (
+            current.execute(
+                text(f"""
+                WITH wanted AS (
+                    SELECT entity.id, entity.slug, entity.cover_path
+                    FROM {table} entity
+                    WHERE entity.slug = ANY(:slugs)
+                ), members AS MATERIALIZED (
+                    SELECT DISTINCT assignment.{kind}_id AS entity_id, assignment.artist_id
+                    FROM artist_{kind}_assignments assignment
+                    WHERE assignment.{kind}_id IN (SELECT id FROM wanted)
+                ), counts AS (
+                    SELECT members.entity_id, count(members.artist_id) AS artist_count
+                    FROM members
+                    GROUP BY members.entity_id
+                ), ranked AS (
+                    SELECT members.entity_id, artist.id AS artist_id,
+                           row_number() OVER (
+                               PARTITION BY members.entity_id ORDER BY {_MEMBER_ORDER}
+                           ) AS rank
+                    FROM members
+                    JOIN library_artists artist ON artist.id = members.artist_id
+                ), top AS (
+                    SELECT ranked.entity_id,
+                           array_agg(ranked.artist_id ORDER BY ranked.rank) AS top_artist_ids
+                    FROM ranked
+                    WHERE ranked.rank <= :top
+                    GROUP BY ranked.entity_id
+                )
+                SELECT wanted.slug, wanted.cover_path,
+                       COALESCE(counts.artist_count, 0) AS artist_count,
+                       top.top_artist_ids
+                FROM wanted
+                LEFT JOIN counts ON counts.entity_id = wanted.id
+                LEFT JOIN top ON top.entity_id = wanted.id
+            """),
+                {"slugs": wanted, "top": _TOP_RELATED_ARTISTS},
+            )
+            .mappings()
+            .all()
+        )
+    for row in rows:
+        summaries[row["slug"]] = {
+            "artist_count": row["artist_count"],
+            "cover_path": row["cover_path"],
+            "top_artist_ids": list(row["top_artist_ids"] or []),
+        }
+    return summaries
+
+
+def _related_items(value: object) -> list[dict]:
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _attach_related_summaries(kind: EntityKind, entity: dict, session: Session) -> None:
+    by_kind: dict[EntityKind, list[dict]] = {}
+    for field, related_kind in RELATED_ENTITY_FIELDS[kind].items():
+        by_kind.setdefault(related_kind, []).extend(_related_items(entity.get(field)))
+    for related_kind, items in by_kind.items():
+        if not items:
+            continue
+        summaries = summarize_related_entities(
+            related_kind, [item["slug"] for item in items], session=session
+        )
+        for item in items:
+            summary = summaries.get(item["slug"]) or _related_summary_defaults()
+            item.update(summary, top_artist_ids=list(summary["top_artist_ids"]))
+
+
 def get_entity_page(
     kind: EntityKind,
     slug: str,
     *,
     limit: int = 50,
     offset: int = 0,
+    with_related: bool = False,
     session: Session | None = None,
 ) -> dict | None:
+    """Entity detail plus a page of members.
+
+    ``with_related`` adds ``artist_count``, ``cover_path`` and ``top_artist_ids`` to every
+    related scene or label (one batched lookup per related kind).
+    """
     with _read(session) as current:
         entity = get_entity(kind, slug, session=current)
         if entity is not None:
             entity["members"] = list_entity_members(
                 kind, entity["slug"], limit=limit, offset=offset, session=current
             )
+            if with_related:
+                _attach_related_summaries(kind, entity, current)
         return entity
 
 
@@ -340,6 +456,7 @@ def vocabulary(*, session: Session | None = None) -> dict:
 
 
 __all__ = [
+    "RELATED_ENTITY_FIELDS",
     "EntityKind",
     "get_artist_entities",
     "get_artist_entity_facts",
@@ -350,5 +467,6 @@ __all__ = [
     "list_entities",
     "list_entity_members",
     "search_entities",
+    "summarize_related_entities",
     "vocabulary",
 ]

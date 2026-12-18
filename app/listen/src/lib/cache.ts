@@ -300,6 +300,8 @@ export function scopesForUrl(url: string): string[] {
   else if (url.match(/^\/api\/genres\/[^/?]+(?:\?|$)/))
     scopes.push("library", "shows", "upcoming");
   else if (url.startsWith("/api/genres")) scopes.push("library");
+  else if (url.startsWith("/api/scenes")) scopes.push("library");
+  else if (url.startsWith("/api/labels")) scopes.push("library");
   // Radio
   else if (url === "/api/radio/stations")
     scopes.push("library", "follows", "history");

@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 
-import { GenreHeroView } from "./GenreHeroView";
 import {
   Calendar,
   CRATE_ICON_SIZE,
@@ -11,6 +10,7 @@ import {
 
 import type { ItemActionMenuEntry } from "@/components/actions/ItemActionMenu";
 import { CrateImage } from "@/components/artwork/CrateImage";
+import { FacetHeroView } from "@/components/facet/FacetHeroView";
 import { ListenHeroActionBar } from "@/components/hero/ListenHeroActionBar";
 import type { UpcomingItem } from "@/components/upcoming/UpcomingRows";
 
@@ -128,12 +128,15 @@ export function GenreHero({
   const { t } = useTranslation();
 
   return (
-    <GenreHeroView
+    <FacetHeroView
       name={data.name}
+      eyebrow={t("genre.kind")}
       description={description}
-      artistCount={artistCount}
-      albumCount={albumCount}
-      trackCount={trackCount}
+      counts={{
+        artists: artistCount,
+        albums: albumCount,
+        tracks: trackCount,
+      }}
       renderImage={(className) =>
         heroCoverUrl ? (
           <CrateImage

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
+import { useEntitySearch } from "@/components/facet/use-entity-search";
 import { CrateLoader } from "@/components/ui/CrateLoader";
 import { usePlayerActions } from "@/contexts/PlayerContext";
 import { useNetworkSearchAvailable } from "@/hooks/use-network-search-available";
@@ -11,6 +12,7 @@ import {
   SearchErrorState,
   SearchResultsContent,
 } from "./SearchResultSections";
+import { searchDataIsEmpty } from "./search-network-model";
 import { buildTrackRowData, searchErrorHint } from "./search-results-model";
 import { useSearchResults } from "./use-search-results";
 
@@ -26,6 +28,7 @@ export function SearchResults() {
   const networkAvailable = useNetworkSearchAvailable();
   const { result, searching, error, network, searchNetworkAgain } =
     useSearchResults(query, retryKey, networkAvailable);
+  const entities = useEntitySearch(query);
   const data = result?.data;
   const currentQuery = query.trim();
 
@@ -71,11 +74,17 @@ export function SearchResults() {
   }
 
   const pending = searching || result?.query !== currentQuery;
+  // Nothing to show yet, but scenes or labels may still match: keep loading
+  // rather than claiming there is no music. Real results are never hidden.
+  const waitingForEntities = !entities.settled && searchDataIsEmpty(data);
   return (
-    <div aria-busy={pending} className="space-y-6">
-      {pending ? <CrateLoader label={t("search.loadingResults")} /> : null}
+    <div aria-busy={pending || waitingForEntities} className="space-y-6">
+      {pending || waitingForEntities ? (
+        <CrateLoader label={t("search.loadingResults")} />
+      ) : null}
       <SearchResultsContent
         data={data}
+        entities={entities}
         query={result!.query}
         trackRowData={trackRowData}
         playAll={playAll}

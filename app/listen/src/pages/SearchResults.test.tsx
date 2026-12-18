@@ -430,4 +430,179 @@ describe("SearchResults", () => {
       "/artists/birds-in-row/gris-klein",
     );
   });
+
+  it("shows matching scenes and labels without the empty state when only entities match", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?"))
+        return {
+          items: [{ slug: "madchester", name: "Madchester", artist_count: 12 }],
+          total: 1,
+        };
+      if (path.startsWith("/api/labels?"))
+        return {
+          items: [
+            { slug: "factory", name: "Factory Records", artist_count: 7 },
+          ],
+          total: 1,
+        };
+      return { artists: [], albums: [], tracks: [] };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=mad",
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Scenes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Labels" })).toBeInTheDocument();
+    expect(screen.getByText("Madchester")).toBeInTheDocument();
+    expect(screen.queryByText("No music found")).not.toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith(
+      "/api/scenes?q=mad&reviewed=true&limit=8",
+      "GET",
+      undefined,
+      expect.any(Object),
+    );
+  });
+
+  it("places the entity sections after the artists", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?"))
+        return {
+          items: [{ slug: "madchester", name: "Madchester", artist_count: 12 }],
+          total: 1,
+        };
+      if (path.startsWith("/api/labels?")) return { items: [], total: 0 };
+      return {
+        artists: [{ id: 1, name: "Mad Artist", slug: "mad-artist" }],
+        albums: [],
+        tracks: [],
+      };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=mad",
+    });
+
+    const artists = await screen.findByRole("heading", {
+      name: /^Artists \(1\)$/,
+    });
+    const scenes = await screen.findByRole("heading", { name: "Scenes" });
+    expect(
+      artists.compareDocumentPosition(scenes) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("keeps the empty state when no entity matches either", async () => {
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.startsWith("/api/scenes?") || path.startsWith("/api/labels?")
+        ? { items: [], total: 0 }
+        : { artists: [], albums: [], tracks: [] },
+    );
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=imaginary-band",
+    });
+
+    expect(await screen.findByText("No music found")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Scenes" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("holds the empty state back while the entity search is in flight, then shows it", async () => {
+    let resolveEntities!: () => void;
+    const entities = new Promise<void>((resolve) => {
+      resolveEntities = resolve;
+    });
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?") || path.startsWith("/api/labels?")) {
+        await entities;
+        return { items: [], total: 0 };
+      }
+      return { artists: [], albums: [], tracks: [] };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=madchester",
+    });
+
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "/api/catalog/search?q=madchester&limit=50",
+        "GET",
+        undefined,
+        expect.any(Object),
+      ),
+    );
+    await screen.findByRole("heading", { name: 'Results for "madchester"' });
+    expect(screen.queryByText("No music found")).not.toBeInTheDocument();
+    expect(screen.getByText("Finding your music...")).toBeInTheDocument();
+    const region = screen
+      .getByRole("heading", { name: 'Results for "madchester"' })
+      .closest("[aria-busy]");
+    expect(region).toHaveAttribute("aria-busy", "true");
+
+    resolveEntities();
+    expect(await screen.findByText("No music found")).toBeInTheDocument();
+    expect(screen.queryByText("Finding your music...")).not.toBeInTheDocument();
+    expect(region).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("never shows the empty state when the late entity search finds matches", async () => {
+    let resolveEntities!: () => void;
+    const entities = new Promise<void>((resolve) => {
+      resolveEntities = resolve;
+    });
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?")) {
+        await entities;
+        return {
+          items: [{ slug: "madchester", name: "Madchester", artist_count: 12 }],
+          total: 1,
+        };
+      }
+      if (path.startsWith("/api/labels?")) {
+        await entities;
+        return { items: [], total: 0 };
+      }
+      return { artists: [], albums: [], tracks: [] };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=madchester",
+    });
+
+    await screen.findByRole("heading", { name: 'Results for "madchester"' });
+    expect(screen.queryByText("No music found")).not.toBeInTheDocument();
+    resolveEntities();
+    expect(await screen.findByText("Madchester")).toBeInTheDocument();
+    expect(screen.queryByText("No music found")).not.toBeInTheDocument();
+  });
+
+  it("shows catalog results at once without waiting for the entity search", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path.startsWith("/api/scenes?") || path.startsWith("/api/labels?"))
+        return new Promise(() => undefined);
+      return {
+        artists: [{ id: 1, name: "Mad Artist", slug: "mad-artist" }],
+        albums: [],
+        tracks: [],
+      };
+    });
+
+    renderWithListenProviders(<SearchResults />, {
+      path: "/search",
+      route: "/search?q=mad",
+    });
+
+    expect(await screen.findByText("Mad Artist")).toBeInTheDocument();
+  });
 });

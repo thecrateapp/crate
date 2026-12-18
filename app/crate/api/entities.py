@@ -40,6 +40,7 @@ from crate.api.schemas.entities import (
     SceneUpdate,
 )
 from crate.db.queries.entities import (
+    RELATED_ENTITY_FIELDS,
     EntityKind,
     get_entity,
     get_entity_page,
@@ -100,6 +101,20 @@ def _entity_page_or_404(kind: EntityKind, slug: str, limit: int, offset: int) ->
     entity = get_entity_page(kind, slug, limit=limit, offset=offset)
     if entity is None:
         raise HTTPException(404, f"Unknown {kind}: {slug}")
+    return entity
+
+
+def _related_cover_urls(kind: EntityKind, entity: dict) -> dict:
+    """Turn each related entity's stored cover path into its public cover URL."""
+    for field, related_kind in RELATED_ENTITY_FIELDS[kind].items():
+        value = entity.get(field)
+        items = value if isinstance(value, list) else [value] if value else []
+        for item in items:
+            item["cover_url"] = (
+                entity_cover_public_url(related_kind, item["slug"])
+                if item.get("cover_path")
+                else None
+            )
     return entity
 
 
@@ -422,7 +437,12 @@ def _router_for(entity_kind: EntityKind) -> APIRouter:
         request: Request, slug: str, limit: _ViewLimit = 50, offset: _ViewOffset = 0
     ):
         require_permission(request, _VIEW)
-        return _entity_page_or_404(entity_kind, slug, limit, offset)
+        entity = get_entity_page(
+            entity_kind, slug, limit=limit, offset=offset, with_related=True
+        )
+        if entity is None:
+            raise HTTPException(404, f"Unknown {entity_kind}: {slug}")
+        return _related_cover_urls(entity_kind, entity)
 
     def update(request: Request, slug: str, body: SceneUpdate | LabelUpdate):
         require_permission(request, _CURATE)
