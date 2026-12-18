@@ -64,6 +64,7 @@ def test_received_offer_stores_effective_deadline_without_changing_signed_payloa
         api, "FederationURLPolicy", lambda: SimpleNamespace(validate_base_url=Mock())
     )
     monkeypatch.setattr(api.trust_repo, "get_pairing", lambda uid: None)
+    monkeypatch.setattr(api.repo, "get_peer", lambda uid: None)  # first contact
     persist = Mock()
     monkeypatch.setattr(api.trust_repo, "create_pairing", persist)
     monkeypatch.setattr(api.trust_repo, "upsert_peer_key", Mock())
