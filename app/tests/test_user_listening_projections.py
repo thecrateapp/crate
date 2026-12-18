@@ -776,10 +776,9 @@ def test_the_refresh_task_takes_the_facet_path_and_announces_once(pg_db, monkeyp
     result = _handle_refresh_user_listening_stats("task", {"user_id": 1}, {})
 
     assert result == {"ok": True, "user_id": 1}
-    assert calls == [
-        ("user.listening_aggregates.updated", {"user_id": 1}),
-        ("broadcast", ("history",)),
-    ]
+    # One domain event; the downstream snapshot tasks broadcast ``history``
+    # themselves, so the handler adds no invalidation of its own.
+    assert calls == [("user.listening_aggregates.updated", {"user_id": 1})]
     assert not _pending()
 
 
