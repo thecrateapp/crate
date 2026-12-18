@@ -1264,7 +1264,7 @@
   "facet.filter.all": "Tots",
   "facet.filter.heard": "Escoltats",
   "facet.filter.new": "Nous per a tu",
-  "facet.filter.empty": "{filter, select, heard {Encara no has escoltat cap d'aquests artistes.} new {Ja has escoltat tots els artistes d'aquí.} other {Encara no hi ha artistes.}}",
+  "facet.filter.empty": "{filter, select, heard {Encara no has escoltat cap d’aquests artistes.} new {Ja has escoltat tots aquests artistes.} other {Encara no hi ha artistes.}}",
   "player.suggested": "Suggeriments",
   "player.visualizerSettings": "Configuració del visualitzador",
   "player.visualizer.reset": "Restableix",

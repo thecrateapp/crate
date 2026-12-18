@@ -1264,7 +1264,7 @@
   "facet.filter.all": "Tous",
   "facet.filter.heard": "Écoutés",
   "facet.filter.new": "Nouveaux pour toi",
-  "facet.filter.empty": "{filter, select, heard {Tu n'as encore écouté aucun de ces artistes.} new {Tu as déjà écouté tous les artistes d'ici.} other {Aucun artiste pour l'instant.}}",
+  "facet.filter.empty": "{filter, select, heard {Tu n’as encore écouté aucun de ces artistes.} new {Tu as déjà écouté tous ces artistes.} other {Aucun artiste pour l’instant.}}",
   "player.suggested": "Suggestions",
   "player.visualizerSettings": "Réglages du visualiseur",
   "player.visualizer.reset": "Réinitialiser",
