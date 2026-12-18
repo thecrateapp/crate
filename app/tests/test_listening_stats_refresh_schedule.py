@@ -251,6 +251,87 @@ def test_new_user_without_plays_is_not_swept(pg_db):
     assert _refresh_tasks() == []
 
 
+def _stateless_user(email: str, *, plays: int) -> int:
+    """A user whose only plays predate migration 105: raw events, no state row."""
+    with transaction_scope() as session:
+        user_id = session.execute(
+            text(
+                "INSERT INTO users (email, name, created_at) "
+                "VALUES (:email, :email, NOW()) RETURNING id"
+            ),
+            {"email": email},
+        ).scalar_one()
+        for index in range(plays):
+            session.execute(
+                text(
+                    """
+                    INSERT INTO user_play_events (
+                        user_id, title, artist, album, started_at, ended_at,
+                        played_seconds, was_completed, created_at
+                    )
+                    VALUES (
+                        :user_id, :title, 'Old Artist', 'Old Album',
+                        TIMESTAMPTZ '2020-03-01 10:00+00' + make_interval(mins => :i * 5),
+                        TIMESTAMPTZ '2020-03-01 10:04+00' + make_interval(mins => :i * 5),
+                        240, TRUE,
+                        TIMESTAMPTZ '2020-03-01 10:04+00' + make_interval(mins => :i * 5)
+                    )
+                    """
+                ),
+                {"user_id": user_id, "title": f"Song {index}", "i": index},
+            )
+    return user_id
+
+
+def test_a_stateless_user_with_plays_is_swept_then_built(pg_db):
+    quiet = _stateless_user("never-played@test.local", plays=0)
+    user_id = _stateless_user("pre-105@test.local", plays=3)
+
+    assert schedule_dirty_listening_refreshes() == [user_id]
+    assert quiet not in [task["params_json"]["user_id"] for task in _refresh_tasks()]
+
+    refresh_user_listening_aggregates(user_id)
+    for task in _refresh_tasks():
+        pg_db.update_task(task["id"], status="completed")
+
+    with read_scope() as session:
+        assert users_pending_facet_backfill(session) == []
+        marker = session.execute(
+            text(
+                "SELECT facet_stats_version FROM user_listening_projection_state "
+                "WHERE user_id = :u"
+            ),
+            {"u": user_id},
+        ).scalar_one()
+    assert marker == FACET_STATS_VERSION
+    assert schedule_dirty_listening_refreshes() == []
+
+
+def test_stateless_users_rank_with_the_never_tried_and_respect_the_cap(pg_db):
+    [legacy] = _legacy_users(1)
+    stateless = _stateless_user("pre-105@test.local", plays=1)
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE user_listening_projection_state "
+                "SET refreshed_at = NOW() - INTERVAL '2 days' WHERE user_id = :u"
+            ),
+            {"u": legacy},
+        )
+
+    with read_scope() as session:
+        # Never refreshed sorts before the oldest refresh.
+        assert users_pending_facet_backfill(session, limit=2) == [stateless, legacy]
+        assert users_pending_facet_backfill(session, limit=1) == [stateless]
+
+    task_id = schedule_user_listening_refresh(stateless)
+    assert task_id is not None
+    pg_db.update_task(task_id, status="running")
+    release_task_dedup_key(task_id)
+    with read_scope() as session:
+        assert users_pending_facet_backfill(session) == [legacy]
+
+
 def test_a_user_whose_refresh_is_running_is_not_swept(pg_db):
     [user_id, other] = _legacy_users(2)
     task_id = schedule_user_listening_refresh(user_id)

@@ -695,8 +695,13 @@ def users_pending_facet_backfill(
 ) -> list[int]:
     """Users built before the current facet rollups, least recently tried first.
 
-    Only users with a projection state row qualify: one with no state has never
-    played, and the first refresh builds it at the current version.
+    Two kinds of user qualify: a projection state row below the current
+    ``FACET_STATS_VERSION`` (built before the rollups existed), and a user with raw play events but no state
+    row at all (plays that predate migration 105, never played since). The
+    second is probed with ``EXISTS`` on ``idx_user_play_events_user``
+    ``(user_id, ended_at DESC)``; ``users`` is small. A user with no plays is
+    never queued, and a refresh writes the state row at the current version,
+    which takes the user out of the set.
 
     Users whose refresh task is active (pending, running, delegated or
     completing) are skipped, so a queue that has not drained yet does not
@@ -707,7 +712,8 @@ def users_pending_facet_backfill(
     not read.
 
     Order is the latest refresh attempt first (users never tried, then the
-    longest ago), then the oldest successful refresh, then the id. A refresh
+    longest ago), then the oldest successful refresh (a stateless user has
+    none and sorts first), then the id. A refresh
     that keeps failing leaves its state untouched, so it would stay first by
     refresh time or id forever; ranking by the attempt sends it behind the
     users that have not been tried yet, and each sweep retries it in turn.
@@ -715,8 +721,20 @@ def users_pending_facet_backfill(
     pending = list(
         session.execute(
             text(
-                "SELECT user_id FROM user_listening_projection_state "
-                "WHERE facet_stats_version < :facet_version"
+                """
+                SELECT user_id FROM user_listening_projection_state
+                WHERE facet_stats_version < :facet_version
+                UNION ALL
+                SELECT u.id FROM users u
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM user_listening_projection_state state
+                    WHERE state.user_id = u.id
+                )
+                  AND EXISTS (
+                    SELECT 1 FROM user_play_events event
+                    WHERE event.user_id = u.id
+                )
+                """
             ),
             {"facet_version": FACET_STATS_VERSION},
         ).scalars()
@@ -737,14 +755,15 @@ def users_pending_facet_backfill(
                       AND params_json->>'user_id' = ANY(:pending_text)
                     GROUP BY 1
                 )
-                SELECT state.user_id
-                FROM user_listening_projection_state state
-                LEFT JOIN attempts ON attempts.user_id = state.user_id::text
-                WHERE state.user_id = ANY(:pending)
-                  AND NOT COALESCE(attempts.active, FALSE)
+                SELECT pending.user_id
+                FROM unnest(CAST(:pending AS integer[])) AS pending(user_id)
+                LEFT JOIN user_listening_projection_state state
+                  ON state.user_id = pending.user_id
+                LEFT JOIN attempts ON attempts.user_id = pending.user_id::text
+                WHERE NOT COALESCE(attempts.active, FALSE)
                 ORDER BY attempts.last_attempt ASC NULLS FIRST,
                          state.refreshed_at ASC NULLS FIRST,
-                         state.user_id
+                         pending.user_id
                 LIMIT :limit
                 """
             ),
