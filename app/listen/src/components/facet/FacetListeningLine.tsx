@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
+import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
 
 import type { FacetSummary } from "./facet-types";
 
@@ -7,8 +8,8 @@ import type { FacetSummary } from "./facet-types";
  * "Your listening" on a genre, scene or label page: plays and heard artists
  * in the last 90 days, then (all time) how many artists are new to the user,
  * with a small
- * heard-over-total bar. A quiet metadata line, not a card; nothing without
- * plays or heard artists.
+ * heard-over-total hairline. A quiet metadata line, not a card; nothing
+ * without plays or heard artists.
  */
 export function FacetListeningLine({
   summary,
@@ -23,7 +24,7 @@ export function FacetListeningLine({
   // Rollups can lag behind live membership; never claim more than the total.
   const heard = Math.max(0, Math.min(summary.heard_artists, total));
   const ratio = total > 0 ? heard / total : 0;
-  const percent = Math.round(ratio * 1000) / 10;
+  const barLabel = t("facet.listening.bar", { heard, total });
 
   return (
     <div
@@ -41,17 +42,8 @@ export function FacetListeningLine({
             : null,
         ]}
       />
-      <span
-        data-testid="facet-listening-bar"
-        aria-hidden="true"
-        title={t("facet.listening.bar", { heard, total })}
-        className="relative block h-1 w-16 shrink-0 overflow-hidden rounded-full bg-border-quiet"
-      >
-        <span
-          data-testid="facet-listening-bar-fill"
-          className="absolute inset-y-0 left-0 bg-accent-action-hi"
-          style={{ width: `${percent}%` }}
-        />
+      <span data-testid="facet-listening-bar" className="block w-16 shrink-0">
+        <ProgressHairline value={ratio} label={barLabel} valueText={barLabel} />
       </span>
     </div>
   );

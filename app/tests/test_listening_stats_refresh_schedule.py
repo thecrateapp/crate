@@ -216,6 +216,39 @@ def test_users_whose_last_attempt_is_oldest_are_swept_first(pg_db):
             first,
         ]
 
+    # Among tried users the older attempt goes first, whatever the ids: first
+    # was tried just now, second an hour ago and third three hours ago.
+    for user_id, age in ((second, "1 hour"), (third, "3 hours")):
+        task = schedule_user_listening_refresh(user_id)
+        assert task is not None
+        pg_db.update_task(task, status="failed")
+        with transaction_scope() as session:
+            session.execute(
+                text(
+                    "UPDATE tasks SET created_at = NOW() - CAST(:age AS interval) "
+                    "WHERE id = :id"
+                ),
+                {"age": age, "id": task},
+            )
+    with read_scope() as session:
+        assert users_pending_facet_backfill(session, limit=3) == [
+            third,
+            second,
+            first,
+        ]
+
+
+def test_nothing_pending_returns_an_empty_batch(pg_db):
+    _legacy_users(2)
+    with transaction_scope() as session:
+        session.execute(
+            text("UPDATE user_listening_projection_state SET facet_stats_version = :v"),
+            {"v": FACET_STATS_VERSION},
+        )
+
+    with read_scope() as session:
+        assert users_pending_facet_backfill(session) == []
+
 
 def test_equal_attempts_fall_back_to_the_oldest_refresh_then_the_id(pg_db):
     first, second, third = _legacy_users(3)

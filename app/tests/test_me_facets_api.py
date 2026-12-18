@@ -188,6 +188,10 @@ def test_openapi_contract_includes_the_facet_routes(test_app):
     assert summary["responses"]["200"]["content"]["application/json"]["schema"][
         "$ref"
     ].endswith("/FacetSummaryResponse")
+    window = data["components"]["schemas"]["FacetSummaryResponse"]["properties"][
+        "window"
+    ]
+    assert window["const"] == "90d" or window.get("enum") == ["90d"]
     item = artists["responses"]["200"]["content"]["application/json"]["schema"]["items"]
     refs = [entry["$ref"].rsplit("/", 1)[-1] for entry in item["anyOf"]]
     assert refs == ["EntityMemberOut", "GenreArtistRef"]

@@ -20,8 +20,8 @@ function summary(overrides: Partial<FacetSummary> = {}): FacetSummary {
   };
 }
 
-function barFill() {
-  return screen.getByTestId("facet-listening-bar-fill");
+function bar() {
+  return screen.getByRole("progressbar");
 }
 
 describe("FacetListeningLine", () => {
@@ -66,21 +66,23 @@ describe("FacetListeningLine", () => {
       ),
     ).toBeInTheDocument();
     expect(within(line).getByText("1 new to you")).toBeInTheDocument();
-    expect(screen.getByTestId("facet-listening-bar")).toHaveAttribute(
-      "title",
+    expect(bar()).toHaveAccessibleName(
       "1 of 1 artist heard in the last 90 days",
     );
   });
 
-  it("draws the bar as heard over total", () => {
+  it("draws the shared progress hairline as heard over total", () => {
     renderWithListenProviders(<FacetListeningLine summary={summary()} />);
-    expect(barFill().style.width).toBe("15%");
-    const bar = screen.getByTestId("facet-listening-bar");
-    expect(bar).toHaveAttribute("aria-hidden", "true");
-    expect(bar).toHaveAttribute(
-      "title",
+    const hairline = bar();
+    expect(hairline).toHaveClass("crate-progress-hairline");
+    expect(hairline).toHaveAccessibleName(
       "3 of 20 artists heard in the last 90 days",
     );
+    expect(hairline).toHaveAttribute(
+      "aria-valuetext",
+      "3 of 20 artists heard in the last 90 days",
+    );
+    expect(Number(hairline.getAttribute("aria-valuenow"))).toBeCloseTo(15);
   });
 
   it("clamps a stale heard count to the total", () => {
@@ -92,7 +94,7 @@ describe("FacetListeningLine", () => {
     expect(screen.getByTestId("facet-listening-line")).toHaveTextContent(
       "20 of 20 artists heard",
     );
-    expect(barFill().style.width).toBe("100%");
+    expect(Number(bar().getAttribute("aria-valuenow"))).toBe(100);
   });
 
   it("draws an empty bar when the facet has no artists", () => {
@@ -105,7 +107,7 @@ describe("FacetListeningLine", () => {
         })}
       />,
     );
-    expect(barFill().style.width).toBe("0%");
+    expect(Number(bar().getAttribute("aria-valuenow"))).toBe(0);
   });
 
   it("leaves out the new part when every artist has been heard", () => {

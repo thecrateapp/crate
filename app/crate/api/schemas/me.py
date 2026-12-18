@@ -1054,7 +1054,7 @@ class FacetSummaryResponse(BaseModel):
 
     kind: Literal["genre", "scene", "label"]
     slug: str
-    window: str
+    window: Literal["90d"]
     plays: int
     heard_artists: int
     total_artists: int

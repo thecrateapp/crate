@@ -103,6 +103,12 @@ completing (matched on the task params, because the handler releases the dedup k
 orders by latest refresh attempt, then oldest refresh, then id, so a refresh that keeps failing does
 not hold the front of every batch. Bump `FACET_STATS_VERSION` to rebuild every user again.
 
+Rolling windows expire on read: the 90d rows change only when the user plays, so a user who
+stopped would keep a frozen "last 90 days". The summary readers and Home's `read_heard_entities`
+treat a 90d row whose `last_played_at` is older than 90 days as empty (Home then falls back to the
+phase 2 ranking, as with no rows). `all_time` is never expired. A row with plays left inside the
+window but some already aged out is still shown until the next refresh.
+
 Reads: `crate/db/queries/user_facet_summary.py` serves `GET /api/me/facets/{kind}/{slug}/summary`
 and `/artists`; scenes and labels read the rollups, genres join the genre's members with
 `user_artist_stats`. Home's facet map (`crate/db/home_facet_map.py`) ranks from the 90d rollup rows

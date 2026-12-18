@@ -1073,6 +1073,40 @@ def test_a_kind_with_only_unreviewed_rollup_rows_keeps_the_phase2_ranking(pg_db)
     assert _slugs(items) == ["scene:canterbury"]
 
 
+def test_a_90d_rollup_row_that_aged_out_falls_back_to_the_phase2_ranking(pg_db):
+    ids = _artist_ids(["Hatfield", "Can"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    scene("Canterbury", ["Hatfield"])
+    krautrock = scene("Krautrock", ["Can"])
+    # The user stopped playing: the rolling 90d row froze at its last refresh.
+    _rollup(user_id, "scene", krautrock, "90d", 40, days_ago=120)
+
+    items = home_facet_map.build_facet_map(
+        _context(top=[("Hatfield", 3)]), user_id=user_id
+    )
+
+    # Same as a user with no rollup rows: ranked from the interest artists.
+    assert _slugs(items) == ["scene:canterbury"]
+    assert items[0]["reason"] == "heard"
+
+
+def test_an_aged_out_row_does_not_outrank_a_recent_one(pg_db):
+    ids = _artist_ids(["Hatfield", "Can"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    canterbury = scene("Canterbury", ["Hatfield"])
+    krautrock = scene("Krautrock", ["Can"])
+    _rollup(user_id, "scene", canterbury, "90d", 2, days_ago=3)
+    _rollup(user_id, "scene", krautrock, "90d", 400, days_ago=100)
+
+    items = home_facet_map.build_facet_map(
+        _context(followed=["Hatfield"]), user_id=user_id
+    )
+
+    assert _slugs(items) == ["scene:canterbury"]
+
+
 def test_facet_map_tile_response_carries_the_reason():
     from pydantic import ValidationError
 

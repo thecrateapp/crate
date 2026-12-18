@@ -91,7 +91,8 @@ def read_heard_entities(
     most played first.
 
     Unreviewed entities are skipped before the limit; deleted ones are gone with
-    their rollup rows (FK cascade). A kind whose rows are all unreviewed reads as
+    their rollup rows (FK cascade). Rows whose latest play is older than the window
+    are skipped too. A kind whose rows are all unreviewed or expired reads as
     empty, so it falls back to the phase 2 weighting.
     """
     if kind not in _ENTITY_KINDS:
@@ -103,6 +104,10 @@ def read_heard_entities(
             JOIN {kind}s entity ON entity.id = stats.{kind}_id
             WHERE stats.user_id = :user_id AND stats.stat_window = :window
               AND entity.reviewed
+              -- The 90d rows only change when the user plays: a row whose latest
+              -- play left the window is frozen history, not a heard facet.
+              AND (stats.last_played_at IS NULL
+                   OR stats.last_played_at >= NOW() - INTERVAL '90 days')
             ORDER BY stats.play_count DESC, stats.last_played_at DESC NULLS LAST,
                      entity.slug
             LIMIT :limit

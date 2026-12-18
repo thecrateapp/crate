@@ -401,3 +401,65 @@ def test_new_plus_heard_never_exceeds_total(pg_db):
     assert summary["heard_artists"] == 1
     assert summary["new_artists"] == 0
     assert summary["heard_artists"] + summary["new_artists"] <= summary["total_artists"]
+
+
+def _age_recent_rows(table: str, days: int = 120) -> None:
+    """A user who stopped playing: the 90d rows keep their last refresh."""
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE {table} SET last_played_at = NOW() - make_interval(days => :days) "
+                "WHERE stat_window = '90d'"
+            ),
+            {"days": days},
+        )
+
+
+def test_a_scene_summary_ignores_a_90d_row_that_aged_out(pg_db):
+    ids = _library()
+    slug = _scene("Boston Hardcore", ids, ["Converge", "High Vis", "Dredg"])
+    _play(1, "Converge", 10)
+    _play(1, "High Vis", 11)
+    refresh_user_listening_aggregates(1)
+    assert get_user_facet_summary(1, "scene", slug)["plays"] == 2
+
+    # No refresh runs for a user who stopped playing, so the rolling row freezes.
+    _age_recent_rows("user_scene_stats")
+
+    summary = get_user_facet_summary(1, "scene", slug)
+    assert summary["plays"] == 0
+    assert summary["heard_artists"] == 0
+    assert summary["last_played_at"] is None
+    # All time is not a rolling window: the artists are still heard.
+    assert summary["new_artists"] == 1
+    assert summary["total_artists"] == 3
+
+
+def test_a_label_summary_ignores_a_90d_row_that_aged_out(pg_db):
+    ids = _library()
+    slug = _label("Deathwish", ids, ["Converge", "Birds In Row"])
+    _play(1, "Converge", 10)
+    refresh_user_listening_aggregates(1)
+    _age_recent_rows("user_label_stats")
+
+    summary = get_user_facet_summary(1, "label", slug)
+
+    assert (summary["plays"], summary["heard_artists"]) == (0, 0)
+    assert summary["last_played_at"] is None
+    assert summary["new_artists"] == 1
+
+
+def test_a_genre_summary_ignores_a_90d_artist_row_that_aged_out(pg_db):
+    _library()
+    set_artist_genres("Converge", [("facetcore", 1.0, "test")])
+    set_artist_genres("High Vis", [("facetcore", 0.75, "test")])
+    _play(1, "Converge", 10)
+    refresh_user_listening_aggregates(1)
+    assert get_user_facet_summary(1, "genre", "facetcore")["plays"] == 1
+    _age_recent_rows("user_artist_stats")
+
+    summary = get_user_facet_summary(1, "genre", "facetcore")
+
+    assert (summary["plays"], summary["heard_artists"]) == (0, 0)
+    assert summary["last_played_at"] is None
+    assert summary["new_artists"] == 1

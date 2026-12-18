@@ -702,8 +702,9 @@ def users_pending_facet_backfill(
     completing) are skipped, so a queue that has not drained yet does not
     occupy the whole batch on every sweep. The task's dedup key cannot say so:
     the handler releases it on start. The check reads the task params instead,
-    in one pass over this task type that also yields each user's latest
-    attempt.
+    in one pass over this task type, only for the pending users, that also
+    yields each user's latest attempt. With no pending user the task table is
+    not read.
 
     Order is the latest refresh attempt first (users never tried, then the
     longest ago), then the oldest successful refresh, then the id. A refresh
@@ -711,6 +712,18 @@ def users_pending_facet_backfill(
     refresh time or id forever; ranking by the attempt sends it behind the
     users that have not been tried yet, and each sweep retries it in turn.
     """
+    pending = list(
+        session.execute(
+            text(
+                "SELECT user_id FROM user_listening_projection_state "
+                "WHERE facet_stats_version < :facet_version"
+            ),
+            {"facet_version": FACET_STATS_VERSION},
+        ).scalars()
+    )
+    if not pending:
+        # The usual case once everyone is built: never touch the task table.
+        return []
     return list(
         session.execute(
             text(
@@ -721,13 +734,13 @@ def users_pending_facet_backfill(
                            BOOL_OR(status = ANY(:active)) AS active
                     FROM tasks
                     WHERE type = 'refresh_user_listening_stats'
-                      AND params_json->>'user_id' IS NOT NULL
+                      AND params_json->>'user_id' = ANY(:pending_text)
                     GROUP BY 1
                 )
                 SELECT state.user_id
                 FROM user_listening_projection_state state
                 LEFT JOIN attempts ON attempts.user_id = state.user_id::text
-                WHERE state.facet_stats_version < :facet_version
+                WHERE state.user_id = ANY(:pending)
                   AND NOT COALESCE(attempts.active, FALSE)
                 ORDER BY attempts.last_attempt ASC NULLS FIRST,
                          state.refreshed_at ASC NULLS FIRST,
@@ -736,7 +749,8 @@ def users_pending_facet_backfill(
                 """
             ),
             {
-                "facet_version": FACET_STATS_VERSION,
+                "pending": pending,
+                "pending_text": [str(user_id) for user_id in pending],
                 "limit": limit,
                 "active": list(_ACTIVE_TASK_STATUSES),
             },

@@ -266,6 +266,8 @@ Known limits:
 - A genre's line counts can differ from the hero in taxonomy-merged genres (inherited members are
   dropped by the page but are not in the summary's room).
 - Filtered lists are capped at 50, like the members page.
+- The 90d rollup rows are rebuilt only when the user plays, so the readers treat a row whose latest
+  play is older than 90 days as empty; a row with some plays aged out stays until the next refresh.
 - The near read adds up to three assignment-view reads for scenes when near applies, all in the
   snapshot builder. `EXPLAIN ANALYZE` of the tag branch and `entity_tiles` on production-size data
   is still pending.

@@ -29,6 +29,7 @@ import { EntityCard } from "@crate/ui/domain/entity/EntityCard";
 import { FacetPillRow } from "@crate/ui/domain/genres/FacetPill";
 import { HeroActionBar } from "@crate/ui/domain/hero";
 import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
+import { EmptyState } from "@crate/ui/domain/states";
 import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
 import { CRATE_ICON_SIZE, Copy, Play, Share2, Tag } from "@crate/ui/icons";
 import { FormField } from "@crate/ui/primitives/FormField";
@@ -319,6 +320,10 @@ function FacetReviewPage({
       : filter === "new"
         ? model.members.slice(heardMembers)
         : model.members;
+  // Like FacetPage: the section shows while members are loaded or a filter is
+  // active (a filtered empty list keeps the control and says so), and the
+  // phone limit applies to whatever list is shown.
+  const hasMembers = model.members.length > 0;
   const members = isDesktop ? listed : listed.slice(0, MOBILE_GRID_LIMIT);
   const albums = isDesktop
     ? model.albums
@@ -443,7 +448,7 @@ function FacetReviewPage({
         </section>
       ) : null}
 
-      {members.length ? (
+      {hasMembers || filter !== "all" ? (
         <section className="space-y-3" data-testid="facet-artists">
           <SectionHeader
             title={model.membersTitle}
@@ -461,29 +466,33 @@ function FacetReviewPage({
               ) : undefined
             }
           />
-          <MediaGrid density="compact">
-            {members.map((entry) => (
-              <EntityCard
-                key={entry.artistId}
-                title={entry.name}
-                subtitle={
-                  entry.albumCount != null
-                    ? t("common.albumCountLabel", { count: entry.albumCount })
-                    : undefined
-                }
-                shape="circle"
-                compact
-                layout="grid"
-                cover={{
-                  src: IMAGE_SAMPLES[
-                    model.members.indexOf(entry) % IMAGE_SAMPLES.length
-                  ],
-                }}
-                openLabel={`Open ${entry.name}`}
-                onOpen={() => onEvent(`Open ${entry.name}`)}
-              />
-            ))}
-          </MediaGrid>
+          {filter !== "all" && !members.length ? (
+            <EmptyState message={t("facet.filter.empty", { filter })} />
+          ) : (
+            <MediaGrid density="compact">
+              {members.map((entry) => (
+                <EntityCard
+                  key={entry.artistId}
+                  title={entry.name}
+                  subtitle={
+                    entry.albumCount != null
+                      ? t("common.albumCountLabel", { count: entry.albumCount })
+                      : undefined
+                  }
+                  shape="circle"
+                  compact
+                  layout="grid"
+                  cover={{
+                    src: IMAGE_SAMPLES[
+                      model.members.indexOf(entry) % IMAGE_SAMPLES.length
+                    ],
+                  }}
+                  openLabel={`Open ${entry.name}`}
+                  onOpen={() => onEvent(`Open ${entry.name}`)}
+                />
+              ))}
+            </MediaGrid>
+          )}
         </section>
       ) : null}
 

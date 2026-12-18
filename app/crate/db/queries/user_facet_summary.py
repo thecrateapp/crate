@@ -38,6 +38,13 @@ FacetFilter = Literal["heard", "new"]
 FACET_KINDS: tuple[FacetKind, ...] = ("genre", "scene", "label")
 SUMMARY_WINDOW = "90d"
 _ALL_TIME = "all_time"
+# The 90d rows are rebuilt only when the user plays (or on a timezone change or
+# a backfill), so a user who stopped keeps a frozen "last 90 days". A row whose
+# latest play is older than the window has nothing left in it: read it as empty.
+# Only the rolling window expires; all time is kept. Needs a ``:recent`` param.
+_STILL_CURRENT_SQL = (
+    "NOT (stat_window = :recent AND last_played_at < NOW() - INTERVAL '90 days')"
+)
 _HEARD_SQL = """EXISTS (
     SELECT 1 FROM user_artist_stats heard
     WHERE heard.user_id = :user_id AND heard.stat_window = 'all_time'
@@ -112,11 +119,13 @@ def _entity_summary(
                 FROM user_{kind}_stats
                 WHERE user_id = :user_id AND {kind}_id = :entity_id
                   AND stat_window = ANY(:windows)
+                  AND {_STILL_CURRENT_SQL}
             """),
             {
                 "user_id": user_id,
                 "entity_id": entity["id"],
                 "windows": [SUMMARY_WINDOW, _ALL_TIME],
+                "recent": SUMMARY_WINDOW,
             },
         )
         .mappings()
@@ -209,16 +218,18 @@ def _member_stats(
         return {}
     rows = (
         session.execute(
-            text("""
+            text(f"""
                 SELECT stat_window, artist_name, play_count, last_played_at
                 FROM user_artist_stats
                 WHERE user_id = :user_id
                   AND stat_window = ANY(:windows)
                   AND artist_name = ANY(:names)
+                  AND {_STILL_CURRENT_SQL}
             """),
             {
                 "user_id": user_id,
                 "windows": [SUMMARY_WINDOW, _ALL_TIME],
+                "recent": SUMMARY_WINDOW,
                 "names": names,
             },
         )
