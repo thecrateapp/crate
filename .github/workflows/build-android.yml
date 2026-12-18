@@ -76,9 +76,9 @@ jobs:
         run: >-
           npm run test -- --run
           src/lib/capacitor.test.ts
-          src/lib/android-native-engine.test.ts
+          src/lib/native-playback-engine.test.ts
+          src/lib/native-playback-contract.test.ts
           src/lib/offline-native.test.ts
-          src/lib/native-media-session.test.ts
           src/lib/native-secure-session.test.ts
           src/lib/media-access.test.ts
           src/lib/native-output-router.test.ts

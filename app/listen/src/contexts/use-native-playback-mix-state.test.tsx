@@ -4,8 +4,8 @@ import { useNativePlaybackReconciliation } from "./use-native-playback-reconcili
 import type { EngineMixState, EngineState } from "@/lib/playback-engine";
 
 const native = vi.hoisted(() => ({ revision: "queue-a" }));
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: {
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: {
     isCurrentQueueRevision: (revision: string) => revision === native.revision,
   },
 }));

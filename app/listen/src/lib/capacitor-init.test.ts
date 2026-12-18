@@ -150,6 +150,63 @@ describe("Capacitor initialization", () => {
     },
   );
 
+  it.each([
+    ["overlay", true],
+    ["history", true],
+    ["nothing", false],
+  ] as const)(
+    "routes the iOS edge swipe to %s through the native back interception",
+    async (destination, canGoBack) => {
+      runtime.isIosRuntime = true;
+      runtime.platform = "ios";
+      const back = vi
+        .spyOn(window.history, "back")
+        .mockImplementation(() => {});
+      const add = vi.spyOn(window, "addEventListener");
+      const intercept = vi.fn((event: Event) => event.preventDefault());
+      if (destination === "overlay")
+        window.addEventListener("crate:native-back", intercept);
+      let gestureListener: EventListener | null = null;
+      try {
+        const { initCapacitor, IOS_BACK_GESTURE_EVENT } = await import(
+          "./capacitor-init"
+        );
+        await initCapacitor();
+        gestureListener =
+          (add.mock.calls.find(
+            ([name]) => name === IOS_BACK_GESTURE_EVENT,
+          )?.[1] as EventListener | undefined) ?? null;
+        expect(gestureListener).not.toBeNull();
+
+        window.dispatchEvent(
+          new CustomEvent(IOS_BACK_GESTURE_EVENT, { detail: { canGoBack } }),
+        );
+
+        expect(intercept).toHaveBeenCalledTimes(
+          destination === "overlay" ? 1 : 0,
+        );
+        expect(back).toHaveBeenCalledTimes(destination === "history" ? 1 : 0);
+        expect(appExit).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener("crate:native-back", intercept);
+        if (gestureListener)
+          window.removeEventListener(
+            "crate:native-back-gesture",
+            gestureListener,
+          );
+      }
+    },
+  );
+
+  it("does not listen for the iOS edge swipe on Android", async () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const { initCapacitor } = await import("./capacitor-init");
+    await initCapacitor();
+    expect(
+      add.mock.calls.some(([name]) => name === "crate:native-back-gesture"),
+    ).toBe(false);
+  });
+
   it("keeps iOS viewport and keyboard clearances in sync and reveals the focused field", async () => {
     runtime.isIosRuntime = true;
     runtime.platform = "ios";

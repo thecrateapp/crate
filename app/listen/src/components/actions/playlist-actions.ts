@@ -37,6 +37,7 @@ import { useOffline } from "@/contexts/OfflineContext";
 import { usePlayerActions } from "@/contexts/PlayerContext";
 import { isOfflineBusy, type OfflineItemState } from "@/lib/offline";
 import { fetchPlaylistRadio } from "@/lib/radio";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 type MenuHandler = () => void | Promise<void>;
 
@@ -351,8 +352,11 @@ function buildPlaylistItemEntries(
           );
         } catch (error) {
           notify.error(
-            (error as Error).message ||
-              t("actions.offline.toasts.updateFailed"),
+            userFacingErrorMessage(
+              error,
+              t,
+              "actions.offline.toasts.updateFailed",
+            ),
           );
         }
       },

@@ -53,6 +53,7 @@ import { isOfflineBusy, type OfflineItemState } from "@/lib/offline";
 import { fetchAlbumRadio } from "@/lib/radio";
 import { toTrackReferencePayload } from "@/lib/track-reference";
 import { shuffleArray } from "@/lib/utils";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 export interface AlbumMenuOptions {
   saved: boolean;
@@ -437,8 +438,11 @@ export function useAlbumActionEntries(
             );
           } catch (error) {
             notify.error(
-              (error as Error).message ||
-                t("actions.offline.toasts.updateFailed"),
+              userFacingErrorMessage(
+                error,
+                t,
+                "actions.offline.toasts.updateFailed",
+              ),
             );
           }
         },

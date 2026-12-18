@@ -1,0 +1,784 @@
+{
+  "contractVersion": 1,
+  "methods": {
+    "checkPermissions": {
+      "requests": [{}],
+      "response": { "notifications": "granted" }
+    },
+    "requestPermissions": {
+      "requests": [{ "permissions": ["notifications"] }],
+      "response": { "notifications": "granted" }
+    },
+    "getCapabilities": {
+      "requests": [{}],
+      "response": {
+        "platform": "android",
+        "contractVersion": 1,
+        "crossfade": true,
+        "eq": true,
+        "beatmatch": true,
+        "bassHandoff": true,
+        "streamCache": true,
+        "nativePlayReporting": true
+      }
+    },
+    "getState": {
+      "requests": [{}],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 41,
+        "nativeTimeMs": 1765000000000,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 1500,
+        "durationMs": 180000,
+        "queueSize": 2,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "getQueue": {
+      "requests": [{}],
+      "response": {
+        "revision": "native:car-1",
+        "nativeSequence": 42,
+        "nativeTimeMs": 1765000000100,
+        "isPlaying": false,
+        "playbackState": "paused",
+        "index": 1,
+        "positionMs": 42000,
+        "durationMs": 200000,
+        "queueSize": 2,
+        "crossfadeMs": 0,
+        "eqEnabled": false,
+        "mixState": null,
+        "tracks": [
+          {
+            "id": "track-1",
+            "entityUid": "uid-track-1",
+            "title": "First",
+            "artist": "Artist",
+            "album": "Album",
+            "artwork": "https://api.example/api/albums/1/cover",
+            "durationMs": 180000
+          },
+          {
+            "id": "track-2",
+            "entityUid": "uid-track-2",
+            "title": "Second",
+            "artist": "Artist",
+            "album": "Album",
+            "artwork": "",
+            "durationMs": 200000
+          }
+        ],
+        "appendedSequence": 3
+      }
+    },
+    "drainEvents": {
+      "requests": [{}],
+      "response": {
+        "events": [
+          {
+            "event": "positionChanged",
+            "payload": {
+              "revision": "queue-rev-1",
+              "nativeSequence": 43,
+              "nativeTimeMs": 1765000000200,
+              "index": 0,
+              "trackId": "track-1",
+              "positionMs": 2500,
+              "durationMs": 180000,
+              "isPlaying": true
+            }
+          }
+        ]
+      }
+    },
+    "getDurableEvents": {
+      "requests": [{}],
+      "response": {
+        "events": [
+          {
+            "event": "trackChanged",
+            "payload": {
+              "revision": "queue-rev-1",
+              "nativeSequence": 44,
+              "nativeTimeMs": 1765000000300,
+              "index": 1,
+              "reason": "auto",
+              "trackId": "track-2",
+              "positionMs": 0,
+              "durationMs": 200000,
+              "isPlaying": true
+            }
+          }
+        ]
+      }
+    },
+    "ackEvents": {
+      "requests": [{ "sequence": 44 }],
+      "response": null
+    },
+    "setQueue": {
+      "requests": [
+        {
+          "revision": "queue-rev-1",
+          "tracks": [
+            {
+              "id": "track-1",
+              "entityUid": "uid-track-1",
+              "url": "https://api.example/api/tracks/1/stream",
+              "authorization": "Bearer fixture-token",
+              "artworkAuthorization": "Bearer fixture-token",
+              "title": "First",
+              "artist": "Artist",
+              "album": "Album",
+              "artwork": "https://api.example/api/albums/1/cover",
+              "durationMs": 180000,
+              "eqGains": [1, 0.5, 0, 0, 0, 0, 0, 0, -0.5, -1]
+            },
+            {
+              "id": "track-2",
+              "url": "file:///data/offline/track-2.flac",
+              "title": "Second",
+              "artist": "Artist",
+              "durationMs": 200000
+            }
+          ],
+          "currentIndex": 0,
+          "positionMs": 1500,
+          "autoplay": true,
+          "repeat": "off",
+          "crossfadeMs": 6000,
+          "volume": 0.8,
+          "transitionPlans": [
+            {
+              "plannerVersion": 2,
+              "outgoingTrackId": "track-1",
+              "incomingTrackId": "track-2",
+              "mode": "adaptive",
+              "durationMs": 6000,
+              "outgoingCueMs": 170000,
+              "incomingCueMs": 0,
+              "handoffProgress": 0.5,
+              "outgoingGainDb": 0,
+              "incomingGainDb": -1.5,
+              "curve": "equal-power",
+              "bassHandoff": "none",
+              "confidence": 0.8
+            }
+          ]
+        }
+      ],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 45,
+        "nativeTimeMs": 1765000000400,
+        "isPlaying": false,
+        "playbackState": "buffering",
+        "index": 0,
+        "positionMs": 1500,
+        "durationMs": 0,
+        "queueSize": 2,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "setTransitionPlans": {
+      "requests": [
+        {
+          "revision": "queue-rev-1",
+          "transitionPlans": [
+            {
+              "plannerVersion": 2,
+              "outgoingTrackId": "track-1",
+              "incomingTrackId": "track-2",
+              "mode": "beatmatch",
+              "durationMs": 8000,
+              "outgoingCueMs": 168000,
+              "incomingCueMs": 1200,
+              "incomingTempoRatio": 1.02,
+              "beatPhaseOffsetMs": 40,
+              "handoffProgress": 0.5,
+              "outgoingGainDb": -0.5,
+              "incomingGainDb": -1,
+              "curve": "dj-blend",
+              "bassHandoff": "balanced",
+              "confidence": 0.92
+            }
+          ]
+        }
+      ],
+      "response": { "accepted": true }
+    },
+    "setContinuation": {
+      "requests": [
+        { "token": "" },
+        {
+          "token": "fixture-continuation-token",
+          "apiBase": "https://api.example",
+          "expiresAtMs": 1765003600000,
+          "source": "radio",
+          "preferredDurationMs": 6000,
+          "allowBeatmatch": true,
+          "allowBassHandoff": true,
+          "allowLongBeatmatch": false,
+          "delivery": "balanced",
+          "refill": true,
+          "plannerVersion": "smart-mix-v3",
+          "sessionId": "session-1",
+          "batchIndex": 2,
+          "authoritativeCursor": true
+        }
+      ],
+      "response": null
+    },
+    "getAppendedTracks": {
+      "requests": [{ "revision": "queue-rev-1", "afterSequence": 2 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "tracks": [
+          {
+            "sequence": 3,
+            "id": "track-3",
+            "entityUid": "uid-track-3",
+            "durationMs": 210000,
+            "source": { "type": "radio", "sessionId": "session-1" }
+          }
+        ],
+        "continuationSessionId": "session-1",
+        "continuationBatchIndex": 2
+      }
+    },
+    "appendTracks": {
+      "requests": [
+        {
+          "revision": "queue-rev-1",
+          "tracks": [
+            {
+              "id": "track-3",
+              "url": "https://api.example/api/tracks/3/stream",
+              "authorization": "Bearer fixture-token",
+              "title": "Third",
+              "artist": "Artist",
+              "durationMs": 210000
+            }
+          ]
+        }
+      ],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 46,
+        "nativeTimeMs": 1765000000500,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 3000,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "insertTrack": {
+      "requests": [
+        {
+          "revision": "queue-rev-1",
+          "index": 1,
+          "track": {
+            "id": "track-4",
+            "url": "https://api.example/api/tracks/4/stream",
+            "title": "Fourth",
+            "artist": "Artist",
+            "durationMs": 190000
+          }
+        }
+      ],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 47,
+        "nativeTimeMs": 1765000000600,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 3500,
+        "durationMs": 180000,
+        "queueSize": 4,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "removeTrack": {
+      "requests": [{ "revision": "queue-rev-1", "index": 1 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 48,
+        "nativeTimeMs": 1765000000700,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 4000,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "reorderTrack": {
+      "requests": [{ "revision": "queue-rev-1", "fromIndex": 2, "toIndex": 1 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 49,
+        "nativeTimeMs": 1765000000800,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 4500,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "play": {
+      "requests": [{}],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 50,
+        "nativeTimeMs": 1765000000900,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 5000,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "pause": {
+      "requests": [{}],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 51,
+        "nativeTimeMs": 1765000001000,
+        "isPlaying": false,
+        "playbackState": "paused",
+        "index": 0,
+        "positionMs": 5100,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "stop": {
+      "requests": [{}],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 52,
+        "nativeTimeMs": 1765000001100,
+        "isPlaying": false,
+        "playbackState": "idle",
+        "index": 0,
+        "positionMs": 0,
+        "durationMs": 0,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "seekTo": {
+      "requests": [{ "positionMs": 60000 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 53,
+        "nativeTimeMs": 1765000001200,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 60000,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "jumpTo": {
+      "requests": [{ "index": 2, "autoplay": true }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 54,
+        "nativeTimeMs": 1765000001300,
+        "isPlaying": true,
+        "playbackState": "buffering",
+        "index": 2,
+        "positionMs": 0,
+        "durationMs": 210000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "next": {
+      "requests": [{}],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 55,
+        "nativeTimeMs": 1765000001400,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 1,
+        "positionMs": 0,
+        "durationMs": 200000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "previous": {
+      "requests": [{}],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 56,
+        "nativeTimeMs": 1765000001500,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 0,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "setRepeat": {
+      "requests": [{ "repeat": "all" }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 57,
+        "nativeTimeMs": 1765000001600,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 1000,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 6000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "setCrossfadeMs": {
+      "requests": [{ "crossfadeMs": 4000 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 58,
+        "nativeTimeMs": 1765000001700,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 1100,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 4000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "setVolume": {
+      "requests": [{ "volume": 0.5 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 59,
+        "nativeTimeMs": 1765000001800,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 1200,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 4000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "setPlaybackRate": {
+      "requests": [{ "rate": 1.25 }],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 60,
+        "nativeTimeMs": 1765000001900,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 1300,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 4000,
+        "eqEnabled": true,
+        "mixState": null
+      }
+    },
+    "setEq": {
+      "requests": [
+        {
+          "enabled": true,
+          "gains": [2, 1.5, 1, 0.5, 0, 0, -0.5, -1, -1.5, -2],
+          "rampMs": 80
+        },
+        { "enabled": false, "gains": [], "rampMs": 0 }
+      ],
+      "response": {
+        "revision": "queue-rev-1",
+        "nativeSequence": 61,
+        "nativeTimeMs": 1765000002000,
+        "isPlaying": true,
+        "playbackState": "playing",
+        "index": 0,
+        "positionMs": 1400,
+        "durationMs": 180000,
+        "queueSize": 3,
+        "crossfadeMs": 4000,
+        "eqEnabled": true,
+        "mixState": {
+          "revision": "queue-rev-1",
+          "executionId": 7,
+          "mode": "beatmatch",
+          "phase": "mixing",
+          "bassHandoff": true,
+          "outgoingTrackId": "track-1",
+          "incomingTrackId": "track-2",
+          "durationMs": 8000
+        }
+      }
+    }
+  },
+  "iosMethods": {
+    "showOutputPicker": {
+      "requests": [{ "accessibilityLabel": "AirPlay and audio outputs" }],
+      "response": { "shown": true }
+    },
+    "getCurrentRoute": {
+      "requests": [{}],
+      "response": {
+        "route": {
+          "id": "ios-system-output",
+          "name": "Speaker",
+          "type": "speaker",
+          "platform": "ios"
+        }
+      }
+    }
+  },
+  "events": {
+    "ready": {
+      "revision": "",
+      "nativeSequence": 1,
+      "nativeTimeMs": 1765000000000,
+      "isPlaying": false,
+      "playbackState": "idle",
+      "index": -1,
+      "positionMs": 0,
+      "durationMs": 0,
+      "queueSize": 0,
+      "crossfadeMs": 0,
+      "eqEnabled": false,
+      "mixState": null
+    },
+    "stateChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 70,
+      "nativeTimeMs": 1765000003000,
+      "isPlaying": true,
+      "playbackState": "playing",
+      "index": 0,
+      "positionMs": 2000,
+      "durationMs": 180000,
+      "queueSize": 2,
+      "crossfadeMs": 6000,
+      "eqEnabled": true,
+      "mixState": null
+    },
+    "mixStateChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 71,
+      "nativeTimeMs": 1765000003100,
+      "mixState": {
+        "revision": "queue-rev-1",
+        "executionId": 7,
+        "mode": "crossfade",
+        "phase": "mixing",
+        "bassHandoff": false,
+        "outgoingTrackId": "track-1",
+        "incomingTrackId": "track-2",
+        "durationMs": 6000
+      }
+    },
+    "positionChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 72,
+      "nativeTimeMs": 1765000003200,
+      "index": 0,
+      "trackId": "track-1",
+      "positionMs": 3000,
+      "durationMs": 180000,
+      "isPlaying": true
+    },
+    "playEventCheckpoint": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 73,
+      "nativeTimeMs": 1765000003300,
+      "index": 0,
+      "trackId": "track-1",
+      "positionMs": 30000,
+      "durationMs": 180000,
+      "isPlaying": true,
+      "checkpointMs": 30000
+    },
+    "trackChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 74,
+      "nativeTimeMs": 1765000003400,
+      "index": 1,
+      "reason": "auto",
+      "trackId": "track-2",
+      "positionMs": 0,
+      "durationMs": 200000,
+      "isPlaying": true
+    },
+    "transitionStarted": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 75,
+      "nativeTimeMs": 1765000003500,
+      "type": "crossfade",
+      "executionId": 7,
+      "outgoingTrackId": "track-1",
+      "incomingTrackId": "track-2",
+      "outgoingIndex": 0,
+      "incomingIndex": 1,
+      "durationMs": 6000,
+      "startedAtNativeMs": 1765000003500,
+      "progress": 0,
+      "outgoingVolume": 1,
+      "incomingVolume": 0
+    },
+    "transitionProgress": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 76,
+      "nativeTimeMs": 1765000004500,
+      "type": "crossfade",
+      "executionId": 7,
+      "outgoingTrackId": "track-1",
+      "incomingTrackId": "track-2",
+      "outgoingIndex": 0,
+      "incomingIndex": 1,
+      "durationMs": 6000,
+      "startedAtNativeMs": 1765000003500,
+      "progress": 0.5,
+      "outgoingVolume": 0.7071,
+      "incomingVolume": 0.7071
+    },
+    "transitionEnded": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 77,
+      "nativeTimeMs": 1765000009500,
+      "type": "crossfade",
+      "executionId": 7,
+      "outgoingTrackId": "track-1",
+      "incomingTrackId": "track-2",
+      "outgoingIndex": 0,
+      "incomingIndex": 1,
+      "durationMs": 6000,
+      "startedAtNativeMs": 1765000003500,
+      "progress": 1,
+      "outgoingVolume": 0,
+      "incomingVolume": 1,
+      "finalIndex": 1
+    },
+    "transitionCancelled": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 78,
+      "nativeTimeMs": 1765000004000,
+      "executionId": 7,
+      "reason": "manual-skip",
+      "afterHandoff": false
+    },
+    "bufferingChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 79,
+      "nativeTimeMs": 1765000004100,
+      "isBuffering": true
+    },
+    "queueEnded": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 80,
+      "nativeTimeMs": 1765000004200
+    },
+    "nearQueueEnd": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 81,
+      "nativeTimeMs": 1765000004300,
+      "remainingTracks": 2
+    },
+    "resumeAuthorizationRequired": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 82,
+      "nativeTimeMs": 1765000004400,
+      "index": 1,
+      "positionMs": 42000,
+      "playWhenReady": true
+    },
+    "error": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 83,
+      "nativeTimeMs": 1765000004500,
+      "code": 2004,
+      "networkRecoverable": false,
+      "message": "Source error",
+      "trackId": "track-1",
+      "index": 0,
+      "url": "https://api.example/api/tracks/1/stream",
+      "cause": "androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException",
+      "causeMessage": "Response code: 503",
+      "httpStatus": 503
+    },
+    "continuationAuthorizationRequired": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 84,
+      "nativeTimeMs": 1765000004600
+    },
+    "crossfadeChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 85,
+      "nativeTimeMs": 1765000004700,
+      "crossfadeMs": 4000
+    },
+    "eqChanged": {
+      "revision": "queue-rev-1",
+      "nativeSequence": 86,
+      "nativeTimeMs": 1765000004800,
+      "enabled": true,
+      "applied": true,
+      "trackId": "track-1",
+      "source": "global",
+      "audioSessionId": 17,
+      "gains": [2, 1.5, 1, 0.5, 0, 0, -0.5, -1, -1.5, -2]
+    }
+  }
+}

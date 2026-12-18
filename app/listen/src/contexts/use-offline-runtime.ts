@@ -7,6 +7,9 @@ import {
   useState,
 } from "react";
 
+import { useTranslation } from "react-i18next";
+import { notify } from "@crate/ui/lib/notify";
+
 import type { AuthUser } from "@/contexts/auth-context";
 import type { LocalOfflineIdentity } from "@/lib/offline-identity";
 import type {
@@ -46,6 +49,7 @@ import { useOfflineManifestSync } from "@/contexts/use-offline-manifest-sync";
 import { useOfflineSynchronization } from "@/contexts/use-offline-synchronization";
 
 import { pruneOfflineArtwork } from "@/lib/offline-artwork";
+import { requestPersistentOfflineStorage } from "@/lib/offline-storage-persistence";
 
 const EMPTY_SNAPSHOT: OfflineSnapshot = { items: {} };
 const EMPTY_SUMMARY: OfflineSummary = {
@@ -64,7 +68,7 @@ function aggregateTrackState(
   const assetKey = getOfflineTrackAssetKey(ref);
   const trackId =
     typeof ref === "object" && ref
-      ? (ref.libraryTrackId ?? ref.trackId ?? null)
+      ? ref.libraryTrackId ?? ref.trackId ?? null
       : null;
   if (!assetKey && trackId == null) return "idle";
   const matches = items.filter((item) =>
@@ -98,7 +102,7 @@ function findTrackOfflineItem(
   const assetKey = getOfflineTrackAssetKey(ref);
   const trackId =
     typeof ref === "object" && ref
-      ? (ref.libraryTrackId ?? ref.trackId ?? null)
+      ? ref.libraryTrackId ?? ref.trackId ?? null
       : null;
   if (!assetKey && trackId == null) return null;
   return (
@@ -121,6 +125,14 @@ export function useOfflineRuntime(
 ): OfflineContextValue {
   const supported = isOfflineSupported();
   const readOnly = Boolean(localIdentity && !user);
+  const { t } = useTranslation();
+  // Web only: the first download asks the browser to keep offline copies, and
+  // warns once if it refuses (Safari may then evict them).
+  const requestStoragePersistence = useCallback(() => {
+    void requestPersistentOfflineStorage(() =>
+      notify.info(t("settings.offline.toasts.storageNotPersistent")),
+    );
+  }, [t]);
   const [snapshot, setSnapshot] = useState<OfflineSnapshot>(EMPTY_SNAPSHOT);
   const snapshotRef = useRef<OfflineSnapshot>(EMPTY_SNAPSHOT);
   const queue = useMemo(() => Promise.resolve(), []);
@@ -277,6 +289,7 @@ export function useOfflineRuntime(
           await removeOfflineItem("track", existing.entityId);
           return "removed" as const;
         }
+        requestStoragePersistence();
         const manifestPaths = getOfflineTrackManifestPaths(trackRef);
         let synced = false;
         let lastError: unknown = null;
@@ -296,7 +309,13 @@ export function useOfflineRuntime(
         }
         return "enabled" as const;
       }),
-    [assertWritable, enqueue, removeOfflineItem, syncManifestIntoItem],
+    [
+      assertWritable,
+      enqueue,
+      removeOfflineItem,
+      requestStoragePersistence,
+      syncManifestIntoItem,
+    ],
   );
 
   const toggleAlbumOffline = useCallback(
@@ -311,6 +330,7 @@ export function useOfflineRuntime(
           await removeOfflineItem("album", albumId);
           return "removed" as const;
         }
+        requestStoragePersistence();
         await syncManifestIntoItem(
           "album",
           albumId,
@@ -318,7 +338,13 @@ export function useOfflineRuntime(
         );
         return "enabled" as const;
       }),
-    [assertWritable, enqueue, removeOfflineItem, syncManifestIntoItem],
+    [
+      assertWritable,
+      enqueue,
+      removeOfflineItem,
+      requestStoragePersistence,
+      syncManifestIntoItem,
+    ],
   );
 
   const togglePlaylistOffline = useCallback(
@@ -338,6 +364,7 @@ export function useOfflineRuntime(
           await removeOfflineItem("playlist", playlistId);
           return "removed" as const;
         }
+        requestStoragePersistence();
         await syncManifestIntoItem(
           "playlist",
           playlistId,
@@ -345,7 +372,13 @@ export function useOfflineRuntime(
         );
         return "enabled" as const;
       }),
-    [assertWritable, enqueue, removeOfflineItem, syncManifestIntoItem],
+    [
+      assertWritable,
+      enqueue,
+      removeOfflineItem,
+      requestStoragePersistence,
+      syncManifestIntoItem,
+    ],
   );
 
   const toggleCrateOffline = useCallback(
@@ -359,6 +392,7 @@ export function useOfflineRuntime(
           await removeOfflineItem("crate", crateId);
           return "removed" as const;
         }
+        requestStoragePersistence();
         await syncManifestIntoItem(
           "crate",
           crateId,
@@ -366,7 +400,12 @@ export function useOfflineRuntime(
         );
         return "enabled" as const;
       }),
-    [enqueue, removeOfflineItem, syncManifestIntoItem],
+    [
+      enqueue,
+      removeOfflineItem,
+      requestStoragePersistence,
+      syncManifestIntoItem,
+    ],
   );
 
   const clearActiveProfile = useCallback(async () => {

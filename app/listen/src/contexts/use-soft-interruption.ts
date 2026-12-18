@@ -3,9 +3,9 @@ import type { MutableRefObject } from "react";
 
 import type { Track } from "@/contexts/player-types";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { isOnline as isRuntimeOnline } from "@/lib/capacitor";
 import {
   fadeInAndPlay as gpFadeInAndPlay,
@@ -140,7 +140,7 @@ export function useSoftInterruption({
   const beginSoftInterruption = useCallback(
     (reason: "offline" | "stream") => {
       if (!currentTrackRef.current) return;
-      if (reason === "offline" && shouldUseAndroidNativePlayer()) return;
+      if (reason === "offline" && isNativePlayerAvailable()) return;
       // The audio is already in RAM — no network dependency. Interrupting
       // would pause a perfectly-playing track. Defensive guard so every
       // caller (offline event, error, stall timer) is consistent.
@@ -168,8 +168,8 @@ export function useSoftInterruption({
       bufferingIntentRef.current = false;
       commitIsBuffering(true);
 
-      if (shouldUseAndroidNativePlayer()) {
-        void androidNativeEngine.pause().catch(() => {});
+      if (isNativePlayerAvailable()) {
+        void nativePlaybackEngine.pause().catch(() => {});
       } else if (isPlayingRef.current) {
         void gpFadeOutAndPause(SOFT_PAUSE_FADE_MS).catch(() => {});
       } else {
@@ -285,7 +285,7 @@ export function useSoftInterruption({
   ]);
 
   const rearmNativeRecovery = useCallback(() => {
-    if (!shouldUseAndroidNativePlayer()) return;
+    if (!isNativePlayerAvailable()) return;
     if (!softInterruptionReasonRef.current) return;
     if (shouldAutoResumeAfterInterruptionRef.current) return;
     shouldAutoResumeAfterInterruptionRef.current = true;
@@ -301,7 +301,7 @@ export function useSoftInterruption({
       if (!currentTrackRef.current || recoveryProbeInFlightRef.current) return;
       recoveryProbeInFlightRef.current = true;
       commitIsBuffering(true);
-      const nativePlayer = shouldUseAndroidNativePlayer();
+      const nativePlayer = isNativePlayerAvailable();
       try {
         if (!(await isRuntimeOnline())) return;
         // A successful range probe does not establish that a WebView can
@@ -361,7 +361,7 @@ export function useSoftInterruption({
           if (recoverCurrentTrack) {
             reloaded = await recoverCurrentTrack();
           } else {
-            await androidNativeEngine.play();
+            await nativePlaybackEngine.play();
           }
           if (!reloaded) {
             recoveryFailuresRef.current += 1;

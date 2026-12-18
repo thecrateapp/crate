@@ -1,20 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { runtime, secureGet, secureRemove, secureSet } = vi.hoisted(() => ({
-  runtime: { isCapacitorRuntime: true, isTauriRuntime: false },
-  secureGet: vi.fn(),
-  secureRemove: vi.fn(),
-  secureSet: vi.fn(),
-}));
+const { runtime, secureClearPrefix, secureGet, secureRemove, secureSet } =
+  vi.hoisted(() => ({
+    runtime: { isCapacitorRuntime: true, isTauriRuntime: false },
+    secureClearPrefix: vi.fn(),
+    secureGet: vi.fn(),
+    secureRemove: vi.fn(),
+    secureSet: vi.fn(),
+  }));
 
 vi.mock("@/lib/platform", () => ({
   usesConfigurableServer: true,
-  isCapacitorRuntime: runtime.isCapacitorRuntime,
-  isTauriRuntime: runtime.isTauriRuntime,
+  get isCapacitorRuntime() {
+    return runtime.isCapacitorRuntime;
+  },
+  get isTauriRuntime() {
+    return runtime.isTauriRuntime;
+  },
   usesSecureSessionStore: true,
 }));
 
 vi.mock("@/lib/native-secure-session", () => ({
+  clearSecureSessionPrefix: secureClearPrefix,
   getSecureSessionValue: secureGet,
   setSecureSessionValue: secureSet,
   removeSecureSessionValue: secureRemove,
@@ -28,6 +35,7 @@ describe("native server credential migration", () => {
     secureGet.mockResolvedValue(null);
     secureSet.mockResolvedValue(undefined);
     secureRemove.mockResolvedValue(undefined);
+    secureClearPrefix.mockResolvedValue(0);
     runtime.isCapacitorRuntime = true;
     runtime.isTauriRuntime = false;
   });
@@ -489,7 +497,10 @@ describe("native server credential migration", () => {
     ).toEqual({ "server-1": 6 });
   });
 
-  it("does not delete secure credentials without a durable logout tombstone", async () => {
+  it("still deletes secure credentials when the logout tombstone cannot be persisted", async () => {
+    // Throwing here used to leave the session in secure storage and abort the
+    // logout. Removing it now is never worse than keeping it: without the
+    // tombstone the only loss is the retry after a crash mid-removal.
     const secrets = await import("./server-store-secrets");
     const setItem = vi
       .spyOn(window.localStorage, "setItem")
@@ -499,10 +510,9 @@ describe("native server credential migration", () => {
         }
       });
 
-    expect(() => secrets.removeQueuedSecret("server-1")).toThrow(
-      "storage unavailable",
-    );
-    expect(secureRemove).not.toHaveBeenCalled();
+    expect(() => secrets.removeQueuedSecret("server-1")).not.toThrow();
+    await secrets.waitForPendingSecureSessionWrites();
+    expect(secureRemove).toHaveBeenCalledWith("crate.session.server-1");
     setItem.mockRestore();
   });
 
@@ -639,5 +649,191 @@ describe("native server credential migration", () => {
 
     expect(secureSet).not.toHaveBeenCalled();
     expect(localStorage.getItem("crate-servers")).toContain("stale-access");
+  });
+
+  describe("with localStorage full", () => {
+    async function bootstrappedStore() {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([
+          {
+            id: "server-1",
+            label: "Crate",
+            url: "https://api.example.com",
+            tokenExpiresAt: null,
+          },
+        ]),
+      );
+      localStorage.setItem("crate-current-server", "server-1");
+      secureGet.mockResolvedValue(
+        JSON.stringify({
+          token: "old-access",
+          refreshToken: "old-refresh",
+          generation: 3,
+        }),
+      );
+      const store = await import("./server-store");
+      await store.bootstrapNativeSessionStore();
+      vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("quota", "QuotaExceededError");
+      });
+      return store;
+    }
+
+    it("still persists a rotated refresh token to secure storage", async () => {
+      const store = await bootstrappedStore();
+
+      expect(() =>
+        store.setServerAuthTokens(
+          "server-1",
+          "new-access",
+          "new-refresh",
+          null,
+        ),
+      ).not.toThrow();
+      await store.waitForPendingSecureSessionWrites();
+
+      expect(secureSet).toHaveBeenCalledWith(
+        "crate.session.server-1",
+        JSON.stringify({
+          token: "new-access",
+          refreshToken: "new-refresh",
+          generation: 4,
+        }),
+      );
+    });
+
+    it("still removes the secure session on logout", async () => {
+      const store = await bootstrappedStore();
+
+      expect(() =>
+        store.setServerAuthTokens("server-1", null, null, null),
+      ).not.toThrow();
+      await store.waitForPendingSecureSessionWrites();
+
+      expect(secureRemove).toHaveBeenCalledWith("crate.session.server-1");
+    });
+  });
+
+  describe("orphaned secure sessions", () => {
+    it("clears crate.session entries when no server registry exists", async () => {
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).toHaveBeenCalledTimes(1);
+      expect(secureClearPrefix).toHaveBeenCalledWith("crate.session.");
+    });
+
+    it.each([
+      ["an empty registry", "[]"],
+      ["a corrupt registry", "{not json"],
+    ])("keeps every entry with %s", async (_label, raw) => {
+      localStorage.setItem("crate-servers", raw);
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+    });
+
+    it("keeps every entry when servers are registered", async () => {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([
+          {
+            id: "server-1",
+            label: "Crate",
+            url: "https://api.example.com",
+            tokenExpiresAt: null,
+          },
+        ]),
+      );
+      secureGet.mockResolvedValue(
+        JSON.stringify({ token: "a", refreshToken: "r", generation: 1 }),
+      );
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+      expect(store.getServerById("server-1")?.refreshToken).toBe("r");
+    });
+
+    it("does not try to list by prefix on Tauri", async () => {
+      runtime.isCapacitorRuntime = false;
+      runtime.isTauriRuntime = true;
+      const store = await import("./server-store");
+
+      await store.bootstrapNativeSessionStore();
+
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+    });
+
+    it("boots even when the cleanup fails", async () => {
+      secureClearPrefix.mockRejectedValue(new Error("keychain locked"));
+      const store = await import("./server-store");
+
+      await expect(
+        store.bootstrapNativeSessionStore(),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe("corrupt secure session records", () => {
+    it.each([
+      ["not JSON", "{corrupt vault data"],
+      ["not a session", "[]"],
+    ])("names the server whose record is %s", async (_label, raw) => {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([
+          { id: "server-ok", label: "Ok", url: "https://ok.example" },
+          { id: "server-bad", label: "Bad", url: "https://bad.example" },
+        ]),
+      );
+      secureGet.mockImplementation(async (key: string) =>
+        key === "crate.session.server-bad"
+          ? raw
+          : JSON.stringify({ token: "a", refreshToken: "r", generation: 1 }),
+      );
+      const store = await import("./server-store");
+
+      const error = await store.bootstrapNativeSessionStore().then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+
+      expect(store.findSecureSessionCorruptError(error)?.serverId).toBe(
+        "server-bad",
+      );
+    });
+
+    it("does not mistake other failures for a corrupt record", async () => {
+      localStorage.setItem(
+        "crate-servers",
+        JSON.stringify([{ id: "s1", label: "S", url: "https://s.example" }]),
+      );
+      secureGet.mockRejectedValue(new Error("keychain locked"));
+      const store = await import("./server-store");
+
+      const error = await store.bootstrapNativeSessionStore().then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+
+      expect(error).not.toBeNull();
+      expect(store.findSecureSessionCorruptError(error)).toBeNull();
+    });
+
+    it("clears only the damaged server record", async () => {
+      const store = await import("./server-store");
+
+      await store.clearCorruptSecureSession("server-bad");
+
+      expect(secureRemove).toHaveBeenCalledTimes(1);
+      expect(secureRemove).toHaveBeenCalledWith("crate.session.server-bad");
+      expect(secureClearPrefix).not.toHaveBeenCalled();
+    });
   });
 });

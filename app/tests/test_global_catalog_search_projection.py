@@ -76,6 +76,7 @@ def test_global_search_uses_one_materialized_query(monkeypatch):
         yield session
 
     monkeypatch.setattr(global_catalog, "read_scope", fake_scope)
+    monkeypatch.setattr(global_catalog, "hidden_peer_uids", lambda **_k: frozenset())
 
     result = global_catalog.search_global_catalog(
         "High Vis", limit=12, include_sources=True
@@ -120,6 +121,7 @@ def test_global_search_uses_compatibility_query_while_projection_warms(monkeypat
 
     expected = {"artists": [{"name": "Local"}], "albums": [], "tracks": []}
     monkeypatch.setattr(global_catalog, "read_scope", fake_scope)
+    monkeypatch.setattr(global_catalog, "hidden_peer_uids", lambda **_k: frozenset())
     monkeypatch.setattr(
         global_catalog,
         "_search_global_catalog_legacy",

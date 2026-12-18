@@ -27,6 +27,13 @@ def test_federation_openapi_exposes_public_contract_but_not_service_identity(tes
     assert "/.well-known/crate-node" in schema["paths"]
     assert "/api/federation/v1/catalog/manifest" in schema["paths"]
     assert "/api/federation/v1/catalog/delta" in schema["paths"]
+    assert "/api/federation/v1/catalog/snapshot" in schema["paths"]
+    assert (
+        "/api/federation/v1/catalog/snapshot/blocks/{generation_uid}/{index}"
+        in schema["paths"]
+    )
+    assert "/api/federation/v1/catalog/integrity" in schema["paths"]
+    assert "/api/federation/v1/catalog/integrity/buckets" in schema["paths"]
     assert "/api/federation/v1/stream-tickets" in schema["paths"]
     assert "/api/federation/v1/streams/{ticket_uid}" in schema["paths"]
     assert "/internal/federation/streams/authorize" not in schema["paths"]

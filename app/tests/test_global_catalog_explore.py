@@ -81,7 +81,11 @@ class _FakeSession:
         )
 
 
-def test_global_genre_augment_adds_global_entities_and_dedupes():
+def test_global_genre_augment_adds_global_entities_and_dedupes(monkeypatch):
+    # FED4b: nothing is hidden; the fake session cannot answer the lookup.
+    monkeypatch.setattr(
+        genres_library_detail, "hidden_peer_uids", lambda **_k: frozenset()
+    )
     genre = {
         "name": "Post-hardcore",
         "canonical_slug": "post-hardcore",

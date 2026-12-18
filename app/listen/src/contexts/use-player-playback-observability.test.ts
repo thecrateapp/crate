@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Track } from "@/contexts/player-types";
 import { usePlayEventTracker } from "@/contexts/use-play-event-tracker";
-import { isPlayReportedNatively } from "@/lib/android-native-engine";
+import {
+  isNativePlayerAvailable,
+  isPlayReportedNatively,
+} from "@/lib/native-playback-engine";
+import { getPlaybackQoeEngine } from "@/lib/playback-qoe";
 import { isCastSessionActive } from "@/lib/cast-sender";
 import { usePlayerPlaybackObservability } from "./use-player-playback-observability";
 
@@ -54,6 +58,9 @@ vi.mock("@/lib/cast-sender", () => ({
 }));
 
 vi.mock("@/lib/playback-qoe", () => ({
+  getPlaybackQoeEngine: vi.fn((nativePlayer: boolean) =>
+    nativePlayer ? "avplayer" : "gapless",
+  ),
   getPlaybackQoeRuntime: vi.fn(() => "desktop_web"),
   installPlaybackQoeFlush,
   recordPlaybackQoe,
@@ -69,8 +76,8 @@ vi.mock("@/lib/playback-provenance", () => ({
   getPlaybackDeliveryProvenance: vi.fn(() => null),
 }));
 
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: vi.fn(() => false),
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: vi.fn(() => false),
   isPlayReportedNatively: vi.fn(() => false),
 }));
 
@@ -131,6 +138,23 @@ describe("usePlayerPlaybackObservability", () => {
       engine: "gapless",
       durationMs: 120,
     });
+  });
+
+  it("reports the engine of the native player that plays", () => {
+    vi.mocked(isNativePlayerAvailable).mockReturnValue(true);
+    const { result } = renderHook(() =>
+      usePlayerPlaybackObservability(createOptions()),
+    );
+
+    act(() => {
+      result.current.recordCurrentPlaybackQoe("startup", { durationMs: 90 });
+    });
+
+    expect(getPlaybackQoeEngine).toHaveBeenCalledWith(true);
+    expect(recordPlaybackQoe).toHaveBeenCalledWith(
+      expect.objectContaining({ engine: "avplayer" }),
+    );
+    vi.mocked(isNativePlayerAvailable).mockReturnValue(false);
   });
 
   it("reports active listening time once a minute and the remainder on pagehide", () => {

@@ -6,9 +6,9 @@ const engineMock = vi.hoisted(() => ({
   getContinuationCursor: vi.fn(),
   currentQueueRevision: vi.fn(() => "js:1"),
 }));
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: engineMock,
-  shouldUseAndroidNativePlayer: () => true,
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: engineMock,
+  isNativePlayerAvailable: () => true,
   isNativeOwnedQueueRevision: (revision?: string | null) =>
     typeof revision === "string" && revision.startsWith("native:"),
 }));

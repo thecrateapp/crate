@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { useNativePlaybackReconciliation } from "./use-native-playback-reconciliation";
 import type { EnginePositionEvent, EngineState } from "@/lib/playback-engine";
 
-vi.mock("@/lib/android-native-engine", () => ({
-  androidNativeEngine: { isCurrentQueueRevision: () => true },
+vi.mock("@/lib/native-playback-engine", () => ({
+  nativePlaybackEngine: { isCurrentQueueRevision: () => true },
   isNativeOwnedQueueRevision: (revision?: string | null) =>
     typeof revision === "string" && revision.startsWith("native:"),
 }));

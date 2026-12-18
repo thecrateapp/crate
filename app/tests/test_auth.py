@@ -334,11 +334,24 @@ class TestOAuthRedirectHelpers:
                 "details": [
                     {
                         "appID": "TEAM123456.app.cratemusic.crate",
-                        "paths": ["/auth/callback*"],
+                        "paths": [],
                     }
                 ],
             },
         }
+
+    @patch.dict(
+        "os.environ", {"APPLE_ASSOCIATED_APP_IDS": "TEAM.one, TEAM.two"}, clear=False
+    )
+    def test_apple_app_site_association_keeps_web_auth_callback_on_the_web(self):
+        from crate.api.auth import apple_app_site_association
+
+        response = apple_app_site_association()
+        payload = json.loads(response.body)
+
+        for detail in payload["applinks"]["details"]:
+            assert not any("/auth/callback" in path for path in detail["paths"])
+            assert detail["paths"] == []
 
     @patch.dict(
         "os.environ", {"APPLE_ASSOCIATED_APP_IDS": "TEAM.one, TEAM.two"}, clear=False

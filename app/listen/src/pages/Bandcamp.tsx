@@ -15,6 +15,7 @@ import type {
   BandcampRadarResponse,
   BandcampTaskResponse,
 } from "./bandcamp-model";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 export function Bandcamp() {
   const { t } = useTranslation();
@@ -48,7 +49,7 @@ export function Bandcamp() {
       refreshAll();
     } catch (error) {
       notify.error(
-        (error as Error).message || t("bandcamp.toasts.queueFailed"),
+        userFacingErrorMessage(error, t, "bandcamp.toasts.queueFailed"),
       );
     } finally {
       setBusyAction(null);
@@ -71,7 +72,7 @@ export function Bandcamp() {
       refreshAll();
     } catch (error) {
       notify.error(
-        (error as Error).message || t("bandcamp.toasts.importFailed"),
+        userFacingErrorMessage(error, t, "bandcamp.toasts.importFailed"),
       );
     } finally {
       setBusyAction(null);

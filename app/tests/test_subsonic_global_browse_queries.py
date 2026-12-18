@@ -34,6 +34,9 @@ def session(monkeypatch):
         yield fake_session
 
     monkeypatch.setattr(subsonic_global, "read_scope", fake_read_scope)
+    # FED4b: these pin the SQL shape with nothing hidden; the fake session
+    # cannot answer the hidden-peer lookup.
+    monkeypatch.setattr(subsonic_global, "hidden_peer_uids", lambda **_k: frozenset())
     return fake_session
 
 
