@@ -54,11 +54,10 @@ export function GenreDetailView({
   const { summary } = useFacetSummary("genre", slug);
   const { filter, setFilter } = useFacetArtistFilter("genre", slug, summary);
   const filtered = useFacetArtists<FacetGenreArtist>("genre", slug, filter);
-  const filteredArtists = useMemo(() => {
-    if (!filtered.artists) return null;
-    const artists = filtered.artists.map(toGenreArtist);
-    return model.isDesktop ? artists : artists.slice(0, MOBILE_ARTIST_LIMIT);
-  }, [filtered.artists, model.isDesktop]);
+  const filteredArtists = useMemo(
+    () => filtered.artists?.map(toGenreArtist) ?? null,
+    [filtered.artists],
+  );
 
   if (!model.data && (model.loading || (model.error && model.status !== 404))) {
     return (
@@ -99,6 +98,7 @@ export function GenreDetailView({
           startingRadio: actions.startingRadio,
         }}
         artistCount={model.artistCount}
+        artistLimit={model.isDesktop ? undefined : MOBILE_ARTIST_LIMIT}
         artists={model.visibleArtists}
         listening={{
           summary,

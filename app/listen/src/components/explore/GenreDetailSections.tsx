@@ -139,9 +139,11 @@ const NO_FILTERED_ARTISTS: FacetFilteredArtists<GenreArtist> = {
 
 function ArtistsSection({
   artists,
+  limit,
   listening,
 }: {
   artists: GenreArtist[];
+  limit?: number;
   listening?: FacetListening<GenreArtist>;
 }) {
   const { t } = useTranslation();
@@ -167,6 +169,7 @@ function ArtistsSection({
         filter={filter}
         all={artists}
         filtered={listening?.filtered ?? NO_FILTERED_ARTISTS}
+        limit={limit}
         renderGrid={(items) => (
           <MediaGrid density="compact">
             {items.map((artist) => (
@@ -231,6 +234,7 @@ function AlbumsSection({ albums }: { albums: GenreDetail["albums"] }) {
 export function GenreDetailContent({
   actionBar,
   artistCount,
+  artistLimit,
   artists,
   albumCount,
   albums,
@@ -247,6 +251,11 @@ export function GenreDetailContent({
 }: {
   actionBar: GenreActionBarProps;
   artistCount: number;
+  /**
+   * The mobile cap on a filtered artist list; `artists` (All) arrives
+   * already capped, as on the scene and label pages.
+   */
+  artistLimit?: number;
   artists: GenreArtist[];
   albumCount: number;
   albums: GenreDetail["albums"];
@@ -281,7 +290,11 @@ export function GenreDetailContent({
         expandedShowId={expandedShowId}
         onToggle={onToggleShow}
       />
-      <ArtistsSection artists={artists} listening={listening} />
+      <ArtistsSection
+        artists={artists}
+        limit={artistLimit}
+        listening={listening}
+      />
       <AlbumsSection albums={albums} />
     </div>
   );

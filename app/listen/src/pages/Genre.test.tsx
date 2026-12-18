@@ -781,6 +781,52 @@ describe("Genre", () => {
       expect(within(artists).getByText("Genre Artist 1")).toBeInTheDocument();
       expect(within(artists).queryByText("Heard Genre Artist")).toBeNull();
     });
+
+    function showHeardArtists(count: number) {
+      mockGenreDetail();
+      withListening({
+        [SUMMARY_URL]: SUMMARY,
+        [HEARD_URL]: Array.from({ length: count }, (_, index) => ({
+          artist_id: 200 + index,
+          artist_name: `Heard ${index + 1}`,
+          artist_slug: `heard-${index + 1}`,
+          weight: 1,
+          membership_score: 0.9,
+          membership_tier: "core",
+          source: "tags",
+          album_count: 1,
+          track_count: 3,
+          has_photo: 0,
+          spotify_popularity: null,
+          listeners: null,
+        })),
+      });
+      renderWithListenProviders(<Genre />, {
+        route: "/genres/hardcore",
+        path: "/genres/:slug",
+      });
+      fireEvent.click(
+        within(within(artistsSection()).getByRole("radiogroup")).getByRole(
+          "radio",
+          { name: "Heard" },
+        ),
+      );
+      return artistsSection();
+    }
+
+    it("shows the first 12 filtered artists on mobile", () => {
+      const artists = showHeardArtists(14);
+
+      expect(within(artists).getByText("Heard 12")).toBeInTheDocument();
+      expect(within(artists).queryByText("Heard 13")).toBeNull();
+    });
+
+    it("shows every filtered artist on desktop", () => {
+      viewportState.isDesktop = true;
+      const artists = showHeardArtists(14);
+
+      expect(within(artists).getByText("Heard 14")).toBeInTheDocument();
+    });
   });
 });
 
