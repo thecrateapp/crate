@@ -126,6 +126,103 @@ for (const host of ["storybook", "standalone"] as const)
       await expect(pills).toHaveCount(1);
       await expect(pills.getByText(/baggy/i)).toBeVisible();
 
+      // "Your listening": one quiet line with the 90-day plays and heard
+      // artists, then the all-time new count as its own clause.
+      const listening = page.getByTestId("facet-listening-line");
+      await expect(listening).toBeVisible();
+      await expect(
+        listening.getByText("Your listening", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        listening.getByText(
+          "12 plays and 3 of 23 artists heard in the last 90 days",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        listening.getByText("10 new to you", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        listening.getByText(
+          "12 plays and 3 of 23 artists heard in the last 90 days",
+          { exact: true },
+        ),
+      ).not.toContainText("new to you");
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+
+      // The filter sits in the artists header with a visible all-time note.
+      const artists = page.getByTestId("facet-artists");
+      const cards = artists.getByRole("button", { name: /^Open / });
+      await expect(
+        artists.getByText("Filters: all time", { exact: true }),
+      ).toBeVisible();
+      const filter = artists.getByRole("radiogroup", {
+        name: "Artists by all-time listening",
+      });
+      await expect(filter.getByRole("radio")).toHaveText([
+        "All",
+        "Heard",
+        "New to you",
+      ]);
+      await expect(filter.getByRole("radio", { name: "All" })).toBeChecked();
+      await expect(cards).toHaveCount(8);
+      await filter.getByRole("radio", { name: "Heard", exact: true }).click();
+      await expect(cards).toHaveCount(4);
+      await expect(
+        artists.getByRole("button", { name: "Open Happy Mondays" }),
+      ).toBeVisible();
+      await expect(
+        artists.getByRole("button", { name: "Open World of Twist" }),
+      ).toHaveCount(0);
+      await filter
+        .getByRole("radio", { name: "New to you", exact: true })
+        .click();
+      await expect(cards).toHaveCount(4);
+      await expect(
+        artists.getByRole("button", { name: "Open World of Twist" }),
+      ).toBeVisible();
+
+      // Every artist heard: no "new to you" clause and no New to you chip; a
+      // chosen New falls back to All.
+      const state = page.getByRole("radiogroup", {
+        name: "Listening",
+        exact: true,
+      });
+      await state
+        .getByRole("radio", { name: "All heard", exact: true })
+        .click();
+      await expect(
+        listening.getByText(
+          "31 plays and 3 of 23 artists heard in the last 90 days",
+          {
+            exact: true,
+          },
+        ),
+      ).toBeVisible();
+      await expect(listening.getByText(/new to you/)).toHaveCount(0);
+      await expect(filter.getByRole("radio")).toHaveText(["All", "Heard"]);
+      await expect(filter.getByRole("radio", { name: "All" })).toBeChecked();
+      await expect(cards).toHaveCount(8);
+
+      // No plays: no line, no filter and no note; every artist stays listed.
+      await state.getByRole("radio", { name: "No plays", exact: true }).click();
+      await expect(listening).toHaveCount(0);
+      await expect(artists.getByRole("radiogroup")).toHaveCount(0);
+      await expect(artists.getByText("Filters: all time")).toHaveCount(0);
+      await expect(cards).toHaveCount(8);
+      await state.getByRole("radio", { name: "Played", exact: true }).click();
+      await expect(listening).toBeVisible();
+      // The page keeps the chosen chip while it is hidden, as the real hook does.
+      await expect(
+        filter.getByRole("radio", { name: "New to you" }),
+      ).toBeChecked();
+      await filter.getByRole("radio", { name: "All", exact: true }).click();
+      await expect(cards).toHaveCount(8);
+
       // The mosaic adapts to the number of artists instead of leaving gaps.
       await page.getByRole("radio", { name: "Mosaic", exact: true }).click();
       const mosaic = page

@@ -286,7 +286,9 @@ const homeDiscovery = {
     minutes_listened: 0,
     items: [],
   },
-  // "Your map": one tile of each kind, a cover and a two-artist mosaic.
+  // "Your map": one tile of each kind, a cover and a two-artist mosaic. Every
+  // tile is a facet the user plays (`reason: "heard"`); a near scene would
+  // change the committed Home baselines, which only CI refreshes.
   facet_map: [
     {
       kind: "genre",
@@ -295,6 +297,7 @@ const homeDiscovery = {
       artist_count: 12,
       cover_url: svgDataUrl("HARDCORE"),
       top_artist_ids: [7],
+      reason: "heard",
     },
     {
       kind: "scene",
@@ -303,6 +306,7 @@ const homeDiscovery = {
       artist_count: 5,
       cover_url: null,
       top_artist_ids: [7, 8],
+      reason: "heard",
     },
     {
       kind: "label",
@@ -311,6 +315,7 @@ const homeDiscovery = {
       artist_count: 4,
       cover_url: svgDataUrl("DAIS", 2),
       top_artist_ids: [],
+      reason: "heard",
     },
   ],
 };
@@ -865,6 +870,22 @@ function responseFor(pathname: string): unknown {
   }
   if (pathname === "/api/browse/explore-page") return explorePage;
   if (pathname === "/api/catalog/genres/hardcore") return genreDetail;
+  // The user's own listening on the facet: no plays here, so the genre page
+  // shows neither the listening line nor the Heard / New to you filter and its
+  // committed baseline stays as it is.
+  if (pathname === "/api/me/facets/genre/hardcore/summary") {
+    return {
+      kind: "genre",
+      slug: "hardcore",
+      window: "90d",
+      plays: 0,
+      heard_artists: 0,
+      total_artists: 6,
+      new_artists: 6,
+      last_played_at: null,
+    };
+  }
+  if (pathname === "/api/me/facets/genre/hardcore/artists") return [];
   if (pathname.startsWith("/api/artist-slugs/high-vis/page")) {
     return artistPage;
   }

@@ -12,12 +12,15 @@ import english from "../../../app/listen/src/i18n/catalogs/en.json";
 import { GenreTileView } from "../../../app/listen/src/components/explore/GenreTileView";
 import { FacetBackdropView } from "../../../app/listen/src/components/facet/FacetBackdropView";
 import { FacetHeroView } from "../../../app/listen/src/components/facet/FacetHeroView";
+import { FacetListeningLine } from "../../../app/listen/src/components/facet/FacetListeningLine";
 import { buildFacetPageModel } from "../../../app/listen/src/components/facet/facet-page-model";
 import type {
   EntityKind,
   EntityMember,
+  FacetArtistFilter,
   FacetContextTile,
   FacetPageModel,
+  FacetSummary,
   LabelDetail,
   SceneDetail,
 } from "../../../app/listen/src/components/facet/facet-types";
@@ -51,6 +54,39 @@ type Artwork = "cover" | "mosaic" | "none";
 type MosaicArtists = "1" | "2" | "3" | "4";
 
 const MOBILE_GRID_LIMIT = 12;
+
+/** What the signed-in user's summary says about the facet. */
+type Listening = "played" | "all-heard" | "none";
+
+/**
+ * Fixture shaped like `GET /api/me/facets/{kind}/{slug}/summary`; never
+ * fetched. Plays and heard artists are the last 90 days, new is all time.
+ * `heardMembers` is how many of the loaded members the all-time Heard list
+ * holds; New to you lists the rest.
+ */
+function summaryFor(
+  model: FacetPageModel,
+  listening: Exclude<Listening, "none">,
+): { summary: FacetSummary; heardMembers: number } {
+  const total = model.artistCount;
+  const allHeard = listening === "all-heard";
+  const heardAllTime = allHeard ? total : Math.round(total * 0.55);
+  return {
+    heardMembers: allHeard
+      ? model.members.length
+      : Math.ceil(model.members.length * 0.4),
+    summary: {
+      kind: model.kind,
+      slug: model.slug,
+      window: "90d",
+      plays: allHeard ? 31 : 12,
+      heard_artists: Math.min(3, heardAllTime),
+      total_artists: total,
+      new_artists: total - heardAllTime,
+      last_played_at: "2026-12-10T21:14:00Z",
+    },
+  };
+}
 
 function member(
   artist_id: number,
@@ -244,19 +280,46 @@ function FacetReviewPage({
   model,
   artwork,
   mosaicArtists,
+  listening,
   onEvent,
 }: {
   model: FacetPageModel;
   artwork: Artwork;
   mosaicArtists: MosaicArtists;
+  listening: Listening;
   onEvent: (event: string) => void;
 }) {
   const { t } = useTranslation();
   const isDesktop = useIsDesktop();
   const { kind } = model;
-  const members = isDesktop
-    ? model.members
-    : model.members.slice(0, MOBILE_GRID_LIMIT);
+  const [chosen, setChosen] = useState<FacetArtistFilter>("all");
+  // Mirrors useFacetArtists' helpers (they live behind Listen's `@/` alias):
+  // the filter shows only with plays, New to you only while some artist is new
+  // to the user, and a hidden chip falls back to All.
+  const { summary, heardMembers } =
+    listening === "none"
+      ? { summary: null, heardMembers: 0 }
+      : summaryFor(model, listening);
+  const showsFilter = Boolean(summary && summary.plays > 0);
+  const showsNew = Boolean(summary && summary.new_artists > 0);
+  const filter: FacetArtistFilter =
+    chosen === "all" || !showsFilter || (chosen === "new" && !showsNew)
+      ? "all"
+      : chosen;
+  const filterItems: { value: FacetArtistFilter; label: string }[] = [
+    { value: "all", label: t("facet.filter.all") },
+    { value: "heard", label: t("facet.filter.heard") },
+    ...(showsNew
+      ? [{ value: "new" as const, label: t("facet.filter.new") }]
+      : []),
+  ];
+  const listed =
+    filter === "heard"
+      ? model.members.slice(0, heardMembers)
+      : filter === "new"
+        ? model.members.slice(heardMembers)
+        : model.members;
+  const members = isDesktop ? listed : listed.slice(0, MOBILE_GRID_LIMIT);
   const albums = isDesktop
     ? model.albums
     : model.albums.slice(0, MOBILE_GRID_LIMIT);
@@ -360,6 +423,8 @@ function FacetReviewPage({
 
       {model.facets.length ? <FacetPillRow items={model.facets} /> : null}
 
+      <FacetListeningLine summary={summary} />
+
       {model.context.tiles.length ? (
         <section className="space-y-3">
           <SectionHeader
@@ -379,10 +444,25 @@ function FacetReviewPage({
       ) : null}
 
       {members.length ? (
-        <section className="space-y-3">
-          <SectionHeader title={model.membersTitle} />
+        <section className="space-y-3" data-testid="facet-artists">
+          <SectionHeader
+            title={model.membersTitle}
+            subtitle={showsFilter ? t("facet.filter.allTime") : undefined}
+            action={
+              showsFilter ? (
+                <SegmentedControl<FacetArtistFilter>
+                  items={filterItems}
+                  value={filter}
+                  onValueChange={setChosen}
+                  as="radio"
+                  size="sm"
+                  label={t("facet.filter.label")}
+                />
+              ) : undefined
+            }
+          />
           <MediaGrid density="compact">
-            {members.map((entry, index) => (
+            {members.map((entry) => (
               <EntityCard
                 key={entry.artistId}
                 title={entry.name}
@@ -394,7 +474,11 @@ function FacetReviewPage({
                 shape="circle"
                 compact
                 layout="grid"
-                cover={{ src: IMAGE_SAMPLES[index % IMAGE_SAMPLES.length] }}
+                cover={{
+                  src: IMAGE_SAMPLES[
+                    model.members.indexOf(entry) % IMAGE_SAMPLES.length
+                  ],
+                }}
                 openLabel={`Open ${entry.name}`}
                 onOpen={() => onEvent(`Open ${entry.name}`)}
               />
@@ -434,6 +518,7 @@ function Scene() {
   const [data, setData] = useState<Data>("full");
   const [artwork, setArtwork] = useState<Artwork>("cover");
   const [mosaicArtists, setMosaicArtists] = useState<MosaicArtists>("4");
+  const [listening, setListening] = useState<Listening>("played");
   const [event, setEvent] = useState("No action yet");
 
   const model = useMemo(() => {
@@ -454,7 +539,7 @@ function Scene() {
       <PageHeader
         title="Scene and label pages"
         eyebrow="1BF · Facet pages"
-        subtitle="Actual FacetHeroView, FacetBackdropView, GenreTileView and page model with fixture data. Local actions, no API calls. The listening line and heard filter are phase 3 and not shown."
+        subtitle="Actual FacetHeroView, FacetBackdropView, GenreTileView, FacetListeningLine and page model with fixture data. The Heard filter is mirrored. Local actions, no API calls."
       />
       <div className="flex flex-wrap items-end gap-4">
         <FormField label="Page">
@@ -522,14 +607,32 @@ function Scene() {
             />
           )}
         </FormField>
+        <FormField label="Listening">
+          {(props) => (
+            <SegmentedControl
+              {...props}
+              label="Listening"
+              as="radio"
+              value={listening}
+              onValueChange={(value) => setListening(value as Listening)}
+              items={[
+                { value: "played", label: "Played" },
+                { value: "all-heard", label: "All heard" },
+                { value: "none", label: "No plays" },
+              ]}
+            />
+          )}
+        </FormField>
       </div>
       <output aria-live="polite" aria-label="Fixture event">
         {event}
       </output>
       <FacetReviewPage
+        key={`${kind}-${data}`}
         model={model}
         artwork={artwork}
         mosaicArtists={mosaicArtists}
+        listening={listening}
         onEvent={setEvent}
       />
     </main>

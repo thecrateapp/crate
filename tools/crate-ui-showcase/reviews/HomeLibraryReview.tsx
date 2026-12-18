@@ -62,7 +62,11 @@ const KICKER_KEY = {
   label: "facet.kind.label",
 } as const;
 
-/** Fixture shaped like `facet_map`: genres, scenes and labels interleaved by rank. */
+/**
+ * Fixture shaped like `facet_map`: genres, scenes and labels interleaved by
+ * rank. The scenes after Madchester are near ones (`reason: "near"`): scenes
+ * next to what the user plays, which carry a "Near what you play" kicker.
+ */
 const FACET_MAP: FacetTileData[] = [
   facetTile("genre", "Hardcore", 12, { cover: 0 }),
   facetTile("scene", "London hardcore", 5, { artists: [1, 2] }),
@@ -71,13 +75,13 @@ const FACET_MAP: FacetTileData[] = [
   facetTile("scene", "Madchester", 23, { cover: 1 }),
   facetTile("label", "Factory Records", 9, { cover: 2 }),
   facetTile("genre", "Shoegaze", 6, { artists: [0, 1] }),
-  facetTile("scene", "Krautrock", 8, { artists: [0, 1, 2, 3] }),
+  facetTile("scene", "Krautrock", 8, { artists: [0, 1, 2, 3], reason: "near" }),
   facetTile("label", "Heavenly", 0),
   facetTile("genre", "Noise rock", 0),
-  facetTile("scene", "Riot grrrl", 7, { artists: [2] }),
+  facetTile("scene", "Riot grrrl", 7, { artists: [2], reason: "near" }),
   facetTile("label", "Sub Pop", 11, { cover: 3 }),
   facetTile("genre", "An unusually long genre name that must stay readable", 3),
-  facetTile("scene", "Bergen", 2, { artists: [0, 3] }),
+  facetTile("scene", "Bergen", 2, { artists: [0, 3], reason: "near" }),
 ];
 
 /**
@@ -138,7 +142,12 @@ function FacetMapReview({
           <FacetTileReview
             key={`${tile.kind}:${tile.slug}`}
             tile={tile}
-            kicker={t(KICKER_KEY[tile.kind])}
+            kicker={t(
+              // Mirrors facetMapKickerKey in Listen's HomeFacetMap.
+              tile.reason === "near"
+                ? "home.facetMap.near"
+                : KICKER_KEY[tile.kind],
+            )}
             onOpen={() => onOpen(tile)}
           />
         ))}
