@@ -627,9 +627,157 @@ def test_a_user_with_plays_and_no_state_is_built_at_the_current_version(pg_db):
         )
     assert _facet_marker() is None
 
-    # The sweep skips such a user; the first refresh (or dashboard open) builds it.
+    # The sweep queues such a user (it has raw plays); any refresh builds it.
     assert _pending()
     refresh_user_listening_aggregates(1)
 
     assert _facet_marker() == FACET_STATS_VERSION
+    assert not _pending()
+
+
+# Facet-only fast path: the backfill and membership edits rebuild just the
+# scene/label rollups when nothing else about the user is stale.
+
+
+def _fast_refresh(user_id: int = 1) -> dict:
+    from crate.db.repositories.user_library_aggregate_runner import (
+        refresh_user_listening_or_facets,
+    )
+
+    return refresh_user_listening_or_facets(user_id)
+
+
+def _forbid_full_refresh(monkeypatch) -> None:
+    def forbidden(*args, **kwargs):
+        raise AssertionError("the facet-only path must not rebuild other tables")
+
+    for name in ("_rebuild_days", "_rebuild_sessions", "_rebuild_window_stats"):
+        monkeypatch.setattr(
+            f"crate.db.jobs.user_listening_projections.{name}", forbidden
+        )
+
+
+def test_facet_only_rebuild_matches_a_full_rebuild(pg_db, monkeypatch):
+    from crate.db.jobs.user_listening_projections import FACET_STATS_VERSION
+    from crate.db.repositories.entities import assign_artist
+
+    _set_timezone("Europe/Madrid")
+    seed_listening_history(events=400, days=120)
+    seed_stats_facets()
+    recompute_user_listening_aggregates(1)
+    before = _snapshot()
+    # A membership edit after the last build: the marker drops to 0.
+    (birds,) = _artist_ids("Birds In Row")
+    assign_artist("scene", birds, "boston-hardcore", source="manual")
+    assert _facet_marker() == 0
+
+    with monkeypatch.context() as patched:
+        _forbid_full_refresh(patched)
+        result = _fast_refresh()
+
+    assert result["mode"] == "facets"
+    assert _facet_marker() == FACET_STATS_VERSION
+    fast = _snapshot()
+    # Nothing but the two rollups changed.
+    for table in _TABLES:
+        if table not in ("user_scene_stats", "user_label_stats"):
+            assert fast[table] == before[table], table
+    assert fast["user_scene_stats"] != before["user_scene_stats"]
+
+    recompute_user_listening_aggregates(1)
+    assert _snapshot() == fast
+
+
+def test_facet_only_rebuild_sets_the_marker_for_a_legacy_user(pg_db, monkeypatch):
+    from crate.db.jobs.user_listening_projections import FACET_STATS_VERSION
+
+    seed_listening_history(events=100, days=60)
+    seed_stats_facets()
+    recompute_user_listening_aggregates(1)
+    built = _snapshot()
+    # Built before migration 185: no rollup rows, marker at the default.
+    with transaction_scope() as session:
+        session.execute(text("DELETE FROM user_scene_stats"))
+        session.execute(text("DELETE FROM user_label_stats"))
+    _clear_facet_marker()
+
+    with monkeypatch.context() as patched:
+        _forbid_full_refresh(patched)
+        assert _fast_refresh()["mode"] == "facets"
+
+    assert _snapshot() == built
+    assert _facet_marker() == FACET_STATS_VERSION
+    assert not _pending()
+
+
+def test_dirty_days_take_the_full_refresh(pg_db):
+    _set_timezone("UTC")
+    history = seed_listening_history(events=100, days=60)
+    recompute_user_listening_aggregates(1)
+    _clear_facet_marker()
+    _play(pg_db, history.track_ids[0], _recent(1))
+
+    assert _fast_refresh()["mode"] == "incremental"
+    assert not _pending()
+
+
+def test_a_timezone_change_takes_the_full_rebuild(pg_db):
+    _set_timezone("UTC")
+    seed_listening_history(events=100, days=60)
+    recompute_user_listening_aggregates(1)
+    _clear_facet_marker()
+    _set_timezone("Europe/Madrid")
+
+    assert _fast_refresh()["mode"] == "rebuild"
+    assert not _pending()
+
+
+def test_no_state_row_takes_the_full_rebuild(pg_db):
+    seed_listening_history(events=100, days=60)
+    assert _facet_marker() is None
+
+    assert _fast_refresh()["mode"] == "rebuild"
+    assert not _pending()
+
+
+def test_a_current_marker_takes_the_full_refresh(pg_db):
+    # Not pending for the marker: a refresh with no dirty day still rolls the
+    # day windows forward, which the facet-only path does not do.
+    seed_listening_history(events=100, days=60)
+    recompute_user_listening_aggregates(1)
+
+    assert _fast_refresh()["mode"] == "incremental"
+
+
+def test_the_refresh_task_takes_the_facet_path_and_announces_once(pg_db, monkeypatch):
+    from crate.worker_handlers.analysis import _handle_refresh_user_listening_stats
+
+    seed_listening_history(events=100, days=60)
+    seed_stats_facets()
+    recompute_user_listening_aggregates(1)
+    _clear_facet_marker()
+    calls: list = []
+    monkeypatch.setattr(
+        "crate.db.domain_events.append_domain_event",
+        lambda event_type, payload, **kwargs: calls.append((event_type, payload)),
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: calls.append(("broadcast", scopes)),
+    )
+    monkeypatch.setattr(
+        "crate.worker_handlers.analysis.emit_progress", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        "crate.worker_handlers.analysis.emit_task_event", lambda *a, **k: None
+    )
+    _forbid_full_refresh(monkeypatch)
+
+    result = _handle_refresh_user_listening_stats("task", {"user_id": 1}, {})
+
+    assert result == {"ok": True, "user_id": 1}
+    assert calls == [
+        ("user.listening_aggregates.updated", {"user_id": 1}),
+        ("broadcast", ("history",)),
+    ]
     assert not _pending()

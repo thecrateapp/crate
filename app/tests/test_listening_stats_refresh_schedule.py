@@ -119,7 +119,7 @@ def _record_refresh_handler(monkeypatch, *, fail: bool = False) -> list:
 
     monkeypatch.setattr(
         "crate.db.repositories.user_library_aggregate_runner."
-        "refresh_user_listening_aggregates",
+        "refresh_user_listening_or_facets",
         _refresh,
     )
     monkeypatch.setattr(

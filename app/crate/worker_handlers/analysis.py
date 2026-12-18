@@ -211,7 +211,7 @@ def _handle_refresh_user_listening_stats(
     from crate.db.domain_events import append_domain_event
     from crate.db.repositories.tasks import release_task_dedup_key
     from crate.db.repositories.user_library_aggregate_runner import (
-        refresh_user_listening_aggregates,
+        refresh_user_listening_or_facets,
     )
 
     user_id = int(params.get("user_id") or 0)
@@ -226,7 +226,10 @@ def _handle_refresh_user_listening_stats(
     emit_progress(task_id, p, force=True)
     # Enqueues the instance rollup rebuild for the refreshed days in the same
     # transaction, so the task exists exactly when the new days are committed.
-    refresh_user_listening_aggregates(user_id)
+    # A user pending only on the facet marker (backfill, membership edit)
+    # rebuilds just the scene/label rollups; either way the event below and
+    # the history invalidation go out once.
+    refresh_user_listening_or_facets(user_id)
     append_domain_event(
         "user.listening_aggregates.updated",
         {"user_id": user_id},

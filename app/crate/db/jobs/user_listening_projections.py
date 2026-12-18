@@ -655,6 +655,60 @@ def refresh_user_listening_projections(session, user_id: int) -> dict:
     }
 
 
+def rebuild_user_facet_stats_only(session, user_id: int) -> dict | None:
+    """Rebuild only the scene/label rollups when only they are stale.
+
+    The backfill and stored membership edits leave a user pending solely on
+    ``facet_stats_version``. A full refresh rewrites every window of every
+    stats table (seconds for a heavy listener) to redo ~150 ms of rollups;
+    this path reruns ``_rebuild_facet_stats`` from the user's current
+    ``user_artist_stats`` and sets the marker, under the same per-user lock.
+
+    It applies only when the state row exists, its timezone is the user's,
+    the marker is behind and no day is dirty, so ``user_artist_stats`` is as
+    fresh as the last refresh left it. Otherwise it returns ``None`` and the
+    caller runs the full refresh in the same transaction. Unlike a refresh it
+    does not roll the day windows forward; readers already expire stale
+    90-day rows.
+    """
+    _lock_user_projections(session, user_id)
+    tz = user_listening_timezone(session, user_id)
+    state = session.execute(
+        text(
+            """
+            SELECT timezone, facet_stats_version,
+                   EXISTS (
+                       SELECT 1 FROM user_listening_dirty_days
+                       WHERE user_id = :user_id
+                   ) AS dirty
+            FROM user_listening_projection_state
+            WHERE user_id = :user_id
+            FOR UPDATE
+            """
+        ),
+        {"user_id": user_id},
+    ).one_or_none()
+    if (
+        state is None
+        or state.timezone != tz
+        or state.dirty
+        or state.facet_stats_version >= FACET_STATS_VERSION
+    ):
+        return None
+    _rebuild_facet_stats(session, user_id)
+    session.execute(
+        text(
+            """
+            UPDATE user_listening_projection_state
+            SET facet_stats_version = :facet_version
+            WHERE user_id = :user_id
+            """
+        ),
+        {"user_id": user_id, "facet_version": FACET_STATS_VERSION},
+    )
+    return {"mode": "facets", "timezone": tz, "days": [], "keys": {}, "full": False}
+
+
 def users_with_dirty_listening_days(session) -> list[int]:
     return list(
         session.execute(
@@ -842,6 +896,7 @@ __all__ = [
     "FACET_STATS_VERSION",
     "mark_artist_listeners_facets_stale",
     "mark_entity_listeners_facets_stale",
+    "rebuild_user_facet_stats_only",
     "users_pending_facet_backfill",
     "users_with_dirty_listening_days",
     "SESSION_GAP_MINUTES",
