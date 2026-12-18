@@ -23,6 +23,7 @@ from crate.db.home_builders import (
 from crate.db.home_context import (
     get_cached_home_context,
     merged_artists_from_context,
+    plays_by_artist,
     recent_releases_from_context,
 )
 from crate.db.home_builder_global_recommendations import (
@@ -33,6 +34,7 @@ from crate.db.home_builder_global_recommendations import (
     merge_suggested_albums,
 )
 from crate.db.home_album_surfaces import merge_upcoming_albums
+from crate.db.home_facet_map import build_facet_map
 from crate.db.home_personalized_collections import (
     get_home_favorite_artists,
     get_home_recently_played,
@@ -42,6 +44,13 @@ from crate.db.releases import get_new_releases
 
 
 log = logging.getLogger(__name__)
+
+# Home context limits of the discovery payload (and of the facet-map section).
+_PAYLOAD_CONTEXT_LIMITS = {
+    "top_artist_limit": 28,
+    "top_album_limit": 12,
+    "top_genre_limit": 8,
+}
 
 
 def _build_home_recommended_tracks(
@@ -92,6 +101,22 @@ def _global_home_track_rows(context: dict, *, limit: int) -> list[dict]:
 
 
 def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | None:
+    if section_id == "facet-map":
+        items = _snapshot_facet_map(user_id)
+        if items is None:
+            # No Home snapshot yet: build from the Home payload's context only, so
+            # "View all" ranks like the Home rail and skips the wider context below.
+            payload_context = get_cached_home_context(
+                user_id, **_PAYLOAD_CONTEXT_LIMITS
+            )
+            items = _safe_facet_map(user_id, payload_context)
+        return {
+            "id": section_id,
+            "title": "Your map",
+            "subtitle": "Genres, scenes and labels you listen to",
+            "items": items[:limit],
+        }
+
     context = get_cached_home_context(
         user_id,
         top_artist_limit=max(limit * 2, 28),
@@ -128,6 +153,7 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
                 global_track_rows=_global_home_track_rows(
                     context, limit=max(limit * 8, 64)
                 ),
+                plays_by_artist=plays_by_artist(context),
             ),
         }
 
@@ -201,6 +227,44 @@ def get_home_section(user_id: int, section_id: str, limit: int = 42) -> dict | N
     return None
 
 
+def _snapshot_facet_map(user_id: int) -> list[dict] | None:
+    """The facet map of the warm per-user Home snapshot, or None when there is none.
+
+    Reads (and never builds) the snapshot, so a warm "View all" runs no facet reads.
+    """
+    # home_discovery_surface imports this module (through home_personalized_sections).
+    from crate.db.home_discovery_surface import get_home_discovery_snapshot
+
+    try:
+        payload = get_home_discovery_snapshot(user_id)
+    except Exception:
+        log.warning(
+            "Home snapshot unavailable for the facet map of user %s",
+            user_id,
+            exc_info=True,
+        )
+        return None
+    snapshot = payload.get("snapshot") if isinstance(payload, dict) else None
+    items = payload.get("facet_map") if isinstance(payload, dict) else None
+    if not isinstance(snapshot, dict) or snapshot.get("pending"):
+        return None
+    # A snapshot built before the facet map existed has no key: build instead.
+    return list(items) if isinstance(items, list) else None
+
+
+def _safe_facet_map(user_id: int, context: dict) -> list[dict]:
+    # Home stays useful without the map, so a failure here only empties it.
+    try:
+        return build_facet_map(context)
+    except Exception:
+        log.warning(
+            "Home facet map failed for user %s; leaving it empty",
+            user_id,
+            exc_info=True,
+        )
+        return []
+
+
 def _precomputed_new_arrivals_mix(
     user_id: int,
     *,
@@ -225,9 +289,7 @@ def _precomputed_new_arrivals_mix(
 
 
 def build_home_discovery_payload(user_id: int) -> dict:
-    context = get_cached_home_context(
-        user_id, top_artist_limit=28, top_album_limit=12, top_genre_limit=8
-    )
+    context = get_cached_home_context(user_id, **_PAYLOAD_CONTEXT_LIMITS)
     top_albums = context["top_albums"]
     followed_names_lower = context["followed_names_lower"]
     followed = context["followed"]
@@ -269,6 +331,7 @@ def build_home_discovery_payload(user_id: int) -> dict:
         recent_releases=recent_releases,
         precomputed_mixes=precomputed_mixes,
         global_track_rows=global_track_rows,
+        plays_by_artist=plays_by_artist(context),
     )
     merged_artists = merged_artists_from_context(context)
     discovery_artists = _build_core_discovery_artists(
@@ -297,6 +360,7 @@ def build_home_discovery_payload(user_id: int) -> dict:
         "upcoming": _build_home_upcoming(
             user_id, lookup_limit=120, item_limit=12, followed=followed
         ),
+        "facet_map": _safe_facet_map(user_id, context),
     }
 
 

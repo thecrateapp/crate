@@ -79,6 +79,16 @@ export interface FacetContextTile {
   mosaicArtistIds: number[];
 }
 
+/** A genre, scene or label tile as the API returns it. */
+export interface FacetTileData {
+  kind: FacetPageKind;
+  slug: string;
+  name: string;
+  artist_count: number;
+  cover_url: string | null;
+  top_artist_ids: number[];
+}
+
 export interface FacetMember {
   artistId: number;
   slug: string | null;

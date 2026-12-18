@@ -47,6 +47,8 @@ func TestHomeDiscoveryHTTPPayload(t *testing.T) {
 	assert.True(t, ok, "listening_history default missing: %#v", payload["listening_history"])
 	_, ok = payload["upcoming_albums"].([]any)
 	assert.True(t, ok, "upcoming_albums default missing: %#v", payload["upcoming_albums"])
+	_, ok = payload["facet_map"].([]any)
+	assert.True(t, ok, "facet_map default missing: %#v", payload["facet_map"])
 
 	mixes := payload["custom_mixes"].([]any)
 	card := mixes[0].(map[string]any)

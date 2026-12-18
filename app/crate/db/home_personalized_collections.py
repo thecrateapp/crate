@@ -31,6 +31,7 @@ from crate.db.home_builder_global_recommendations import (
 from crate.db.home_context import (
     get_cached_home_context,
     merged_artists_from_context,
+    plays_by_artist,
     recent_releases_from_context,
 )
 from crate.db.queries.global_catalog import get_global_radio_seed_tracks
@@ -66,7 +67,10 @@ def get_home_mix(
         recent_releases=recent_releases,
         # Only facet mixes need the facet profile read; skip it for every other mix.
         facet_seeds=(
-            _facet_mix_seeds(context["interest_artists_lower"])
+            _facet_mix_seeds(
+                context["interest_artists_lower"],
+                plays_by_artist=plays_by_artist(context),
+            )
             if mix_id.startswith("facet-")
             else None
         ),
@@ -228,6 +232,7 @@ def get_home_mixes(user_id: int) -> list[dict]:
         mix_count=8,
         recent_releases=recent_releases,
         global_track_rows=_global_home_track_rows(ctx, limit=64),
+        plays_by_artist=plays_by_artist(ctx),
     )
 
 

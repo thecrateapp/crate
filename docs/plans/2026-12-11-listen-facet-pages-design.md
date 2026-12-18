@@ -1,7 +1,7 @@
 # Listen genre, scene and label pages, Home and Explore rails, listening history
 
-Status: implemented in phase 1 on branch `feat/listen-facet-pages` (PR pending); phases 2 and 3 are
-not implemented. The visual reference is the standalone
+Status: phase 1 implemented on branch `feat/listen-facet-pages`; phase 2 (section 4)
+implemented on branch `feat/listen-facet-map`; phase 3 is not implemented. The visual reference is the standalone
 mockup `tools/design-system-preview/review-1bf-facet-pages.html` (scene and label, desktop and mobile).
 This continues "phase 2" of `2026-12-08-scene-label-entities-design.md`.
 
@@ -107,29 +107,56 @@ Still no schema change (`app/tests/test_entity_related_enrichment.py`).
   components are Listen-local, so, as with the 1BC precedent, they need no catalogue entry or hash.
 - i18n: all new strings in the seven catalogs, with plural forms.
 
-## 4. Phase 2: Home and Explore rails
+## 4. Phase 2: Home and Explore rails (implemented)
 
-### 4.1 Home: one mixed rail
+### 4.1 Home: "Your map"
 
-One rail, "Your map" (final name to settle), with a chip per kind (all, genres, scenes, labels).
-It sits in the per-user `home:discovery` snapshot as a new `facet_map` key, so it refreshes on the
-same projector events as the rest of Home.
+One rail, "Your map", with a chip per kind (All, Genres, Scenes, Labels; a kind with no tile has no
+chip, and a single kind shows no chip row). It sits in the per-user `home:discovery` snapshot as a
+`facet_map` key, so it refreshes on the same projector events as the rest of Home. The rail shows
+twelve tiles on All and every tile of a kind on that chip; "View all" opens the section detail.
 
 Registration path (there is no registry; four places): the payload builder
 (`build_home_discovery_payload`), the cold payload, the response schema (`HomeDiscoveryResponse`) and
-Listen's `HomeSectionId` plus a component. Add a section detail (`/api/me/home/sections/facet-map`)
-for the "see all" view.
+Listen's `HomeSectionId` plus a component (`HomeFacetMap`). The section detail is
+`/api/me/home/sections/facet-map`; the detail view requests `limit=42` and the server caps this
+section at 24.
+
+Source, while the per-user rollups do not exist (phase 3): the user's top 40 interest artists,
+weighted by their plays in the last 90 days, give the scenes and labels (the weight of an entity is the
+sum over its artists of `max(plays, 1)`, so a followed artist never played still counts once);
+the genres come from the user's `mix_seed_genres`. The server returns up to 8 tiles per kind,
+interleaved genre, scene, label by rank (a round robin), and the All chip shows the first twelve.
+Genre tiles that resolve to a canonical genre slug open the genre page locally.
 
 ### 4.2 Explore
 
-Two sections under the genre grid: scenes and labels. Only reviewed entities with at least a minimum
-number of artists appear; the section hides itself when empty.
+Two sections after the genre rooms, Scenes and Labels, as room tiles. Only reviewed entities with at
+least 3 artists appear, the top 8 per kind by artist count, and a section with no entity renders nothing
+(no heading). They arrive as `scenes` and `labels` in the Explore bundle (`/api/browse/explore-page`)
+and use the same tile as the facet pages and the Home rail (`FacetTile`).
 
 ### 4.3 Facet mixes
 
-`_facet_mix_seeds` counts the user's 40 top artists without weighting by plays and keeps 3. Weight by
-plays (90 days) and keep the current limit. Facet mixes appear among the generic mixes today and
-Listen has no type for them; the new rail links to the same mixes.
+`_facet_mix_seeds` weights the user's 40 top artists by their plays in the last 90 days and keeps the
+same limit (3). The link from the rail to a facet mix is deferred: facet mixes appear among the
+generic mixes and Listen has no type for them, so a tile opens its page, not a mix.
+
+### 4.4 Review and known limits
+
+The review scenes are `Reviews/1BC/Explore and browse` (Scene and label rooms group) and
+`Reviews/1BB/Home and Library` (Your map group), on both hosts; their specs run at 375 and 1200 px.
+Review hosts do not resolve Listen's `@/` alias, so the scenes mirror `FacetTile`, `FacetRooms` and
+`FacetMapSection` with the real views (`GenreTileView`, `FacetBackdropView`) and fixture photos.
+
+- A genre tile that resolves through the local fallback to a canonical genre slug opens only the
+  strongest raw genre of that canonical group, not the whole group.
+- A genre tile may carry 0 artists (the count line is then hidden).
+- `EXPLAIN ANALYZE` of the facet-map and explore tile queries on the production-size dataset is
+  pending.
+- Phase 3 swaps the Home source for `user_scene_stats` and `user_label_stats` (section 6.1), with
+  the same payload shape.
+- The 6.3 "near what you hear" half is phase 3.
 
 ## 5. Admin cover for scenes and labels (resolved)
 
@@ -196,7 +223,7 @@ Known limits:
 
 ## 8. Risks
 
-- Mosaic needs member artist photos; a scene whose artists have none falls back to no image.
+- Mosaic needs member artist photos; a scene whose artists have none shows the empty mosaic cells described in 7.1 (a known limit, with a follow-up) rather than a placeholder image.
 - `user_*_stats` rebuild cost grows with two more rollups; measure on the production-size dataset
   before merging phase 3.
 - The artist-name bridge breaks on renamed artists; it is the existing behaviour of every rollup.

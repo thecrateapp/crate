@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
-import { buildFacetPageModel } from "./facet-page-model";
+import { buildFacetPageModel, toFacetTileData } from "./facet-page-model";
 import type { LabelDetail, SceneDetail } from "./facet-types";
 
 const t = ((key: string, params?: Record<string, unknown>) =>
@@ -404,5 +404,35 @@ describe("buildFacetPageModel", () => {
     expect(model.members).toEqual([
       { artistId: 8, slug: null, name: "Bare", albumCount: null },
     ]);
+  });
+});
+
+describe("toFacetTileData", () => {
+  const tile = {
+    kind: "scene" as const,
+    slug: "madchester",
+    name: "Madchester",
+    relation: "facet.context.inside",
+    href: "/scenes/madchester",
+    artistCount: 12,
+    coverUrl: "/api/scenes/madchester/cover",
+    mosaicArtistIds: [1, 2],
+  };
+
+  it("maps a context tile onto the API tile shape", () => {
+    expect(toFacetTileData(tile)).toEqual({
+      kind: "scene",
+      slug: "madchester",
+      name: "Madchester",
+      artist_count: 12,
+      cover_url: "/api/scenes/madchester/cover",
+      top_artist_ids: [1, 2],
+    });
+  });
+
+  it("reads a missing artist count as 0", () => {
+    expect(toFacetTileData({ ...tile, artistCount: null }).artist_count).toBe(
+      0,
+    );
   });
 });

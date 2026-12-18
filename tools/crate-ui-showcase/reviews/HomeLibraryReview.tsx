@@ -2,15 +2,22 @@ import { EntityCard } from "@crate/ui/domain/entity/EntityCard";
 import { useState } from "react";
 import i18next from "i18next";
 import ICU from "i18next-icu";
-import { I18nextProvider, initReactI18next } from "react-i18next";
+import {
+  I18nextProvider,
+  initReactI18next,
+  useTranslation,
+} from "react-i18next";
 import english from "../../../app/listen/src/i18n/catalogs/en.json";
-import { HomeGreeting } from "../../../app/listen/src/components/home/HomeGreeting";
 import { HeroActions } from "../../../app/listen/src/components/home/HomeHeroActions";
 import { LibrarySection } from "../../../app/listen/src/components/library/LibrarySection";
 import { LibraryContributionRow } from "../../../app/listen/src/components/library/LibraryContributionRow";
 import { ContributionWithdrawDialog } from "../../../app/listen/src/components/library/ContributionWithdrawDialog";
 import { LibraryBandcampHeader } from "../../../app/listen/src/pages/LibraryBandcampHeader";
 import { CrateIndexGrid } from "../../../app/listen/src/components/crates/CrateIndexGrid";
+import type { FacetTileData } from "../../../app/listen/src/components/facet/facet-types";
+import { facetPagePath } from "../../../app/listen/src/lib/facet-routes";
+import { MediaRail, SectionHeader } from "@crate/ui/domain/lists";
+import { SegmentedControl } from "@crate/ui/primitives/SegmentedControl";
 import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
@@ -27,6 +34,7 @@ import {
   SelectItem,
 } from "@crate/ui/shadcn/select";
 import { IMAGE_SAMPLES } from "../fixtures/image-identity";
+import { FacetTileReview, facetTile } from "./FacetTileReview";
 
 const i18n = i18next.createInstance();
 void i18n
@@ -41,6 +49,104 @@ void i18n
   });
 
 type ReadState = "ready" | "loading" | "error" | "empty";
+
+type FacetMapChip = "all" | FacetTileData["kind"];
+type MapData = "full" | "genres-only" | "empty";
+
+/** Same cap as Listen's FACET_MAP_RAIL_LIMIT: the All chip shows twelve. */
+const FACET_MAP_RAIL_LIMIT = 12;
+const KINDS: readonly FacetTileData["kind"][] = ["genre", "scene", "label"];
+const KICKER_KEY = {
+  genre: "genre.kind",
+  scene: "facet.kind.scene",
+  label: "facet.kind.label",
+} as const;
+
+/** Fixture shaped like `facet_map`: genres, scenes and labels interleaved by rank. */
+const FACET_MAP: FacetTileData[] = [
+  facetTile("genre", "Hardcore", 12, { cover: 0 }),
+  facetTile("scene", "London hardcore", 5, { artists: [1, 2] }),
+  facetTile("label", "Dais Records", 4, { artists: [3, 0, 1, 2] }),
+  facetTile("genre", "Post-punk", 9, { artists: [1, 2, 3] }),
+  facetTile("scene", "Madchester", 23, { cover: 1 }),
+  facetTile("label", "Factory Records", 9, { cover: 2 }),
+  facetTile("genre", "Shoegaze", 6, { artists: [0, 1] }),
+  facetTile("scene", "Krautrock", 8, { artists: [0, 1, 2, 3] }),
+  facetTile("label", "Heavenly", 0),
+  facetTile("genre", "Noise rock", 0),
+  facetTile("scene", "Riot grrrl", 7, { artists: [2] }),
+  facetTile("label", "Sub Pop", 11, { cover: 3 }),
+  facetTile("genre", "An unusually long genre name that must stay readable", 3),
+  facetTile("scene", "Bergen", 2, { artists: [0, 3] }),
+];
+
+/**
+ * Mirrors Home's FacetMapSection: a "Your map" rail with All, Genres, Scenes
+ * and Labels chips (only the kinds present), twelve tiles on All, and view all.
+ * The real section needs Listen's `@/` alias, `/api` photo URLs and routing, so
+ * the review mounts the same views with fixture photos and local callbacks.
+ */
+function FacetMapReview({
+  items,
+  onOpen,
+  onViewAll,
+}: {
+  items: FacetTileData[];
+  onOpen: (tile: FacetTileData) => void;
+  onViewAll: () => void;
+}) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState<FacetMapChip>("all");
+  const kinds = KINDS.filter((kind) =>
+    items.some((tile) => tile.kind === kind),
+  );
+  const active: FacetMapChip =
+    selected !== "all" && kinds.includes(selected) ? selected : "all";
+  const visible =
+    active === "all"
+      ? items.slice(0, FACET_MAP_RAIL_LIMIT)
+      : items.filter((tile) => tile.kind === active);
+
+  if (!items.length) return null;
+
+  return (
+    <section className="space-y-4" data-testid="facet-map">
+      <SectionHeader
+        title={t("home.facetMap.title")}
+        subtitle={t("home.facetMap.subtitle")}
+        actionLabel={t("common.viewAll")}
+        onAction={onViewAll}
+      />
+      {kinds.length > 1 ? (
+        <SegmentedControl<FacetMapChip>
+          items={[
+            { value: "all", label: t("home.facetMap.chips.all") },
+            ...kinds.map((kind) => ({
+              value: kind as FacetMapChip,
+              label: t(`home.facetMap.chips.${kind}`),
+            })),
+          ]}
+          value={active}
+          onValueChange={setSelected}
+          as="radio"
+          size="sm"
+          label={t("home.facetMap.title")}
+        />
+      ) : null}
+      <MediaRail fit="columns">
+        {visible.map((tile) => (
+          <FacetTileReview
+            key={`${tile.kind}:${tile.slug}`}
+            tile={tile}
+            kicker={t(KICKER_KEY[tile.kind])}
+            onOpen={() => onOpen(tile)}
+          />
+        ))}
+      </MediaRail>
+    </section>
+  );
+}
+
 export function HomeLibraryExamples() {
   const [following, setFollowing] = useState(false);
   const [event, setEvent] = useState("No action yet");
@@ -48,19 +154,13 @@ export function HomeLibraryExamples() {
   const [withdraw, setWithdraw] = useState(false);
   const [pending, setPending] = useState(false);
   const [removed, setRemoved] = useState(false);
+  const [mapData, setMapData] = useState<MapData>("full");
   return (
     <I18nextProvider i18n={i18n}>
       <div className="space-y-10">
-        <FormField
-          kind="group"
-          label="Home · greeting and conventional hero actions"
-        >
+        <FormField kind="group" label="Home · conventional hero actions">
           {(group) => (
             <div {...group} role="group">
-              <HomeGreeting
-                greeting="Good evening, Alex"
-                date="Monday, October 19"
-              />
               <HeroActions
                 hero={{ name: "Chelsea Wolfe" }}
                 following={following}
@@ -69,6 +169,39 @@ export function HomeLibraryExamples() {
                   setFollowing(!following);
                   setEvent("Follow state changed");
                 }}
+              />
+            </div>
+          )}
+        </FormField>
+        <FormField
+          kind="group"
+          label="Your map · genres, scenes and labels drawn from what you play"
+        >
+          {(group) => (
+            <div {...group} role="group" className="space-y-4">
+              <SegmentedControl
+                as="radio"
+                size="sm"
+                label="Map data"
+                value={mapData}
+                onValueChange={(value) => setMapData(value as MapData)}
+                items={[
+                  { value: "full", label: "Full" },
+                  { value: "genres-only", label: "Genres only" },
+                  { value: "empty", label: "Empty" },
+                ]}
+              />
+              <FacetMapReview
+                key={mapData}
+                items={
+                  mapData === "full"
+                    ? FACET_MAP
+                    : mapData === "genres-only"
+                      ? FACET_MAP.filter((tile) => tile.kind === "genre")
+                      : []
+                }
+                onOpen={(tile) => setEvent(facetPagePath(tile.kind, tile.slug))}
+                onViewAll={() => setEvent("Open /home/sections/facet-map")}
               />
             </div>
           )}

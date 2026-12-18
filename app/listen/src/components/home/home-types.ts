@@ -2,6 +2,7 @@ import type { TrackMediaMetadata } from "../../lib/track-media-metadata";
 import type { PlaylistArtworkTrack } from "@crate/ui/domain/playlists/PlaylistArtwork";
 import type { ArtistHeroArtworkBounds } from "@crate/ui/domain/ArtistHeroFrame";
 import type { GenreProfileItem } from "@crate/ui/domain/genres/GenrePill";
+import type { FacetTileData } from "../facet/facet-types";
 import type {
   ArtistHeroCompositionView,
   HomeHeroSurfaces,
@@ -373,6 +374,8 @@ export interface HomeDiscoveryPayload {
   radio_stations: HomeRadioStation[];
   favorite_artists: HomeFavoriteArtist[];
   essentials: HomeGeneratedPlaylistSummary[];
+  /** Genres, scenes and labels ranked for the user, interleaved by kind. */
+  facet_map?: FacetTileData[];
   listening_history?: HomeListeningHistoryCard[];
   recent_global_artists?: GlobalArtist[];
   upcoming?: HomeUpcomingResponse;
@@ -403,7 +406,8 @@ export type HomeSectionId =
   | "recommended-tracks"
   | "radio-stations"
   | "favorite-artists"
-  | "core-tracks";
+  | "core-tracks"
+  | "facet-map";
 
 interface HomeSectionBase<TId extends HomeSectionId, TItems> {
   id: TId;
@@ -420,4 +424,5 @@ export type HomeSectionDetailPayload =
   | HomeSectionBase<"recommended-tracks", HomeRecommendedTrack>
   | HomeSectionBase<"radio-stations", HomeRadioStation>
   | HomeSectionBase<"favorite-artists", HomeFavoriteArtist>
-  | HomeSectionBase<"core-tracks", HomeGeneratedPlaylistSummary>;
+  | HomeSectionBase<"core-tracks", HomeGeneratedPlaylistSummary>
+  | HomeSectionBase<"facet-map", FacetTileData>;

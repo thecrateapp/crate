@@ -85,6 +85,7 @@ def _cold_home_payload(user_id: int) -> dict:
         "recent_global_artists": [],
         "replay": {"items": []},
         "upcoming": [],
+        "facet_map": [],
         "snapshot": {
             "scope": "home:discovery",
             "subject_key": str(user_id),

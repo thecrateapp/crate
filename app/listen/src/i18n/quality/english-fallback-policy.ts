@@ -148,6 +148,7 @@ export const COMPLETED_ENGLISH_FALLBACK_ALLOWLIST = new Set<string>([
   "album.disc",
   "artist.actions.setlist",
   "explore.features.radio.title",
+  "explore.facetRooms.labels.title",
   "explore.moods.names.intense",
   "serverSetup.docsSuffix",
   "userMenu.stats",

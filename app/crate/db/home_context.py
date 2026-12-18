@@ -324,6 +324,16 @@ def _cached_new_releases(limit: int = 250) -> list[dict]:
         return get_new_releases(limit=limit)
 
 
+def plays_by_artist(context: dict) -> dict[str, int]:
+    """Lowercase artist name to 90-day play count from the Home context's top artists."""
+    plays: dict[str, int] = {}
+    for row in context.get("top_artists") or []:
+        name = (row.get("artist_name") or "").lower()
+        if name:
+            plays[name] = int(row.get("play_count") or 0)
+    return plays
+
+
 def merged_artists_from_context(context: dict) -> list[dict]:
     top_artists = context["top_artists"]
     followed = context["followed"]

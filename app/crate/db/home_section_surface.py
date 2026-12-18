@@ -56,6 +56,11 @@ _SECTION_METADATA = {
         "Discovery-forward artist sets, ending with familiar anchors.",
         "essentials",
     ),
+    "facet-map": (
+        "Your map",
+        "Genres, scenes and labels you listen to",
+        "facet_map",
+    ),
 }
 
 

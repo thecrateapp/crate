@@ -48,11 +48,22 @@ class BrowseFiltersResponse(BaseModel):
     formats: list[BrowseFormatFilterOptionResponse] = Field(default_factory=list)
 
 
+class EntityTileResponse(BaseModel):
+    kind: Literal["scene", "label", "genre"]
+    slug: str
+    name: str
+    artist_count: int
+    cover_url: str | None = None
+    top_artist_ids: list[int] = Field(default_factory=list)
+
+
 class BrowseExplorePageResponse(BaseModel):
     filters: BrowseFiltersResponse
     playlists: list[CuratedPlaylistSummaryResponse] = Field(default_factory=list)
     moods: list[MoodPresetResponse] = Field(default_factory=list)
     recent_global_artists: list[dict[str, Any]] = Field(default_factory=list)
+    scenes: list[EntityTileResponse] = Field(default_factory=list)
+    labels: list[EntityTileResponse] = Field(default_factory=list)
 
 
 class GenreProfileResponse(BaseModel):

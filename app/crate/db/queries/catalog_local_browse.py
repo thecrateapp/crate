@@ -42,6 +42,11 @@ def list_local_catalog_genres() -> list[dict]:
 def get_local_catalog_genre_detail(slug: str) -> dict | None:
     detail = get_genre_detail(slug, include_global_entities=False)
     if detail is None:
+        # A canonical taxonomy slug (Home facet map tiles) opens its strongest raw genre.
+        raw_slug = _raw_genre_slug_for_canonical(slug)
+        if raw_slug is not None:
+            detail = get_genre_detail(raw_slug, include_global_entities=False)
+    if detail is None:
         return None
     payload = dict(detail)
     descriptor = get_core_taxonomy_descriptor()
@@ -53,6 +58,27 @@ def get_local_catalog_genre_detail(slug: str) -> dict | None:
     for key in ("artists", "albums", "related_genres", "shows"):
         payload.setdefault(key, [])
     return payload
+
+
+def _raw_genre_slug_for_canonical(slug: str) -> str | None:
+    """The raw genre aliased to taxonomy node ``slug`` with the most artists."""
+    with read_scope() as session:
+        return session.execute(
+            text(
+                """
+                SELECT g.slug
+                FROM genre_taxonomy_nodes tn
+                JOIN genre_taxonomy_aliases gta ON gta.genre_id = tn.id
+                JOIN genres g ON g.slug = gta.alias_slug
+                LEFT JOIN artist_genres ag ON ag.genre_id = g.id
+                WHERE tn.slug = :slug
+                GROUP BY g.slug
+                ORDER BY COUNT(DISTINCT ag.artist_name) DESC, g.slug
+                LIMIT 1
+                """
+            ),
+            {"slug": slug},
+        ).scalar_one_or_none()
 
 
 _LOCAL_DECADE_WHERE = """

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from sqlalchemy import text
@@ -192,15 +193,28 @@ def _daily_rotate_rows(rows: list[dict], user_id: int) -> list[dict]:
 
 
 def _facet_mix_seeds(
-    interest_artists_lower: list[str], *, limit: int = 3
+    interest_artists_lower: list[str],
+    *,
+    limit: int = 3,
+    plays_by_artist: Mapping[str, int] | None = None,
 ) -> list[dict]:
+    """Pick the facets a user's mixes are built from.
+
+    Each artist adds its 90-day plays (at least 1) to a facet's weight, so a scene
+    carried by one heavily played artist outranks one of several barely played
+    artists. Without ``plays_by_artist`` every artist weighs 1: the facet with the
+    most artists wins. The weight orders the seeds and is not part of the result.
+    """
     profiles = get_artist_facets_by_names(interest_artists_lower[:40])
     counts: dict[tuple[str, str], dict] = {}
-    for facets in profiles.values():
+    weights: dict[tuple[str, str], int] = {}
+    for artist_name, facets in profiles.items():
+        artist_weight = max((plays_by_artist or {}).get(str(artist_name).lower(), 0), 1)
         for facet in facets:
             if facet["dimension"] not in ARTIST_FACET_DIMENSIONS:
                 continue
             key = (str(facet["dimension"]), str(facet["slug"]))
+            weights.setdefault(key, 0)
             item = counts.setdefault(
                 key,
                 {
@@ -211,6 +225,7 @@ def _facet_mix_seeds(
                 },
             )
             item["artist_count"] += 1
+            weights[key] += artist_weight
     dimension_order = {
         dimension: index for index, dimension in enumerate(ARTIST_FACET_DIMENSIONS)
     }
@@ -218,7 +233,7 @@ def _facet_mix_seeds(
         counts.values(),
         key=lambda item: (
             dimension_order.get(item["dimension"], 9),
-            -item["artist_count"],
+            -weights[(item["dimension"], item["slug"])],
             str(item["name"]).casefold(),
         ),
     )[:limit]
@@ -554,10 +569,13 @@ def _build_custom_mix_summaries(
     recent_releases: list[dict] | None = None,
     precomputed_mixes: dict[str, tuple[str, str, list[dict]]] | None = None,
     global_track_rows: list[dict] | None = None,
+    plays_by_artist: Mapping[str, int] | None = None,
 ) -> list[dict]:
     custom_mix_ids = ["daily-discovery", "my-new-arrivals"]
     try:
-        facet_seeds = _facet_mix_seeds(interest_artists_lower)
+        facet_seeds = _facet_mix_seeds(
+            interest_artists_lower, plays_by_artist=plays_by_artist
+        )
     except Exception:
         log.exception(
             "Home facet mix seeds failed for user %s; building without facet mixes",

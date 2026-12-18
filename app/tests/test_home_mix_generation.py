@@ -294,7 +294,7 @@ def test_facet_mix_uses_a_registered_tracklist_profile(monkeypatch):
     assert sorted(row["track_id"] for row in tracks) == [1, 2]
 
 
-def _stub_summary_reads(monkeypatch, *, seeds=lambda _names: []):
+def _stub_summary_reads(monkeypatch, *, seeds=lambda _names, **_kwargs: []):
     monkeypatch.setattr(mix_generation, "_facet_mix_seeds", seeds)
     monkeypatch.setattr(mix_generation, "_global_rows_for_mix", lambda _id, _rows: [])
 
@@ -324,7 +324,7 @@ def test_a_failing_mix_is_skipped_and_logged(monkeypatch, caplog):
 
 
 def test_home_mixes_survive_a_failing_facet_seed_read(monkeypatch, caplog):
-    def seeds(_names):
+    def seeds(_names, **_kwargs):
         raise RuntimeError("view unavailable")
 
     _stub_summary_reads(monkeypatch, seeds=seeds)
@@ -361,3 +361,126 @@ def test_a_failing_new_arrivals_mix_is_left_out(monkeypatch, caplog):
         == {}
     )
     assert "Home new arrivals mix failed for user 7" in caplog.text
+
+
+def _facet(dimension: str, slug: str, name: str | None = None) -> dict:
+    return {"dimension": dimension, "slug": slug, "name": name or slug}
+
+
+def _stub_profiles(monkeypatch, profiles: dict[str, list[dict]]):
+    monkeypatch.setattr(
+        mix_generation, "get_artist_facets_by_names", lambda _names: profiles
+    )
+
+
+_SCENE_PROFILES = {
+    "a1": [_facet("scene", "scene-a")],
+    "a2": [_facet("scene", "scene-a")],
+    "a3": [_facet("scene", "scene-a")],
+    "b1": [_facet("scene", "scene-b")],
+}
+
+
+def test_facet_seed_prefers_the_scene_carrying_more_plays(monkeypatch):
+    _stub_profiles(monkeypatch, _SCENE_PROFILES)
+    plays = {"a1": 1, "a2": 1, "a3": 1, "b1": 500}
+
+    seeds = mix_generation._facet_mix_seeds(
+        ["a1", "a2", "a3", "b1"], plays_by_artist=plays
+    )
+
+    assert [seed["slug"] for seed in seeds] == ["scene-b", "scene-a"]
+    assert seeds[0]["artist_count"] == 1
+    assert seeds[1]["artist_count"] == 3
+    assert all("weight" not in seed for seed in seeds)
+
+
+def test_facet_seed_without_plays_matches_the_old_ordering(monkeypatch):
+    _stub_profiles(monkeypatch, _SCENE_PROFILES)
+
+    seeds = mix_generation._facet_mix_seeds(["a1", "a2", "a3", "b1"])
+
+    assert [seed["slug"] for seed in seeds] == ["scene-a", "scene-b"]
+    assert [seed["artist_count"] for seed in seeds] == [3, 1]
+
+
+def test_facet_seed_counts_an_unplayed_artist_as_one_play(monkeypatch):
+    _stub_profiles(monkeypatch, _SCENE_PROFILES)
+
+    seeds = mix_generation._facet_mix_seeds(
+        ["a1", "a2", "a3", "b1"], plays_by_artist={"b1": 2}
+    )
+
+    # a: three artists at the floor of 1 play each = 3; b: 2 plays.
+    assert [seed["slug"] for seed in seeds] == ["scene-a", "scene-b"]
+
+
+def test_facet_seed_keeps_limit_three(monkeypatch):
+    _stub_profiles(
+        monkeypatch,
+        {f"artist-{index}": [_facet("scene", f"scene-{index}")] for index in range(6)},
+    )
+    plays = {f"artist-{index}": index * 10 for index in range(6)}
+
+    seeds = mix_generation._facet_mix_seeds(list(plays), plays_by_artist=plays)
+
+    assert [seed["slug"] for seed in seeds] == ["scene-5", "scene-4", "scene-3"]
+
+
+def test_custom_mix_summaries_pass_the_plays_to_the_facet_seeds(monkeypatch):
+    received: list[object] = []
+
+    def seeds(_names, *, plays_by_artist=None):
+        received.append(plays_by_artist)
+        return []
+
+    _stub_summary_reads(monkeypatch, seeds=seeds)
+    monkeypatch.setattr(
+        mix_generation,
+        "_build_mix_rows",
+        lambda _user_id, *, mix_id, **_kwargs: (mix_id, "d", []),
+    )
+
+    mix_generation._build_custom_mix_summaries(
+        7,
+        mix_seed_genres=[],
+        interest_artists_lower=[],
+        top_genres_lower=[],
+        mix_count=8,
+        plays_by_artist={"stereolab": 9},
+    )
+
+    assert received == [{"stereolab": 9}]
+
+
+def test_facet_mix_detail_resolves_a_seed_chosen_by_play_weight(monkeypatch):
+    from crate.db import home_personalized_collections as collections
+
+    _stub_profiles(monkeypatch, _SCENE_PROFILES)
+    context = {
+        "interest_artists_lower": ["a1", "a2", "a3", "b1"],
+        "top_genres_lower": [],
+        "top_artists": [
+            {"artist_name": "A1", "play_count": 1},
+            {"artist_name": "A2", "play_count": 1},
+            {"artist_name": "A3", "play_count": 1},
+            {"artist_name": "B1", "play_count": 500},
+        ],
+        "followed": [],
+    }
+    monkeypatch.setattr(
+        collections, "get_cached_home_context", lambda *_a, **_k: context
+    )
+    monkeypatch.setattr(collections, "recent_releases_from_context", lambda _c: [])
+    monkeypatch.setattr(collections, "_global_home_track_rows", lambda *_a, **_k: [])
+    resolved: list[object] = []
+
+    def build(_user_id, *, mix_id, facet_seeds=None, **_kwargs):
+        resolved.append(facet_seeds)
+        return ("", "", [])
+
+    monkeypatch.setattr(collections, "_build_mix_rows", build)
+
+    collections.get_home_mix(7, "facet-scene-scene-b")
+
+    assert [seed["slug"] for seed in resolved[-1]] == ["scene-b", "scene-a"]

@@ -157,6 +157,90 @@ describe("Explore", () => {
     expect(screen.queryByText("12 artists indexed")).toBeNull();
   });
 
+  it("both hidden when the payload predates the keys", () => {
+    vi.mocked(useApi).mockReturnValue({
+      data: {
+        playlists: [],
+        moods: [],
+        filters: {
+          genres: [{ name: "Mathcore", count: 12 }],
+          decades: [],
+          formats: [],
+          moods: [],
+        },
+      },
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderWithListenProviders(<Explore />, {
+      route: "/explore",
+      path: "/explore",
+    });
+
+    expect(screen.getByText("Genre rooms")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Scenes" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Labels" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("sections sit after the genre rooms", () => {
+    vi.mocked(useApi).mockReturnValue({
+      data: {
+        playlists: [],
+        moods: [],
+        scenes: [
+          {
+            kind: "scene",
+            slug: "madchester",
+            name: "Madchester",
+            artist_count: 12,
+            cover_url: null,
+            top_artist_ids: [],
+          },
+        ],
+        labels: [
+          {
+            kind: "label",
+            slug: "factory-records",
+            name: "Factory Records",
+            artist_count: 7,
+            cover_url: null,
+            top_artist_ids: [],
+          },
+        ],
+        filters: {
+          genres: [{ name: "Mathcore", count: 12 }],
+          decades: [],
+          formats: [],
+          moods: [],
+        },
+      },
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    renderWithListenProviders(<Explore />, {
+      route: "/explore",
+      path: "/explore",
+    });
+
+    const genres = screen.getByText("Genre rooms");
+    const scenes = screen.getByRole("heading", { name: "Scenes" });
+    const labels = screen.getByRole("heading", { name: "Labels" });
+    expect(
+      genres.compareDocumentPosition(scenes) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      scenes.compareDocumentPosition(labels) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("renders the Just landed rail from the Explore payload", () => {
     vi.mocked(useApi).mockReturnValue({
       data: {

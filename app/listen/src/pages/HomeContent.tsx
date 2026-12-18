@@ -8,6 +8,7 @@ import {
   SuggestedAlbumsSection,
   UpcomingAlbumsSection,
 } from "@/components/home/HomeDiscoverySections";
+import { FacetMapSection } from "@/components/home/HomeFacetMap";
 import { JustLandedSection } from "@/components/home/HomeLibrarySections";
 import {
   HomeReplaySection,
@@ -51,6 +52,7 @@ function HomeHero({ page }: HomeSectionProps) {
 function HomeCommonRails({ page }: HomeSectionProps) {
   const {
     currentDiscovery,
+    facetMap,
     recentGlobalArtists,
     globalArtistsLoading,
     upcomingPreview,
@@ -60,6 +62,7 @@ function HomeCommonRails({ page }: HomeSectionProps) {
 
   return (
     <>
+      <FacetMapSection items={facetMap} onViewAll={page.openHomeSection} />
       <JustLandedSection
         artists={recentGlobalArtists}
         loading={globalArtistsLoading}

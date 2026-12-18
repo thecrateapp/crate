@@ -132,6 +132,44 @@ function homeDiscoveryPayloadWithDiscoveryRails(): HomeDiscoveryPayload {
   };
 }
 
+const FACET_MAP_ITEMS: NonNullable<HomeDiscoveryPayload["facet_map"]> = [
+  {
+    kind: "genre",
+    slug: "post-punk",
+    name: "Post-punk",
+    artist_count: 31,
+    cover_url: null,
+    top_artist_ids: [],
+  },
+  {
+    kind: "scene",
+    slug: "madchester",
+    name: "Madchester",
+    artist_count: 12,
+    cover_url: null,
+    top_artist_ids: [],
+  },
+];
+
+function homeDiscoveryPayloadWithFacetMap(): HomeDiscoveryPayload {
+  return {
+    ...homeDiscoveryPayloadWithDiscoveryRails(),
+    essentials: [
+      {
+        id: "essentials-1",
+        name: "Essentials Rotation",
+        description: "The core.",
+        artwork_tracks: [],
+        artwork_artists: [],
+        track_count: 20,
+        badge: "Core",
+        kind: "core",
+      },
+    ],
+    facet_map: FACET_MAP_ITEMS,
+  };
+}
+
 describe("Home", () => {
   beforeEach(() => {
     viewportState.isDesktop = false;
@@ -256,5 +294,42 @@ describe("Home", () => {
       expect.anything(),
       expect.anything(),
     );
+  });
+
+  it("renders the facet map section after Essentials on desktop and in HomeCommonRails on mobile", () => {
+    viewportState.isDesktop = true;
+    vi.mocked(useApi).mockReturnValue({
+      data: homeDiscoveryPayloadWithFacetMap(),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    const desktop = renderWithListenProviders(<Home />);
+    const content = screen.getByTestId("home-discovery-content");
+    const text = content.textContent ?? "";
+    expect(text).toContain("Your map");
+    expect(text.indexOf("Artist Sets")).toBeGreaterThan(-1);
+    expect(text.indexOf("Your map")).toBeGreaterThan(
+      text.indexOf("Artist Sets"),
+    );
+    expect(text.indexOf("Your map")).toBeLessThan(text.indexOf("Just landed"));
+    expect(screen.getByText("Post-punk")).toBeInTheDocument();
+    desktop.unmount();
+
+    viewportState.isDesktop = false;
+    renderWithListenProviders(<Home />);
+    const mobile =
+      screen.getByTestId("home-discovery-content").textContent ?? "";
+    expect(mobile).toContain("Your map");
+    expect(mobile).not.toContain("Artist Sets");
+    expect(mobile.indexOf("Your map")).toBeLessThan(
+      mobile.indexOf("Just landed"),
+    );
+  });
+
+  it("omits the facet map section when the payload has none", () => {
+    renderWithListenProviders(<Home />);
+    expect(screen.queryByText("Your map")).not.toBeInTheDocument();
   });
 });
