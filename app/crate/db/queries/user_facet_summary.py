@@ -41,9 +41,11 @@ _ALL_TIME = "all_time"
 # The 90d rows are rebuilt only when the user plays (or on a timezone change or
 # a backfill), so a user who stopped keeps a frozen "last 90 days". A row whose
 # latest play is older than the window has nothing left in it: read it as empty.
-# Only the rolling window expires; all time is kept. Needs a ``:recent`` param.
+# Only the rolling window expires, and only on a known old last play (a NULL
+# one is kept, like Home's reader); all time is kept. Needs a ``:recent`` param.
 _STILL_CURRENT_SQL = (
-    "NOT (stat_window = :recent AND last_played_at < NOW() - INTERVAL '90 days')"
+    "(stat_window <> :recent OR last_played_at IS NULL "
+    "OR last_played_at >= NOW() - INTERVAL '90 days')"
 )
 _HEARD_SQL = """EXISTS (
     SELECT 1 FROM user_artist_stats heard

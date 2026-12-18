@@ -142,10 +142,13 @@ for (const host of ["storybook", "standalone"] as const)
       await expect(
         listening.getByText("10 new to you", { exact: true }),
       ).toBeVisible();
-      // The heard-over-total bar is the shared progress hairline.
+      // The heard-over-total bar is the shared progress hairline, hidden from
+      // assistive tech because the sentence carries the numbers.
       const hairline = listening.getByRole("progressbar", {
         name: "3 of 23 artists heard in the last 90 days",
+        includeHidden: true,
       });
+      await expect(listening.getByRole("progressbar")).toHaveCount(0);
       await expect(hairline).toHaveAttribute("aria-valuenow", /^13(\.\d+)?$/);
       await expect(hairline).toHaveClass(/crate-progress-hairline/);
       await expect(

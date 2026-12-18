@@ -21,7 +21,7 @@ function summary(overrides: Partial<FacetSummary> = {}): FacetSummary {
 }
 
 function bar() {
-  return screen.getByRole("progressbar");
+  return screen.getByRole("progressbar", { hidden: true });
 }
 
 describe("FacetListeningLine", () => {
@@ -74,6 +74,12 @@ describe("FacetListeningLine", () => {
   it("draws the shared progress hairline as heard over total", () => {
     renderWithListenProviders(<FacetListeningLine summary={summary()} />);
     const hairline = bar();
+    // The sentence carries the numbers: the bar is hidden from assistive tech.
+    expect(screen.getByTestId("facet-listening-bar")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
     expect(hairline).toHaveClass("crate-progress-hairline");
     expect(hairline).toHaveAccessibleName(
       "3 of 20 artists heard in the last 90 days",

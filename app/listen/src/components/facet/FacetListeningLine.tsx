@@ -42,7 +42,13 @@ export function FacetListeningLine({
             : null,
         ]}
       />
-      <span data-testid="facet-listening-bar" className="block w-16 shrink-0">
+      {/* The sentence beside it carries the numbers; ProgressHairline has no
+          decorative mode, so hide the whole bar from assistive tech. */}
+      <span
+        data-testid="facet-listening-bar"
+        aria-hidden="true"
+        className="block w-16 shrink-0"
+      >
         <ProgressHairline value={ratio} label={barLabel} valueText={barLabel} />
       </span>
     </div>

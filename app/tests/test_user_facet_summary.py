@@ -463,3 +463,23 @@ def test_a_genre_summary_ignores_a_90d_artist_row_that_aged_out(pg_db):
     assert (summary["plays"], summary["heard_artists"]) == (0, 0)
     assert summary["last_played_at"] is None
     assert summary["new_artists"] == 1
+
+
+def test_a_90d_row_without_a_last_play_is_not_treated_as_expired(pg_db):
+    ids = _library()
+    slug = _scene("Boston Hardcore", ids, ["Converge", "High Vis"])
+    _play(1, "Converge", 10)
+    refresh_user_listening_aggregates(1)
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE user_scene_stats SET last_played_at = NULL "
+                "WHERE stat_window = '90d'"
+            )
+        )
+
+    summary = get_user_facet_summary(1, "scene", slug)
+
+    # Same as Home's reader: only a known old last play expires a row.
+    assert (summary["plays"], summary["heard_artists"]) == (1, 1)
+    assert summary["last_played_at"] is None
