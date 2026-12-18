@@ -8,6 +8,10 @@ One request, several server-sent events:
   grouped by entity, with the coverage at that moment.
 - ``done``: the final coverage when the window closes.
 
+Peers with a published, fresh full replica answer from the local source index
+instead (FED3): their hits are ``remote`` results tagged ``"via": "replica"``,
+they count as answered, and they are never asked live.
+
 Coverage counts peers, never content: an empty answer says how many peers
 answered, so Listen can never claim something is missing from the network.
 """
@@ -28,15 +32,21 @@ from crate.federation.search_fanout import (
     FanoutSettings,
     PeerOutcome,
     RemoteResultGroups,
+    _normalise_index_result,
     _stale_replica_node_uids,
     decide_fanout,
+    query_is_long_enough,
     stream_peer_outcomes,
 )
+from crate.federation.replication import peer_replication_mode
 
 log = logging.getLogger(__name__)
 
 CoverageState = Literal["searching", "complete", "partial", "skipped"]
 SkipReason = Literal["local_only", "federation_unavailable"]
+# The coverage reason while only replicas have answered.
+REPLICA_REASON = "replica"
+_REPLICA_GROUPS = {"artist": "artists", "album": "albums", "track": "tracks"}
 
 
 @dataclass(slots=True)
@@ -91,6 +101,70 @@ def _load_context() -> tuple[dict | None, list[dict]]:
     if not local_node:
         return None, []
     return local_node, _get_approved_peers_for_search()
+
+
+def _replica_ready_node_uids(node_uids: list[str]) -> set[str]:
+    from crate.db.queries.federation_source_index import replica_ready_node_uids
+
+    return replica_ready_node_uids(node_uids)
+
+
+def _search_source_index(
+    query: str, *, node_uids: list[str], limit_per_type: int
+) -> list[dict]:
+    from crate.db.queries.federation_source_index import search_source_index
+
+    return search_source_index(
+        query, node_uids=node_uids, limit_per_type=limit_per_type
+    )
+
+
+def _replica_peers(
+    query: str,
+    peers: list[dict],
+    *,
+    replica_ready: Callable[[list[str]], set[str]],
+    stale_node_uids: Callable[[list[str]], set[str]],
+    settings: FanoutSettings,
+) -> list[dict]:
+    """The peers whose fresh full replica answers instead of a live query.
+
+    Short queries never reach the network, so they never reach replicas either
+    (FED-D14). A stale replica keeps the live fan-out.
+    """
+    if not query_is_long_enough(query, settings):
+        return []
+    full = [peer for peer in peers if peer_replication_mode(peer) == "full"]
+    if not full:
+        return []
+    uids = [str(peer["node_uid"]) for peer in full]
+    ready = set(replica_ready(uids))
+    if ready:
+        ready -= set(stale_node_uids(sorted(ready)))
+    return [peer for peer in full if str(peer["node_uid"]) in ready]
+
+
+def _replica_results(
+    query: str,
+    peers: list[dict],
+    *,
+    limit: int,
+    search: Callable[..., list[dict]],
+) -> dict[str, list[dict]]:
+    """Source-index hits of the replica peers, in the remote search contract."""
+    by_uid = {str(peer["node_uid"]): peer for peer in peers}
+    rows = search(query, node_uids=list(by_uid), limit_per_type=limit)
+    results: dict[str, list[dict]] = {group: [] for group in SEARCH_GROUPS}
+    for row in rows:
+        group = _REPLICA_GROUPS.get(str(row.get("entity_type")))
+        peer = by_uid.get(str(row.get("node_uid")))
+        if group is None or peer is None:
+            continue
+        item = _normalise_index_result(row, peer=peer, entity_type=row["entity_type"])
+        item.pop("entity_type", None)
+        item.pop("duration_seconds", None)
+        results[group].append({**item, "via": "replica"})
+    return results
 
 
 def _load_summaries(node_uids: list[str]) -> dict[str, Any]:
@@ -189,6 +263,8 @@ async def federated_search_events(
     stale_node_uids: Callable[[list[str]], set[str]] | None = None,
     summaries: Callable[[list[str]], dict[str, Any]] | None = None,
     local_album_counts: Callable[[list[str]], dict[str, int]] | None = None,
+    replica_ready: Callable[[list[str]], set[str]] | None = None,
+    search_replicas: Callable[..., list[dict]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     window_ms = int(settings.deadline_s * 1000)
     local = await asyncio.to_thread(local_search)
@@ -198,9 +274,17 @@ async def federated_search_events(
         coverage = SearchCoverage(state="skipped", reason=reason, window_ms=window_ms)
         return "done", {"coverage": coverage.payload()}
 
+    def coverage_peer(peer: dict, status: str) -> dict[str, str]:
+        return {
+            "node_uid": str(peer["node_uid"]),
+            "node_name": str(peer.get("display_name") or ""),
+            "status": status,
+        }
+
     if user.get("auth_type") == "access_token":
         yield skipped("local_only")
         return
+    stale_lookup = stale_node_uids or _stale_replica_node_uids
     # The local results are out; whatever fails from here on ends the stream
     # with a coverage, never a broken connection.
     coverage: SearchCoverage | None = None
@@ -209,54 +293,101 @@ async def federated_search_events(
         if not local_node:
             yield skipped("federation_unavailable")
             return
+
+        groups = RemoteResultGroups(local=local)
+        replicas: list[dict] = []
+        replica_results: dict[str, list[dict]] = {}
+        # Replica answers are gated per node (what the owner shares with this
+        # node via catalog.sync), like the global catalog projection; the owner
+        # re-checks availability at play time.
+        try:
+            replicas = await asyncio.to_thread(
+                _replica_peers,
+                query,
+                peers,
+                replica_ready=replica_ready or _replica_ready_node_uids,
+                stale_node_uids=stale_lookup,
+                settings=settings,
+            )
+            if replicas:
+                replica_results = await asyncio.to_thread(
+                    _replica_results,
+                    query,
+                    replicas,
+                    limit=limit,
+                    search=search_replicas or _search_source_index,
+                )
+        except Exception as exc:
+            # The replica is an optimisation: without it every peer is asked.
+            # Only the class name: DB errors carry the bound query (FED-D16).
+            log.warning(
+                "Source index unavailable (%s); asking peers live",
+                type(exc).__name__,
+            )
+            replicas, replica_results = [], {}
+        if replicas:
+            # Consulted replicas always state their coverage, hits or not.
+            coverage = SearchCoverage(
+                state="searching",
+                reason=REPLICA_REASON,
+                window_ms=window_ms,
+                peers=[coverage_peer(peer, "answered") for peer in replicas],
+            )
+        if coverage is not None and _local_total(replica_results):
+            groups.add(replica_results)
+            yield (
+                "remote",
+                {"results": groups.snapshot(), "coverage": coverage.payload()},
+            )
+
+        replica_uids = {str(peer["node_uid"]) for peer in replicas}
+        live_peers = [p for p in peers if str(p["node_uid"]) not in replica_uids]
         decision = await asyncio.to_thread(
             _routing_decision,
             query,
             local,
-            peers,
+            live_peers,
             summaries=summaries or _load_summaries,
-            stale_node_uids=stale_node_uids or _stale_replica_node_uids,
+            stale_node_uids=stale_lookup,
             album_counts=local_album_counts or _load_album_counts,
             settings=settings,
         )
         if not decision.fans_out:
-            yield skipped(decision.reason)
-            return
-
-        coverage = SearchCoverage(
-            state="searching",
-            reason=decision.reason,
-            window_ms=window_ms,
-            peers=[
-                {
-                    "node_uid": str(peer["node_uid"]),
-                    "node_name": str(peer.get("display_name") or ""),
-                    "status": "pending",
-                }
-                for peer in decision.peers
-            ],
-        )
-        yield "coverage", coverage.payload()
-
-        groups = RemoteResultGroups(local=local)
-        async for outcome in stream_peer_outcomes(
-            query,
-            decision.peers,
-            local_node=local_node,
-            user=user,
-            limit=limit,
-            settings=settings,
-            cache=cache,
-        ):
-            coverage.record(outcome)
-            if outcome.answered and _local_total(outcome.results):
-                groups.add(outcome.results)
-                yield (
-                    "remote",
-                    {"results": groups.snapshot(), "coverage": coverage.payload()},
+            if coverage is None:
+                yield skipped(decision.reason)
+                return
+        else:
+            pending = [coverage_peer(peer, "pending") for peer in decision.peers]
+            if coverage is None:
+                coverage = SearchCoverage(
+                    state="searching",
+                    reason=decision.reason,
+                    window_ms=window_ms,
+                    peers=pending,
                 )
             else:
-                yield "coverage", coverage.payload()
+                coverage.reason = decision.reason
+                coverage.peers.extend(pending)
+            yield "coverage", coverage.payload()
+
+            async for outcome in stream_peer_outcomes(
+                query,
+                decision.peers,
+                local_node=local_node,
+                user=user,
+                limit=limit,
+                settings=settings,
+                cache=cache,
+            ):
+                coverage.record(outcome)
+                if outcome.answered and _local_total(outcome.results):
+                    groups.add(outcome.results)
+                    yield (
+                        "remote",
+                        {"results": groups.snapshot(), "coverage": coverage.payload()},
+                    )
+                else:
+                    yield "coverage", coverage.payload()
     except Exception:
         log.warning("Federated search stopped after the local results", exc_info=True)
         if coverage is None:
@@ -269,6 +400,7 @@ async def federated_search_events(
 
 
 __all__ = [
+    "REPLICA_REASON",
     "SearchCoverage",
     "SkipReason",
     "federated_search_events",

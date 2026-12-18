@@ -21,6 +21,7 @@ from crate.config import (
     android_native_crossfade_enabled,
     decks_bass_handoff_enabled,
     decks_beatmatch_enabled,
+    ios_beatmatch_enabled,
     listen_smart_mix_v3_enabled,
     smart_mix_enabled,
     vdj_automation_enabled,
@@ -93,6 +94,9 @@ def get_capabilities(request: Request) -> CapabilitiesResponse:
             android_beatmatch=beatmatch,
             android_bass_handoff=bass_handoff,
             android_long_beatmatch=beatmatch,
+            native_beatmatch=beatmatch,
+            native_bass_handoff=bass_handoff,
+            ios_beatmatch=beatmatch and ios_beatmatch_enabled(),
             ai_assisted=_ai_assisted(available),
             # Smart Mix playlists can be turned on (ST2.PR1); the server keeps
             # their stem files for Decks (ST2.PR3) unless the quota is 0 or the

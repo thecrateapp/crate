@@ -22,10 +22,11 @@ import {
 } from "@/lib/equalizer-prefs";
 import { EQ_PRESETS, type EqPresetName } from "@/lib/equalizer";
 import {
-  androidNativeEngine,
-  shouldUseAndroidNativePlayer,
-} from "@/lib/android-native-engine";
+  nativePlaybackEngine,
+  isNativePlayerAvailable,
+} from "@/lib/native-playback-engine";
 import { setEqualizer as engineSetEqualizer } from "@/lib/gapless-player";
+import { nativeCapabilities } from "@/lib/native-playback-runtime";
 import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
 
 export const NATIVE_EQ_LIVE_INTERVAL_MS = 60;
@@ -104,14 +105,15 @@ export function useEqualizer() {
 
   const sendLiveGains = useCallback((gains: number[]) => {
     const { enabled } = latestRef.current;
-    if (!shouldUseAndroidNativePlayer()) {
+    if (!isNativePlayerAvailable()) {
       engineSetEqualizer(canUseWebAudioEffects && enabled, gains);
       return;
     }
+    if (!nativeCapabilities().eq) return;
     const native = nativeLiveRef.current;
     const send = (next: number[]) => {
       native.lastSentAt = Date.now();
-      void androidNativeEngine
+      void nativePlaybackEngine
         .setEq(latestRef.current.enabled, next, NATIVE_EQ_RAMP_MS)
         .catch(logNativeEqError);
     };

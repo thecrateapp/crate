@@ -17,6 +17,7 @@ import type {
 
 export {
   cacheTrackAsset,
+  cancelBackgroundTrackDownloads,
   clearOfflineAssets,
   deleteCachedTrackAsset,
   ensureOfflineStorageBudget,
@@ -24,6 +25,7 @@ export {
   hasCachedTrackAsset,
   hasCachedTrackAssets,
   getOfflineNativePlaybackUrl,
+  startBackgroundTrackDownloads,
 } from "@/lib/offline-assets";
 export {
   getActiveOfflineProfileKey,

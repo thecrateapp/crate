@@ -14,9 +14,9 @@ vi.mock("@/lib/cast-sender", () => ({
   syncCustomCastQueue: mocks.sync,
   castQueueJumpTo: mocks.jump,
 }));
-vi.mock("@/lib/android-native-engine", () => ({
-  shouldUseAndroidNativePlayer: () => mocks.native,
-  androidNativeEngine: { appendTracks: mocks.nativeAppend },
+vi.mock("@/lib/native-playback-engine", () => ({
+  isNativePlayerAvailable: () => mocks.native,
+  nativePlaybackEngine: { appendTracks: mocks.nativeAppend },
 }));
 vi.mock("@/contexts/player-engine-adapter", () => ({
   toFreshEngineTracks: vi.fn(async (tracks: Track[]) =>

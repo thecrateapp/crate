@@ -44,7 +44,7 @@ import {
 const smartMixTransitionPlanner = new SmartMixTransitionPlanner(api);
 
 subscribeSmartMixCapabilities((capabilities) => {
-  if (!capabilities.available || !capabilities.androidNativeCrossfade) {
+  if (!capabilities.available || !capabilities.nativeCrossfade) {
     smartMixTransitionPlanner.cancel();
   }
 });
@@ -91,30 +91,30 @@ export function toEngineTrack(
   if (!resolvedUrl) {
     throw new Error("Offline track is not available on this device");
   }
-  const androidNativeHttp =
-    options.target === "android-native" &&
+  const nativeHttp =
+    options.target === "native" &&
     isTrustedNativeApiUrl(resolvedUrl, getApiBase());
-  const androidNativeArtwork =
-    options.target === "android-native" &&
+  const nativeArtwork =
+    options.target === "native" &&
     artwork != null &&
     isTrustedNativeApiUrl(artwork, getApiBase());
   // D7: with an active device profile the service authorizes these routes
   // with the device token, so the 1 h session bearer stays off the track.
   const sessionStreamAuthorization =
-    androidNativeHttp && !nativeDeviceTokenAuthorizes(resolvedUrl, "stream");
+    nativeHttp && !nativeDeviceTokenAuthorizes(resolvedUrl, "stream");
   const sessionArtworkAuthorization =
-    androidNativeArtwork && !nativeDeviceTokenAuthorizes(artwork, "artwork");
+    nativeArtwork && !nativeDeviceTokenAuthorizes(artwork, "artwork");
 
   return {
     id: track.id,
-    url: androidNativeHttp ? withoutCredentialQuery(resolvedUrl) : resolvedUrl,
+    url: nativeHttp ? withoutCredentialQuery(resolvedUrl) : resolvedUrl,
     authorization: sessionStreamAuthorization
       ? bearerAuthorizationHeader()
       : undefined,
     title: track.title || "Unknown",
     artist: track.artist || "",
     album: track.album || undefined,
-    artwork: androidNativeArtwork ? withoutCredentialQuery(artwork) : artwork,
+    artwork: nativeArtwork ? withoutCredentialQuery(artwork) : artwork,
     artworkAuthorization: sessionArtworkAuthorization
       ? bearerAuthorizationHeader()
       : undefined,
@@ -263,7 +263,7 @@ export async function toStartupEngineQueueSnapshot(
   if (options.tracks.some((track) => !track.offlineOnly)) {
     await ensureFreshAuthToken();
   }
-  const nativeTarget = options.target === "android-native";
+  const nativeTarget = options.target === "native";
   let planInput: SmartMixPlanInput = {
     revision: options.revision,
     tracks: options.tracks,
@@ -333,8 +333,8 @@ export async function toStartupEngineQueueSnapshot(
       ? {
           source: transitionSource(options.playSource, options.shuffle),
           preferredDurationMs: options.crossfadeMs,
-          allowBeatmatch: planInput.capabilities.androidBeatmatch,
-          allowBassHandoff: planInput.capabilities.androidBassHandoff,
+          allowBeatmatch: planInput.capabilities.nativeBeatmatch,
+          allowBassHandoff: planInput.capabilities.nativeBassHandoff,
           allowLongBeatmatch: continuationLongBeatmatch(planInput.capabilities),
           plannerVersion: continuationPlanner(planInput.capabilities),
           delivery: getEffectivePlaybackDeliveryPolicy(),
@@ -353,10 +353,10 @@ function sameCapabilities(
 ): boolean {
   return (
     left.available === right.available &&
-    left.androidNativeCrossfade === right.androidNativeCrossfade &&
-    left.androidBeatmatch === right.androidBeatmatch &&
-    left.androidBassHandoff === right.androidBassHandoff &&
-    left.androidLongBeatmatch === right.androidLongBeatmatch &&
+    left.nativeCrossfade === right.nativeCrossfade &&
+    left.nativeBeatmatch === right.nativeBeatmatch &&
+    left.nativeBassHandoff === right.nativeBassHandoff &&
+    left.nativeLongBeatmatch === right.nativeLongBeatmatch &&
     left.plannerVersion === right.plannerVersion &&
     left.listenPlannerVersion === right.listenPlannerVersion &&
     (left.plannerVersions ?? []).join() === (right.plannerVersions ?? []).join()
@@ -411,6 +411,6 @@ async function resolveFreshEngineStreamUrl(
         resolveMaybeApiStreamUrl(playback.stream_url) || playback.stream_url;
     }
   }
-  if (options.target === "android-native") return resolvedUrl;
+  if (options.target === "native") return resolvedUrl;
   return ensureMediaAccessUrl(resolvedUrl, "stream");
 }

@@ -22,6 +22,7 @@ import { getOfflineActionLabelKey, isOfflineBusy } from "@/lib/offline";
 import { shuffleArray } from "@/lib/utils";
 import { toPlayableTrack } from "@/lib/playable-track";
 import type { CratePlaybackTrack, CrateSummary } from "@/pages/crates-types";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 
 function CrateGridSection({
   titleId,
@@ -154,9 +155,7 @@ export function Crates({ onCrateChange }: CratesProps) {
       );
     } catch (error) {
       notify.error(
-        error instanceof Error
-          ? error.message
-          : t("actions.offline.toasts.updateFailed"),
+        userFacingErrorMessage(error, t, "actions.offline.toasts.updateFailed"),
       );
     }
   }

@@ -4,6 +4,7 @@ export { ApiError };
 export const AUTH_SESSION_REJECTED_EVENT = "crate:auth-session-rejected";
 import { shouldRedirectToLoginOnUnauthorized } from "@/lib/auth-route-policy";
 import { isTauriRuntime, usesConfigurableServer } from "@/lib/platform";
+import { getInAppNavigator } from "@/lib/in-app-navigation";
 import {
   getCurrentServer,
   getCurrentServerId,
@@ -270,6 +271,9 @@ const apiAuthTransport = createApiAuthTransport({
       }),
     );
   },
+  // Registered only by the Capacitor shell (see AuthProvider): its WebView must
+  // not reload to reach /login.
+  inAppNavigator: getInAppNavigator,
   usesConfigurableServer,
 });
 

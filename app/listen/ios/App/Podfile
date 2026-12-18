@@ -5,4 +5,8 @@ project 'App.xcodeproj'
 target 'App' do
   use_frameworks!
   pod 'google-cast-sdk', '4.8.4'
+
+  target 'AppTests' do
+    inherit! :search_paths
+  end
 end

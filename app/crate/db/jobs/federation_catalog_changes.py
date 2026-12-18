@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from crate.db.tx import read_scope, transaction_scope
 
@@ -298,9 +299,9 @@ def append_local_catalog_change(
     )
 
 
-def catalog_high_water_mark() -> int:
-    with read_scope() as session:
-        value = session.execute(
+def catalog_high_water_mark(*, session: Session | None = None) -> int:
+    def _impl(current: Session) -> int:
+        value = current.execute(
             text("""
                 SELECT GREATEST(
                     last_published_sequence,
@@ -309,7 +310,32 @@ def catalog_high_water_mark() -> int:
                 FROM federation_catalog_feed_state WHERE singleton
             """)
         ).scalar_one()
-    return int(value or 0)
+        return int(value or 0)
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
+def catalog_changes_unpublished(*, session: Session | None = None) -> bool:
+    """Whether committed change intents still wait for the publisher.
+
+    Their library state is already readable but has no public sequence yet,
+    so a read at ``catalog_high_water_mark`` sees changes beyond it.
+    """
+
+    def _impl(current: Session) -> bool:
+        return bool(
+            current.execute(
+                text("SELECT EXISTS (SELECT 1 FROM federation_catalog_change_outbox)")
+            ).scalar_one()
+        )
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
 
 
 def catalog_retention_floor() -> int:
@@ -406,6 +432,7 @@ __all__ = [
     "CatalogHistoryExpired",
     "append_catalog_change",
     "append_local_catalog_change",
+    "catalog_changes_unpublished",
     "catalog_high_water_mark",
     "catalog_retention_floor",
     "cleanup_expired_catalog_changes",

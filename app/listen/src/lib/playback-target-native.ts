@@ -65,8 +65,10 @@ export const nativeOutputRouteProvider: PlaybackTargetProvider = {
       },
     ];
   },
-  selectTarget: async () => {
-    const result = await showNativeOutputPicker();
+  selectTarget: async (_target, context) => {
+    const result = await showNativeOutputPicker({
+      accessibilityLabel: context?.outputPickerAccessibilityLabel,
+    });
     return {
       ok: result.shown !== false,
       message: result.reason,

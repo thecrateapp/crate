@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 import { getPlaySourceLabel } from "@/components/player/player-source";
 import { useResolvedPlayerArtist } from "@/components/player/useResolvedPlayerArtist";
 import { useFullscreenPlayerLyrics } from "@/components/player/useFullscreenPlayerLyrics";
-import { shouldUseAndroidNativePlayer } from "@/lib/android-native-engine";
-import { canUseWebAudioEffects } from "@/lib/mobile-audio-mode";
+import { isNativePlayerAvailable } from "@/lib/native-playback-engine";
+import { useEqualizerRuntimeAvailable } from "@/components/player/use-equalizer-availability";
 import { artistPagePath } from "@/lib/library-routes";
 import { usePlayerState, usePlayerActions } from "@/contexts/PlayerContext";
 import { usePlayerClock } from "@/contexts/PlayerClock";
@@ -63,12 +63,9 @@ export function FullscreenPlayer({ open, onClose }: FullscreenPlayerProps) {
     duration,
   );
   const navigate = useNavigate();
-  const androidNativePlayerEnabled = shouldUseAndroidNativePlayer();
-  const allowMobileEqualizer =
-    canUseWebAudioEffects || androidNativePlayerEnabled;
-  const spinningDiscJogSeekMode = androidNativePlayerEnabled
-    ? "commit"
-    : "live";
+  const nativePlayerEnabled = isNativePlayerAvailable();
+  const allowMobileEqualizer = useEqualizerRuntimeAvailable();
+  const spinningDiscJogSeekMode = nativePlayerEnabled ? "commit" : "live";
 
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLButtonElement>(null);

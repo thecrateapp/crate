@@ -76,6 +76,24 @@ class SmartMixCapabilities(BaseModel):
     android_beatmatch: bool
     android_bass_handoff: bool
     android_long_beatmatch: bool
+    native_beatmatch: bool = Field(
+        description=(
+            "The server allows beatmatch in Listen's native engines (Android, iOS); "
+            "same value as android_beatmatch, which older clients keep reading."
+        )
+    )
+    native_bass_handoff: bool = Field(
+        description=(
+            "The server allows bass handoff in Listen's native engines; same value "
+            "as android_bass_handoff."
+        )
+    )
+    ios_beatmatch: bool = Field(
+        description=(
+            "iOS' native engine may beatmatch: native_beatmatch plus "
+            "CRATE_IOS_BEATMATCH_ENABLED. Never true while native_beatmatch is false."
+        )
+    )
     ai_assisted: SmartMixAiAssistedCapabilities
     stems: SmartMixStemsCapabilities
 

@@ -5,6 +5,7 @@ import { toasterConfig } from "@crate/ui/lib/toaster-config";
 import { installFocusRingMotion } from "@crate/ui/lib/focus-ring-motion";
 import { App } from "./App";
 import { I18nProvider } from "./i18n/I18nProvider";
+import { applyDocumentLocale, resolveBootLocale } from "./i18n/boot-locale";
 import { startMediaAccessTicketRefresh } from "./lib/api";
 import { initCapacitor } from "./lib/capacitor";
 import { isAndroidNative } from "./lib/capacitor-runtime";
@@ -16,7 +17,7 @@ import { shouldRegisterServiceWorker } from "./lib/platform";
 import { initRuntimeSentry, reportRuntimeError } from "./lib/runtime-sentry";
 import { installStaleChunkReload } from "./lib/stale-chunk-reload";
 import { bootstrapNativeSessionStore } from "./lib/server-store";
-import { renderSecureSessionError } from "./lib/secure-session-error";
+import { renderSecureSessionRecovery } from "./lib/secure-session-recovery";
 import { syncThemeColor } from "./lib/theme-color";
 import { applyCrateIdentity } from "@crate/ui/lib/crate-identity";
 import { initializeUiPreferences } from "@crate/ui/lib/interface-preferences";
@@ -86,7 +87,7 @@ async function bootstrap(): Promise<void> {
       () => undefined,
     );
     const root = document.getElementById("root");
-    if (root) renderSecureSessionError(root);
+    if (root) await renderSecureSessionRecovery(root, error);
     return;
   }
 
@@ -126,6 +127,7 @@ async function bootstrap(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  applyDocumentLocale(resolveBootLocale());
   installStaleChunkReload();
   await initRuntimeSentry().catch(() => undefined);
 

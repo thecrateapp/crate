@@ -104,10 +104,10 @@ it("keeps source metadata in checkpoints and unload snapshots without writing on
 });
 
 it("records the native queue revision as soon as a native queue load installs it", async () => {
-  const { androidNativeEngine, NATIVE_QUEUE_REVISION_EVENT } =
-    await import("@/lib/android-native-engine");
+  const { nativePlaybackEngine, NATIVE_QUEUE_REVISION_EVENT } =
+    await import("@/lib/native-playback-engine");
   const revision = vi
-    .spyOn(androidNativeEngine, "currentQueueRevision")
+    .spyOn(nativePlaybackEngine, "currentQueueRevision")
     .mockReturnValue("rev-before");
   renderHook(useSession);
   expect(getStoredQueue().nativeRevision).toBe("rev-before");

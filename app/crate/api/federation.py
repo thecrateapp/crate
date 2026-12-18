@@ -12,15 +12,13 @@ import hashlib
 import json as _json
 import logging
 import os
-import re
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from crate.api import browse_artist as browse_artist_api
@@ -38,9 +36,18 @@ from crate.db.jobs.federation_catalog_changes import (
     catalog_retention_floor,
     list_catalog_changes,
 )
+from crate.db.jobs.federation_catalog_digests import (
+    get_digest_set,
+    request_digest_set,
+)
+from crate.db.jobs.federation_catalog_snapshots import snapshot_read_session
 from crate.db.queries.federation_catalog_summaries import (
     get_catalog_summary,
     list_catalog_summary_heads,
+)
+from crate.db.queries.federation_catalog_snapshots import (
+    get_catalog_snapshot,
+    get_ready_catalog_snapshot,
 )
 from crate.db.queries.federation_manifest import (
     federation_search_excluded_uids,
@@ -63,8 +70,22 @@ from crate.federation.catalog_scope import (
     catalog_scope_digest,
     catalog_share_policy,
     peer_search_policy,
+    peer_sync_policy,
 )
+from crate.federation.catalog_items import shape_manifest_item
 from crate.federation.contracts import CAPABILITIES
+from crate.federation.integrity import (
+    DIGEST_SET_MAX_AGE,
+    INTEGRITY_BUCKETS_PER_REQUEST,
+    INTEGRITY_CONTRACT,
+    MAX_BUCKET_RESPONSE_ITEMS,
+    DigestCollector,
+    parse_bucket_id,
+)
+from crate.federation.integrity_builder import (
+    add_item_to_collector,
+    iter_bucket_manifest_items,
+)
 from crate.federation.identity import build_signed_descriptor, load_private_key
 from crate.federation.pairing import (
     build_ack,
@@ -89,26 +110,9 @@ from crate.federation.signing import (
     verify_signature,
 )
 from crate.federation.url_policy import FederationURLPolicy
-from crate.release_types import classify_release
 from crate.streaming.service import inspect_playback_preparation, prepare_playback
 
 log = logging.getLogger(__name__)
-_GENRE_SPLIT_RE = re.compile(r"[;,]")
-_MANIFEST_AUDIO_KEYS = (
-    "bpm",
-    "energy",
-    "danceability",
-    "valence",
-    "acousticness",
-    "instrumentalness",
-)
-_MANIFEST_QUALITY_KEYS = (
-    "format",
-    "bitrate",
-    "sample_rate",
-    "bit_depth",
-    "size_bytes",
-)
 
 
 def _catalog_page_max_bytes() -> int:
@@ -1377,26 +1381,16 @@ async def catalog_manifest(
     page_size: int = 100,
 ):
     peer = await _require_signed_node_request(request)
-    decision = await asyncio.to_thread(_require_capability, peer, "catalog.sync")
     capped_page = max(0, page)
     # max_results bounds interactive search, not a whole permitted-catalog
     # transfer. Applying it here made Listen fetch only 20 rows per request.
     capped_page_size = max(1, min(page_size, 500))
-    genres_allowed = await asyncio.to_thread(
-        _peer_has_capability, peer, "catalog.metadata.genres"
-    )
-    metadata_decision = (
-        await asyncio.to_thread(_require_capability, peer, "catalog.metadata.genres")
-        if genres_allowed
-        else None
-    )
-    policy = await asyncio.to_thread(catalog_share_policy)
-    policy = catalog_policy_for_grant(
-        policy,
-        decision,
-        include_genres=genres_allowed,
-        metadata_decision=metadata_decision,
-    )
+    scoped = await asyncio.to_thread(peer_sync_policy, peer)
+    if scoped is None:
+        # Denied: raise the audited 403 exactly as the other catalog routes do.
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    policy, genres_allowed = scoped
     policy_digest = catalog_scope_digest(policy)
     peer_uid = str(peer["node_uid"])
     after_entity_type = ""
@@ -1594,25 +1588,352 @@ async def catalog_summary(request: Request):
     )
 
 
+def _snapshot_manifest_for_peer(
+    peer: dict[str, Any],
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """(allowed, scope_digest, row): a missing row enqueues a build, never builds.
+
+    A ready generation behind the change-retention floor counts as missing:
+    its delta catch-up would answer 410 (the same ``sequence < floor - 1``
+    test ``/catalog/delta`` applies), so a receiver would download it whole
+    for nothing. The builder rebuilds every such generation.
+    """
+    scoped = peer_sync_policy(peer)
+    if scoped is None:
+        return False, "", None
+    digest = catalog_scope_digest(scoped[0])
+    row = get_ready_catalog_snapshot(digest)
+    if row is not None:
+        floor = catalog_retention_floor()
+        if floor and int(row["watermark"]) < floor - 1:
+            row = None
+    if row is None:
+        # The scheduler's key: a request never queues a second refresh
+        # beside the scheduled one.
+        create_task_dedup(
+            "federation_build_catalog_snapshots",
+            {},
+            dedup_key="schedule:federation_build_catalog_snapshots",
+        )
+    return True, digest, row
+
+
+def _snapshot_coded_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code, content={"code": code, "message": message}
+    )
+
+
+@router.get("/catalog/snapshot")
+async def catalog_snapshot(request: Request):
+    from crate.federation.catalog import encode_catalog_cursor
+    from crate.federation.snapshot_format import (
+        SNAPSHOT_TOKEN_TTL_S,
+        encode_snapshot_token,
+    )
+
+    peer = await _require_signed_node_request(request)
+    allowed, digest, row = await asyncio.to_thread(_snapshot_manifest_for_peer, peer)
+    if not allowed:
+        # Denied: raise the audited 403 exactly as the manifest does.
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    if row is None:
+        return _snapshot_coded_error(
+            404, "snapshot_pending", "No catalog snapshot is ready yet"
+        )
+    generation_uid = str(row["generation_uid"])
+    headers = {"ETag": f'"{generation_uid}"'}
+    presented = {
+        value.strip().removeprefix("W/").strip('"')
+        for value in request.headers.get("if-none-match", "").split(",")
+    }
+    if generation_uid in presented:
+        return Response(status_code=304, headers=headers)
+    sender_uid = await asyncio.to_thread(_local_node_uid)
+    peer_uid = str(peer["node_uid"])
+    expires_at = int(datetime.now(UTC).timestamp()) + SNAPSHOT_TOKEN_TTL_S
+    created_at = row["created_at"]
+    watermark = int(row["watermark"])
+    return JSONResponse(
+        headers=headers,
+        content={
+            "contract": row["contract"],
+            "schema_version": int(row["schema_version"]),
+            "sender": {"node_uid": sender_uid},
+            "scope_digest": digest,
+            "generation_uid": generation_uid,
+            "watermark": watermark,
+            "created_at": created_at.isoformat()
+            if hasattr(created_at, "isoformat")
+            else str(created_at),
+            "total_items": int(row["total_items"]),
+            "block_items": int(row["block_items"]),
+            "delta_cursor": encode_catalog_cursor(
+                peer_uid=peer_uid,
+                mode="delta",
+                position={"sequence": watermark, "policy_digest": digest},
+            ),
+            "blocks": [
+                {
+                    "index": int(block["index"]),
+                    "items": int(block["items"]),
+                    "bytes": int(block["bytes"]),
+                    "sha256": str(block["sha256"]),
+                    "token": encode_snapshot_token(
+                        peer_uid=peer_uid,
+                        scope_digest=digest,
+                        generation_uid=generation_uid,
+                        expires_at=expires_at,
+                    ),
+                }
+                for block in row["blocks"]
+            ],
+        },
+    )
+
+
+def _integrity_set_for_peer(
+    peer: dict[str, Any],
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """(allowed, scope_digest, row): a missing or stale set queues a build.
+
+    A row never built (``built_at`` NULL) or older than ``DIGEST_SET_MAX_AGE``
+    counts as missing. Every miss re-stamps the request and re-queues the
+    deduplicated build, so a request landing during a running refresh is
+    picked up by the next one. Nothing is built here.
+    """
+    scoped = peer_sync_policy(peer)
+    if scoped is None:
+        return False, "", None
+    digest = catalog_scope_digest(scoped[0])
+    row = get_digest_set(digest)
+    if row is not None:
+        built_at = row.get("built_at")
+        if built_at is None:
+            row = None
+        else:
+            if built_at.tzinfo is None:
+                built_at = built_at.replace(tzinfo=UTC)
+            if built_at < datetime.now(UTC) - DIGEST_SET_MAX_AGE:
+                row = None
+    if row is None:
+        request_digest_set(digest)
+        create_task_dedup(
+            "federation_build_catalog_digests",
+            {},
+            dedup_key="federation_build_catalog_digests",
+        )
+    return True, digest, row
+
+
+@router.get("/catalog/integrity")
+async def catalog_integrity(request: Request):
+    peer = await _require_signed_node_request(request)
+    allowed, digest, row = await asyncio.to_thread(_integrity_set_for_peer, peer)
+    if not allowed:
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    if row is None:
+        return _snapshot_coded_error(
+            404, "integrity_pending", "No catalog digest set is ready yet"
+        )
+    built_at = row["built_at"]
+    return JSONResponse(
+        content={
+            "contract": INTEGRITY_CONTRACT,
+            "scope_digest": digest,
+            "watermark": int(row["watermark"]),
+            "built_at": built_at.isoformat()
+            if hasattr(built_at, "isoformat")
+            else str(built_at),
+            "total_items": int(row["total_items"]),
+            "prefix_lens": row["prefix_json"],
+            "buckets": row["buckets_json"],
+            # Additive (Ruling P9): the set holds changes not yet published.
+            "outbox_pending": bool(row.get("outbox_pending")),
+        }
+    )
+
+
+def _parse_bucket_ids(raw: str) -> list[tuple[str, str, str]] | None:
+    """(bucket_id, entity_type, prefix) per id, or None when the list is invalid."""
+    ids = raw.split(",")
+    if len(ids) > INTEGRITY_BUCKETS_PER_REQUEST or len(set(ids)) != len(ids):
+        return None
+    parsed: list[tuple[str, str, str]] = []
+    for bucket_id in ids:
+        try:
+            entity_type, prefix = parse_bucket_id(bucket_id)
+        except ValueError:
+            return None
+        parsed.append((bucket_id, entity_type, prefix))
+    return parsed
+
+
+def _integrity_buckets_for_peer(
+    peer: dict[str, Any], scope_digest: str, wanted: list[tuple[str, str, str]]
+) -> tuple[str, dict[str, Any] | None]:
+    """("denied" | "scope_changed" | "too_large" | "ok", payload), one snapshot.
+
+    Reading stops as soon as the running item total exceeds
+    ``MAX_BUCKET_RESPONSE_ITEMS``, whatever prefixes were asked for.
+    """
+    scoped = peer_sync_policy(peer)
+    if scoped is None:
+        return "denied", None
+    policy, include_genres = scoped
+    if catalog_scope_digest(policy) != scope_digest:
+        return "scope_changed", None
+    buckets: dict[str, Any] = {}
+    total = 0
+    with snapshot_read_session() as session:
+        watermark = catalog_high_water_mark(session=session)
+        for bucket_id, entity_type, prefix in wanted:
+            collector = DigestCollector()
+            items: list[dict] = []
+            for item in iter_bucket_manifest_items(
+                policy,
+                include_genres,
+                entity_type=entity_type,
+                prefix=prefix,
+                session=session,
+            ):
+                total += 1
+                if total > MAX_BUCKET_RESPONSE_ITEMS:
+                    return "too_large", None
+                items.append(item)
+                add_item_to_collector(collector, item)
+            _, digests = collector.finish({entity_type: len(prefix)})
+            buckets[bucket_id] = {"digest": digests.get(bucket_id), "items": items}
+    return "ok", {
+        "contract": INTEGRITY_CONTRACT,
+        "scope_digest": scope_digest,
+        "watermark": watermark,
+        "buckets": buckets,
+    }
+
+
+@router.get("/catalog/integrity/buckets")
+async def catalog_integrity_buckets(
+    request: Request,
+    scope_digest: str = Query(""),
+    ids: str = Query(""),
+):
+    peer = await _require_signed_node_request(request)
+    if not scope_digest:
+        return _snapshot_coded_error(
+            400, "missing_scope_digest", "The scope_digest parameter is required"
+        )
+    wanted = _parse_bucket_ids(ids)
+    if wanted is None:
+        return _snapshot_coded_error(
+            400,
+            "invalid_bucket_ids",
+            "Bucket ids are malformed, duplicated or too many",
+        )
+    state, payload = await asyncio.to_thread(
+        _integrity_buckets_for_peer, peer, scope_digest, wanted
+    )
+    if state == "denied":
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    if state == "too_large":
+        return _snapshot_coded_error(
+            413,
+            "bucket_response_too_large",
+            "The requested buckets hold too many items; ask for finer buckets",
+        )
+    if state == "scope_changed" or payload is None:
+        return _snapshot_coded_error(
+            410, "integrity_scope_changed", "The catalog scope changed"
+        )
+    return JSONResponse(content=payload)
+
+
+def _snapshot_block_lookup(
+    peer: dict[str, Any], claims: dict[str, Any], generation_uid: str, index: int
+) -> tuple[str, Path | None, int]:
+    """Resolve a block to ("ok", path, size) or ("scope_changed"|"retired", None, 0)."""
+    from crate.federation.snapshot_builder import snapshot_root
+
+    scoped = peer_sync_policy(peer)
+    if scoped is None:
+        _require_capability(peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    if catalog_scope_digest(scoped[0]) != claims["scope_digest"]:
+        return "scope_changed", None, 0
+    row = get_catalog_snapshot(generation_uid)
+    if (
+        row is None
+        or row["status"] != "ready"
+        or str(row["scope_digest"]) != claims["scope_digest"]
+    ):
+        return "retired", None, 0
+    block = next((b for b in row["blocks"] if int(b["index"]) == index), None)
+    if block is None:
+        return "retired", None, 0
+    root = snapshot_root().resolve()
+    path = (root / str(row["storage_dir"]) / str(block["file"])).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return "retired", None, 0
+    return "ok", path, path.stat().st_size
+
+
+@router.get("/catalog/snapshot/blocks/{generation_uid}/{index}")
+async def catalog_snapshot_block(
+    generation_uid: str, index: int, request: Request, token: str = ""
+):
+    from crate.federation.snapshot_format import (
+        SnapshotTokenInvalid,
+        decode_snapshot_token,
+    )
+
+    peer = await _require_signed_node_request(request)
+    try:
+        claims = decode_snapshot_token(token, peer_uid=str(peer["node_uid"]))
+    except SnapshotTokenInvalid as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "invalid_snapshot_token", "message": str(exc)},
+        ) from exc
+    if claims["generation_uid"] != generation_uid:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "invalid_snapshot_token",
+                "message": "Token belongs to another generation",
+            },
+        )
+    outcome, path, size = await asyncio.to_thread(
+        _snapshot_block_lookup, peer, claims, generation_uid, index
+    )
+    if outcome == "scope_changed":
+        return _snapshot_coded_error(
+            410, "snapshot_scope_changed", "Catalog sharing scope changed"
+        )
+    if path is None:
+        return _snapshot_coded_error(
+            410, "snapshot_retired", "Snapshot generation is no longer available"
+        )
+    return FileResponse(
+        path,
+        media_type="application/gzip",
+        headers={"Content-Length": str(size)},
+    )
+
+
 @router.get("/catalog/delta")
 async def catalog_delta(request: Request, cursor: str = "", limit: int = 100):
     peer = await _require_signed_node_request(request)
-    decision = await asyncio.to_thread(_require_capability, peer, "catalog.sync")
-    genres_allowed = await asyncio.to_thread(
-        _peer_has_capability, peer, "catalog.metadata.genres"
-    )
-    metadata_decision = (
-        await asyncio.to_thread(_require_capability, peer, "catalog.metadata.genres")
-        if genres_allowed
-        else None
-    )
-    policy = await asyncio.to_thread(catalog_share_policy)
-    policy = catalog_policy_for_grant(
-        policy,
-        decision,
-        include_genres=genres_allowed,
-        metadata_decision=metadata_decision,
-    )
+    # The same scope the manifest and the snapshot manifest use, so a delta
+    # cursor minted by either one decodes here without a scope change.
+    scoped = await asyncio.to_thread(peer_sync_policy, peer)
+    if scoped is None:
+        # Denied: raise the audited 403 exactly as the manifest does.
+        await asyncio.to_thread(_require_capability, peer, "catalog.sync")
+        raise HTTPException(status_code=403, detail="capability_denied")
+    policy, genres_allowed = scoped
     policy_digest = catalog_scope_digest(policy)
     from crate.federation.catalog import (
         InvalidCatalogCursor,
@@ -1637,7 +1958,8 @@ async def catalog_delta(request: Request, cursor: str = "", limit: int = 100):
             )
         after_sequence = int(decoded["position"].get("sequence") or 0)
         old_scope = decoded["position"].get("policy_digest")
-        if old_scope and old_scope != policy_digest:
+        # A cursor without a scope digest cannot prove its scope is unchanged.
+        if not old_scope or old_scope != policy_digest:
             raise HTTPException(
                 status_code=410,
                 detail={
@@ -1788,35 +2110,11 @@ def _catalog_manifest_items_after(
         limit=page_size,
         policy_params=policy_params,
     )
-
-    items: list[dict] = []
-    for row in rows:
-        item = dict(row)
-        item["entity_uid"] = item["remote_entity_uid"]
-        if item["entity_type"] == "album":
-            item["release_category"] = classify_release(
-                primary_type=item.get("release_group_primary_type"),
-                secondary_types=list(item.get("release_group_secondary_types") or []),
-                title=str(item.get("title") or ""),
-            )
-        if include_genres and catalog_scope_allows_item(
-            item, policy.get("_genre_scope") or {}
-        ):
-            item["genres"] = _manifest_genres(item)
-            item["genre_assertions"] = _manifest_genre_assertions(item)
-        _normalize_manifest_audio(item)
-        _normalize_manifest_quality(item)
-        item["facets"] = _manifest_facets(item)
-        if not catalog_policy_allows_item(item, policy):
-            continue
-        item.pop("_share_scope", None)
-        item.pop("updated_at", None)
-        item.pop("has_photo", None)
-        item.pop("has_cover", None)
-        item.pop("genres_json", None)
-        item.pop("genre", None)
-        items.append(item)
-    return items
+    shaped = (
+        shape_manifest_item(row, policy=policy, include_genres=include_genres)
+        for row in rows
+    )
+    return [item for item in shaped if item is not None]
 
 
 def _catalog_manifest_snapshot(policy: dict[str, Any]) -> dict[str, Any]:
@@ -1846,180 +2144,6 @@ def _catalog_manifest_revision(
         separators=(",", ":"),
     )
     return f"sha256:{hashlib.sha256(revision_input.encode()).hexdigest()}"
-
-
-def _normalize_manifest_audio(item: dict[str, Any]) -> None:
-    for key in _MANIFEST_AUDIO_KEYS:
-        value = item.get(key)
-        if value is None:
-            item.pop(key, None)
-            continue
-        try:
-            item[key] = float(value)
-        except (TypeError, ValueError):
-            item.pop(key, None)
-
-
-def _normalize_manifest_quality(item: dict[str, Any]) -> None:
-    fmt = str(item.get("format") or "").strip().lower()
-    if fmt:
-        item["format"] = fmt
-    else:
-        item.pop("format", None)
-
-    for key in ("bitrate", "sample_rate", "bit_depth", "size_bytes"):
-        value = item.get(key)
-        if value is None:
-            item.pop(key, None)
-            continue
-        try:
-            normalized = int(value)
-        except (TypeError, ValueError):
-            item.pop(key, None)
-            continue
-        if normalized <= 0:
-            item.pop(key, None)
-            continue
-        item[key] = normalized
-
-
-def _manifest_genres(item: dict[str, Any]) -> list[str]:
-    genres = item.get("genres_json")
-    if isinstance(genres, str):
-        try:
-            genres = _json.loads(genres)
-        except (ValueError, RecursionError):
-            genres = []
-
-    values: list[str] = []
-    seen: set[str] = set()
-    if isinstance(genres, list):
-        for value in genres:
-            _append_manifest_genre(values, seen, value)
-    _append_manifest_genre(values, seen, item.get("genre"))
-    return values
-
-
-def _append_manifest_genre(values: list[str], seen: set[str], value: Any) -> None:
-    if isinstance(value, dict):
-        value = value.get("raw_label") or value.get("label") or value.get("name")
-    if value is None:
-        return
-    for part in _GENRE_SPLIT_RE.split(str(value)):
-        genre = part.strip().lower()
-        if not genre or genre in seen:
-            continue
-        seen.add(genre)
-        values.append(genre)
-
-
-def _manifest_genre_assertions(item: dict[str, Any]) -> list[dict[str, Any]]:
-    """Expose typed core taxonomy evidence alongside legacy ``genres``."""
-    from crate.genre_taxonomy import (
-        core_genre_uid,
-        get_core_taxonomy_descriptor,
-        resolve_static_genre_slug,
-        split_genre_names,
-    )
-
-    descriptor = get_core_taxonomy_descriptor()
-    known_slugs = {genre["slug"] for genre in descriptor["genres"]}
-    raw_values = item.get("genres_json")
-    if isinstance(raw_values, str):
-        try:
-            raw_values = _json.loads(raw_values)
-        except ValueError:
-            raw_values = []
-    candidates: list[dict[str, Any]] = []
-    if isinstance(raw_values, list):
-        for value in raw_values:
-            if isinstance(value, dict):
-                candidates.append(value)
-            else:
-                candidates.append({"raw_label": value})
-    for value in split_genre_names(str(item.get("genre") or "")):
-        candidates.append({"raw_label": value})
-
-    assertions: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        raw_label = str(candidate.get("raw_label") or "").strip().lower()
-        if not raw_label or raw_label in seen:
-            continue
-        seen.add(raw_label)
-        canonical_slug = resolve_static_genre_slug(raw_label)
-        assertion: dict[str, Any] = {
-            "raw_label": raw_label,
-            "weight": _manifest_genre_weight(candidate.get("weight")),
-            "confidence": 1.0,
-            "is_direct": True,
-        }
-        if canonical_slug and canonical_slug in known_slugs:
-            assertion.update(
-                {
-                    "global_genre_uid": core_genre_uid(canonical_slug),
-                    "canonical_slug": canonical_slug,
-                    "taxonomy": {
-                        "id": descriptor["taxonomy_id"],
-                        "version": descriptor["version"],
-                        "digest": descriptor["digest"],
-                    },
-                }
-            )
-        assertions.append(assertion)
-    return assertions
-
-
-def _manifest_genre_weight(value: Any) -> float:
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
-        return 1.0
-
-
-def _manifest_facets(item: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    entity_type = str(item.get("entity_type") or "")
-    revision = _manifest_revision(item)
-
-    if entity_type == "artist":
-        has_photo = bool(item.get("has_photo"))
-        return {
-            "metadata": _facet(True, revision),
-            "artist_info": _facet(True, revision),
-            "artist_background": _facet(has_photo, revision),
-            "artist_photo": _facet(has_photo, revision),
-            "artist_shows": _facet(False, revision),
-        }
-    if entity_type == "album":
-        has_cover = bool(item.get("has_cover"))
-        return {
-            "metadata": _facet(True, revision),
-            "album_detail": _facet(True, revision),
-            "album_artwork": _facet(has_cover, revision),
-        }
-    if entity_type == "track":
-        return {
-            "metadata": _facet(True, revision),
-            "track_info": _facet(True, revision),
-            "track_analysis": _facet(False, revision),
-            "playback": _facet(True, revision),
-        }
-    return {"metadata": _facet(True, revision)}
-
-
-def _facet(available: bool, revision: str | None) -> dict[str, Any]:
-    payload: dict[str, Any] = {"available": bool(available)}
-    if revision:
-        payload["revision"] = revision
-    return payload
-
-
-def _manifest_revision(item: dict[str, Any]) -> str:
-    updated_at = item.get("updated_at")
-    isoformat = getattr(updated_at, "isoformat", None)
-    if callable(isoformat):
-        return str(isoformat())
-    return str(int(time.time()))
 
 
 # -- Pairing -----------------------------------------------------------------

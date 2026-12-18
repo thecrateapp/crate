@@ -4,9 +4,9 @@ import type { MutableRefObject } from "react";
 import type { PlaySource, Track } from "@/contexts/player-types";
 import { saveQueue } from "@/contexts/player-utils";
 import {
-  androidNativeEngine,
+  nativePlaybackEngine,
   NATIVE_QUEUE_REVISION_EVENT,
-} from "@/lib/android-native-engine";
+} from "@/lib/native-playback-engine";
 
 const CHECKPOINT_INTERVAL_MS = 5000;
 
@@ -69,7 +69,7 @@ export function usePlaybackPersistence({
       shuffle: shuffleRef.current,
       unshuffledQueue: unshuffledQueueRef.current,
       playSource: playSourceRef.current,
-      nativeRevision: androidNativeEngine.currentQueueRevision(),
+      nativeRevision: nativePlaybackEngine.currentQueueRevision(),
     });
   });
 

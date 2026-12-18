@@ -398,13 +398,13 @@ describe("getStreamUrl", () => {
         title: "Song",
         artist: "Band",
       },
-      { target: "android-native" },
+      { target: "native" },
     );
 
     expect(getOfflineNativePlaybackUrl).toHaveBeenCalledWith(
       { entityUid: "entity-1" },
       undefined,
-      { target: "android-native" },
+      { target: "native" },
     );
     expect(url).toBe(
       "file:///data/user/0/app.cratemusic.crate/files/offline/song.flac",
@@ -432,7 +432,7 @@ describe("getStreamUrl", () => {
           availability: { catalog: true, stream: true, import: false },
         },
       },
-      { target: "android-native" },
+      { target: "native" },
     );
 
     expect(url).toBe(
@@ -477,7 +477,7 @@ describe("getEffectiveCrossfadeSeconds", () => {
         false,
         6,
         true,
-        { androidNative: true },
+        { nativePlayer: true },
       ),
     ).toBe(0);
   });
@@ -533,7 +533,7 @@ describe("getEffectiveCrossfadeSeconds", () => {
         false,
         6,
         true,
-        { androidNative: true, mobileEnhancedAudio: true },
+        { nativePlayer: true, mobileEnhancedAudio: true },
       ),
     ).toBe(0);
   });

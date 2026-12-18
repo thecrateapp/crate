@@ -7,13 +7,13 @@ from sqlalchemy import text
 from tests.conftest import PG_AVAILABLE
 from tests.test_catalog_suppressions_migration import RecordingExecutor
 
-MODULE = "crate.db.migrations.versions.184_entity_covers"
+MODULE = "crate.db.migrations.versions.189_entity_covers"
 
 
 def test_covers_migration_matches_bootstrap(monkeypatch):
     from crate.db.schema_bootstrap import create_schema
-    from crate.db.schema_sections.entity_covers_v184 import (
-        create_entity_covers_v184_schema,
+    from crate.db.schema_sections.entity_covers_v189 import (
+        create_entity_covers_v189_schema,
     )
 
     migration = import_module(MODULE)
@@ -25,7 +25,7 @@ def test_covers_migration_matches_bootstrap(monkeypatch):
     monkeypatch.setattr(migration, "op", migrated)
 
     migration.upgrade()
-    create_entity_covers_v184_schema(section)
+    create_entity_covers_v189_schema(section)
     create_schema(bootstrap)
 
     assert migrated.statements == section.statements
@@ -49,7 +49,7 @@ def test_covers_migration_downgrade_drops_both_columns(monkeypatch):
 
 def test_revisions():
     migration = import_module(MODULE)
-    assert (migration.revision, migration.down_revision) == ("184", "183")
+    assert (migration.revision, migration.down_revision) == ("189", "188")
 
 
 @pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")

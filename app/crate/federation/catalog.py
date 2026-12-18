@@ -47,6 +47,11 @@ def _cursor_secret() -> bytes:
     return value.encode("utf-8") if value else _EPHEMERAL_CURSOR_SECRET
 
 
+def catalog_signing_secret() -> bytes:
+    """Secret shared by every signed catalog token (cursors, snapshot tokens)."""
+    return _cursor_secret()
+
+
 def _canonical_json(value: dict[str, Any]) -> bytes:
     return json.dumps(
         value,
@@ -118,6 +123,7 @@ def decode_catalog_cursor(cursor: str, *, peer_uid: str) -> dict[str, Any]:
 
 
 __all__ = [
+    "catalog_signing_secret",
     "STALE_THRESHOLD_HOURS",
     "CatalogSyncFenced",
     "InvalidCatalogCursor",
