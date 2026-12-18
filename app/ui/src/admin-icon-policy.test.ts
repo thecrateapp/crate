@@ -955,7 +955,7 @@ const approvedLibraryControls = new Map<string, number>([
 
   [
     "app/ui/src/components/ImageCropUpload.tsx:@crate/ui/primitives/ActionGroup:ActionButton",
-    1,
+    2,
   ],
   [
     "app/ui/src/components/ImageCropUpload.tsx:@crate/ui/primitives/AppModal:AppModal",
@@ -1584,6 +1584,7 @@ const approvedUx = new Map([
   ["AlbumCard:album-cover-loading", ["@crate/ui/icons", "Loader2"]],
   ["AlbumCard:album-cover-search", ["@crate/ui/icons", "ImagePlus"]],
   ["ImageCropUpload:crop-upload", ["@crate/ui/icons", "Camera"]],
+  ["ImageCropUpload:crop-remove", ["@crate/ui/icons", "Trash2"]],
   ["Playlists:playlists-open-editor", ["lucide-react", "Pencil"]],
   ["Playlists:playlists-deactivate", ["lucide-react", "PowerOff"]],
   ["Playlists:playlists-activate", ["lucide-react", "Power"]],
