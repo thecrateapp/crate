@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
 from sqlalchemy import text
 
 from crate.db.jobs.user_listening_projections import (
@@ -104,6 +105,71 @@ def test_the_sweep_is_scheduled_every_five_minutes():
 
     assert DEFAULT_SCHEDULES["refresh_dirty_listening_stats"] == 300
     assert "refresh_dirty_listening_stats" in ANALYSIS_TASK_HANDLERS
+
+
+def _record_refresh_handler(monkeypatch, *, fail: bool = False) -> list:
+    """Stub the refresh handler's collaborators into one ordered call log."""
+    log: list = []
+
+    def _refresh(user_id: int) -> dict:
+        if fail:
+            raise RuntimeError("refresh failed")
+        log.append(("refresh", user_id))
+        return {}
+
+    monkeypatch.setattr(
+        "crate.db.repositories.user_library_aggregate_runner."
+        "refresh_user_listening_aggregates",
+        _refresh,
+    )
+    monkeypatch.setattr(
+        "crate.db.repositories.tasks.release_task_dedup_key", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        "crate.db.domain_events.append_domain_event",
+        lambda event_type, *a, **k: log.append(("event", event_type)),
+    )
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *scopes: log.append(("broadcast", scopes)),
+    )
+    monkeypatch.setattr(
+        "crate.worker_handlers.analysis.emit_progress", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        "crate.worker_handlers.analysis.emit_task_event", lambda *a, **k: None
+    )
+    return log
+
+
+def test_a_completed_refresh_invalidates_history_once(monkeypatch):
+    from crate.worker_handlers.analysis import _handle_refresh_user_listening_stats
+
+    log = _record_refresh_handler(monkeypatch)
+
+    result = _handle_refresh_user_listening_stats("task", {"user_id": 7}, {})
+
+    assert result == {"ok": True, "user_id": 7}
+    # The play-events route broadcasts history before the debounced refresh
+    # runs; the listening line reads the rollups, so it needs a second
+    # invalidation once they are committed.
+    assert [entry for entry in log if entry[0] == "broadcast"] == [
+        ("broadcast", ("history",))
+    ]
+    assert log.index(("refresh", 7)) < log.index(("broadcast", ("history",)))
+
+
+def test_a_failed_or_invalid_refresh_does_not_invalidate_history(monkeypatch):
+    from crate.worker_handlers.analysis import _handle_refresh_user_listening_stats
+
+    log = _record_refresh_handler(monkeypatch)
+    assert _handle_refresh_user_listening_stats("task", {}, {})["ok"] is False
+    assert log == []
+
+    log = _record_refresh_handler(monkeypatch, fail=True)
+    with pytest.raises(RuntimeError):
+        _handle_refresh_user_listening_stats("task", {"user_id": 7}, {})
+    assert log == []
 
 
 def _legacy_users(count: int) -> list[int]:

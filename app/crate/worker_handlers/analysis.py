@@ -207,6 +207,7 @@ def _handle_compute_analytics(task_id: str, params: dict, config: dict) -> dict:
 def _handle_refresh_user_listening_stats(
     task_id: str, params: dict, config: dict
 ) -> dict:
+    from crate.api.cache_events import broadcast_invalidation
     from crate.db.domain_events import append_domain_event
     from crate.db.repositories.tasks import release_task_dedup_key
     from crate.db.repositories.user_library_aggregate_runner import (
@@ -232,6 +233,13 @@ def _handle_refresh_user_listening_stats(
         scope="user",
         subject_key=str(user_id),
     )
+    # POST /api/me/play-events broadcasts ``history`` before this debounced
+    # refresh runs, so clients refetched the rollup-backed reads (the facet
+    # listening line, /api/me/stats) one refresh early. Once per completed
+    # refresh, now that the rollups are committed, they refetch again. The
+    # scope is global like the play-events one: each client refetches its own
+    # /api/me data.
+    broadcast_invalidation("history")
     emit_task_event(
         task_id, "info", {"message": f"Listening stats refreshed for user {user_id}"}
     )
