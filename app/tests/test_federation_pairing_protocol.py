@@ -452,6 +452,7 @@ def test_public_offer_endpoint_never_autoapproves(monkeypatch):
         federation, "_build_local_descriptor", lambda request: descriptor_b
     )
     monkeypatch.setattr(federation.trust_repo, "get_pairing", lambda uid: None)
+    monkeypatch.setattr(federation.repo, "get_peer", lambda uid: None)
     monkeypatch.setattr(
         federation.trust_repo,
         "create_pairing",
