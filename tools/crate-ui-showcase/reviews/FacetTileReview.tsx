@@ -70,7 +70,11 @@ export function facetTile(
   kind: FacetTileData["kind"],
   name: string,
   artist_count: number,
-  backdrop: { cover?: number; artists?: number[] } = {},
+  backdrop: {
+    cover?: number;
+    artists?: number[];
+    reason?: FacetTileData["reason"];
+  } = {},
 ): FacetTileData {
   return {
     kind,
@@ -82,5 +86,6 @@ export function facetTile(
         ? null
         : IMAGE_SAMPLES[backdrop.cover % IMAGE_SAMPLES.length]!,
     top_artist_ids: backdrop.artists ?? [],
+    ...(backdrop.reason ? { reason: backdrop.reason } : {}),
   };
 }

@@ -52,8 +52,38 @@ def _stub(
     facets: dict[str, list[tuple[str, str]]],
     reviewed: set[tuple[str, str]] | None = None,
     known_genres: set[str] | None = None,
+    heard: dict[str, list[str]] | None = None,
+    near: list[str] | Exception | None = None,
 ) -> dict[str, list]:
-    calls: dict[str, list] = {"facets": [], "entity": [], "genre": []}
+    """Stub every read. ``heard`` maps a kind to the slugs of its 90d rollup rows in
+    rollup order (ids are 100, 101, ...); ``near`` is what ``near_scenes`` returns
+    (slugs) or raises."""
+    calls: dict[str, list] = {
+        "facets": [],
+        "entity": [],
+        "genre": [],
+        "heard": [],
+        "near": [],
+    }
+
+    def read_heard(kind, user_id, *, limit, session=None):
+        calls["heard"].append((kind, user_id, limit, session))
+        return [
+            {"id": 100 + index, "slug": slug}
+            for index, slug in enumerate((heard or {}).get(kind, []))
+        ]
+
+    def get_near(heard_scene_ids, *, limit=8, session=None):
+        calls["near"].append((list(heard_scene_ids), limit, session))
+        if isinstance(near, Exception):
+            raise near
+        return [
+            {"scene_id": 900 + index, "slug": slug, "shared_artists": 41}
+            for index, slug in enumerate(near or [])
+        ][:limit]
+
+    monkeypatch.setattr(home_facet_map, "read_heard_entities", read_heard)
+    monkeypatch.setattr(home_facet_map, "near_scenes", get_near)
 
     def get_facets(names, *, session=None):
         calls["facets"].append((list(names), session))
@@ -116,7 +146,7 @@ def test_scene_weight_is_the_sum_of_play_counts_of_its_artists(monkeypatch):
     )
     context = _context(top=[("C", 7), ("A", 5), ("B", 4)])
 
-    items = home_facet_map.build_facet_map(context, session=_SESSION)
+    items = home_facet_map.build_facet_map(context, user_id=7, session=_SESSION)
 
     assert _slugs(items) == ["scene:canterbury", "scene:krautrock"]
 
@@ -133,7 +163,7 @@ def test_followed_only_artists_weigh_one(monkeypatch):
     )
     context = _context(top=[("Played", 2)], followed=["F1", "F2", "F3"])
 
-    items = home_facet_map.build_facet_map(context, session=_SESSION)
+    items = home_facet_map.build_facet_map(context, user_id=7, session=_SESSION)
 
     # 4AD: three followed-only artists weigh 1 each (3) > Warp: 2 plays.
     assert _slugs(items) == ["label:4ad", "label:warp"]
@@ -152,7 +182,9 @@ def test_only_scene_and_label_dimensions_are_ranked(monkeypatch):
         },
     )
 
-    items = home_facet_map.build_facet_map(_context(top=[("A", 3)]), session=_SESSION)
+    items = home_facet_map.build_facet_map(
+        _context(top=[("A", 3)]), user_id=7, session=_SESSION
+    )
 
     assert _slugs(items) == ["scene:bristol", "label:warp"]
     assert {kind for kind, *_ in calls["entity"]} == {"scene", "label"}
@@ -165,7 +197,9 @@ def test_unreviewed_entities_are_dropped(monkeypatch):
         reviewed={("scene", "canterbury")},
     )
 
-    items = home_facet_map.build_facet_map(_context(top=[("A", 3)]), session=_SESSION)
+    items = home_facet_map.build_facet_map(
+        _context(top=[("A", 3)]), user_id=7, session=_SESSION
+    )
 
     assert _slugs(items) == ["scene:canterbury"]
     assert all(reviewed_only for _, _, reviewed_only, _ in calls["entity"])
@@ -181,7 +215,7 @@ def test_kinds_are_interleaved_by_rank(monkeypatch):
     )
     context = _context(top=[("A", 9), ("B", 4)], genres=["g1", "g2", "g3"])
 
-    items = home_facet_map.build_facet_map(context, session=_SESSION)
+    items = home_facet_map.build_facet_map(context, user_id=7, session=_SESSION)
 
     assert _slugs(items) == [
         "genre:g1",
@@ -210,7 +244,7 @@ def test_each_kind_capped_at_eight(monkeypatch):
         genres=[f"genre-{index:02d}" for index in range(12)],
     )
 
-    items = home_facet_map.build_facet_map(context, session=_SESSION)
+    items = home_facet_map.build_facet_map(context, user_id=7, session=_SESSION)
 
     by_kind = {
         kind: [item["slug"] for item in items if item["kind"] == kind]
@@ -229,14 +263,15 @@ def test_each_kind_capped_at_eight(monkeypatch):
 def test_empty_context_returns_empty_list(monkeypatch):
     calls = _stub(monkeypatch, facets={})
 
-    assert home_facet_map.build_facet_map(_context(), session=_SESSION) == []
+    assert home_facet_map.build_facet_map(_context(), user_id=7, session=_SESSION) == []
     assert (
         home_facet_map.build_facet_map(
-            {"top_artists": [], "interest_artists_lower": [], "mix_seed_genres": []}
+            {"top_artists": [], "interest_artists_lower": [], "mix_seed_genres": []},
+            user_id=7,
         )
         == []
     )
-    assert calls == {"facets": [], "entity": [], "genre": []}
+    assert calls == {"facets": [], "entity": [], "genre": [], "heard": [], "near": []}
 
 
 def test_tile_payload_has_no_play_counts(monkeypatch):
@@ -246,7 +281,7 @@ def test_tile_payload_has_no_play_counts(monkeypatch):
     )
 
     items = home_facet_map.build_facet_map(
-        _context(top=[("A", 41)], genres=["trip-hop"]), session=_SESSION
+        _context(top=[("A", 41)], genres=["trip-hop"]), user_id=7, session=_SESSION
     )
 
     assert len(items) == 3
@@ -258,15 +293,153 @@ def test_tile_payload_has_no_play_counts(monkeypatch):
             "artist_count",
             "cover_url",
             "top_artist_ids",
+            "reason",
+        }
+        assert item["reason"] == "heard"
+        assert 41 not in item.values()
+
+
+# ── Rollup ranking and near what you hear ────────────────────────────
+
+
+def test_heard_scenes_rank_by_rollup_plays(monkeypatch):
+    calls = _stub(
+        monkeypatch,
+        # Phase 2 weighting would put "krautrock" first (7 plays against 5).
+        facets={"a": [("scene", "canterbury")], "c": [("scene", "krautrock")]},
+        heard={"scene": ["canterbury", "draft", "krautrock"], "label": ["warp"]},
+        reviewed={("scene", "canterbury"), ("scene", "krautrock"), ("label", "warp")},
+    )
+    context = _context(top=[("C", 7), ("A", 5)])
+
+    items = home_facet_map.build_facet_map(context, user_id=7, session=_SESSION)
+
+    assert _slugs(items) == ["scene:canterbury", "label:warp", "scene:krautrock"]
+    assert {item["reason"] for item in items} == {"heard"}
+    # Both kinds have rollup rows: the artist facet read is skipped entirely.
+    assert calls["facets"] == []
+    assert [(kind, user_id) for kind, user_id, *_ in calls["heard"]] == [
+        ("scene", 7),
+        ("label", 7),
+    ]
+    # More rollup candidates than tiles are read, so unreviewed rows cannot crowd
+    # reviewed ones out; the trim happens after resolution.
+    assert all(
+        limit > home_facet_map.FACET_MAP_PER_KIND for *_, limit, _ in calls["heard"]
+    )
+    scene_lookup = next(call for call in calls["entity"] if call[0] == "scene")
+    assert scene_lookup[1][:3] == ["canterbury", "draft", "krautrock"]
+
+
+def test_user_without_rollup_rows_keeps_the_phase2_ranking(monkeypatch):
+    calls = _stub(
+        monkeypatch,
+        facets={
+            "a": [("scene", "canterbury"), ("label", "virgin")],
+            "c": [("scene", "krautrock"), ("label", "brain")],
+        },
+        # Rollups pending backfill for scenes only: labels already have rows.
+        heard={"label": ["warp"]},
+    )
+    context = _context(top=[("C", 7), ("A", 5)])
+
+    items = home_facet_map.build_facet_map(context, user_id=7, session=_SESSION)
+
+    assert _slugs(items) == ["scene:krautrock", "label:warp", "scene:canterbury"]
+    assert calls["facets"] == [(["c", "a"], _SESSION)]
+    # A phase 2 scene ranking has no rollup ids, so no near scenes are looked up.
+    assert calls["near"] == []
+
+
+def test_near_tiles_carry_reason_near_and_no_numbers(monkeypatch):
+    calls = _stub(
+        monkeypatch,
+        facets={},
+        heard={"scene": ["canterbury", "draft"]},
+        reviewed={("scene", "canterbury"), ("scene", "near-a"), ("scene", "near-b")},
+        near=["near-a", "near-b", "near-c"],
+    )
+    context = _context(followed=["A"], genres=["g1", "g2", "g3"])
+
+    items = home_facet_map.build_facet_map(
+        context, user_id=7, per_kind=3, session=_SESSION
+    )
+
+    # Near scenes come after the heard ones, with at most per_kind scenes in total,
+    # and the interleave across kinds is unchanged.
+    assert _slugs(items) == [
+        "genre:g1",
+        "scene:canterbury",
+        "genre:g2",
+        "scene:near-a",
+        "genre:g3",
+        "scene:near-b",
+    ]
+    reasons = {item["slug"]: item["reason"] for item in items}
+    assert reasons == {
+        "g1": "heard",
+        "g2": "heard",
+        "g3": "heard",
+        "canterbury": "heard",
+        "near-a": "near",
+        "near-b": "near",
+    }
+    for item in items:
+        assert set(item) == {
+            "kind",
+            "slug",
+            "name",
+            "artist_count",
+            "cover_url",
+            "top_artist_ids",
+            "reason",
         }
         assert 41 not in item.values()
+    # Every heard rollup scene (reviewed or not) is excluded from near, and near only
+    # fills the slots the heard scenes left.
+    assert calls["near"] == [([100, 101], 2, _SESSION)]
+
+
+def test_near_scenes_skipped_when_heard_scenes_fill_the_kind(monkeypatch):
+    calls = _stub(
+        monkeypatch,
+        facets={},
+        heard={"scene": ["s1", "s2"]},
+        near=["near-a"],
+    )
+
+    items = home_facet_map.build_facet_map(
+        _context(followed=["A"]), user_id=7, per_kind=2, session=_SESSION
+    )
+
+    assert _slugs(items) == ["scene:s1", "scene:s2"]
+    assert calls["near"] == []
+
+
+def test_failure_in_near_scenes_keeps_the_heard_tiles(monkeypatch, caplog):
+    _stub(
+        monkeypatch,
+        facets={},
+        heard={"scene": ["canterbury"], "label": ["warp"]},
+        near=RuntimeError("near view unavailable"),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        items = home_facet_map.build_facet_map(
+            _context(followed=["A"], genres=["g1"]), user_id=7, session=_SESSION
+        )
+
+    assert _slugs(items) == ["genre:g1", "scene:canterbury", "label:warp"]
+    assert "Home near scenes failed for user 7" in caplog.text
 
 
 def test_only_the_first_forty_interest_artists_are_read(monkeypatch):
     calls = _stub(monkeypatch, facets={})
     names = [f"Artist {index}" for index in range(50)]
 
-    home_facet_map.build_facet_map(_context(followed=names), session=_SESSION)
+    home_facet_map.build_facet_map(
+        _context(followed=names), user_id=7, session=_SESSION
+    )
 
     assert calls["facets"] == [([name.lower() for name in names[:40]], _SESSION)]
 
@@ -275,7 +448,7 @@ def test_all_reads_share_the_given_session(monkeypatch):
     calls = _stub(monkeypatch, facets={"a": [("scene", "bristol")]})
 
     home_facet_map.build_facet_map(
-        _context(top=[("A", 1)], genres=["trip-hop"]), session=_SESSION
+        _context(top=[("A", 1)], genres=["trip-hop"]), user_id=7, session=_SESSION
     )
 
     assert calls["facets"][0][1] is _SESSION
@@ -338,9 +511,15 @@ def test_facet_map_lands_in_the_discovery_payload(monkeypatch):
 
     _stub_discovery_payload(monkeypatch, discovery)
     tiles = [_tile("genre", "trip-hop")]
-    monkeypatch.setattr(discovery, "build_facet_map", lambda _context: tiles)
+    built: list[dict] = []
+    monkeypatch.setattr(
+        discovery,
+        "build_facet_map",
+        lambda _context, **kwargs: built.append(kwargs) or tiles,
+    )
 
     assert discovery.build_home_discovery_payload(7)["facet_map"] == tiles
+    assert built == [{"user_id": 7}]
 
 
 def test_facet_map_failure_does_not_break_the_snapshot(monkeypatch, caplog):
@@ -348,7 +527,7 @@ def test_facet_map_failure_does_not_break_the_snapshot(monkeypatch, caplog):
 
     _stub_discovery_payload(monkeypatch, discovery)
 
-    def boom(_context):
+    def boom(_context, **_kwargs):
         raise RuntimeError("facet view unavailable")
 
     monkeypatch.setattr(discovery, "build_facet_map", boom)
@@ -368,7 +547,7 @@ def test_facet_map_section_survives_a_failing_build(monkeypatch, caplog):
     monkeypatch.setattr(
         discovery,
         "build_facet_map",
-        lambda _context: (_ for _ in ()).throw(RuntimeError("boom")),
+        lambda _context, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
     )
 
     with caplog.at_level(logging.WARNING):
@@ -403,7 +582,7 @@ def test_facet_map_section_returns_the_sliced_map(monkeypatch):
     monkeypatch.setattr(
         discovery,
         "build_facet_map",
-        lambda context: seen.append(context) or tiles,
+        lambda context, **kwargs: seen.append(context | kwargs) or tiles,
     )
 
     section = discovery.get_home_section(7, "facet-map", limit=42)
@@ -413,7 +592,7 @@ def test_facet_map_section_returns_the_sliced_map(monkeypatch):
     assert sliced["items"] == tiles[:3]
     # "View all" ranks from the Home payload's context, not the section's wider one,
     # and a cold "View all" never builds the wide context at all.
-    assert seen == [contexts[28], contexts[28]]
+    assert seen == [contexts[28] | {"user_id": 7}] * 2
     assert (
         reads
         == [{"top_artist_limit": 28, "top_album_limit": 12, "top_genre_limit": 8}] * 2
@@ -432,7 +611,9 @@ def test_facet_map_section_serves_a_warm_snapshot_without_building(monkeypatch):
     monkeypatch.setattr(
         discovery,
         "build_facet_map",
-        lambda _context: (_ for _ in ()).throw(AssertionError("built in request")),
+        lambda _context, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("built in request")
+        ),
     )
     monkeypatch.setattr(
         discovery,
@@ -454,13 +635,15 @@ def test_facet_map_section_builds_when_the_snapshot_is_cold(monkeypatch):
     tiles = [_tile("genre", "trip-hop")]
     built: list[dict] = []
     monkeypatch.setattr(
-        discovery, "build_facet_map", lambda context: built.append(context) or tiles
+        discovery,
+        "build_facet_map",
+        lambda context, **kwargs: built.append(kwargs) or tiles,
     )
 
     section = discovery.get_home_section(7, "facet-map", limit=3)
 
     assert section["items"] == tiles
-    assert len(built) == 1
+    assert built == [{"user_id": 7}]
 
 
 def test_genres_from_later_seeds_fill_the_cut(monkeypatch):
@@ -471,7 +654,9 @@ def test_genres_from_later_seeds_fill_the_cut(monkeypatch):
     )
     context = _context(genres=["g1", "g2", "g3", "g4", "g5"])
 
-    items = home_facet_map.build_facet_map(context, per_kind=2, session=_SESSION)
+    items = home_facet_map.build_facet_map(
+        context, user_id=7, per_kind=2, session=_SESSION
+    )
 
     assert _slugs(items) == ["genre:g3", "genre:g4"]
 
@@ -712,7 +897,7 @@ def test_a_reviewed_scene_below_many_unreviewed_ones_still_appears(pg_db):
     assign_artist("scene", ids["Quiet One"], "reviewed-scene", source="manual")
     context = _context(top=[*[(name, 100) for name in loud], ("Quiet One", 1)])
 
-    items = home_facet_map.build_facet_map(context)
+    items = home_facet_map.build_facet_map(context, user_id=_create_user())
 
     assert _slugs(items) == ["scene:reviewed-scene"]
 
@@ -739,6 +924,210 @@ def test_a_catalog_label_without_an_entity_row_is_skipped(pg_db):
     assign_artist("label", ids["Warp Band"], "warp", source="manual")
     context = _context(top=[("Catalog Band", 50), ("Warp Band", 1)])
 
-    items = home_facet_map.build_facet_map(context)
+    items = home_facet_map.build_facet_map(context, user_id=_create_user())
 
     assert _slugs(items) == ["label:warp"]
+
+
+# ── PostgreSQL: rollup ranking and near scenes ───────────────────────
+
+
+def _create_user(email: str = "facet-map@example.com") -> int:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        return int(
+            session.execute(
+                text(
+                    """
+                    INSERT INTO users (email, name, password_hash, created_at, timezone)
+                    VALUES (:email, 'Facet map listener', 'test-hash', NOW(), 'UTC')
+                    RETURNING id
+                    """
+                ),
+                {"email": email},
+            ).scalar_one()
+        )
+
+
+def _rollup(
+    user_id: int,
+    kind: str,
+    entity_id: int,
+    window: str,
+    plays: int,
+    *,
+    days_ago: int = 1,
+) -> None:
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"""
+                INSERT INTO user_{kind}_stats
+                    (user_id, stat_window, {kind}_id, play_count, last_played_at)
+                VALUES (:user_id, :window, :entity_id, :plays,
+                        NOW() - make_interval(days => :days_ago))
+                """
+            ),
+            {
+                "user_id": user_id,
+                "window": window,
+                "entity_id": entity_id,
+                "plays": plays,
+                "days_ago": days_ago,
+            },
+        )
+
+
+def _scene_factory(ids: dict[str, int]):
+    from crate.db.repositories.entities import assign_artist, create_entity
+
+    def scene(name: str, members: list[str], *, reviewed: bool = True, **attrs) -> int:
+        entity = create_entity(
+            "scene",
+            {"name": name, "kind": "collective", "reviewed": reviewed, **attrs},
+            source="manual",
+        )
+        for member in members:
+            assign_artist("scene", ids[member], entity["slug"], source="manual")
+        return entity["id"]
+
+    return scene
+
+
+def test_rollup_rows_rank_heard_scenes_and_near_ones_follow(pg_db):
+    ids = _artist_ids(["Hatfield", "Caravan", "Can", "Neu"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+
+    scene("Progressive", ["Caravan"])
+    canterbury = scene("Canterbury", ["Hatfield", "Caravan"], broader="progressive")
+    kraut = scene("Krautrock", ["Can"], broader="progressive")
+    jazz = scene("Jazz Rock", [])
+    scene("Cosmic", ["Can", "Neu"], broader="krautrock")
+    scene("Empty Neighbour", ["Neu"], broader="progressive")
+    old = scene("Old Favourite", ["Neu"])
+    draft = scene("Draft", ["Can"], reviewed=False)
+    # Canterbury has the most plays but the oldest last play: ascending plays or
+    # recency alone would both put it last.
+    _rollup(user_id, "scene", canterbury, "90d", 12, days_ago=5)
+    _rollup(user_id, "scene", kraut, "90d", 9, days_ago=1)
+    _rollup(user_id, "scene", jazz, "90d", 9, days_ago=3)
+    _rollup(user_id, "scene", draft, "90d", 50)
+    # Only the 90-day window ranks: an all-time favourite is not a heard tile.
+    _rollup(user_id, "scene", old, "all_time", 500)
+
+    items = home_facet_map.build_facet_map(
+        _context(followed=["Hatfield"]), user_id=user_id, per_kind=5
+    )
+
+    # Most plays first, ties on plays break on the most recent play; the unreviewed
+    # rollup row is skipped.
+    assert [(item["slug"], item["reason"]) for item in items] == [
+        ("canterbury", "heard"),
+        ("krautrock", "heard"),
+        ("jazz-rock", "heard"),
+        # Cosmic shares Can, Progressive shares Caravan; Empty Neighbour shares no
+        # heard artist (Neu is never heard), so it is not near.
+        ("cosmic", "near"),
+        ("progressive", "near"),
+    ]
+
+
+def test_unreviewed_rollup_rows_above_the_cap_do_not_hide_a_reviewed_one(
+    pg_db, monkeypatch
+):
+    ids = _artist_ids(["Loud", "Quiet"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    monkeypatch.setattr(home_facet_map, "_ROLLUP_CANDIDATES", 3)
+    for index in range(4):
+        draft = scene(f"Draft {index}", ["Loud"], reviewed=False)
+        _rollup(user_id, "scene", draft, "90d", 100 - index)
+    quiet = scene("Quiet Scene", ["Quiet"])
+    _rollup(user_id, "scene", quiet, "90d", 1)
+
+    items = home_facet_map.build_facet_map(
+        _context(followed=["Quiet"]), user_id=user_id
+    )
+
+    assert _slugs(items) == ["scene:quiet-scene"]
+    assert items[0]["reason"] == "heard"
+
+
+def test_a_kind_with_only_unreviewed_rollup_rows_keeps_the_phase2_ranking(pg_db):
+    ids = _artist_ids(["Hatfield", "Can"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    scene("Canterbury", ["Hatfield"])
+    draft = scene("Draft", ["Can"], reviewed=False)
+    _rollup(user_id, "scene", draft, "90d", 50)
+
+    items = home_facet_map.build_facet_map(
+        _context(top=[("Hatfield", 3)]), user_id=user_id
+    )
+
+    # No reviewed rollup row: the scene column is ranked from the interest artists.
+    assert _slugs(items) == ["scene:canterbury"]
+
+
+def test_a_90d_rollup_row_that_aged_out_falls_back_to_the_phase2_ranking(pg_db):
+    ids = _artist_ids(["Hatfield", "Can"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    scene("Canterbury", ["Hatfield"])
+    krautrock = scene("Krautrock", ["Can"])
+    # The user stopped playing: the rolling 90d row froze at its last refresh.
+    _rollup(user_id, "scene", krautrock, "90d", 40, days_ago=120)
+
+    items = home_facet_map.build_facet_map(
+        _context(top=[("Hatfield", 3)]), user_id=user_id
+    )
+
+    # Same as a user with no rollup rows: ranked from the interest artists.
+    assert _slugs(items) == ["scene:canterbury"]
+    assert items[0]["reason"] == "heard"
+
+
+def test_an_aged_out_row_does_not_outrank_a_recent_one(pg_db):
+    ids = _artist_ids(["Hatfield", "Can"])
+    user_id = _create_user()
+    scene = _scene_factory(ids)
+    canterbury = scene("Canterbury", ["Hatfield"])
+    krautrock = scene("Krautrock", ["Can"])
+    _rollup(user_id, "scene", canterbury, "90d", 2, days_ago=3)
+    _rollup(user_id, "scene", krautrock, "90d", 400, days_ago=100)
+
+    items = home_facet_map.build_facet_map(
+        _context(followed=["Hatfield"]), user_id=user_id
+    )
+
+    assert _slugs(items) == ["scene:canterbury"]
+
+
+def test_facet_map_tile_response_carries_the_reason():
+    from pydantic import ValidationError
+
+    from crate.api.schemas.browse import EntityTileResponse
+    from crate.api.schemas.me import FacetMapTileResponse, HomeDiscoveryResponse
+
+    near = FacetMapTileResponse.model_validate(
+        _tile("scene", "cosmic") | {"reason": "near"}
+    )
+    assert near.reason == "near"
+    # Tiles from a snapshot built before ``reason`` existed read as heard.
+    assert FacetMapTileResponse.model_validate(_tile("label", "warp")).reason == "heard"
+    with pytest.raises(ValidationError):
+        FacetMapTileResponse.model_validate(_tile("scene", "x") | {"reason": "plays"})
+    home = HomeDiscoveryResponse.model_validate(
+        {"facet_map": [_tile("scene", "cosmic") | {"reason": "near"}]}
+    )
+    assert home.model_dump()["facet_map"][0]["reason"] == "near"
+    # The shared catalog tile (Explore) never carries a reason.
+    assert "reason" not in EntityTileResponse.model_fields
+    assert (
+        "reason"
+        not in EntityTileResponse.model_validate(_tile("scene", "x")).model_dump()
+    )

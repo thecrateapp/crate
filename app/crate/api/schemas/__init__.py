@@ -220,6 +220,7 @@ from crate.api.schemas.genres import (
 )
 from crate.api.schemas.me import (
     ChangePasswordRequest,
+    FacetSummaryResponse,
     CitySearchResultResponse,
     GeolocationResponse,
     FollowedArtistResponse,

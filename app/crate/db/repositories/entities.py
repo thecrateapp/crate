@@ -5,12 +5,17 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from hashlib import md5
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from crate.db.jobs.user_listening_projections import (
+    mark_artist_listeners_facets_stale,
+    mark_entity_listeners_facets_stale,
+)
 from crate.db.queries.entities import EntityKind, _entity_table, get_entity
 from crate.db.tx import optional_scope
 from crate.entities import (
@@ -322,6 +327,8 @@ def merge_entities(
         ids = {"source": source["id"], "target": target["id"]}
         if source["id"] == target["id"]:
             raise EntityConflictError("Choose a different destination")
+        # Before the source is deleted: its rollup rows name its listeners.
+        mark_entity_listeners_facets_stale(current, kind, source["id"])
         role = ", role" if kind == "label" else ""
         current.execute(
             text(f"""
@@ -401,15 +408,24 @@ def _move_label_mbids(session: Session, source: dict, target: dict) -> None:
         )
 
 
+# Per-user scene/label rollups (user_scene_stats, user_label_stats) are built
+# from the membership at refresh time. A stored membership change (assign,
+# unassign, replace, merge) resets ``facet_stats_version`` for the users who
+# heard the affected artists, and the bounded backfill sweep rebuilds them.
+# Deleting an entity needs nothing: it must have no members, and its rollup
+# rows go by FK cascade. Out of scope: tag-derived membership
+# (set_raw_tag_links, artist tag changes) and catalog-derived membership do
+# not reset anything; those users catch up on their next refresh.
 def _assign(
     session: Session, kind: EntityKind, artist_id: int, entity: dict, options: Mapping
-) -> None:
+) -> bool:
+    """Upsert one stored membership; ``True`` when the row is new."""
     if options["source"] not in ASSIGNMENT_SOURCES:
         raise EntityValidationError("unknown assignment source")
     role_cols = ", role" if kind == "label" else ""
     role_values = ", :role" if kind == "label" else ""
     role_update = ", role = EXCLUDED.role" if kind == "label" else ""
-    session.execute(
+    inserted = session.execute(
         text(f"""
         INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, model, evidence{role_cols})
         VALUES (:artist, :entity, :source, :model, :evidence{role_values})
@@ -417,6 +433,7 @@ def _assign(
             source = EXCLUDED.source, model = EXCLUDED.model, evidence = EXCLUDED.evidence
             {role_update}
         WHERE artist_{kind}s.source <> 'manual' OR EXCLUDED.source = 'manual'
+        RETURNING (xmax = 0) AS inserted
     """),
         {
             "artist": artist_id,
@@ -426,7 +443,8 @@ def _assign(
             "evidence": options.get("evidence") or "",
             "role": options.get("role"),
         },
-    )
+    ).scalar_one_or_none()
+    return bool(inserted)
 
 
 def _require_artist(session: Session, artist_id: int) -> None:
@@ -476,13 +494,14 @@ def assign_artist(
         entity = _require(current, kind, slug)
         if source != "seed":
             _check_assignment_capacity(current, kind, artist_id, entity["id"])
-        _assign(
+        if _assign(
             current,
             kind,
             artist_id,
             entity,
             {"source": source, "model": model, "evidence": evidence, "role": role},
-        )
+        ):
+            mark_artist_listeners_facets_stale(current, artist_id)
 
 
 def unassign_artist(
@@ -492,12 +511,15 @@ def unassign_artist(
         _lock(current)
         _require_artist(current, artist_id)
         entity = _require(current, kind, slug)
-        current.execute(
+        result = current.execute(
             text(
                 f"DELETE FROM artist_{kind}s WHERE artist_id = :artist AND {kind}_id = :entity"
             ),
             {"artist": artist_id, "entity": entity["id"]},
         )
+        removed = cast(CursorResult, result).rowcount
+        if removed:
+            mark_artist_listeners_facets_stale(current, artist_id)
 
 
 def replace_artist_assignments(
@@ -517,15 +539,22 @@ def replace_artist_assignments(
                 {"artist": artist_id},
             ).scalars()
         )
+        changed = False
         for entity, item in resolved:
             if entity["id"] not in existing:
-                _assign(current, kind, artist_id, entity, item)
-        current.execute(
+                changed |= _assign(current, kind, artist_id, entity, item)
+        result = current.execute(
             text(f"""
             DELETE FROM artist_{kind}s WHERE artist_id = :artist AND NOT ({kind}_id = ANY(:ids))
         """),
-            {"artist": artist_id, "ids": [entity["id"] for entity, _item in resolved]},
+            {
+                "artist": artist_id,
+                "ids": [entity["id"] for entity, _item in resolved],
+            },
         )
+        changed |= bool(cast(CursorResult, result).rowcount)
+        if changed:
+            mark_artist_listeners_facets_stale(current, artist_id)
 
 
 def set_description(

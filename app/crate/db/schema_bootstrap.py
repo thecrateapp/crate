@@ -283,3 +283,9 @@ def create_schema(cur):
     )
 
     create_entity_covers_v189_schema(cur)
+
+    from crate.db.schema_sections.activity_v190 import (
+        create_user_facet_stats_v190_schema,
+    )
+
+    create_user_facet_stats_v190_schema(cur)

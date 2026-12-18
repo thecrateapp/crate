@@ -24,16 +24,17 @@ minutes come from `played_seconds`, and completions and skips are separate metri
 
 ## Projection tables (migration `105`)
 
-| Table                                   | Grain                                | Notes                                                  |
-| --------------------------------------- | ------------------------------------ | ------------------------------------------------------ |
-| `user_listening_dirty_days`             | user, local day                      | Marked inside the `record_play_event` transaction      |
-| `user_track_daily`                      | user, day, entity key, artist, album | Plays, completions, skips, minutes, genre              |
-| `user_daily_listening`                  | user, day                            | Existing table, now rebuilt per dirty day              |
-| `user_hourly_listening`                 | user, day, hour                      | Feeds the weekday x hour heatmap                       |
-| `user_entity_firsts`                    | user, entity kind, entity key        | First day an artist, album or track was played         |
-| `user_listening_sessions`               | user, session start                  | Gaps-and-islands with a 30 minute gap                  |
-| `user_listening_projection_state`       | user                                 | Timezone, `built_at`, `refreshed_at`                   |
-| `user_{track,artist,album,genre}_stats` | user, `stat_window`                  | Rebuilt from `user_track_daily`, including `year:YYYY` |
+| Table                                   | Grain                                | Notes                                                       |
+| --------------------------------------- | ------------------------------------ | ----------------------------------------------------------- |
+| `user_listening_dirty_days`             | user, local day                      | Marked inside the `record_play_event` transaction           |
+| `user_track_daily`                      | user, day, entity key, artist, album | Plays, completions, skips, minutes, genre                   |
+| `user_daily_listening`                  | user, day                            | Existing table, now rebuilt per dirty day                   |
+| `user_hourly_listening`                 | user, day, hour                      | Feeds the weekday x hour heatmap                            |
+| `user_entity_firsts`                    | user, entity kind, entity key        | First day an artist, album or track was played              |
+| `user_listening_sessions`               | user, session start                  | Gaps-and-islands with a 30 minute gap                       |
+| `user_listening_projection_state`       | user                                 | Timezone, `built_at`, `refreshed_at`, `facet_stats_version` |
+| `user_{track,artist,album,genre}_stats` | user, `stat_window`                  | Rebuilt from `user_track_daily`, including `year:YYYY`      |
+| `user_scene_stats`, `user_label_stats`  | user, `stat_window`, scene or label  | Migration `190`; see Facet rollups below                    |
 
 `crate/db/jobs/user_listening_projections.py` owns the writes:
 
@@ -64,6 +65,70 @@ track. `crate/db/jobs/instance_listening_rollups.py` owns the writes:
 - API startup queues the backfill while `instance_listening_rollups_incomplete`
   (`crate/db/queries/instance_listening_status.py`, a read-only probe) is true: listening exists
   but the rollups miss its earliest day.
+
+## Facet rollups (migration `190`)
+
+`user_scene_stats` and `user_label_stats` give Listen's scene, label and Home pages the user's
+listening per facet without joining on a request. Each has the `user_genre_stats` metric columns
+(`play_count`, `complete_play_count`, `minutes_listened`, `first_played_at`, `last_played_at`) plus
+`artist_count` (distinct heard member artists). The primary key is
+`(user_id, stat_window, scene_id | label_id)`, the index is `(user_id, stat_window, play_count DESC)`,
+and both foreign keys cascade: deleting a user (erasure) or an entity removes its rows. Keying by
+the entity id means renames and merges leave nothing stale.
+
+`_rebuild_facet_stats` runs at the end of `_rebuild_window_stats`, after every window's
+`user_artist_stats` (including `all_time`) is rebuilt, so the full rebuild and the incremental
+refresh share it. Rules:
+
+- One membership read per kind per refresh. The assignment views (`artist_scene_assignments`,
+  `artist_label_assignments`: stored rows, tag-derived and catalog branches) cannot use an index on
+  the entity id, so a `MATERIALIZED` CTE reads them once with `artist_id = ANY(:ids)` and the
+  result is joined to all windows. The CTE takes distinct (artist, entity) pairs, so an artist
+  reached through several branches counts once. Reading per window would repeat the view read 7
+  times per kind.
+- The artist name is the bridge from `user_artist_stats` to `library_artists`, as for every rollup.
+  Plays of artists missing from the library drop out.
+- Each refresh deletes and reinserts the user's rows, so `year:` windows that no longer exist leave
+  no rows. No temp table is used, because a batch rebuild of several users runs in one transaction.
+- An artist in several scenes counts once per scene; the sum over scenes exceeds total plays.
+
+Backfill marker: `user_listening_projection_state.facet_stats_version` (default 0, added by the
+migration section where the state table exists) records the version a user was built at.
+`_save_state` writes `FACET_STATS_VERSION` in both rebuild and incremental refresh, and
+`user_listening_projections_pending` is true while the marker is below it, so a dashboard open also
+heals. The 5-minute sweep (`schedule_dirty_listening_refreshes`) unions the users with dirty days
+and a batch of up to `FACET_BACKFILL_PER_SWEEP` (25) users whose marker is below the constant. The
+batch skips users whose `refresh_user_listening_stats` task is pending, running, delegated or
+completing (matched on the task params, because the handler releases the dedup key on start) and
+orders by latest refresh attempt, then oldest refresh, then id, so a refresh that keeps failing does
+not hold the front of every batch. Bump `FACET_STATS_VERSION` to rebuild every user again.
+
+Rolling windows expire on read: the 90d rows change only when the user plays, so a user who
+stopped would keep a frozen "last 90 days". The summary readers and Home's `read_heard_entities`
+treat a 90d row whose `last_played_at` is older than 90 days as empty (Home then falls back to the
+phase 2 ranking, as with no rows). `all_time` is never expired. A row with plays left inside the
+window but some already aged out is still shown until the next refresh.
+
+Reads: `crate/db/queries/user_facet_summary.py` serves `GET /api/me/facets/{kind}/{slug}/summary`
+and `/artists`; scenes and labels read the rollups, genres join the genre's members with
+`user_artist_stats`. Home's facet map (`crate/db/home_facet_map.py`) ranks from the 90d rollup rows
+and falls back to the phase 2 weighting for a kind without rows.
+
+Known limitations:
+
+- Membership edits (assign, unassign, merge, tag classification, catalog sync) do not mark users
+  dirty. The rollups catch up at the user's next refresh, which never comes for a user who stopped
+  playing. Entity deletion is safe through the FK cascade.
+- A user with plays but no state row is not swept; the first play refresh or dashboard open builds
+  it at the current version.
+- Genre line counts use the genre page's artist room and can differ from the hero in merged genres.
+
+Cost, measured with `CRATE_STATS_BENCH=1` on 100K events with scenes and labels seeded (3 runs per
+side): full rebuild about 2353 ms and 81 queries before, 2396 ms and 86 after; one-day incremental
+refresh about 593 ms and 85 queries before, 572 ms and 90 after. The rollups add 5 statements per
+refresh (one id read, a delete and an insert per kind); the incremental difference is within noise.
+The bench library is six artists, so the production-size `EXPLAIN ANALYZE` of the tag branch is still
+pending.
 
 ## Dashboard contract v2
 

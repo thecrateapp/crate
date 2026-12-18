@@ -4,10 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   EntityMember,
+  FacetSummary,
   LabelDetail,
   SceneDetail,
 } from "@/components/facet/facet-types";
 import { useEntityPage } from "@/components/facet/use-entity-page";
+import { useFacetArtists } from "@/components/facet/use-facet-artists";
+import { useFacetSummary } from "@/components/facet/use-facet-summary";
 import { startShapedRadio } from "@/lib/radio";
 import { SHARE_REQUEST_EVENT, type SharePayload } from "@/lib/social-share";
 import { renderWithListenProviders } from "@/test/render-with-listen-providers";
@@ -18,6 +21,17 @@ const viewportState = vi.hoisted(() => ({ isDesktop: false }));
 
 vi.mock("@/components/facet/use-entity-page", () => ({
   useEntityPage: vi.fn(),
+}));
+
+vi.mock("@/components/facet/use-facet-summary", () => ({
+  useFacetSummary: vi.fn(),
+}));
+
+vi.mock("@/components/facet/use-facet-artists", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/components/facet/use-facet-artists")
+  >()),
+  useFacetArtists: vi.fn(),
 }));
 
 vi.mock("@/lib/radio", () => ({ startShapedRadio: vi.fn() }));
@@ -119,6 +133,44 @@ function mockPage(
   } as ReturnType<typeof useEntityPage>);
 }
 
+function summary(overrides: Partial<FacetSummary> = {}): FacetSummary {
+  return {
+    kind: "scene",
+    slug: "madchester",
+    window: "90d",
+    plays: 12,
+    heard_artists: 2,
+    total_artists: 23,
+    new_artists: 20,
+    last_played_at: null,
+    ...overrides,
+  };
+}
+
+function mockSummary(value: FacetSummary | null) {
+  vi.mocked(useFacetSummary).mockReturnValue({
+    summary: value,
+    loading: false,
+  });
+}
+
+type FilteredState = ReturnType<typeof useFacetArtists<EntityMember>>;
+
+function mockFiltered(
+  byFilter: Partial<Record<"heard" | "new", Partial<FilteredState>>>,
+) {
+  vi.mocked(useFacetArtists).mockImplementation((_kind, _slug, filter) => {
+    const state = filter === "all" ? undefined : byFilter[filter];
+    return {
+      artists: null,
+      loading: filter !== "all" && !state,
+      error: null,
+      refetch: vi.fn(),
+      ...state,
+    } as FilteredState;
+  });
+}
+
 function LocationProbe() {
   const location = useLocation();
   return <output data-testid="location">{location.pathname}</output>;
@@ -147,6 +199,10 @@ describe("FacetEntityPage", () => {
     viewportState.isDesktop = false;
     vi.mocked(useEntityPage).mockReset();
     vi.mocked(startShapedRadio).mockReset();
+    vi.mocked(useFacetSummary).mockReset();
+    vi.mocked(useFacetArtists).mockReset();
+    mockSummary(null);
+    mockFiltered({});
   });
 
   it("renders a full scene with context tiles and members", () => {
@@ -559,5 +615,211 @@ describe("FacetEntityPage", () => {
     expect(
       within(secondary).getByRole("button", { name: "Share scene" }),
     ).toHaveTextContent("Share");
+  });
+
+  describe("your listening", () => {
+    const HEARD = [
+      member(1, "Happy Mondays"),
+      member(9, "Inspiral Carpets", { album_count: 5 }),
+    ];
+    const NEW = [member(3, "Northside"), member(10, "The Charlatans")];
+
+    function artistFilter() {
+      return within(sectionByHeading("Artists")).getByRole("radiogroup");
+    }
+
+    it("hides the line and the filter without a summary", () => {
+      mockPage({ data: scene() });
+
+      renderPage("scene", "/scenes/madchester");
+
+      expect(screen.queryByTestId("facet-listening-line")).toBeNull();
+      expect(
+        within(sectionByHeading("Artists")).queryByRole("radiogroup"),
+      ).toBeNull();
+      expect(
+        within(sectionByHeading("Artists")).getByText("Happy Mondays"),
+      ).toBeInTheDocument();
+    });
+
+    it("asks for the canonical facet and shows the line after the pills", () => {
+      mockPage({ data: scene() });
+      mockSummary(summary());
+
+      renderPage("scene", "/scenes/baggy");
+
+      expect(useFacetSummary).toHaveBeenCalledWith("scene", "madchester");
+      const line = screen.getByTestId("facet-listening-line");
+      expect(line).toHaveTextContent(
+        "12 plays and 2 of 23 artists heard in the last 90 days",
+      );
+      expect(line).toHaveTextContent("20 new to you");
+      const pills = document.querySelector('[data-slot="facet-pill-row"]');
+      expect(pills).not.toBeNull();
+      expect(
+        pills!.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("switches the list to the filtered fetch and back to the loaded members", async () => {
+      mockPage({ data: scene() });
+      mockSummary(summary());
+      mockFiltered({ heard: { artists: HEARD }, new: { artists: NEW } });
+
+      renderPage("scene", "/scenes/madchester");
+
+      const chips = artistFilter();
+      expect(within(chips).getByRole("radio", { name: "All" })).toBeChecked();
+      expect(useFacetArtists).toHaveBeenLastCalledWith(
+        "scene",
+        "madchester",
+        "all",
+      );
+
+      fireEvent.click(within(chips).getByRole("radio", { name: "Heard" }));
+      expect(useFacetArtists).toHaveBeenLastCalledWith(
+        "scene",
+        "madchester",
+        "heard",
+      );
+      let artists = sectionByHeading("Artists");
+      expect(within(artists).getByText("Inspiral Carpets")).toBeInTheDocument();
+      expect(within(artists).getByText("5 albums")).toBeInTheDocument();
+      expect(within(artists).queryByText("The Stone Roses")).toBeNull();
+
+      fireEvent.click(
+        within(artistFilter()).getByRole("radio", { name: "New to you" }),
+      );
+      artists = sectionByHeading("Artists");
+      expect(within(artists).getByText("The Charlatans")).toBeInTheDocument();
+      expect(within(artists).queryByText("Inspiral Carpets")).toBeNull();
+
+      fireEvent.click(
+        within(artistFilter()).getByRole("radio", { name: "All" }),
+      );
+      artists = sectionByHeading("Artists");
+      expect(within(artists).getByText("The Stone Roses")).toBeInTheDocument();
+      expect(within(artists).queryByText("The Charlatans")).toBeNull();
+      expect(useFacetArtists).toHaveBeenLastCalledWith(
+        "scene",
+        "madchester",
+        "all",
+      );
+      // Albums stay built from the loaded members.
+      expect(
+        within(sectionByHeading("Top albums")).getByText("Bummed"),
+      ).toBeInTheDocument();
+    });
+
+    it("shows a visible all-time caption while the filter is shown", () => {
+      mockPage({ data: scene() });
+      mockSummary(summary());
+
+      renderPage("scene", "/scenes/madchester");
+
+      expect(
+        within(sectionByHeading("Artists")).getByText("Filters: all time"),
+      ).toBeVisible();
+      expect(artistFilter()).toHaveAccessibleName(/all-time/i);
+    });
+
+    it("hides the filter when the summary has no plays", () => {
+      mockPage({ data: scene() });
+      mockSummary(summary({ plays: 0, heard_artists: 2 }));
+
+      renderPage("scene", "/scenes/madchester");
+
+      expect(screen.getByTestId("facet-listening-line")).toBeInTheDocument();
+      expect(
+        within(sectionByHeading("Artists")).queryByRole("radiogroup"),
+      ).toBeNull();
+      expect(screen.queryByText("Filters: all time")).toBeNull();
+    });
+
+    it("hides New to you when every artist has been heard", () => {
+      mockPage({ data: scene() });
+      mockSummary(summary({ new_artists: 0 }));
+
+      renderPage("scene", "/scenes/madchester");
+
+      const chips = artistFilter();
+      expect(within(chips).getByRole("radio", { name: "Heard" })).toBeVisible();
+      expect(
+        within(chips).queryByRole("radio", { name: "New to you" }),
+      ).toBeNull();
+    });
+
+    it("shows the empty copy for an empty filtered result", () => {
+      mockPage({ data: scene() });
+      mockSummary(summary());
+      mockFiltered({ heard: { artists: [] } });
+
+      renderPage("scene", "/scenes/madchester");
+      fireEvent.click(
+        within(artistFilter()).getByRole("radio", { name: "Heard" }),
+      );
+
+      const artists = sectionByHeading("Artists");
+      expect(
+        within(artists).getByText(
+          "You have not played any of these artists yet.",
+        ),
+      ).toBeInTheDocument();
+      expect(within(artists).queryByText("Happy Mondays")).toBeNull();
+      // The control stays so the listener can go back.
+      expect(within(artists).getByRole("radio", { name: "All" })).toBeVisible();
+    });
+
+    it("does not show the loaded members while the filtered list loads", () => {
+      mockPage({ data: scene() });
+      mockSummary(summary());
+      mockFiltered({});
+
+      renderPage("scene", "/scenes/madchester");
+      fireEvent.click(
+        within(artistFilter()).getByRole("radio", { name: "Heard" }),
+      );
+
+      const artists = sectionByHeading("Artists");
+      expect(within(artists).queryByText("Happy Mondays")).toBeNull();
+      expect(within(artists).getByTestId("loading-state")).toBeInTheDocument();
+    });
+
+    it("offers a retry when the filtered list fails", () => {
+      const refetch = vi.fn();
+      mockPage({ data: scene() });
+      mockSummary(summary());
+      mockFiltered({ heard: { error: "Server error", refetch } });
+
+      renderPage("scene", "/scenes/madchester");
+      fireEvent.click(
+        within(artistFilter()).getByRole("radio", { name: "Heard" }),
+      );
+
+      fireEvent.click(
+        within(sectionByHeading("Artists")).getByRole("button", {
+          name: "Retry",
+        }),
+      );
+      expect(refetch).toHaveBeenCalled();
+    });
+
+    it("shows the first 12 filtered artists on mobile", () => {
+      const many = Array.from({ length: 14 }, (_, index) =>
+        member(100 + index, `Heard ${index + 1}`),
+      );
+      mockPage({ data: scene() });
+      mockSummary(summary());
+      mockFiltered({ heard: { artists: many } });
+
+      renderPage("scene", "/scenes/madchester");
+      fireEvent.click(
+        within(artistFilter()).getByRole("radio", { name: "Heard" }),
+      );
+
+      const artists = sectionByHeading("Artists");
+      expect(within(artists).getByText("Heard 12")).toBeInTheDocument();
+      expect(within(artists).queryByText("Heard 13")).toBeNull();
+    });
   });
 });

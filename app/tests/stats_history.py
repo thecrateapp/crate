@@ -81,6 +81,107 @@ def seed_stats_library() -> list[int]:
         ]
 
 
+FACET_MBID = "6c2a7e2e-2f61-4f0e-9a51-3d3f5c2b7a10"
+
+
+def _artist_ids(names: list[str]) -> dict[str, int]:
+    with read_scope() as session:
+        rows = session.execute(
+            text("SELECT name, id FROM library_artists WHERE name = ANY(:names)"),
+            {"names": names},
+        ).all()
+    return {row.name: int(row.id) for row in rows}
+
+
+def hybrid_tag(slug: str, *, scene: str | None = None, label: str | None = None):
+    """A hybrid raw tag linked to one scene or label, so tagged artists join it."""
+    with transaction_scope() as session:
+        genre = session.execute(
+            text("INSERT INTO genres (name, slug) VALUES (:slug, :slug) RETURNING id"),
+            {"slug": slug},
+        ).scalar_one()
+        session.execute(
+            text(
+                "INSERT INTO genre_taxonomy_raw_tag_classifications "
+                "(genre_id, classification) VALUES (:genre, 'hybrid')"
+            ),
+            {"genre": genre},
+        )
+        session.execute(
+            text("""
+                INSERT INTO genre_raw_tag_entities (genre_id, scene_id, label_id)
+                VALUES (:genre,
+                        (SELECT id FROM scenes WHERE slug = :scene),
+                        (SELECT id FROM labels WHERE slug = :label))
+            """),
+            {"genre": genre, "scene": scene, "label": label},
+        )
+
+
+def tag_artists(slug: str, artist_ids: list[int]) -> None:
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE library_artists SET tags_json = jsonb_build_array(CAST(:slug AS text)) "
+                "WHERE id = ANY(:ids)"
+            ),
+            {"slug": slug, "ids": artist_ids},
+        )
+
+
+def catalog_label(artist_id: int, label_slug: str, mbid: str) -> None:
+    """An active catalog label facet resolved to the label through its MBID."""
+    with transaction_scope() as session:
+        session.execute(
+            text("UPDATE labels SET musicbrainz_mbid = :mbid WHERE slug = :slug"),
+            {"mbid": mbid, "slug": label_slug},
+        )
+        session.execute(
+            text("""
+                INSERT INTO library_artist_catalog_facets
+                    (artist_id, dimension, slug, name, confidence, active,
+                     catalog_version, label_mbid)
+                VALUES (:artist, 'label', :slug, :slug, 'high', true, 'fixture', :mbid)
+            """),
+            {"artist": artist_id, "slug": label_slug, "mbid": mbid},
+        )
+
+
+def seed_stats_facets() -> dict[str, int]:
+    """Scenes and labels over the stats library, through every assignment branch.
+
+    Stored rows, a hybrid tag and an active catalog label; Converge reaches
+    ``Deathwish`` through all three, so a rollup that does not deduplicate the
+    membership counts its plays three times.
+    """
+    from crate.db.repositories.entities import assign_artist, create_entity
+
+    ids = _artist_ids([artist for artist, _genre, _years in _ARTISTS])
+    create_entity(
+        "scene",
+        {"name": "Boston Hardcore", "kind": "city", "place": "Boston"},
+        source="manual",
+    )
+    create_entity(
+        "scene",
+        {"name": "European Post-Hardcore", "kind": "translocal"},
+        source="manual",
+    )
+    create_entity("label", {"name": "Deathwish"}, source="manual")
+    create_entity("label", {"name": "Relapse"}, source="manual")
+    for artist in ("Converge", "High Vis"):
+        assign_artist("scene", ids[artist], "boston-hardcore", source="manual")
+    for artist in ("Converge", "Birds In Row", "Alcala Norte"):
+        assign_artist("scene", ids[artist], "european-post-hardcore", source="manual")
+    for artist in ("Converge", "Birds In Row"):
+        assign_artist("label", ids[artist], "deathwish", source="manual")
+    assign_artist("label", ids["Black Curse"], "relapse", source="manual")
+    hybrid_tag("deathwish-tag", label="deathwish")
+    tag_artists("deathwish-tag", [ids["Converge"], ids["High Vis"]])
+    catalog_label(ids["Converge"], "deathwish", FACET_MBID)
+    return ids
+
+
 def seed_listening_history(
     *,
     user_id: int = 1,
@@ -175,4 +276,13 @@ def seed_listening_history(
     return ListeningHistory(user_id=user_id, track_ids=track_ids, event_count=events)
 
 
-__all__ = ["ListeningHistory", "seed_listening_history", "seed_stats_library"]
+__all__ = [
+    "FACET_MBID",
+    "ListeningHistory",
+    "catalog_label",
+    "hybrid_tag",
+    "seed_listening_history",
+    "seed_stats_facets",
+    "seed_stats_library",
+    "tag_artists",
+]

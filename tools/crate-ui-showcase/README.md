@@ -228,7 +228,9 @@ and Empty data control (one kind shows no chip row; empty renders nothing). The 
 Listen's `@/` alias, which neither review host resolves, so the scene mounts the same views
 (GenreTileView, FacetBackdropView, MediaRail, SegmentedControl) through the shared
 `reviews/FacetTileReview.tsx` mirror of FacetTile, with fixture photos and local callbacks. The
-removed HomeGreeting (298c8f97b) is no longer part of the scene.
+removed HomeGreeting (298c8f97b) is no longer part of the scene. Three scenes are near ones
+(`reason: "near"`, scenes next to what the user plays): their kicker reads "Near what you play"
+instead of "Scene", mirroring `facetMapKickerKey`.
 
 ### 1BB Collection details and editors — second batch
 
@@ -684,6 +686,10 @@ Like the 1BC adapters, these components are Listen-local: no catalogue entry or 
 | Members        | FacetPage uses ArtistCard and AlbumCard                                                                         | The review uses EntityCard: the real cards need the player provider and `/api` artwork                                                          |
 
 The FacetPage layout itself is mirrored in the scene, not imported: it depends on `@/` modules that
-neither review host resolves for Listen. The listening line and the Heard filter are phase 3 and are
-not shown. Fixture actions report to the event line; no API, audio, share sheet or clipboard calls.
+neither review host resolves for Listen. The Listening control shows the phase 3 states: Played
+(the real FacetListeningLine, "12 plays and 3 of 23 artists heard in the last 90 days" and "10 new
+to you", plus the mirrored All, Heard and New to you filter with its visible "Filters: all time"
+note), All heard (no "new to you" clause and no New to you chip) and No plays (no line, no filter,
+no note). The summary fixture is shaped like `GET /api/me/facets/{kind}/{slug}/summary`. Fixture
+actions report to the event line; no API, audio, share sheet or clipboard calls.
 Browser checks: `facet-pages-review.spec.ts`, both hosts at 375/1200 px.

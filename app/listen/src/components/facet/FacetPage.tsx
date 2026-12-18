@@ -9,13 +9,27 @@ import { ArtistCard } from "@/components/cards/ArtistCard";
 import { ListenHeroActionBar } from "@/components/hero/ListenHeroActionBar";
 
 import { FacetBackdrop } from "./FacetBackdrop";
+import {
+  FacetArtistFilterControl,
+  FacetFilteredArtistsBody,
+  type FacetFilteredArtists,
+  type FacetListening,
+  useFacetArtistFilterCaption,
+} from "./FacetArtistFilter";
 import { FacetHeroView } from "./FacetHeroView";
+import { FacetListeningLine } from "./FacetListeningLine";
 import { FacetTile } from "./FacetTile";
 import { toFacetTileData } from "./facet-page-model";
-import type { FacetPageModel } from "./facet-types";
+import type { FacetMember, FacetPageModel } from "./facet-types";
 import type { useFacetPageActions } from "./use-facet-page-actions";
 
 const MOBILE_GRID_LIMIT = 12;
+
+const NO_FILTERED_ARTISTS: FacetFilteredArtists<FacetMember> = {
+  items: null,
+  error: null,
+  refetch: () => {},
+};
 
 type FacetPageActions = ReturnType<typeof useFacetPageActions>;
 
@@ -77,19 +91,27 @@ function FacetActionBar({
   );
 }
 
-/** The scene and label page body, from hero to top albums. */
+/**
+ * The scene and label page body, from hero to top albums. `listening` adds the
+ * signed-in user's line and the Heard / New to you filter over the artists.
+ */
 export function FacetPage({
   model,
   actions,
+  listening,
 }: {
   model: FacetPageModel;
   actions: FacetPageActions;
+  listening?: FacetListening<FacetMember>;
 }) {
   const { t } = useTranslation();
   const isDesktop = useIsDesktop();
+  const gridLimit = isDesktop ? undefined : MOBILE_GRID_LIMIT;
   const members = isDesktop
     ? model.members
     : model.members.slice(0, MOBILE_GRID_LIMIT);
+  const filter = listening?.filter ?? "all";
+  const filterCaption = useFacetArtistFilterCaption(listening?.summary);
   const albums = isDesktop
     ? model.albums
     : model.albums.slice(0, MOBILE_GRID_LIMIT);
@@ -121,6 +143,8 @@ export function FacetPage({
 
       {model.facets.length ? <FacetPillRow items={model.facets} /> : null}
 
+      {listening ? <FacetListeningLine summary={listening.summary} /> : null}
+
       {model.context.tiles.length ? (
         <section className="space-y-3">
           <SectionHeader
@@ -139,26 +163,48 @@ export function FacetPage({
         </section>
       ) : null}
 
-      {members.length ? (
+      {members.length || filter !== "all" ? (
         <section className="space-y-3">
-          <SectionHeader title={model.membersTitle} />
-          <MediaGrid density="compact">
-            {members.map((member) => (
-              <ArtistCard
-                key={member.artistId}
-                name={member.name}
-                artistId={member.artistId}
-                artistSlug={member.slug ?? undefined}
-                subtitle={
-                  member.albumCount != null
-                    ? t("common.albumCountLabel", { count: member.albumCount })
-                    : undefined
-                }
-                compact
-                layout="grid"
-              />
-            ))}
-          </MediaGrid>
+          <SectionHeader
+            title={model.membersTitle}
+            subtitle={filterCaption}
+            action={
+              listening ? (
+                <FacetArtistFilterControl
+                  summary={listening.summary}
+                  value={filter}
+                  onChange={listening.onFilterChange}
+                />
+              ) : undefined
+            }
+          />
+          <FacetFilteredArtistsBody
+            filter={filter}
+            all={members}
+            filtered={listening?.filtered ?? NO_FILTERED_ARTISTS}
+            limit={gridLimit}
+            renderGrid={(items) => (
+              <MediaGrid density="compact">
+                {items.map((member) => (
+                  <ArtistCard
+                    key={member.artistId}
+                    name={member.name}
+                    artistId={member.artistId}
+                    artistSlug={member.slug ?? undefined}
+                    subtitle={
+                      member.albumCount != null
+                        ? t("common.albumCountLabel", {
+                            count: member.albumCount,
+                          })
+                        : undefined
+                    }
+                    compact
+                    layout="grid"
+                  />
+                ))}
+              </MediaGrid>
+            )}
+          />
         </section>
       ) : null}
 

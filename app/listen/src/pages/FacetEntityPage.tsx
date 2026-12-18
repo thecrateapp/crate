@@ -6,10 +6,18 @@ import { ErrorState } from "@crate/ui/domain/states";
 
 import { BrowseReadState } from "@/components/explore/ExploreBrowseViews";
 import { FacetPage } from "@/components/facet/FacetPage";
-import { buildFacetPageModel } from "@/components/facet/facet-page-model";
-import type { EntityKind } from "@/components/facet/facet-types";
+import {
+  buildFacetPageModel,
+  toFacetMembers,
+} from "@/components/facet/facet-page-model";
+import type { EntityKind, EntityMember } from "@/components/facet/facet-types";
 import { useEntityPage } from "@/components/facet/use-entity-page";
+import {
+  useFacetArtistFilter,
+  useFacetArtists,
+} from "@/components/facet/use-facet-artists";
 import { useFacetPageActions } from "@/components/facet/use-facet-page-actions";
+import { useFacetSummary } from "@/components/facet/use-facet-summary";
 
 /** `/scenes/:slug` and `/labels/:slug`; the slug may be an alias. */
 export function FacetEntityPage({ kind }: { kind: EntityKind }) {
@@ -27,6 +35,15 @@ export function FacetEntityPage({ kind }: { kind: EntityKind }) {
     name: model?.name ?? "",
     imageUrl: model?.coverUrl ?? null,
   });
+  // The canonical slug once the page resolves an alias; nothing before that.
+  const facetSlug = model?.slug ?? "";
+  const { summary } = useFacetSummary(kind, facetSlug);
+  const { filter, setFilter } = useFacetArtistFilter(kind, facetSlug, summary);
+  const filtered = useFacetArtists<EntityMember>(kind, facetSlug, filter);
+  const filteredMembers = useMemo(
+    () => (filtered.artists ? toFacetMembers(filtered.artists) : null),
+    [filtered.artists],
+  );
 
   if (!model && (page.loading || (page.error && page.status !== 404))) {
     return (
@@ -56,7 +73,20 @@ export function FacetEntityPage({ kind }: { kind: EntityKind }) {
   return (
     <div className="space-y-6">
       <BrowseReadState error={page.error} onRetry={page.refetch} />
-      <FacetPage model={model} actions={actions} />
+      <FacetPage
+        model={model}
+        actions={actions}
+        listening={{
+          summary,
+          filter,
+          onFilterChange: setFilter,
+          filtered: {
+            items: filteredMembers,
+            error: filtered.error,
+            refetch: filtered.refetch,
+          },
+        }}
+      />
     </div>
   );
 }

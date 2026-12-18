@@ -331,6 +331,11 @@ def test_real_downgrade_and_idempotent_upgrade(pg_db, monkeypatch):
         transaction = connection.begin()
         try:
             operations = Operations(MigrationContext.configure(connection))
+            facet_stats_migration = import_module(
+                "crate.db.migrations.versions.190_user_facet_stats"
+            )
+            monkeypatch.setattr(facet_stats_migration, "op", operations)
+            facet_stats_migration.downgrade()
             monkeypatch.setattr(entities_migration, "op", operations)
             entities_migration.downgrade()
             monkeypatch.setattr(view_migration, "op", operations)

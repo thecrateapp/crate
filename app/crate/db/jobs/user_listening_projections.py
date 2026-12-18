@@ -431,6 +431,83 @@ _WINDOW_STATS_SQL = (
 )
 
 
+_FACET_KINDS = ("scene", "label")
+
+# Bump when the scene/label rollups change shape: every user whose state row
+# carries a lower ``facet_stats_version`` is pending until a refresh rebuilds
+# them. Stored membership edits reset the marker to 0 for the affected
+# listeners (mark_*_listeners_facets_stale). The sweep queues at most
+# FACET_BACKFILL_PER_SWEEP pending users per run.
+FACET_STATS_VERSION = 1
+FACET_BACKFILL_PER_SWEEP = 25
+
+
+def _rebuild_facet_stats(session, user_id: int) -> None:
+    """Scene and label rollups from every window's just-rebuilt artist stats.
+
+    The artist name is the bridge to ``library_artists``, as in every other
+    rollup. The assignment views (stored, tag-derived and catalog rows) cannot
+    use an index on the entity id, so each is read once per refresh, restricted
+    to the user's heard artists, and the result serves all windows. One artist
+    can reach an entity through several branches, so the membership is
+    deduplicated before the metrics are summed.
+
+    TEST_GAP: the bench library has six artists; the cost of the tag branch
+    (``artist_raw_tag_assignments_v183`` over ~1,050 artists) needs an
+    ``EXPLAIN ANALYZE`` on a production-size dataset, recorded in the PR.
+    """
+    artist_ids = list(
+        session.execute(
+            text(
+                """
+                SELECT artist.id
+                FROM user_artist_stats stats
+                JOIN library_artists artist ON artist.name = stats.artist_name
+                WHERE stats.user_id = :user_id AND stats.stat_window = 'all_time'
+                """
+            ),
+            {"user_id": user_id},
+        ).scalars()
+    )
+    params = {"user_id": user_id, "artist_ids": artist_ids}
+    for kind in _FACET_KINDS:
+        session.execute(
+            text(f"DELETE FROM user_{kind}_stats WHERE user_id = :user_id"), params
+        )
+        if not artist_ids:
+            continue
+        session.execute(
+            text(
+                f"""
+                WITH membership AS MATERIALIZED (
+                    SELECT DISTINCT artist.name AS artist_name,
+                           assignment.{kind}_id AS entity_id
+                    FROM artist_{kind}_assignments assignment
+                    JOIN library_artists artist ON artist.id = assignment.artist_id
+                    WHERE assignment.artist_id = ANY(:artist_ids)
+                )
+                INSERT INTO user_{kind}_stats (
+                    user_id, stat_window, {kind}_id, play_count, complete_play_count,
+                    minutes_listened, first_played_at, last_played_at, artist_count
+                )
+                SELECT
+                    :user_id, stats.stat_window, membership.entity_id,
+                    SUM(stats.play_count)::INTEGER,
+                    SUM(stats.complete_play_count)::INTEGER,
+                    SUM(stats.minutes_listened), MIN(stats.first_played_at),
+                    MAX(stats.last_played_at),
+                    COUNT(DISTINCT stats.artist_name)::INTEGER
+                FROM membership
+                JOIN user_artist_stats stats
+                  ON stats.artist_name = membership.artist_name
+                WHERE stats.user_id = :user_id
+                GROUP BY stats.stat_window, membership.entity_id
+                """
+            ),
+            params,
+        )
+
+
 def local_today(tz: str) -> date:
     return datetime.now(ZoneInfo(tz)).date()
 
@@ -482,6 +559,9 @@ def _rebuild_window_stats(session, user_id: int, tz: str) -> None:
                 params,
             )
             session.execute(text(insert_sql.format(cutoff="".join(clauses))), params)
+    # After every window's artist stats, including all_time, which names the
+    # heard artists the facet membership is read for.
+    _rebuild_facet_stats(session, user_id)
 
 
 def _save_state(session, user_id: int, tz: str, *, rebuilt: bool) -> None:
@@ -489,16 +569,17 @@ def _save_state(session, user_id: int, tz: str, *, rebuilt: bool) -> None:
         text(
             f"""
             INSERT INTO user_listening_projection_state (
-                user_id, timezone, built_at, refreshed_at
+                user_id, timezone, built_at, refreshed_at, facet_stats_version
             )
-            VALUES (:user_id, :tz, NOW(), NOW())
+            VALUES (:user_id, :tz, NOW(), NOW(), :facet_version)
             ON CONFLICT (user_id) DO UPDATE SET
                 timezone = EXCLUDED.timezone,
+                facet_stats_version = EXCLUDED.facet_stats_version,
                 {"built_at = EXCLUDED.built_at," if rebuilt else ""}
                 refreshed_at = EXCLUDED.refreshed_at
             """
         ),
-        {"user_id": user_id, "tz": tz},
+        {"user_id": user_id, "tz": tz, "facet_version": FACET_STATS_VERSION},
     )
 
 
@@ -574,6 +655,60 @@ def refresh_user_listening_projections(session, user_id: int) -> dict:
     }
 
 
+def rebuild_user_facet_stats_only(session, user_id: int) -> dict | None:
+    """Rebuild only the scene/label rollups when only they are stale.
+
+    The backfill and stored membership edits leave a user pending solely on
+    ``facet_stats_version``. A full refresh rewrites every window of every
+    stats table (seconds for a heavy listener) to redo ~150 ms of rollups;
+    this path reruns ``_rebuild_facet_stats`` from the user's current
+    ``user_artist_stats`` and sets the marker, under the same per-user lock.
+
+    It applies only when the state row exists, its timezone is the user's,
+    the marker is behind and no day is dirty, so ``user_artist_stats`` is as
+    fresh as the last refresh left it. Otherwise it returns ``None`` and the
+    caller runs the full refresh in the same transaction. Unlike a refresh it
+    does not roll the day windows forward; readers already expire stale
+    90-day rows.
+    """
+    _lock_user_projections(session, user_id)
+    tz = user_listening_timezone(session, user_id)
+    state = session.execute(
+        text(
+            """
+            SELECT timezone, facet_stats_version,
+                   EXISTS (
+                       SELECT 1 FROM user_listening_dirty_days
+                       WHERE user_id = :user_id
+                   ) AS dirty
+            FROM user_listening_projection_state
+            WHERE user_id = :user_id
+            FOR UPDATE
+            """
+        ),
+        {"user_id": user_id},
+    ).one_or_none()
+    if (
+        state is None
+        or state.timezone != tz
+        or state.dirty
+        or state.facet_stats_version >= FACET_STATS_VERSION
+    ):
+        return None
+    _rebuild_facet_stats(session, user_id)
+    session.execute(
+        text(
+            """
+            UPDATE user_listening_projection_state
+            SET facet_stats_version = :facet_version
+            WHERE user_id = :user_id
+            """
+        ),
+        {"user_id": user_id, "facet_version": FACET_STATS_VERSION},
+    )
+    return {"mode": "facets", "timezone": tz, "days": [], "keys": {}, "full": False}
+
+
 def users_with_dirty_listening_days(session) -> list[int]:
     return list(
         session.execute(
@@ -595,6 +730,7 @@ def user_listening_projections_pending(session, user_id: int) -> bool:
                         JOIN users u ON u.id = state.user_id
                         WHERE state.user_id = :user_id
                           AND state.timezone = COALESCE(NULLIF(u.timezone, ''), 'UTC')
+                          AND state.facet_stats_version >= :facet_version
                     )
                     OR EXISTS (
                         SELECT 1 FROM user_listening_dirty_days
@@ -602,12 +738,166 @@ def user_listening_projections_pending(session, user_id: int) -> bool:
                     )
                 """
             ),
-            {"user_id": user_id},
+            {"user_id": user_id, "facet_version": FACET_STATS_VERSION},
         ).scalar()
     )
 
 
+def mark_artist_listeners_facets_stale(session, artist_id: int) -> int:
+    """Reset the facet marker of every user who has heard ``artist_id``.
+
+    Called after a stored scene/label membership of the artist changes, so
+    the backfill sweep rebuilds those users' rollups. The listeners come from
+    the all-time ``user_artist_stats`` window, matched by exact artist name
+    (the rollups' name bridge) through ``idx_user_artist_stats_artist``
+    ``(stat_window, artist_name, play_count)``: an index seek, not a scan.
+    """
+    return session.execute(
+        text(
+            """
+            UPDATE user_listening_projection_state state
+            SET facet_stats_version = 0
+            WHERE state.facet_stats_version <> 0
+              AND state.user_id IN (
+                  SELECT stats.user_id
+                  FROM library_artists artist
+                  JOIN user_artist_stats stats
+                    ON stats.stat_window = 'all_time'
+                   AND stats.artist_name = artist.name
+                  WHERE artist.id = :artist_id
+              )
+            """
+        ),
+        {"artist_id": artist_id},
+    ).rowcount
+
+
+def mark_entity_listeners_facets_stale(session, kind: str, entity_id: int) -> int:
+    """Reset the facet marker of every user with rollup rows for one entity.
+
+    Used by merges, before the source entity is deleted (its rollup rows go
+    with it by FK cascade): those users heard a source member through any
+    membership branch, and the destination's numbers change only for them.
+    ``user_{kind}_stats`` has no index on the entity id, so this reads the
+    rollup table in full; merges are rare admin edits and the table holds
+    users x windows x heard entities rows.
+    """
+    if kind not in _FACET_KINDS:
+        raise ValueError(f"Unknown facet kind: {kind}")
+    return session.execute(
+        text(
+            f"""
+            UPDATE user_listening_projection_state state
+            SET facet_stats_version = 0
+            WHERE state.facet_stats_version <> 0
+              AND state.user_id IN (
+                  SELECT user_id FROM user_{kind}_stats
+                  WHERE {kind}_id = :entity_id AND stat_window = 'all_time'
+              )
+            """
+        ),
+        {"entity_id": entity_id},
+    ).rowcount
+
+
+_ACTIVE_TASK_STATUSES = ("pending", "running", "delegated", "completing")
+
+
+def users_pending_facet_backfill(
+    session, limit: int = FACET_BACKFILL_PER_SWEEP
+) -> list[int]:
+    """Users built before the current facet rollups, least recently tried first.
+
+    Two kinds of user qualify: a projection state row below the current
+    ``FACET_STATS_VERSION`` (built before the rollups existed, or reset by a
+    stored scene/label membership edit), and a user with raw play events but no state
+    row at all (plays that predate migration 105, never played since). The
+    second is probed with ``EXISTS`` on ``idx_user_play_events_user``
+    ``(user_id, ended_at DESC)``; ``users`` is small. A user with no plays is
+    never queued, and a refresh writes the state row at the current version,
+    which takes the user out of the set.
+
+    Users whose refresh task is active (pending, running, delegated or
+    completing) are skipped, so a queue that has not drained yet does not
+    occupy the whole batch on every sweep. The task's dedup key cannot say so:
+    the handler releases it on start. The check reads the task params instead,
+    in one pass over this task type, only for the pending users, that also
+    yields each user's latest attempt. With no pending user the task table is
+    not read.
+
+    Order is the latest refresh attempt first (users never tried, then the
+    longest ago), then the oldest successful refresh (a stateless user has
+    none and sorts first), then the id. A refresh
+    that keeps failing leaves its state untouched, so it would stay first by
+    refresh time or id forever; ranking by the attempt sends it behind the
+    users that have not been tried yet, and each sweep retries it in turn.
+    """
+    pending = list(
+        session.execute(
+            text(
+                """
+                SELECT user_id FROM user_listening_projection_state
+                WHERE facet_stats_version < :facet_version
+                UNION ALL
+                SELECT u.id FROM users u
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM user_listening_projection_state state
+                    WHERE state.user_id = u.id
+                )
+                  AND EXISTS (
+                    SELECT 1 FROM user_play_events event
+                    WHERE event.user_id = u.id
+                )
+                """
+            ),
+            {"facet_version": FACET_STATS_VERSION},
+        ).scalars()
+    )
+    if not pending:
+        # The usual case once everyone is built: never touch the task table.
+        return []
+    return list(
+        session.execute(
+            text(
+                """
+                WITH attempts AS (
+                    SELECT params_json->>'user_id' AS user_id,
+                           MAX(created_at) AS last_attempt,
+                           BOOL_OR(status = ANY(:active)) AS active
+                    FROM tasks
+                    WHERE type = 'refresh_user_listening_stats'
+                      AND params_json->>'user_id' = ANY(:pending_text)
+                    GROUP BY 1
+                )
+                SELECT pending.user_id
+                FROM unnest(CAST(:pending AS integer[])) AS pending(user_id)
+                LEFT JOIN user_listening_projection_state state
+                  ON state.user_id = pending.user_id
+                LEFT JOIN attempts ON attempts.user_id = pending.user_id::text
+                WHERE NOT COALESCE(attempts.active, FALSE)
+                ORDER BY attempts.last_attempt ASC NULLS FIRST,
+                         state.refreshed_at ASC NULLS FIRST,
+                         pending.user_id
+                LIMIT :limit
+                """
+            ),
+            {
+                "pending": pending,
+                "pending_text": [str(user_id) for user_id in pending],
+                "limit": limit,
+                "active": list(_ACTIVE_TASK_STATUSES),
+            },
+        ).scalars()
+    )
+
+
 __all__ = [
+    "FACET_BACKFILL_PER_SWEEP",
+    "FACET_STATS_VERSION",
+    "mark_artist_listeners_facets_stale",
+    "mark_entity_listeners_facets_stale",
+    "rebuild_user_facet_stats_only",
+    "users_pending_facet_backfill",
     "users_with_dirty_listening_days",
     "SESSION_GAP_MINUTES",
     "local_today",

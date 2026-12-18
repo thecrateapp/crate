@@ -68,6 +68,47 @@ def _genre_target_cte() -> str:
     """
 
 
+def _genre_artists_sql() -> str:
+    """The genre page's artist room: members at or above ``:min_membership_score``.
+
+    Shape and order of ``get_genre_detail(...)["artists"]`` for local members.
+    Parameters: ``genre_id`` and ``min_membership_score``.
+    """
+    return (
+        _genre_target_cte()
+        + """
+        SELECT
+            ag.artist_name,
+            la.id AS artist_id,
+            la.slug AS artist_slug,
+            ag.weight,
+            ag.source,
+            la.album_count,
+            la.track_count,
+            la.has_photo,
+            la.spotify_popularity,
+            la.listeners,
+            ag.membership_score,
+            ag.membership_tier
+        FROM artist_memberships ag
+        JOIN library_artists la ON ag.artist_name = la.name
+        WHERE ag.membership_score >= :min_membership_score
+        ORDER BY
+            CASE ag.membership_tier
+                WHEN 'core' THEN 3
+                WHEN 'strong' THEN 2
+                WHEN 'adjacent' THEN 1
+                ELSE 0
+            END DESC,
+            ag.weight DESC NULLS LAST,
+            la.listeners DESC NULLS LAST,
+            la.spotify_popularity DESC NULLS LAST,
+            la.album_count DESC NULLS LAST,
+            ag.artist_name ASC
+        """
+    )
+
+
 def _related_genre_candidates(canonical_slug: str) -> dict[str, str]:
     catalog = get_genre_catalog()
     meta = catalog.get(canonical_slug)
@@ -182,39 +223,7 @@ def get_genre_detail(slug: str, *, include_global_entities: bool = True) -> dict
 
         rows = (
             session.execute(
-                text(
-                    _genre_target_cte()
-                    + """
-                SELECT
-                    ag.artist_name,
-                    la.id AS artist_id,
-                    la.slug AS artist_slug,
-                    ag.weight,
-                    ag.source,
-                    la.album_count,
-                    la.track_count,
-                    la.has_photo,
-                    la.spotify_popularity,
-                    la.listeners,
-                    ag.membership_score,
-                    ag.membership_tier
-                FROM artist_memberships ag
-                JOIN library_artists la ON ag.artist_name = la.name
-                WHERE ag.membership_score >= :min_membership_score
-                ORDER BY
-                    CASE ag.membership_tier
-                        WHEN 'core' THEN 3
-                        WHEN 'strong' THEN 2
-                        WHEN 'adjacent' THEN 1
-                        ELSE 0
-                    END DESC,
-                    ag.weight DESC NULLS LAST,
-                    la.listeners DESC NULLS LAST,
-                    la.spotify_popularity DESC NULLS LAST,
-                    la.album_count DESC NULLS LAST,
-                    ag.artist_name ASC
-                """
-                ),
+                text(_genre_artists_sql()),
                 {
                     "genre_id": genre["id"],
                     "min_membership_score": MIN_ARTIST_ROOM_MEMBERSHIP_SCORE,

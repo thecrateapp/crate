@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
 from sqlalchemy import text
@@ -60,10 +61,10 @@ def get_local_catalog_genre_detail(slug: str) -> dict | None:
     return payload
 
 
-def _raw_genre_slug_for_canonical(slug: str) -> str | None:
+def _raw_genre_slug_for_canonical(slug: str, *, session=None) -> str | None:
     """The raw genre aliased to taxonomy node ``slug`` with the most artists."""
-    with read_scope() as session:
-        return session.execute(
+    with nullcontext(session) if session is not None else read_scope() as current:
+        return current.execute(
             text(
                 """
                 SELECT g.slug

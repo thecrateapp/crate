@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { BackLink } from "@crate/ui/domain/navigation/BackLink";
@@ -15,14 +15,25 @@ import { useApi } from "@/hooks/use-api";
 import { api } from "@/lib/api";
 import { notify } from "@crate/ui/lib/notify";
 
+import type { FacetGenreArtist } from "@/components/facet/facet-types";
+import {
+  useFacetArtistFilter,
+  useFacetArtists,
+} from "@/components/facet/use-facet-artists";
+import { useFacetSummary } from "@/components/facet/use-facet-summary";
+
 import {
   type DecadeArtists,
   type SystemPlaylist,
   loadSystemPlaylistTracks,
+  toGenreArtist,
 } from "./explore-model";
 import { GenreDetailContent } from "./GenreDetailSections";
 import { useGenreDetailActions } from "./use-genre-detail-actions";
 import { useGenreDetailModel } from "./use-genre-detail-model";
+
+/** Matches the genre page's mobile grid (`use-genre-detail-model`). */
+const MOBILE_ARTIST_LIMIT = 12;
 
 export function GenreDetailView({
   slug,
@@ -40,6 +51,13 @@ export function GenreDetailView({
     heroCoverUrl: model.heroCoverUrl,
     nextShow: model.nextShow,
   });
+  const { summary } = useFacetSummary("genre", slug);
+  const { filter, setFilter } = useFacetArtistFilter("genre", slug, summary);
+  const filtered = useFacetArtists<FacetGenreArtist>("genre", slug, filter);
+  const filteredArtists = useMemo(
+    () => filtered.artists?.map(toGenreArtist) ?? null,
+    [filtered.artists],
+  );
 
   if (!model.data && (model.loading || (model.error && model.status !== 404))) {
     return (
@@ -80,7 +98,18 @@ export function GenreDetailView({
           startingRadio: actions.startingRadio,
         }}
         artistCount={model.artistCount}
+        artistLimit={model.isDesktop ? undefined : MOBILE_ARTIST_LIMIT}
         artists={model.visibleArtists}
+        listening={{
+          summary,
+          filter,
+          onFilterChange: setFilter,
+          filtered: {
+            items: filteredArtists,
+            error: filtered.error,
+            refetch: filtered.refetch,
+          },
+        }}
         albumCount={model.albumCount}
         albums={model.visibleAlbums}
         data={model.data}

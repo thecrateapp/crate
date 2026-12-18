@@ -69,10 +69,14 @@ INSERT_VALUE = (
 
 @pytest.fixture
 def schema_182(pg_db):
+    from crate.db.schema_sections.activity_v190 import (
+        drop_user_facet_stats_v190_schema,
+    )
     from crate.db.schema_sections.entities_v183 import drop_entities_v183_schema
     from crate.db.tx import transaction_scope
 
     with transaction_scope() as session:
+        drop_user_facet_stats_v190_schema(SessionExecutor(session))
         drop_entities_v183_schema(SessionExecutor(session))
 
 

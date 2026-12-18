@@ -241,6 +241,8 @@ export function scopesForUrl(url: string): string[] {
     scopes.push("artist_bio", "library");
   else if (url.startsWith("/api/me/history")) scopes.push("history");
   else if (url.startsWith("/api/me/stats")) scopes.push("history");
+  // Per-user facet listening (summary line, heard/new artists) moves with plays.
+  else if (url.startsWith("/api/me/facets")) scopes.push("history");
   else if (url.startsWith("/api/users/") && url.includes("/stats"))
     scopes.push("history");
   else if (url.startsWith("/api/stats/dashboard")) scopes.push("history");

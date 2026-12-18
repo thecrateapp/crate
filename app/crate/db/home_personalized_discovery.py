@@ -255,7 +255,7 @@ def _snapshot_facet_map(user_id: int) -> list[dict] | None:
 def _safe_facet_map(user_id: int, context: dict) -> list[dict]:
     # Home stays useful without the map, so a failure here only empties it.
     try:
-        return build_facet_map(context)
+        return build_facet_map(context, user_id=user_id)
     except Exception:
         log.warning(
             "Home facet map failed for user %s; leaving it empty",

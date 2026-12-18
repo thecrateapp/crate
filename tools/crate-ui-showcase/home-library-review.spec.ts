@@ -82,9 +82,28 @@ for (const host of ["storybook", "standalone"] as const) {
       await expect(
         map.getByRole("button", { name: /^Genre\s*Hardcore\s*12 artists$/ }),
       ).toBeVisible();
+      // A scene next to what the user plays says so in its kicker; the scenes
+      // they play keep the plain kind. Near tiles still open their own page.
+      const near = map.getByRole("button", {
+        name: /^Near what you play\s*Krautrock\s*8 artists$/,
+      });
+      await expect(near).toBeVisible();
+      await expect(
+        near.getByText("Near what you play", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        map.getByText("Near what you play", { exact: true }),
+      ).toHaveCount(2);
       await chips.getByRole("radio", { name: "Scenes", exact: true }).click();
       await expect(mapTiles).toHaveCount(5);
-      await expect(map.getByText("Scene", { exact: true })).toHaveCount(5);
+      await expect(map.getByText("Scene", { exact: true })).toHaveCount(2);
+      await expect(
+        map.getByText("Near what you play", { exact: true }),
+      ).toHaveCount(3);
+      await map.getByRole("button", { name: /Krautrock/ }).click();
+      await expect(page.getByLabel("Fixture action")).toHaveText(
+        "/scenes/krautrock",
+      );
       await chips.getByRole("radio", { name: "Labels", exact: true }).click();
       await expect(mapTiles).toHaveCount(4);
       const heavenly = map.locator("article").filter({

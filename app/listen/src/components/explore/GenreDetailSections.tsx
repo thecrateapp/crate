@@ -5,12 +5,20 @@ import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
 import { AlbumCard } from "@/components/cards/AlbumCard";
 import { ArtistCard } from "@/components/cards/ArtistCard";
 import {
+  FacetArtistFilterControl,
+  FacetFilteredArtistsBody,
+  type FacetFilteredArtists,
+  type FacetListening,
+  useFacetArtistFilterCaption,
+} from "@/components/facet/FacetArtistFilter";
+import { FacetListeningLine } from "@/components/facet/FacetListeningLine";
+import {
   itemKey,
   ShowCard,
   type UpcomingItem,
 } from "@/components/upcoming/UpcomingRows";
 
-import type { GenreDetail } from "./explore-model";
+import type { GenreArtist, GenreDetail } from "./explore-model";
 import { buildRelatedGenreImageCandidates } from "./genre-covers";
 import { GenreHero, type GenreActionBarProps } from "./GenreDetailHero";
 import { GenreTile } from "./GenreTile";
@@ -123,34 +131,72 @@ function ShowsSection({
   );
 }
 
-function ArtistsSection({ artists }: { artists: GenreDetail["artists"] }) {
+const NO_FILTERED_ARTISTS: FacetFilteredArtists<GenreArtist> = {
+  items: null,
+  error: null,
+  refetch: () => {},
+};
+
+function ArtistsSection({
+  artists,
+  limit,
+  listening,
+}: {
+  artists: GenreArtist[];
+  limit?: number;
+  listening?: FacetListening<GenreArtist>;
+}) {
   const { t } = useTranslation();
-  if (!artists.length) return null;
+  const filter = listening?.filter ?? "all";
+  const filterCaption = useFacetArtistFilterCaption(listening?.summary);
+  if (!artists.length && filter === "all") return null;
   return (
-    <div className="space-y-3">
-      <SectionHeader title={t("nav.collection.artists")} />
-      <MediaGrid density="compact">
-        {artists.map((artist) => (
-          <ArtistCard
-            key={
-              artist.global_artist_uid ?? artist.artist_id ?? artist.artist_name
-            }
-            name={artist.artist_name}
-            artistId={artist.artist_id}
-            artistEntityUid={artist.artist_entity_uid}
-            globalArtistUid={artist.global_artist_uid}
-            artistSlug={artist.artist_slug}
-            photo={artist.photo_url ?? undefined}
-            hasPhoto={artist.has_photo}
-            subtitle={t("common.albumCountLabel", {
-              count: artist.album_count,
-            })}
-            compact
-            layout="grid"
-          />
-        ))}
-      </MediaGrid>
-    </div>
+    <section className="space-y-3">
+      <SectionHeader
+        title={t("nav.collection.artists")}
+        subtitle={filterCaption}
+        action={
+          listening ? (
+            <FacetArtistFilterControl
+              summary={listening.summary}
+              value={filter}
+              onChange={listening.onFilterChange}
+            />
+          ) : undefined
+        }
+      />
+      <FacetFilteredArtistsBody
+        filter={filter}
+        all={artists}
+        filtered={listening?.filtered ?? NO_FILTERED_ARTISTS}
+        limit={limit}
+        renderGrid={(items) => (
+          <MediaGrid density="compact">
+            {items.map((artist) => (
+              <ArtistCard
+                key={
+                  artist.global_artist_uid ??
+                  artist.artist_id ??
+                  artist.artist_name
+                }
+                name={artist.artist_name}
+                artistId={artist.artist_id}
+                artistEntityUid={artist.artist_entity_uid}
+                globalArtistUid={artist.global_artist_uid}
+                artistSlug={artist.artist_slug}
+                photo={artist.photo_url ?? undefined}
+                hasPhoto={artist.has_photo}
+                subtitle={t("common.albumCountLabel", {
+                  count: artist.album_count,
+                })}
+                compact
+                layout="grid"
+              />
+            ))}
+          </MediaGrid>
+        )}
+      />
+    </section>
   );
 }
 
@@ -188,6 +234,7 @@ function AlbumsSection({ albums }: { albums: GenreDetail["albums"] }) {
 export function GenreDetailContent({
   actionBar,
   artistCount,
+  artistLimit,
   artists,
   albumCount,
   albums,
@@ -195,6 +242,7 @@ export function GenreDetailContent({
   description,
   expandedShowId,
   heroCoverUrl,
+  listening,
   onCoverError,
   onOpenRelated,
   onToggleShow,
@@ -203,13 +251,20 @@ export function GenreDetailContent({
 }: {
   actionBar: GenreActionBarProps;
   artistCount: number;
-  artists: GenreDetail["artists"];
+  /**
+   * The mobile cap on a filtered artist list; `artists` (All) arrives
+   * already capped, as on the scene and label pages.
+   */
+  artistLimit?: number;
+  artists: GenreArtist[];
   albumCount: number;
   albums: GenreDetail["albums"];
   data: GenreDetail;
   description: string;
   expandedShowId: string | null;
   heroCoverUrl: string | null;
+  /** The signed-in user's line and the Heard / New to you artist filter. */
+  listening?: FacetListening<GenreArtist>;
   onCoverError: () => void;
   onOpenRelated: (genre: RelatedGenre) => void;
   onToggleShow: (key: string) => void;
@@ -228,13 +283,18 @@ export function GenreDetailContent({
         onCoverError={onCoverError}
         trackCount={trackCount}
       />
+      {listening ? <FacetListeningLine summary={listening.summary} /> : null}
       <RelatedGenresSection genres={relatedGenres} onOpen={onOpenRelated} />
       <ShowsSection
         shows={data.shows?.slice(0, 5) ?? []}
         expandedShowId={expandedShowId}
         onToggle={onToggleShow}
       />
-      <ArtistsSection artists={artists} />
+      <ArtistsSection
+        artists={artists}
+        limit={artistLimit}
+        listening={listening}
+      />
       <AlbumsSection albums={albums} />
     </div>
   );
