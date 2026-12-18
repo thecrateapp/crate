@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from crate.entity_covers import entity_cover_public_url
 
 SceneKind = Literal["city", "region", "national", "collective", "translocal"]
 
@@ -48,6 +50,7 @@ class _EntityOut(EntityRef):
     aliases: list[str] = Field(default_factory=list)
     raw_tags: list[EntityRef] = Field(default_factory=list)
     members: list[EntityMemberOut] = Field(default_factory=list)
+    cover_path: str | None = Field(default=None, exclude=True)
 
 
 class SceneOut(_EntityOut):
@@ -61,11 +64,21 @@ class SceneOut(_EntityOut):
     narrower: list[EntityRef] = Field(default_factory=list)
     anchors: list[EntityRef] = Field(default_factory=list)
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cover_url(self) -> str | None:
+        return entity_cover_public_url("scene", self.slug) if self.cover_path else None
+
 
 class LabelOut(_EntityOut):
     musicbrainz_mbid: str | None = None
     discogs_ids: list[int | str] = Field(default_factory=list)
     anchored_scenes: list[EntityRef] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cover_url(self) -> str | None:
+        return entity_cover_public_url("label", self.slug) if self.cover_path else None
 
 
 class EntityListOut(BaseModel):
@@ -148,6 +161,13 @@ class EntityAssignmentRequest(BaseModel):
 class EntitySweepRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     limit: int = Field(default=50, ge=1, le=200)
+
+
+class EntityCoverUpdateOut(BaseModel):
+    ok: bool = True
+    slug: str
+    cover_url: str
+    task_id: str
 
 
 class EntityMutationOut(BaseModel):

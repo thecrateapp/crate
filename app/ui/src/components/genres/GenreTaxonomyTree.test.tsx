@@ -57,7 +57,22 @@ vi.mock("@/components/genres/GenreEqEditor", () => ({
   ),
 }));
 vi.mock("@/components/ImageCropUpload", () => ({
-  ImageCropUpload: ({ label }: { label: string }) => <button>{label}</button>,
+  ImageCropUpload: ({
+    label,
+    onRemove,
+    removeLabel,
+  }: {
+    label: string;
+    onRemove?: () => Promise<void>;
+    removeLabel?: string;
+  }) => (
+    <>
+      <button>{label}</button>
+      {onRemove ? (
+        <button onClick={() => void onRemove()}>{removeLabel}</button>
+      ) : null}
+    </>
+  ),
 }));
 
 vi.mock("sonner", () => ({
@@ -425,6 +440,35 @@ describe("GenreTaxonomyTree", () => {
         "/api/genres/hardcore/cover?size=640&format=webp&v=0",
       );
       expect(detailHost).toHaveTextContent("Edit cover");
+      expect(detailHost).toHaveTextContent("Remove cover");
+    } finally {
+      detailHost.remove();
+    }
+  });
+
+  it("removes the genre cover through the taxonomy API", async () => {
+    const detailHost = document.createElement("div");
+    document.body.append(detailHost);
+    try {
+      apiMock.mockResolvedValue({ ok: true, slug: "hardcore" });
+      renderTree({
+        taxonomyData: taxonomyTree,
+        canCurate: true,
+        detailPortalTarget: detailHost,
+        showDetailPanel: false,
+      });
+      fireEvent.click(screen.getByText("Hardcore"));
+
+      fireEvent.click(
+        within(detailHost).getByRole("button", { name: "Remove cover" }),
+      );
+
+      await waitFor(() =>
+        expect(apiMock).toHaveBeenCalledWith(
+          "/api/genres/taxonomy/hardcore/cover",
+          "DELETE",
+        ),
+      );
     } finally {
       detailHost.remove();
     }

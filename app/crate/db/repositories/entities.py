@@ -559,6 +559,24 @@ def set_description(
         return _require(current, kind, entity["slug"])
 
 
+def set_cover_path(
+    kind: EntityKind,
+    slug: str,
+    cover_path: str | None,
+    *,
+    session: Session | None = None,
+) -> dict:
+    table = _entity_table(kind)
+    with optional_scope(session) as current:
+        _lock(current)
+        entity = _require(current, kind, slug)
+        current.execute(
+            text(f"UPDATE {table} SET cover_path = :cover_path WHERE id = :id"),
+            {"cover_path": cover_path, "id": entity["id"]},
+        )
+        return _require(current, kind, entity["slug"])
+
+
 def set_anchors(
     scene_slug: str, label_slugs: Sequence[str], *, session: Session | None = None
 ) -> dict:
@@ -684,6 +702,7 @@ __all__ = [
     "remove_alias",
     "replace_artist_assignments",
     "set_anchors",
+    "set_cover_path",
     "set_description",
     "set_raw_tag_links",
     "unassign_artist",

@@ -1883,6 +1883,33 @@ def _handle_upload_image(task_id: str, params: dict, config: dict) -> dict:
         dest = Path(cover_path)
         materialization_assets.append(ArtworkAsset("genre-cover", slug))
         invalidation_scopes.extend(["library", "home", f"genre:{slug}"])
+    elif img_type == "entity_cover":
+        from crate.db.queries.entities import get_entity
+        from crate.db.repositories.entities import set_cover_path
+        from crate.entity_covers import persist_entity_cover
+
+        kind = str(params.get("kind") or "")
+        slug = str(params.get("slug") or "").strip().lower()
+        if kind not in ("scene", "label"):
+            return {"error": "Unsupported entity kind"}
+        entity = get_entity(kind, slug)  # type: ignore[arg-type]
+        if entity is None:
+            return {"error": f"{kind.capitalize()} not found"}
+        entity_uid = str(entity["entity_uid"])
+        try:
+            cover_path = persist_entity_cover(
+                kind,
+                entity_uid,
+                filename=str(params.get("filename") or ""),
+                content_type=params.get("content_type"),
+                payload=raw,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}
+        set_cover_path(kind, entity["slug"], cover_path)  # type: ignore[arg-type]
+        dest = Path(cover_path)
+        materialization_assets.append(ArtworkAsset(f"{kind}-cover", entity_uid))  # type: ignore[arg-type]
+        invalidation_scopes.extend(["library", f"{kind}:{entity['slug']}"])
     else:
         return {"error": f"Unknown image type: {img_type}"}
 

@@ -17,6 +17,7 @@ from crate.artist_hero_publication import (
 from crate.artwork_variants import ArtworkAsset
 from crate.audio import get_audio_files
 from crate.config import load_config
+from crate.db.queries.entities import EntityKind, get_entity_cover_path
 from crate.db.queries.genres_taxonomy import get_genre_taxonomy_cover_path
 from crate.db.repositories.library import (
     get_library_album_by_entity_uid,
@@ -24,6 +25,7 @@ from crate.db.repositories.library import (
     get_library_artist_by_entity_uid,
 )
 from crate.db.repositories.playlists_collection_reads import get_playlist_cover_path
+from crate.entity_covers import entity_cover_abspath
 from crate.external_artist_artwork import external_artist_artwork_path_from_key
 from crate.genre_covers import genre_cover_abspath
 from crate.playlist_covers import playlist_cover_abspath
@@ -308,6 +310,12 @@ def resolve_artwork_source(
     elif asset.kind == "genre-cover":
         cover_path = get_genre_taxonomy_cover_path(asset.entity_key)
         absolute = genre_cover_abspath(cover_path)
+        source = _file_source(absolute) if absolute is not None else None
+    elif asset.kind in {"scene-cover", "label-cover"}:
+        entity_kind: EntityKind = "scene" if asset.kind == "scene-cover" else "label"
+        absolute = entity_cover_abspath(
+            get_entity_cover_path(entity_kind, asset.entity_key)
+        )
         source = _file_source(absolute) if absolute is not None else None
     elif asset.kind == "release-cover":
         source = _release_source(asset, allow_provider=allow_provider)

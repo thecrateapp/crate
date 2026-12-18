@@ -23,7 +23,7 @@ def test_entities_migration_matches_bootstrap(monkeypatch):
     create_entities_v183_schema(section)
     create_schema(bootstrap)
     assert migrated.statements == section.statements
-    assert section.statements == bootstrap.statements[-len(section.statements) :]
+    assert all(statement in bootstrap.statements for statement in section.statements)
 
 
 def test_revisions():

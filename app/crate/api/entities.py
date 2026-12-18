@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import logging
 from collections.abc import Callable
 from typing import Annotated, TypeVar
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import Response
 
 from crate.ai.contracts import AIConfigurationError
 from crate.api import cache_events
@@ -14,11 +17,13 @@ from crate.api.openapi_responses import (
     error_response,
     merge_responses,
 )
+from crate.api.artwork_delivery import deliver_artwork
 from crate.api.permissions import require_permission
 from crate.api.schemas.common import TaskEnqueueResponse
 from crate.api.schemas.entities import (
     AliasRequest,
     AnchorRequest,
+    EntityCoverUpdateOut,
     EntityAssignmentRequest,
     EntityListOut,
     EntityMemberListOut,
@@ -40,7 +45,14 @@ from crate.db.queries.entities import (
     get_entity_page,
     list_entities,
 )
+from crate.artwork_variants import ArtworkAsset
 from crate.db.repositories import entities as repository
+from crate.db.repositories.tasks import create_task
+from crate.entity_covers import (
+    delete_entity_cover,
+    entity_cover_abspath,
+    entity_cover_public_url,
+)
 from crate.entities import EntityValidationError
 from crate.llm.prompts.entity_description import ENTITY_DESCRIPTION_ACTIONS
 from crate.worker_handlers.entities import ARTIST_ACTION
@@ -53,6 +65,22 @@ _RESPONSES = merge_responses(
         422: error_response("Invalid entity attributes or membership."),
     },
 )
+log = logging.getLogger(__name__)
+_IMAGE_RESPONSES = merge_responses(
+    AUTH_ERROR_RESPONSES,
+    {
+        200: {
+            "description": "Binary image response.",
+            "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}},
+        },
+        404: error_response("The entity or its cover could not be found."),
+    },
+)
+_COVER_RESPONSES = merge_responses(
+    _RESPONSES,
+    {400: error_response("The uploaded cover image is empty or too large.")},
+)
+_MAX_COVER_BYTES = 20 * 1024 * 1024
 _T = TypeVar("_T")
 _ViewLimit = Annotated[int, Query(ge=1, le=200)]
 _ViewOffset = Annotated[int, Query(ge=0)]
@@ -92,6 +120,13 @@ def _invalidate(kind: EntityKind, *slugs: str, artist_id: int | None = None) -> 
         "library", "browse:artists", *artist, *(f"{kind}:{slug}" for slug in slugs)
     )
     cache_events.wait_for_cache_invalidation()
+
+
+def _remove_cover_file(cover_path: str | None) -> None:
+    try:
+        delete_entity_cover(cover_path)
+    except OSError:
+        log.warning("Could not remove entity cover file %s", cover_path, exc_info=True)
 
 
 def _attributes(
@@ -423,8 +458,78 @@ def _router_for(entity_kind: EntityKind) -> APIRouter:
         require_permission(request, _CURATE)
         entity = _entity_or_404(entity_kind, slug)
         _write(repository.delete_entity, entity_kind, entity["slug"])
+        _remove_cover_file(entity.get("cover_path"))
         _invalidate(entity_kind, entity["slug"])
         return {"ok": True, "slug": entity["slug"]}
+
+    @router.post(
+        "/{slug}/cover",
+        response_model=EntityCoverUpdateOut,
+        responses=_COVER_RESPONSES,
+        summary=f"Upload a cover image for a {entity_kind}",
+    )
+    async def upload_cover(request: Request, slug: str, file: UploadFile = File(...)):
+        require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug)
+        payload = await file.read()
+        if not payload or len(payload) > _MAX_COVER_BYTES:
+            raise HTTPException(400, "Invalid cover image")
+        task_id = create_task(
+            "upload_image",
+            {
+                "type": "entity_cover",
+                "kind": entity_kind,
+                "slug": entity["slug"],
+                "filename": file.filename or "",
+                "content_type": file.content_type,
+                "data_b64": base64.b64encode(payload).decode(),
+            },
+        )
+        return {
+            "ok": True,
+            "slug": entity["slug"],
+            "cover_url": entity_cover_public_url(entity_kind, entity["slug"]),
+            "task_id": task_id,
+        }
+
+    @router.delete(
+        "/{slug}/cover",
+        response_model=output,
+        responses=_RESPONSES,
+        summary=f"Remove the cover image of a {entity_kind}",
+    )
+    def delete_cover(request: Request, slug: str):
+        require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug)
+        result = _write(repository.set_cover_path, entity_kind, entity["slug"], None)
+        _remove_cover_file(entity.get("cover_path"))
+        _invalidate(entity_kind, entity["slug"])
+        return result
+
+    @router.get(
+        "/{slug}/cover",
+        responses=_IMAGE_RESPONSES,
+        summary=f"Get the cover image of a {entity_kind}",
+    )
+    def get_cover(
+        request: Request,
+        slug: str,
+        size: int | None = Query(None, ge=32, le=2048),
+        image_format: str | None = Query(None, alias="format", pattern="^webp$"),
+    ):
+        require_permission(request, _VIEW)
+        del image_format
+        entity = _entity_or_404(entity_kind, slug)
+        cover_path = entity.get("cover_path")
+        if not cover_path:
+            return Response(status_code=404)
+        absolute = entity_cover_abspath(cover_path)
+        return deliver_artwork(
+            ArtworkAsset(f"{entity_kind}-cover", str(entity["entity_uid"])),  # type: ignore[arg-type]
+            requested_size=size,
+            local_original=absolute if absolute and absolute.is_file() else None,
+            missing_response=Response(status_code=404),
+        )
 
     return router
 

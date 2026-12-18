@@ -404,6 +404,11 @@ class GenreTaxonomyCoverUpdateResponse(BaseModel):
     task_id: str
 
 
+class GenreTaxonomyCoverRemoveResponse(BaseModel):
+    ok: bool = True
+    slug: str
+
+
 class GenreDeleteResponse(BaseModel):
     ok: bool = True
     slug: str

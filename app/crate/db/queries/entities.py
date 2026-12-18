@@ -157,6 +157,19 @@ def get_entity(
     return dict(row) if row is not None else None
 
 
+def get_entity_cover_path(
+    kind: EntityKind, entity_uid: str, *, session: Session | None = None
+) -> str | None:
+    table = _entity_table(kind)
+    with _read(session) as current:
+        return current.execute(
+            text(
+                f"SELECT cover_path FROM {table} WHERE entity_uid = CAST(:uid AS uuid)"
+            ),
+            {"uid": entity_uid},
+        ).scalar_one_or_none()
+
+
 def list_entity_members(
     kind: EntityKind,
     slug: str,
@@ -331,6 +344,7 @@ __all__ = [
     "get_artist_entities",
     "get_artist_entity_facts",
     "get_entity",
+    "get_entity_cover_path",
     "get_entity_page",
     "latest_entity_suggestion",
     "list_entities",

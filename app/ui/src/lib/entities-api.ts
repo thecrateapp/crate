@@ -31,6 +31,7 @@ export type MusicEntity = EntityRef & {
   description?: string;
   description_source?: string;
   description_model?: string | null;
+  cover_url?: string | null;
   musicbrainz_mbid?: string | null;
   discogs_ids?: (number | string)[];
   source: "seed" | "manual" | "ai" | "migrated";
@@ -83,6 +84,10 @@ export function listEntities(kind: EntityKind, params?: EntityListParams) {
 }
 export function getEntity(kind: EntityKind, slug: string) {
   return api<MusicEntity>(entityUrl(kind, slug));
+}
+
+export function removeEntityCover(kind: EntityKind, slug: string) {
+  return api<MusicEntity>(`${entityUrl(kind, slug)}/cover`, "DELETE");
 }
 export function saveEntity(kind: EntityKind, slug: string, body: Record<string, unknown>) {
   return api<MusicEntity>(entityUrl(kind, slug), "PATCH", body);

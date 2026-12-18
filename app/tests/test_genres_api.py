@@ -485,6 +485,47 @@ class TestGenreTaxonomyAPI:
         assert create_task.call_args.args[1]["type"] == "genre_cover"
         assert create_task.call_args.args[1]["slug"] == "post-hardcore"
 
+    def test_remove_taxonomy_cover_clears_the_path_and_the_file(
+        self, test_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        stored = tmp_path / "genre-covers" / "post-hardcore.jpg"
+        stored.parent.mkdir(parents=True)
+        stored.write_bytes(b"cover")
+        with (
+            patch("crate.api.genres.get_genre_taxonomy_node_id", return_value=1),
+            patch(
+                "crate.api.genres.get_genre_taxonomy_cover_path",
+                return_value="post-hardcore.jpg",
+            ),
+            patch(
+                "crate.api.genres.update_genre_taxonomy_node_metadata",
+                return_value=True,
+            ) as update,
+        ):
+            resp = test_app.delete("/api/genres/taxonomy/Post-Hardcore/cover")
+
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "slug": "post-hardcore"}
+        update.assert_called_once_with("post-hardcore", cover_path="")
+        assert not stored.exists()
+
+    def test_remove_taxonomy_cover_requires_a_known_genre(self, test_app):
+        with patch("crate.api.genres.get_genre_taxonomy_node_id", return_value=None):
+            resp = test_app.delete("/api/genres/taxonomy/nope/cover")
+
+        assert resp.status_code == 404
+
+    def test_removed_genre_cover_is_not_served_from_cached_variants(self, test_app):
+        with (
+            patch("crate.api.genres.get_genre_taxonomy_cover_path", return_value=None),
+            patch("crate.api.genres.deliver_artwork") as deliver,
+        ):
+            resp = test_app.get("/api/genres/post-hardcore/cover")
+
+        assert resp.status_code == 404
+        deliver.assert_not_called()
+
     @pytest.mark.parametrize("slug", ["post-hardcore", "instrumental"])
     def test_infer_taxonomy_node_proposal_queues_the_ai_task(
         self, test_app, monkeypatch, pg_db, slug

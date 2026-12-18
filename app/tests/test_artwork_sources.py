@@ -412,3 +412,46 @@ def test_frozen_embedded_artwork_reads_exact_source_and_rejects_replacement(
     path.write_bytes(path.read_bytes() + b"changed")
     with pytest.raises(ValueError, match="changed"):
         artwork_sources.read_bound_artwork_source(reference)
+
+
+def test_entity_covers_resolve_through_the_uid_path(monkeypatch, tmp_path):
+    from crate import artwork_sources
+    from crate.artwork_variants import ArtworkAsset
+
+    scene = tmp_path / "scene.png"
+    scene.write_bytes(b"scene")
+    asked = []
+
+    def cover_path(kind, entity_uid):
+        asked.append((kind, entity_uid))
+        return f"{kind}s/{entity_uid}.png"
+
+    monkeypatch.setattr(artwork_sources, "get_entity_cover_path", cover_path)
+    monkeypatch.setattr(artwork_sources, "entity_cover_abspath", lambda _path: scene)
+
+    source = artwork_sources.resolve_artwork_source(
+        ArtworkAsset("scene-cover", "6f1d3c1e-2b7a-4c55-9d52-0f4a1d6a9e10")
+    )
+
+    assert source is not None and source.content == b"scene"
+    assert asked == [("scene", "6f1d3c1e-2b7a-4c55-9d52-0f4a1d6a9e10")]
+    asked.clear()
+    artwork_sources.resolve_artwork_source(
+        ArtworkAsset("label-cover", "6f1d3c1e-2b7a-4c55-9d52-0f4a1d6a9e10")
+    )
+    assert asked == [("label", "6f1d3c1e-2b7a-4c55-9d52-0f4a1d6a9e10")]
+
+
+def test_entity_cover_without_a_stored_path_has_no_source(monkeypatch):
+    from crate import artwork_sources
+    from crate.artwork_variants import ArtworkAsset
+
+    monkeypatch.setattr(artwork_sources, "get_entity_cover_path", lambda *_a: None)
+    monkeypatch.setattr(artwork_sources, "entity_cover_abspath", lambda _path: None)
+
+    assert (
+        artwork_sources.resolve_artwork_source(
+            ArtworkAsset("scene-cover", "6f1d3c1e-2b7a-4c55-9d52-0f4a1d6a9e10")
+        )
+        is None
+    )

@@ -61,3 +61,43 @@ it("rejects non-image files before opening the crop dialog", async () => {
   expect(toast.error).toHaveBeenCalledWith("Please select an image file");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+it("offers no remove action unless the caller can remove", () => {
+  render(<ImageCropUpload endpoint="/api/test-cover" aspect={1} />);
+  expect(screen.queryByRole("button", { name: "Remove image" })).toBeNull();
+});
+
+it("removes through the caller and confirms with a toast", async () => {
+  const user = userEvent.setup();
+  const onRemove = vi.fn().mockResolvedValue(undefined);
+  render(
+    <ImageCropUpload
+      endpoint="/api/test-cover"
+      aspect={2}
+      label="Replace cover"
+      onRemove={onRemove}
+      removeLabel="Remove cover"
+    />,
+  );
+  expect(screen.getByRole("group", { name: "Image actions" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Remove cover" }));
+  await waitFor(() => expect(onRemove).toHaveBeenCalledTimes(1));
+  expect(toast.success).toHaveBeenCalledWith("Image removed");
+});
+
+it("reports a failed removal and keeps the action available", async () => {
+  const user = userEvent.setup();
+  const onRemove = vi.fn().mockRejectedValue(new Error("Nope"));
+  render(
+    <ImageCropUpload
+      endpoint="/api/test-cover"
+      aspect={2}
+      onRemove={onRemove}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Remove image" }));
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith("Remove failed: Nope"),
+  );
+  expect(screen.getByRole("button", { name: "Remove image" })).toBeEnabled();
+});

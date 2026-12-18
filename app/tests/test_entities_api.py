@@ -174,3 +174,176 @@ def test_assignment_rejects_thirteenth_reviewed_value(test_app, scene, artist):
 
     assert response.status_code == 422, response.text
     assert test_app.get(f"/api/scenes/{scene['slug']}").json()["members"] == []
+
+
+def _png() -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (4, 4), (1, 2, 3)).save(output, format="PNG")
+    return output.getvalue()
+
+
+def test_scene_without_a_cover_reports_no_url(test_app, scene):
+    assert test_app.get("/api/scenes/canterbury-scene").json()["cover_url"] is None
+    row = test_app.get("/api/scenes").json()["items"][0]
+    assert row["cover_url"] is None
+
+
+def test_upload_cover_queues_a_task_and_returns_the_url(test_app, scene, monkeypatch):
+    queued = []
+    monkeypatch.setattr(
+        "crate.api.entities.create_task",
+        lambda task_type, params: queued.append((task_type, params)) or "task-1",
+    )
+
+    response = test_app.post(
+        "/api/scenes/canterbury-scene/cover",
+        files={"file": ("cover.png", _png(), "image/png")},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["task_id"] == "task-1"
+    assert (
+        body["cover_url"] == "/api/scenes/canterbury-scene/cover?size=640&format=webp"
+    )
+    task_type, params = queued[0]
+    assert task_type == "upload_image"
+    assert (params["type"], params["kind"], params["slug"]) == (
+        "entity_cover",
+        "scene",
+        "canterbury-scene",
+    )
+    assert params["filename"] == "cover.png" and params["data_b64"]
+
+
+def test_upload_cover_rejects_empty_and_unknown(test_app, scene, monkeypatch):
+    monkeypatch.setattr("crate.api.entities.create_task", lambda *_a: "task-1")
+    empty = test_app.post(
+        "/api/scenes/canterbury-scene/cover",
+        files={"file": ("c.png", b"", "image/png")},
+    )
+    missing = test_app.post(
+        "/api/scenes/nope/cover", files={"file": ("c.png", _png(), "image/png")}
+    )
+    assert empty.status_code == 400
+    assert missing.status_code == 404
+
+
+def test_cover_routes_require_curation_capability(test_app, scene, monkeypatch):
+    _authenticate(monkeypatch, "editor")
+    upload = test_app.post(
+        "/api/scenes/canterbury-scene/cover",
+        files={"file": ("c.png", _png(), "image/png")},
+    )
+    delete = test_app.delete("/api/scenes/canterbury-scene/cover")
+    assert upload.status_code == 403
+    assert delete.status_code == 403
+
+
+def test_cover_routes_require_auth(test_app, scene, monkeypatch):
+    _authenticate(monkeypatch, None)
+    assert test_app.get("/api/scenes/canterbury-scene/cover").status_code == 401
+
+
+def test_stored_cover_is_exposed_and_served(test_app, scene, monkeypatch, tmp_path):
+    from crate.db.repositories.entities import set_cover_path
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from crate.entity_covers import persist_entity_cover
+
+    path = persist_entity_cover(
+        "scene",
+        str(scene["entity_uid"]),
+        filename="c.png",
+        content_type="image/png",
+        payload=_png(),
+    )
+    set_cover_path("scene", scene["slug"], path)
+    delivered = []
+    monkeypatch.setattr(
+        "crate.api.entities.deliver_artwork",
+        lambda asset, **kwargs: (
+            delivered.append((asset, kwargs)) or kwargs["missing_response"]
+        ),
+    )
+
+    detail = test_app.get("/api/scenes/canterbury-scene").json()
+    assert (
+        detail["cover_url"] == "/api/scenes/canterbury-scene/cover?size=640&format=webp"
+    )
+    assert "cover_path" not in detail
+
+    test_app.get("/api/scenes/canterbury-scene/cover", params={"size": 256})
+    asset, options = delivered[0]
+    assert (asset.kind, asset.entity_key) == ("scene-cover", str(scene["entity_uid"]))
+    assert options["requested_size"] == 256
+    assert options["local_original"].is_file()
+
+
+def test_cover_of_an_entity_without_one_is_404(test_app, scene):
+    assert test_app.get("/api/scenes/canterbury-scene/cover").status_code == 404
+
+
+def test_delete_cover_clears_the_path_and_the_file(
+    test_app, scene, monkeypatch, tmp_path
+):
+    from crate.db.repositories.entities import set_cover_path
+    from crate.entity_covers import entity_cover_abspath, persist_entity_cover
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    path = persist_entity_cover(
+        "scene",
+        str(scene["entity_uid"]),
+        filename="c.png",
+        content_type="image/png",
+        payload=_png(),
+    )
+    set_cover_path("scene", scene["slug"], path)
+    scopes = []
+    monkeypatch.setattr(
+        "crate.api.cache_events.broadcast_invalidation",
+        lambda *args: scopes.append(args),
+    )
+
+    response = test_app.delete("/api/scenes/canterbury-scene/cover")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["cover_url"] is None
+    assert not entity_cover_abspath(path).exists()
+    assert any("scene:canterbury-scene" in scope for scope in scopes)
+
+
+def test_label_cover_url_uses_the_labels_route(test_app, pg_db):
+    from crate.db.repositories.entities import set_cover_path
+
+    label = create_entity("label", {"name": "Cover Label"}, source="manual")
+    set_cover_path("label", label["slug"], f"labels/{label['entity_uid']}.png")
+    assert (
+        test_app.get("/api/labels/cover-label").json()["cover_url"]
+        == "/api/labels/cover-label/cover?size=640&format=webp"
+    )
+
+
+def test_deleting_an_entity_removes_its_cover_file(
+    test_app, pg_db, monkeypatch, tmp_path
+):
+    from crate.db.repositories.entities import set_cover_path
+    from crate.entity_covers import entity_cover_abspath, persist_entity_cover
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    label = create_entity("label", {"name": "Gone Label"}, source="manual")
+    path = persist_entity_cover(
+        "label",
+        str(label["entity_uid"]),
+        filename="c.png",
+        content_type="image/png",
+        payload=_png(),
+    )
+    set_cover_path("label", label["slug"], path)
+
+    assert test_app.delete("/api/labels/gone-label").status_code in (200, 204)
+    assert not entity_cover_abspath(path).exists()
