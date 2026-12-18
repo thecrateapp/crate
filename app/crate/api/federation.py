@@ -89,6 +89,7 @@ from crate.federation.integrity_builder import (
 from crate.federation.identity import build_signed_descriptor, load_private_key
 from crate.federation.pairing import (
     build_ack,
+    is_offer_signed_by,
     verify_acceptance,
     verify_offer,
 )
@@ -237,6 +238,26 @@ def _peer_public_keys(peer: dict) -> list[dict[str, Any]]:
     if isinstance(public_keys, str):
         return list(_json.loads(public_keys or "[]"))
     return list(public_keys or [])
+
+
+def _offer_signed_by_stored_key(peer: dict, offer: PairingOfferV1) -> bool:
+    """Whether a key already stored for ``peer`` signed this offer.
+
+    Uses the same key lookup as signed node requests, and fails closed when the
+    peer has no stored key under the offer's key_id.
+    """
+    stored = trust_repo.get_peer_verification_key(
+        str(peer["node_uid"]), offer.key_id
+    ) or next(
+        (
+            key
+            for key in _peer_public_keys(peer)
+            if key.get("key_id") == offer.key_id
+            and key.get("status") in ("active", "pending", "retiring")
+        ),
+        None,
+    )
+    return bool(stored and is_offer_signed_by(offer, str(stored["public_key"])))
 
 
 async def _require_signed_node_request(
@@ -2169,6 +2190,25 @@ def pairing_offer(body: PairingOfferV1, request: Request):
         return {"status": existing["state"], "pairing_uid": offer.pairing_uid}
 
     source = offer.source_descriptor
+    # Anyone can self-sign an offer. A node we already know may only re-offer
+    # with a key we already hold for it; otherwise the writes below would hand
+    # its URL, keys and trust state to whoever claims its node_uid.
+    known_peer = repo.get_peer(source.node_uid)
+    if known_peer is not None and not _offer_signed_by_stored_key(known_peer, offer):
+        repo.record_audit_event(
+            event_type="pairing.offer_rejected",
+            status="rejected",
+            node_uid=source.node_uid,
+            metadata={
+                "pairing_uid": offer.pairing_uid,
+                "key_id": offer.key_id[:128],
+                "reason": "unverified_peer_key",
+            },
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="Pairing offer is not signed by a key known for this node",
+        )
     trust_repo.create_pairing(
         pairing_uid=offer.pairing_uid,
         remote_base_url=source.api_base_url,
