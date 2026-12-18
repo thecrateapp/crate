@@ -6,8 +6,10 @@ their members, the genre page's artist room, are joined by exact name to the
 user's ``user_artist_stats`` per request, with one ``ANY(:names)`` read.
 
 The line shows the 90-day window (plays and heard artists); "new" means never
-heard, from the all-time window. Rollups can lag behind live membership (an
-artist unassigned after the last refresh), so heard counts are clamped to the
+heard, from the all-time window. Rollups can lag behind live membership: a
+stored membership edit marks the affected listeners stale and the backfill
+sweep rebuilds them within a few sweeps, and tag- or catalog-derived changes
+wait for the user's next refresh. Heard counts are therefore clamped to the
 live member total and ``heard_artists + new_artists`` never exceeds it.
 """
 

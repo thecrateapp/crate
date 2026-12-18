@@ -435,7 +435,9 @@ _FACET_KINDS = ("scene", "label")
 
 # Bump when the scene/label rollups change shape: every user whose state row
 # carries a lower ``facet_stats_version`` is pending until a refresh rebuilds
-# them. The sweep queues at most FACET_BACKFILL_PER_SWEEP such users per run.
+# them. Stored membership edits reset the marker to 0 for the affected
+# listeners (mark_*_listeners_facets_stale). The sweep queues at most
+# FACET_BACKFILL_PER_SWEEP pending users per run.
 FACET_STATS_VERSION = 1
 FACET_BACKFILL_PER_SWEEP = 25
 
@@ -687,6 +689,63 @@ def user_listening_projections_pending(session, user_id: int) -> bool:
     )
 
 
+def mark_artist_listeners_facets_stale(session, artist_id: int) -> int:
+    """Reset the facet marker of every user who has heard ``artist_id``.
+
+    Called after a stored scene/label membership of the artist changes, so
+    the backfill sweep rebuilds those users' rollups. The listeners come from
+    the all-time ``user_artist_stats`` window, matched by exact artist name
+    (the rollups' name bridge) through ``idx_user_artist_stats_artist``
+    ``(stat_window, artist_name, play_count)``: an index seek, not a scan.
+    """
+    return session.execute(
+        text(
+            """
+            UPDATE user_listening_projection_state state
+            SET facet_stats_version = 0
+            WHERE state.facet_stats_version <> 0
+              AND state.user_id IN (
+                  SELECT stats.user_id
+                  FROM library_artists artist
+                  JOIN user_artist_stats stats
+                    ON stats.stat_window = 'all_time'
+                   AND stats.artist_name = artist.name
+                  WHERE artist.id = :artist_id
+              )
+            """
+        ),
+        {"artist_id": artist_id},
+    ).rowcount
+
+
+def mark_entity_listeners_facets_stale(session, kind: str, entity_id: int) -> int:
+    """Reset the facet marker of every user with rollup rows for one entity.
+
+    Used by merges, before the source entity is deleted (its rollup rows go
+    with it by FK cascade): those users heard a source member through any
+    membership branch, and the destination's numbers change only for them.
+    ``user_{kind}_stats`` has no index on the entity id, so this reads the
+    rollup table in full; merges are rare admin edits and the table holds
+    users x windows x heard entities rows.
+    """
+    if kind not in _FACET_KINDS:
+        raise ValueError(f"Unknown facet kind: {kind}")
+    return session.execute(
+        text(
+            f"""
+            UPDATE user_listening_projection_state state
+            SET facet_stats_version = 0
+            WHERE state.facet_stats_version <> 0
+              AND state.user_id IN (
+                  SELECT user_id FROM user_{kind}_stats
+                  WHERE {kind}_id = :entity_id AND stat_window = 'all_time'
+              )
+            """
+        ),
+        {"entity_id": entity_id},
+    ).rowcount
+
+
 _ACTIVE_TASK_STATUSES = ("pending", "running", "delegated", "completing")
 
 
@@ -696,7 +755,8 @@ def users_pending_facet_backfill(
     """Users built before the current facet rollups, least recently tried first.
 
     Two kinds of user qualify: a projection state row below the current
-    ``FACET_STATS_VERSION`` (built before the rollups existed), and a user with raw play events but no state
+    ``FACET_STATS_VERSION`` (built before the rollups existed, or reset by a
+    stored scene/label membership edit), and a user with raw play events but no state
     row at all (plays that predate migration 105, never played since). The
     second is probed with ``EXISTS`` on ``idx_user_play_events_user``
     ``(user_id, ended_at DESC)``; ``users`` is small. A user with no plays is
@@ -780,6 +840,8 @@ def users_pending_facet_backfill(
 __all__ = [
     "FACET_BACKFILL_PER_SWEEP",
     "FACET_STATS_VERSION",
+    "mark_artist_listeners_facets_stale",
+    "mark_entity_listeners_facets_stale",
     "users_pending_facet_backfill",
     "users_with_dirty_listening_days",
     "SESSION_GAP_MINUTES",

@@ -34,7 +34,8 @@ def schedule_dirty_listening_refreshes() -> list[int]:
     without a task. This sweep is the trailing edge for those days.
 
     It also backfills the facet rollups: a bounded batch of users built before
-    the current ``FACET_STATS_VERSION``, plus users with plays but no projection state yet, is queued per run, through
+    the current ``FACET_STATS_VERSION`` (or reset by a membership edit), plus
+    users with plays but no projection state yet, is queued per run, through
     the same per-user dedup key, so a refresh rebuilds them and sets the marker.
     """
     with read_scope() as session:
