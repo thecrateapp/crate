@@ -482,3 +482,72 @@ def test_items_outside_the_proposal_are_422(test_app, scene, artists):
 
 def test_unknown_entity_is_404(test_app, pg_db):
     assert _approve(test_app, "nope", task_id="t").status_code == 404
+
+
+def test_label_approval_keeps_the_musicbrainz_identity(test_app, pg_db):
+    mbid = "46f0f4cd-8aab-4b33-b698-f459faf64190"
+    label = create_entity(
+        "label",
+        {"name": "Blue Room", "musicbrainz_mbid": mbid, "discogs_ids": [123]},
+        source="manual",
+    )
+    with transaction_scope() as session:
+        candidate = insert_artist(session, slug="candidate")
+    result = {
+        "entity": {
+            "kind": "label",
+            "slug": label["slug"],
+            "name": label["name"],
+            "entity_uid": str(label["entity_uid"]),
+        },
+        "members": {
+            "add": [
+                {
+                    "artist_id": candidate,
+                    "name": "candidate",
+                    "reason": "On the label's early releases",
+                    "confidence": "high",
+                }
+            ]
+        },
+        "metadata": {
+            "changes": [
+                {"field": "country", "current": None, "proposed": "GB", "reason": "x"}
+            ],
+            "aliases": [{"alias": "Blue Room Released", "reason": "sleeves"}],
+        },
+        "model": "fixture-model",
+    }
+    task_id = _task(label, result, kind="label")
+
+    response = test_app.post(
+        f"/api/labels/{label['slug']}/refine/approve",
+        json={
+            "task_id": task_id,
+            "add_artist_ids": [candidate],
+            "metadata_fields": ["country"],
+            "aliases": ["Blue Room Released"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "slug": label["slug"],
+        "removed": [],
+        "added": [candidate],
+        "metadata_applied": ["country"],
+        "aliases_added": ["Blue Room Released"],
+        "still_listed": [],
+        "skipped": [],
+    }
+    detail = test_app.get(f"/api/labels/{label['slug']}").json()
+    assert (detail["country"], detail["musicbrainz_mbid"]) == ("GB", mbid)
+    assert detail["discogs_ids"] == [123]
+    assert detail["aliases"] == ["Blue Room Released"]
+    member = detail["members"][0]
+    assert (member["artist_id"], member["source"], member["model"]) == (
+        candidate,
+        "ai",
+        "fixture-model",
+    )
+    assert member["role"] is None
