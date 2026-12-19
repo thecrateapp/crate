@@ -333,13 +333,17 @@ def get_entity_refinement_references(
 def latest_entity_refinement_task_id(
     kind: EntityKind, entity_uid: str, *, session: Session | None = None
 ) -> str | None:
-    """The newest completed refinement task for the entity, if any."""
+    """The newest completed refinement task for the entity, if any.
+
+    Newest means last requested (`created_at`), not last touched: a later write
+    to an older task row must not make its proposal current again.
+    """
     with _read(session) as current:
         return current.execute(
             text("""
             SELECT id FROM tasks
             WHERE type = 'refine_entity' AND dedup_key = :key AND status = 'completed'
-            ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1
+            ORDER BY created_at DESC, id DESC LIMIT 1
         """),
             {"key": entity_refinement_dedup_key(kind, entity_uid)},
         ).scalar_one_or_none()

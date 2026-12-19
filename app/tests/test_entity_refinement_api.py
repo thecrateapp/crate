@@ -465,6 +465,30 @@ def test_unfinished_or_superseded_task_is_409(test_app, scene, artists):
     assert _approve(test_app, scene["slug"], task_id=newer).status_code == 200
 
 
+def test_the_newest_refinement_is_the_last_requested_not_the_last_touched(
+    test_app, scene, artists
+):
+    older = _task(scene, ids=artists)
+    newer = _task(scene, ids=artists)
+    with transaction_scope() as session:
+        # Requested an hour apart; then something touches the older row.
+        session.execute(
+            text("""
+                UPDATE tasks SET created_at = now() - interval '1 hour',
+                                 updated_at = now() + interval '1 minute'
+                WHERE id = :older
+            """),
+            {"older": older},
+        )
+        session.execute(
+            text("UPDATE tasks SET created_at = now() WHERE id = :newer"),
+            {"newer": newer},
+        )
+
+    assert _approve(test_app, scene["slug"], task_id=older).status_code == 409
+    assert _approve(test_app, scene["slug"], task_id=newer).status_code == 200
+
+
 def test_items_outside_the_proposal_are_422(test_app, scene, artists):
     task_id = _task(scene, ids=artists)
     before = _stored(scene["slug"])
