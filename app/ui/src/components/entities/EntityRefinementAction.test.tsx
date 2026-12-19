@@ -207,7 +207,12 @@ describe("EntityRefinementAction", () => {
         },
       ),
     );
-    await waitFor(() => expect(onApplied).toHaveBeenCalledWith(refreshed));
+    await waitFor(() =>
+      expect(onApplied).toHaveBeenCalledWith(
+        refreshed,
+        expect.objectContaining({ removed: [41] }),
+      ),
+    );
     expect(api).toHaveBeenCalledWith("/api/scenes/bristol");
     expect(toast.success).toHaveBeenCalledWith("Refinement applied");
     expect(screen.getByTestId("entity-refinement-applied")).toHaveTextContent(
@@ -298,5 +303,78 @@ describe("EntityEditDrawer refinement entry", () => {
       </MemoryRouter>,
     );
     expect(screen.queryByRole("button", { name: "Refine with AI" })).toBeNull();
+  });
+
+  it("reloads applied fields into the form so Save keeps the refinement", async () => {
+    const refreshed = { ...scene, country: "GB" };
+    vi.mocked(api).mockImplementation(
+      async (url: string, method?: string, body?: unknown) => {
+        if (url.endsWith("/refine")) return { task_id: "task-5" };
+        if (url.endsWith("/refine/approve"))
+          return {
+            slug: "bristol",
+            removed: [],
+            added: [],
+            metadata_applied: ["country"],
+            aliases_added: [],
+            still_listed: [],
+            skipped: [],
+          };
+        if (method === "PATCH") return { ...refreshed, ...(body as object) };
+        return refreshed;
+      },
+    );
+    pollTask.mockImplementation(
+      (_id: string, onComplete: (result: unknown) => void) =>
+        onComplete({
+          ...proposal,
+          members: { remove: [], add: [], derived: [] },
+          metadata: {
+            changes: [
+              {
+                field: "country",
+                current: null,
+                proposed: "GB",
+                reason: "UK scene.",
+              },
+            ],
+            aliases: [],
+          },
+        }),
+    );
+    const onSaved = vi.fn();
+    render(
+      <MemoryRouter>
+        <EntityEditDrawer
+          kind="scene"
+          entity={scene}
+          onClose={vi.fn()}
+          onSaved={onSaved}
+        />
+      </MemoryRouter>,
+    );
+    // An unrelated unsaved edit must survive the reload.
+    fireEvent.change(screen.getByLabelText("Place"), {
+      target: { value: "Bristol, England" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refine with AI" }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Change Country" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply selected" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(refreshed));
+    fireEvent.click(screen.getByText("Close", { selector: "button" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Country")).toHaveValue("GB"),
+    );
+    expect(screen.getByLabelText("Place")).toHaveValue("Bristol, England");
+    fireEvent.click(screen.getByRole("button", { name: "Save scene" }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "/api/scenes/bristol",
+        "PATCH",
+        expect.objectContaining({ country: "GB", place: "Bristol, England" }),
+      ),
+    );
   });
 });

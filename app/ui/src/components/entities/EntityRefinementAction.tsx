@@ -38,8 +38,14 @@ export function EntityRefinementAction({
 }: {
   kind: EntityKind;
   entity: MusicEntity;
-  /** Receives the refetched entity so the list and the detail refresh. */
-  onApplied: (entity: MusicEntity) => void;
+  /**
+   * Receives the refetched entity, so the list and the detail refresh, and
+   * the approval, so a form can reload the fields it applied.
+   */
+  onApplied: (
+    entity: MusicEntity,
+    applied: EntityRefinementApprovalResult,
+  ) => void;
 }) {
   const actionId = `${kind}s.refine`;
   const model = useActionLLMStatus(actionId);
@@ -128,7 +134,7 @@ export function EntityRefinementAction({
           : "Refinement applied",
       );
       try {
-        onApplied(await getEntity(kind, result.slug));
+        onApplied(await getEntity(kind, result.slug), result);
       } catch {
         // The change is saved; the drawer refreshes the next time it opens.
       }

@@ -13,7 +13,7 @@ import { artistPagePath } from "@/lib/library-routes";
 import {
   SCENE_KIND_OPTIONS, addAlias, createEntity, deleteEntity, entityAdminPath, entityListUrl,
   removeAlias, saveEntity, setAnchors, setRawTagLinks,
-  type EntityKind, type EntityPage, type EntityRef, type MusicEntity, type SceneKind,
+  type EntityKind, type EntityPage, type EntityRef, type EntityRefinementApprovalResult, type MusicEntity, type SceneKind,
 } from "@/lib/entities-api";
 import { EntityCoverField } from "./EntityCoverField";
 import { EntityDescriptionEditor } from "./EntityDescriptionEditor";
@@ -66,6 +66,25 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
     .map((item) => ({ value: item.slug, label: item.name }));
   if (entity?.broader && !parentOptions.some((item) => item.value === entity.broader?.slug)) {
     parentOptions.push({ value: entity.broader.slug, label: entity.broader.name });
+  }
+
+  // The form keeps its own copy of each attribute: reload only the fields a
+  // refinement applied, so Save cannot write the old values back and other
+  // unsaved edits survive.
+  function refined(next: MusicEntity, applied: EntityRefinementApprovalResult) {
+    for (const field of applied.metadata_applied) {
+      if (field === "country") setCountry(next.country ?? "");
+      else if (field === "kind") setSceneKind(next.kind ?? "collective");
+      else if (field === "place") setPlace(next.place ?? "");
+      else if (field === "genre_slug") setGenre(next.genre_slug ?? "");
+      else if (field === "broader") setBroader(next.broader?.slug ?? "");
+      else if (field === "first_year") setFirstYear(String(next.first_year ?? ""));
+      else if (field === "last_year") {
+        setLastYear(String(next.last_year ?? ""));
+        setActive(next.last_year == null);
+      }
+    }
+    onSaved(next);
   }
 
   async function mutate(operation: () => Promise<void>) {
@@ -223,7 +242,7 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
             </section>
 
             {/* Not behind readOnly: members need library.metadata.write only. */}
-            <EntityRefinementAction kind={kind} entity={entity} onApplied={onSaved} />
+            <EntityRefinementAction kind={kind} entity={entity} onApplied={refined} />
 
             {Boolean(entity.members?.length) && <section className="space-y-3 border-t border-border pt-4">
               <h3 className="font-display font-semibold">Artists</h3>

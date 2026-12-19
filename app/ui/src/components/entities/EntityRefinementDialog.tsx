@@ -570,8 +570,8 @@ export function EntityRefinementDialog({
                 Asking the model. This can take up to 3 minutes.
               </p>
               <p className="m-0 text-xs text-text-muted">
-                You can close this dialog; Crate will let you know when the
-                proposal is ready.
+                You can close this dialog; keep this {kind} open and Crate will
+                let you know when the proposal is ready.
               </p>
             </div>
           ) : null}
