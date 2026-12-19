@@ -60,7 +60,7 @@ The answer is validated before it becomes the proposal, and anything that fails 
 - `members.add` only holds artists from the candidate list the prompt showed. Any other id is dropped, so the model cannot invent artists or re-add members.
 - `metadata.changes` covers `kind`, `place`, `country`, `first_year`, `last_year`, `genre_slug` (a genre taxonomy node), `broader` and `anchors` for a scene, and only `country` for a label. The model can never set a label's MusicBrainz MBID. Years must be past years, a city scene keeps a place, and `last_year` cannot precede `first_year`. `anchors` only adds labels; approving it never removes an anchor.
 - `metadata.aliases` passes the same collision guard as manual aliases.
-- An item that breaks its own shape (a reason that is only whitespace, a value of the wrong type, an overlong alias) is dropped as a `malformed item` and the rest of the answer is kept. Only an answer that is not the expected object fails the task.
+- An item that breaks its own shape (a reason that is only whitespace, a value of the wrong type, an overlong alias) is dropped as a `malformed item` and the rest of the answer is kept. An answer that is not an object, or whose lists are not lists, still fails the task.
 
 The proposal (the task result) has this shape:
 
