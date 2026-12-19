@@ -8,8 +8,9 @@ import type { OrbLook } from "@yogesharc/thinking-orbs";
  * line in AI_KIND_ORB, and a test keeps every look distinct so two kinds never
  * read the same at 20 px.
  *
- * The library defines `idle` (nothing happening), `waiting` (usage limit) and
- * `retrying` (after an error) as non-work states, so no kind uses them.
+ * The library defines `idle` (nothing happening), `waiting` (a usage limit
+ * resetting) and `retrying` (after an error) as non-work states, so no kind
+ * uses them.
  */
 export type AiActionKind =
   | "facet-inference"
@@ -61,8 +62,8 @@ export const AI_KIND_ORB = {
   "translation-draft": { state: "using", variant: "scroll" },
   // A tap on the curve.
   "eq-proposal": { state: "using", variant: "tap" },
-  // A comet travelling the computed path.
-  "path-refinement": { state: "waiting", variant: "default" },
+  // A cursor working through the computed path's alternatives.
+  "path-refinement": { state: "using", variant: "default" },
   // Candidate transitions fused into the best one.
   "transition-refinement": { state: "compacting", variant: "fuse" },
   // A queue of issues worked off in the background.

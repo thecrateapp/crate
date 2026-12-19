@@ -162,10 +162,9 @@ export function AdminAiActionOrbsReview() {
           two different actions never read the same. At rest the control keeps
           its white Solar robot; while the model works the robot is replaced by
           the orb, with no Crate tint. Buttons use 20 px; long waits in dialogs
-          use 64 px. The Idle and Retrying states are never used for running
-          work. The Waiting comet is used once, for music path refinement.
-          Confirm or change any pairing and it is a one-line edit in
-          app/ui/src/lib/ai-actions.ts.
+          use 64 px. The Idle, Waiting and Retrying states are never used for
+          running work. Confirm or change any pairing and it is a one-line edit
+          in app/ui/src/lib/ai-actions.ts.
         </p>
         <FormField layout="inline" label="Reduce motion in this review">
           <Switch

@@ -50,7 +50,7 @@ const FEATURE_SENDS: Record<string, string> = {
   "artwork.hero.analyze": "Sends: the artist photo",
   "artists.bio.research": "Sends: collected sources and evidence",
   "artists.facets.infer":
-    "Sends: the artist's catalogue record, genres, albums and the known scenes and labels",
+    "Sends: the artist's name, type, country, area, active years and MusicBrainz id, their genres and tags, the catalogue's facet vocabulary, and their scenes, labels and albums",
   "scenes.description.generate":
     "Sends: the scene's attributes, anchor labels and members",
   "labels.description.generate": "Sends: the label's attributes and members",

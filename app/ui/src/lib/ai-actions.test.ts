@@ -20,10 +20,9 @@ const backendIds = [...registry.matchAll(/_action\(\s*"([^"]+)"/g)].map(
   (match) => match[1] as string,
 );
 
-// The library's own non-work states: nothing happening and a retry after an
-// error. A running action never shows them. Path refinement borrows Waiting's
-// comet as a travelling light, so Waiting is allowed.
-const NON_WORK_STATES = new Set(["idle", "retrying"]);
+// The library's own non-work states: nothing happening, a usage limit that
+// resets, and a retry after an error. A running action never shows them.
+const NON_WORK_STATES = new Set(["idle", "waiting", "retrying"]);
 
 describe("AI action orb map", () => {
   it("reads the backend registry", () => {
