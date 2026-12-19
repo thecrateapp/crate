@@ -50,7 +50,7 @@ const FEATURE_SENDS: Record<string, string> = {
   "artwork.hero.analyze": "Sends: the artist photo",
   "artists.bio.research": "Sends: collected sources and evidence",
   "artists.facets.infer":
-    "Sends: the artist's name, type, country, area, active years and MusicBrainz id, their genres and tags, the catalogue's facet vocabulary, and their scenes, labels and albums",
+    "Sends: the artist's name, type, country, area, active years and MusicBrainz id, their genres and tags, their catalogue facet values, the catalogue's facet vocabulary, and their scenes, labels and albums",
   "scenes.refine":
     "Sends: the scene's name, aliases, description, raw tags, kind, place, country, genre, years, broader scene and anchor labels; up to 150 members with their album counts, tags, genres and how they joined; up to 200 library artists that share tags or genres with them; and up to 200 scenes and 200 labels it may point to",
   "labels.refine":

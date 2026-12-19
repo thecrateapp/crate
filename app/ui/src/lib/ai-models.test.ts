@@ -121,6 +121,10 @@ describe("featureSends", () => {
     ["artwork.hero.analyze", "Sends: the artist photo"],
     ["artists.bio.research", "Sends: collected sources and evidence"],
     [
+      "artists.facets.infer",
+      "Sends: the artist's name, type, country, area, active years and MusicBrainz id, their genres and tags, their catalogue facet values, the catalogue's facet vocabulary, and their scenes, labels and albums",
+    ],
+    [
       "genres.description.generate",
       "Sends: the genre, its context and seed artists",
     ],
