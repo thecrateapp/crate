@@ -6,7 +6,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ThinkingOrb } from "thinking-orbs";
 import {
   Bot,
   CRATE_ICON_SIZE,
@@ -22,18 +21,21 @@ import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { Switch } from "@crate/ui/primitives/Switch";
 import { Button } from "@crate/ui/shadcn/button";
-import { CrateOrb, type CrateOrbState } from "./AdminAiActionCrateOrb";
+import { AiThinkingOrb } from "../../../app/ui/src/components/ui/AiThinkingOrb";
+import type { AiActionKind } from "../../../app/ui/src/lib/ai-actions";
 import "./admin-ai-action-review.css";
 
 /* Review scene for Admin AI action treatments. Diego approved D1 on
-   2026-12-03 with the library's original monochrome ThinkingOrb; A, B, C and
-   D2 stay as the reviewed history. Controls are the actual shared Button /
-   ActionButton at the sizes the Admin AI sites use; A–C live in scoped review
-   CSS and D2 keeps the page-local cyan CrateOrb prototype. */
+   2026-12-03 (the glyph at rest, a thinking orb while the model works) and on
+   2026-12-19 moved it to the @yogesharc/thinking-orbs package, so D1 renders
+   the real AiThinkingOrb wrapper. A, B and C stay as the reviewed history; D2
+   (a page-local cyan orb on the old library's engine) was retired with that
+   package. Controls are the actual shared Button / ActionButton at the sizes
+   the Admin AI sites use; A–C live in scoped review CSS. The whole kind
+   matrix is its own review: AdminAiActionOrbsReview. */
 
-type Candidate = "a" | "b" | "c" | "d1" | "d2";
-type ReviewState =
-  "idle" | "hover" | "inferring" | "disabled" | "idle-16" | "inferring-16";
+type Candidate = "a" | "b" | "c" | "d1";
+type ReviewState = "idle" | "hover" | "inferring" | "disabled";
 
 const CANDIDATES: { id: Candidate; title: string; summary: string }[] = [
   {
@@ -58,13 +60,7 @@ const CANDIDATES: { id: Candidate; title: string; summary: string }[] = [
     id: "d1",
     title: "Glyph + orb",
     summary:
-      "The white Solar glyph at rest, with no extra signal. While inferring, the glyph is replaced by the library's original 20 px ThinkingOrb (monochrome ink) whose motion is the action's verb.",
-  },
-  {
-    id: "d2",
-    title: "Orb as the AI glyph",
-    summary:
-      "The orb replaces the robot entirely: a still representative frame of the action's verb at rest, slightly brighter on hover or focus, animated while inferring.",
+      "The white Solar glyph at rest, with no extra signal. While inferring, the glyph is replaced by a 20 px thinking orb in the library's own ink, whose state and variant are the action's verb.",
   },
 ];
 
@@ -75,30 +71,6 @@ const BASE_STATES: { id: ReviewState; label: string }[] = [
   { id: "disabled", label: "Disabled" },
 ];
 
-/* Each AI action's orb state is its verb. */
-const VERBS: {
-  state: CrateOrbState;
-  label: string;
-  actions: string;
-}[] = [
-  {
-    state: "searching",
-    label: "Searching",
-    actions: "Infer facets · album enrichment",
-  },
-  {
-    state: "connecting",
-    label: "Connecting",
-    actions: "Taxonomy inference · taxonomy-node enrichment",
-  },
-  {
-    state: "composing",
-    label: "Composing",
-    actions: "Biography research · playlist description",
-  },
-  { state: "shaping", label: "Shaping", actions: "Artwork analysis" },
-];
-
 const TAG = { name: "dreamgaze", artists: 41, albums: 63 };
 
 const APPROVED: Candidate = "d1";
@@ -106,34 +78,30 @@ const APPROVED: Candidate = "d1";
 /** The page's Reduce motion switch; the library orb already honours the OS. */
 const ReviewReducedMotion = createContext(false);
 
-/** D1 as approved: the library ThinkingOrb with its own ink, pinned to dark like Admin. */
+/** D1 as approved: the Admin wrapper around the library orb, white on dark like Admin. */
 function LibraryOrb({
-  state,
+  kind,
   size = 20,
   label,
 }: {
-  state: CrateOrbState;
+  kind: AiActionKind;
   size?: 20 | 64;
-  label?: string;
+  label: string;
 }) {
   const reduced = useContext(ReviewReducedMotion);
   return (
-    <ThinkingOrb
-      state={state}
+    <AiThinkingOrb
+      kind={kind}
       size={size}
-      theme="dark"
       paused={reduced}
-      aria-label={label}
-      data-orb-state={state}
-      data-orb-motion={reduced ? "static" : "live"}
+      label={label}
+      decorative={size === 20}
     />
   );
 }
 
-const isOrbCandidate = (candidate: Candidate) =>
-  candidate === "d1" || candidate === "d2";
-const isInferring = (state: ReviewState) =>
-  state === "inferring" || state === "inferring-16";
+const isOrbCandidate = (candidate: Candidate) => candidate === "d1";
+const isInferring = (state: ReviewState) => state === "inferring";
 
 function AiFx({
   candidate,
@@ -155,7 +123,7 @@ function AiFx({
   );
 }
 
-/** The control's glyph slot: the Solar glyph for A–C, the orb for D1/D2. */
+/** The control's glyph slot: the Solar glyph, and the orb for D1 while inferring. */
 function AiGlyph({
   candidate,
   state,
@@ -164,21 +132,11 @@ function AiGlyph({
 }: {
   candidate: Candidate;
   state: ReviewState;
-  verb: CrateOrbState;
+  verb: AiActionKind;
   children: ReactNode;
 }) {
-  const cssSize = state.endsWith("-16") ? 16 : undefined;
   if (candidate === "d1" && isInferring(state))
-    return <LibraryOrb state={verb} />;
-  if (candidate === "d2")
-    return (
-      <CrateOrb
-        state={verb}
-        size={20}
-        cssSize={cssSize}
-        paused={!isInferring(state)}
-      />
-    );
+    return <LibraryOrb kind={verb} label="Working" />;
   return <>{children}</>;
 }
 
@@ -215,7 +173,7 @@ function ArtistHeaderActions({
           onClick={onFacets}
           {...aiProps(facets)}
         >
-          <AiGlyph candidate={candidate} state={facets} verb="searching">
+          <AiGlyph candidate={candidate} state={facets} verb="facet-inference">
             <TagHorizontal aria-hidden="true" className="text-white" />
           </AiGlyph>
         </ActionButton>
@@ -229,7 +187,11 @@ function ArtistHeaderActions({
           onClick={onResearch}
           {...aiProps(research)}
         >
-          <AiGlyph candidate={candidate} state={research} verb="composing">
+          <AiGlyph
+            candidate={candidate}
+            state={research}
+            verb="biography-research"
+          >
             <Bot aria-hidden="true" className="text-white" />
           </AiGlyph>
         </ActionButton>
@@ -294,7 +256,11 @@ function GenreTagRow({
                 onClick={onFacet}
                 {...aiProps(facet)}
               >
-                <AiGlyph candidate={candidate} state={facet} verb="searching">
+                <AiGlyph
+                  candidate={candidate}
+                  state={facet}
+                  verb="facet-inference"
+                >
                   <TagHorizontal
                     aria-hidden="true"
                     className="size-4 text-white"
@@ -316,7 +282,7 @@ function GenreTagRow({
                 <AiGlyph
                   candidate={candidate}
                   state={taxonomy}
-                  verb="connecting"
+                  verb="taxonomy-inference"
                 >
                   <Bot aria-hidden="true" className="size-4 text-white" />
                 </AiGlyph>
@@ -364,7 +330,11 @@ function TextActions({
           onClick={onGenerate}
           {...aiProps(state)}
         >
-          <AiGlyph candidate={candidate} state={state} verb="composing">
+          <AiGlyph
+            candidate={candidate}
+            state={state}
+            verb="playlist-description"
+          >
             <Bot
               aria-hidden="true"
               size={CRATE_ICON_SIZE.sm}
@@ -383,23 +353,7 @@ function TextActions({
 
 function StateMatrix({ candidate }: { candidate: Candidate }) {
   const orb = isOrbCandidate(candidate);
-  // 20 px orbs are larger than the 16 px row and text glyph slots; show a
-  // CSS-scaled 16 px version of the same 20 px preset beside them.
-  const compactStates: { id: ReviewState; label: string }[] = orb
-    ? [
-        ...BASE_STATES,
-        // D1 ships at 20 px everywhere; the scaled cells remain for D2 history.
-        ...(candidate === "d2"
-          ? [
-              { id: "idle-16" as const, label: "Idle · 16 px scaled" },
-              {
-                id: "inferring-16" as const,
-                label: "Inferring · 16 px scaled",
-              },
-            ]
-          : []),
-      ]
-    : BASE_STATES;
+  const compactStates = BASE_STATES;
   const contexts: {
     id: string;
     label: string;
@@ -410,7 +364,7 @@ function StateMatrix({ candidate }: { candidate: Candidate }) {
     {
       id: "header",
       label: orb
-        ? "Artist header · icon-lg · facets searching, biography composing"
+        ? "Artist header · icon-lg · facets lighthouse, biography reasoning"
         : "Artist header · icon-lg",
       columns: "sm:grid-cols-2 xl:grid-cols-4",
       states: BASE_STATES,
@@ -425,7 +379,7 @@ function StateMatrix({ candidate }: { candidate: Candidate }) {
     {
       id: "row",
       label: orb
-        ? "Genre tag row · dense · facet searching, taxonomy connecting"
+        ? "Genre tag row · dense · facet lighthouse, taxonomy twins"
         : "Genre tag row · dense",
       columns: "lg:grid-cols-2",
       states: compactStates,
@@ -436,7 +390,7 @@ function StateMatrix({ candidate }: { candidate: Candidate }) {
     {
       id: "text",
       label: orb
-        ? "AIButton · text lg · playlist description composing"
+        ? "AIButton · text lg · playlist description working"
         : "AIButton · text lg",
       columns: "lg:grid-cols-2",
       states: compactStates,
@@ -469,41 +423,8 @@ function StateMatrix({ candidate }: { candidate: Candidate }) {
   );
 }
 
-function VerbLegend({ candidate }: { candidate: Candidate }) {
-  return (
-    <FormField kind="group" label="Verbs · 20 px preset">
-      <div
-        role="group"
-        data-review-context="verbs"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
-      >
-        {VERBS.map((verb) => (
-          <div
-            key={verb.state}
-            className="flex min-w-0 items-center gap-3 rounded-md border border-border-quiet bg-panel-surface p-3"
-          >
-            <span className="grid size-11 shrink-0 place-items-center">
-              {candidate === "d1" ? (
-                <LibraryOrb state={verb.state} />
-              ) : (
-                <CrateOrb state={verb.state} size={20} />
-              )}
-            </span>
-            <div className="grid min-w-0 gap-1">
-              <MonoLabel as="span" tone="accent">
-                {verb.label}
-              </MonoLabel>
-              <p className="m-0 text-sm text-text-muted">{verb.actions}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-    </FormField>
-  );
-}
-
 /** Inline mock of the Infer facets review dialog while it waits on the model. */
-function InferFacetsWaitingMock({ candidate }: { candidate: Candidate }) {
+function InferFacetsWaitingMock() {
   return (
     <FormField kind="group" label="Infer facets dialog · waiting · 64 px">
       <div
@@ -520,19 +441,11 @@ function InferFacetsWaitingMock({ candidate }: { candidate: Candidate }) {
           </h4>
         </div>
         <div className="grid justify-items-center gap-3 py-4">
-          {candidate === "d1" ? (
-            <LibraryOrb
-              state="searching"
-              size={64}
-              label="Inferring facets for Caspian Drift"
-            />
-          ) : (
-            <CrateOrb
-              state="searching"
-              size={64}
-              label="Inferring facets for Caspian Drift"
-            />
-          )}
+          <LibraryOrb
+            kind="facet-inference"
+            size={64}
+            label="Inferring facets for Caspian Drift"
+          />
           <p className="m-0 text-center text-sm text-text-muted">
             Waiting for the model. This can take up to 3 minutes.
           </p>
@@ -613,11 +526,12 @@ export function AdminAiActionReview() {
           </h1>
           <p className="m-0 max-w-3xl text-sm text-text-muted">
             Diego approved D1 on 2026-12-03: the white Solar glyph at rest, and
-            the library&apos;s original ThinkingOrb while the model works, with
-            no Crate tint. It now ships in Admin at 20 px in every AI action and
-            at 64 px in the Infer facets wait. A, B, C and D2 remain below as
-            the reviewed history. Each context places an ordinary action beside
-            the AI one.
+            a thinking orb while the model works, with no Crate tint. On
+            2026-12-19 the orb moved to the @yogesharc/thinking-orbs package; it
+            ships in Admin at 20 px in every AI action and at 64 px in the Infer
+            facets wait. A, B and C remain below as the reviewed history. Each
+            context places an ordinary action beside the AI one. Every
+            action&apos;s own orb is in the AI action orbs review.
           </p>
           <FormField layout="inline" label="Reduce motion in this review">
             <Switch
@@ -656,29 +570,10 @@ export function AdminAiActionReview() {
               <p className="m-0 max-w-3xl text-sm text-text-muted">
                 {candidate.summary}
               </p>
-              {candidate.id === "d1" ? (
-                <p className="m-0 max-w-3xl text-sm text-text-muted">
-                  The library ships tuned 20 px and 64 px presets only. The
-                  approved version uses 20 px everywhere, including the 16 px
-                  glyph slots of dense rows and the text AIButton: a CSS-scaled
-                  16 px orb lost its dot structure in the earlier comparison.
-                </p>
-              ) : null}
-              {candidate.id === "d2" ? (
-                <p className="m-0 max-w-3xl text-sm text-text-muted">
-                  The engine ships tuned 20 px and 64 px presets only. Cells
-                  marked 16 px show the 20 px preset scaled down with CSS.
-                </p>
-              ) : null}
             </div>
-            {isOrbCandidate(candidate.id) ? (
-              <VerbLegend candidate={candidate.id} />
-            ) : null}
             <StateMatrix candidate={candidate.id} />
             <LiveContext candidate={candidate.id} />
-            {isOrbCandidate(candidate.id) ? (
-              <InferFacetsWaitingMock candidate={candidate.id} />
-            ) : null}
+            {isOrbCandidate(candidate.id) ? <InferFacetsWaitingMock /> : null}
           </section>
         ))}
       </main>

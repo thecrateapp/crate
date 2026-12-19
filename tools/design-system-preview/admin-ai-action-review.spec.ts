@@ -99,10 +99,10 @@ for (const [width, touch] of [
   [390, true],
   [1440, false],
 ] as const) {
-  test.describe(`AI action orb candidates ${width}px`, () => {
+  test.describe(`AI action orb candidate ${width}px`, () => {
     test.use({ viewport: { width, height: 1000 }, hasTouch: touch });
 
-    test("D1 and D2 paint orbs on 44 px shared targets without errors or backend calls", async ({
+    test("D1 paints the thinking orb on 44 px shared targets without errors or backend calls", async ({
       page,
     }) => {
       const errors: string[] = [];
@@ -117,101 +117,74 @@ for (const [width, touch] of [
       });
       await page.goto("/review-admin-ai-action.html");
 
-      for (const id of ["d1", "d2"]) {
-        const section = page.locator(`[data-candidate-section="${id}"]`);
-        await expect(section).toBeVisible();
-        const header = section.locator('[data-review-context="header"]');
-        // D1 keeps the glyph at rest; D2 shows a still orb.
-        await expect(
-          header.locator('[data-review-state="idle"] canvas'),
-        ).toHaveCount(id === "d1" ? 0 : 2);
-        await expect(
-          header.locator(
-            '[data-review-state="inferring"] canvas[role="img"][data-orb-motion="live"]',
-          ),
-        ).toHaveCount(2);
-        if (id === "d2")
-          await expect(
-            header.locator(
-              '[data-review-state="idle"] canvas[data-orb-motion="static"]',
-            ),
-          ).toHaveCount(2);
-        if (id === "d2") {
-          // 16 px cells are the 20 px preset scaled with CSS (D2 history only).
-          const scaled = section
-            .locator('[data-review-state="inferring-16"] canvas')
-            .first();
-          expect(await scaled.evaluate((node) => node.clientWidth)).toBe(16);
-        } else {
-          await expect(
-            section.locator('[data-review-state="inferring-16"]'),
-          ).toHaveCount(0);
-          await expect(section.locator("[data-approved-candidate]")).toHaveText(
-            "Approved · 2026-12-03",
-          );
-        }
-        const dialogOrb = section.locator(
-          '[data-review-context="dialog"] canvas',
-        );
-        await expect(dialogOrb).toHaveAttribute(
-          "aria-label",
-          "Inferring facets for Caspian Drift",
-        );
-        expect(await dialogOrb.evaluate((node) => node.clientWidth)).toBe(64);
-        const target = header
-          .locator(
-            '[data-review-state="inferring"] .ai-fx [data-slot="button"]',
-          )
-          .first();
-        const box = await target.boundingBox();
-        expect(box?.width).toBe(44);
-        expect(box?.height).toBe(44);
-      }
+      // D2 retired with the old library's engine.
+      await expect(page.locator('[data-candidate-section="d2"]')).toHaveCount(
+        0,
+      );
+      const section = page.locator('[data-candidate-section="d1"]');
+      await expect(section).toBeVisible();
+      const header = section.locator('[data-review-context="header"]');
+      // D1 keeps the glyph at rest and runs the orb while inferring.
+      await expect(
+        header.locator(
+          '[data-review-state="idle"] [data-admin-ux="ai-thinking-orb"]',
+        ),
+      ).toHaveCount(0);
+      await expect(
+        header.locator(
+          '[data-review-state="inferring"] [data-admin-ux="ai-thinking-orb"][data-ai-orb-motion="live"]',
+        ),
+      ).toHaveCount(2);
+      await expect(section.locator("[data-approved-candidate]")).toHaveText(
+        "Approved · 2026-12-03",
+      );
+      const dialogOrb = section.locator(
+        '[data-review-context="dialog"] svg[role="img"]',
+      );
+      await expect(dialogOrb).toHaveAttribute(
+        "aria-label",
+        "Inferring facets for Caspian Drift",
+      );
+      expect(await dialogOrb.evaluate((node) => node.clientWidth)).toBe(64);
+      const target = header
+        .locator('[data-review-state="inferring"] .ai-fx [data-slot="button"]')
+        .first();
+      const box = await target.boundingBox();
+      expect(box?.width).toBe(44);
+      expect(box?.height).toBe(44);
       expect(errors).toEqual([]);
       expect(apiRequests).toEqual([]);
     });
   });
 }
 
-test("orb animates while inferring and reduced motion freezes it on one frame", async ({
+test("orb animates while inferring, takes no Crate tint, and reduced motion freezes it", async ({
   page,
 }) => {
   await page.goto("/review-admin-ai-action.html");
-  const orb = page.locator(
-    '[data-candidate-section="d1"] [data-review-context="dialog"] canvas',
+  const host = page.locator(
+    '[data-candidate-section="d1"] [data-review-context="dialog"] [data-admin-ux="ai-thinking-orb"]',
   );
+  const orb = host.locator("svg");
   await orb.scrollIntoViewIfNeeded();
-  const snapshot = () =>
-    orb.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
-  const first = await snapshot();
-  await page.waitForTimeout(400);
-  expect(await snapshot()).not.toBe(first);
-  // Approved D1 is the library's original monochrome ink: every painted
-  // pixel is grey, with no Crate cyan tint.
-  const tinted = await orb.evaluate((node) => {
-    const canvas = node as HTMLCanvasElement;
-    const data = canvas
-      .getContext("2d")!
-      .getImageData(0, 0, canvas.width, canvas.height).data;
-    let painted = 0;
-    let coloured = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i + 3]! < 16) continue;
-      painted += 1;
-      const spread =
-        Math.max(data[i]!, data[i + 1]!, data[i + 2]!) -
-        Math.min(data[i]!, data[i + 1]!, data[i + 2]!);
-      if (spread > 6) coloured += 1;
-    }
-    return { painted, coloured };
-  });
-  expect(tinted.painted).toBeGreaterThan(50);
-  expect(tinted.coloured).toBe(0);
+  // The library only animates orbs that are on screen.
+  const snapshot = () => orb.evaluate((node) => node.innerHTML);
+  await expect
+    .poll(async () => {
+      const first = await snapshot();
+      await page.waitForTimeout(250);
+      return (await snapshot()) !== first;
+    })
+    .toBe(true);
+  // The orb draws in currentColor: plain white on dark Admin, no Crate cyan.
+  expect(await host.evaluate((node) => getComputedStyle(node).color)).toBe(
+    "rgb(255, 255, 255)",
+  );
 
   await page
     .getByRole("switch", { name: "Reduce motion in this review" })
     .click();
-  await expect(orb).toHaveAttribute("data-orb-motion", "static");
+  await expect(host).toHaveAttribute("data-ai-orb-motion", "static");
   const still = await snapshot();
   await page.waitForTimeout(400);
   expect(await snapshot()).toBe(still);
