@@ -551,3 +551,87 @@ def test_label_approval_keeps_the_musicbrainz_identity(test_app, pg_db):
         "fixture-model",
     )
     assert member["role"] is None
+
+
+# --- apply: batched membership writes -----------------------------------------
+
+
+def _member_selection(scene, prefix, size):
+    """`size` stored `ai` members to remove and `size` outsiders to add."""
+    with transaction_scope() as session:
+        stored = [insert_artist(session, slug=f"{prefix}-old-{i}") for i in range(size)]
+        new = [insert_artist(session, slug=f"{prefix}-new-{i}") for i in range(size)]
+    for artist_id in stored:
+        assign_artist("scene", artist_id, scene["slug"], source="ai", model="old")
+    return {
+        "model": "fixture-model",
+        "remove": [{"artist_id": artist_id} for artist_id in stored],
+        "add": [{"artist_id": artist_id, "reason": "shared"} for artist_id in new],
+    }
+
+
+def _apply_counting_statements(scene, plan):
+    from crate.db.repositories.entity_refinement import apply_entity_refinement
+    from sqlalchemy import event
+
+    statements = []
+
+    def count(*_args):
+        statements.append(1)
+
+    with transaction_scope() as session:
+        connection = session.connection()
+        event.listen(connection, "before_cursor_execute", count)
+        try:
+            result = apply_entity_refinement(
+                "scene", str(scene["entity_uid"]), plan, session=session
+            )
+        finally:
+            event.remove(connection, "before_cursor_execute", count)
+    return len(statements), result
+
+
+def test_member_writes_do_not_grow_statements_per_artist(scene):
+    small_plan = _member_selection(scene, "small", 2)
+    large_plan = _member_selection(scene, "large", 30)
+
+    small, small_result = _apply_counting_statements(scene, small_plan)
+    large, large_result = _apply_counting_statements(scene, large_plan)
+
+    assert len(small_result["removed"]) == len(small_result["added"]) == 2
+    assert len(large_result["removed"]) == len(large_result["added"]) == 30
+    assert large_result["skipped"] == []
+    assert large == small, (small, large)
+    stored = _stored(scene["slug"])
+    assert all(stored[item["artist_id"]] == "ai" for item in large_plan["add"])
+    assert not any(item["artist_id"] in stored for item in large_plan["remove"])
+
+
+def test_an_artist_without_facet_room_is_skipped(test_app, scene, artists):
+    from crate.genre_facets import MAX_ARTIST_FACETS
+
+    for index in range(MAX_ARTIST_FACETS):
+        other = create_entity(
+            "scene", {"name": f"Full {index}", "kind": "collective"}, source="manual"
+        )
+        assign_artist("scene", artists["candidate"], other["slug"], source="manual")
+    task_id = _task(scene, ids=artists)
+
+    response = _approve(
+        test_app,
+        scene["slug"],
+        task_id=task_id,
+        add_artist_ids=[artists["candidate"]],
+        remove_artist_ids=[artists["seed-act"]],
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data["added"], data["removed"]) == ([], [artists["seed-act"]])
+    assert data["skipped"] == [
+        {
+            "item": f"add:{artists['candidate']}",
+            "why": f"Assign at most {MAX_ARTIST_FACETS} artist facets",
+        }
+    ]
+    assert artists["candidate"] not in _stored(scene["slug"])

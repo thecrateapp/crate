@@ -477,6 +477,93 @@ def _check_assignment_capacity(
         )
 
 
+def _artists_without_room(session: Session, artist_ids: Sequence[int]) -> set[int]:
+    """The artists whose direct facet memberships already reach the cap.
+
+    The set form of `_check_assignment_capacity` for artists that are not yet
+    members of the entity; the caller holds `_lock`.
+    """
+    if not artist_ids:
+        return set()
+    return set(
+        session.execute(
+            text("""
+            SELECT artist_id FROM (
+                SELECT artist_id FROM library_artist_facets WHERE artist_id = ANY(:ids)
+                UNION ALL
+                SELECT artist_id FROM artist_scenes WHERE artist_id = ANY(:ids)
+                UNION ALL
+                SELECT artist_id FROM artist_labels WHERE artist_id = ANY(:ids)
+            ) used
+            GROUP BY artist_id HAVING count(*) >= :cap
+            """),
+            {"ids": sorted(set(artist_ids)), "cap": MAX_ARTIST_FACETS},
+        ).scalars()
+    )
+
+
+def _remove_stored_members(
+    session: Session, kind: EntityKind, entity_id: int, artist_ids: Sequence[int]
+) -> list[int]:
+    """Delete the stored non-manual memberships of the artists in one statement.
+
+    A manual row is never removed. Returns the artists whose row went; the
+    caller holds `_lock` and resets their listeners' facet rollups.
+    """
+    if not artist_ids:
+        return []
+    return list(
+        session.execute(
+            text(f"""
+            DELETE FROM artist_{kind}s
+            WHERE {kind}_id = :entity AND artist_id = ANY(:ids) AND source <> 'manual'
+            RETURNING artist_id
+            """),
+            {"entity": entity_id, "ids": sorted(set(artist_ids))},
+        ).scalars()
+    )
+
+
+def _add_stored_members(
+    session: Session,
+    kind: EntityKind,
+    entity_id: int,
+    items: Sequence[tuple[int, str]],
+    *,
+    source: str,
+    model: str | None,
+) -> list[int]:
+    """Insert new memberships, `(artist_id, evidence)` each, in one statement.
+
+    An existing row (manual or not) is never replaced. Returns the artists that
+    got a new row; the caller holds `_lock`, has checked capacity and resets
+    their listeners' facet rollups.
+    """
+    if source not in ASSIGNMENT_SOURCES:
+        raise EntityValidationError("unknown assignment source")
+    if not items:
+        return []
+    return list(
+        session.execute(
+            text(f"""
+            INSERT INTO artist_{kind}s (artist_id, {kind}_id, source, model, evidence)
+            SELECT item.artist_id, :entity, :source, :model, item.evidence
+            FROM unnest(CAST(:ids AS integer[]), CAST(:evidence AS text[]))
+                AS item(artist_id, evidence)
+            ON CONFLICT (artist_id, {kind}_id) DO NOTHING
+            RETURNING artist_id
+            """),
+            {
+                "entity": entity_id,
+                "source": source,
+                "model": model,
+                "ids": [artist_id for artist_id, _evidence in items],
+                "evidence": [evidence or "" for _artist_id, evidence in items],
+            },
+        ).scalars()
+    )
+
+
 def assign_artist(
     kind: EntityKind,
     artist_id: int,

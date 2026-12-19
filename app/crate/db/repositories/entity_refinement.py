@@ -15,11 +15,15 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from crate.db.jobs.user_listening_projections import (
+    mark_artists_listeners_facets_stale,
+)
 from crate.db.queries.entities import EntityKind, _entity_table
 from crate.db.repositories import entities as entity_writes
 from crate.db.tx import optional_scope
 from crate.entities import slugify_entity, validate_scene
 from crate.entity_refinement import current_value
+from crate.genre_facets import MAX_ARTIST_FACETS
 
 # Plan fields a scene update takes directly; broader goes in as a slug.
 _SCENE_ATTRS = ("kind", "place", "country", "first_year", "last_year", "genre_slug")
@@ -159,8 +163,8 @@ def apply_entity_refinement(
 
     Removals delete only stored `ai`/`seed` rows; additions store `ai` rows with
     the proposal's model and the reason as evidence and never replace a stored
-    row. Membership writes go through `assign_artist`/`unassign_artist`, so the
-    listeners' facet rollups are reset as for any membership edit.
+    row. Membership writes are set-based (one statement each, not one per
+    artist) and reset the listeners' facet rollups as any membership edit does.
     """
     with optional_scope(session) as current:
         entity_writes._lock(current)
@@ -189,6 +193,15 @@ def apply_entity_refinement(
             else:
                 to_remove.append(artist_id)
 
+        # One capacity read for every addition that is not a member yet.
+        full = entity_writes._artists_without_room(
+            current,
+            [
+                item["artist_id"]
+                for item in additions
+                if item["artist_id"] in existing and item["artist_id"] not in stored
+            ],
+        )
         to_add: list[Mapping[str, Any]] = []
         for item in additions:
             artist_id = item["artist_id"]
@@ -197,14 +210,13 @@ def apply_entity_refinement(
                 _skip(skipped, label, "the artist no longer exists")
             elif artist_id in stored:
                 _skip(skipped, label, "already a member")
+            elif artist_id in full:
+                _skip(
+                    skipped,
+                    label,
+                    f"Assign at most {MAX_ARTIST_FACETS} artist facets",
+                )
             else:
-                try:
-                    entity_writes._check_assignment_capacity(
-                        current, kind, artist_id, entity["id"]
-                    )
-                except entity_writes.EntityAssignmentLimitError as error:
-                    _skip(skipped, label, str(error))
-                    continue
                 to_add.append(item)
 
         attrs, fields, anchors = _metadata_attrs(
@@ -231,19 +243,20 @@ def apply_entity_refinement(
             aliases.append(alias)
 
         # Every check passed: write. A failure from here rolls everything back.
-        model = plan.get("model")
-        for artist_id in to_remove:
-            entity_writes.unassign_artist(kind, artist_id, slug, session=current)
-        for item in to_add:
-            entity_writes.assign_artist(
-                kind,
-                item["artist_id"],
-                slug,
-                source="ai",
-                model=model,
-                evidence=item.get("reason") or "",
-                session=current,
-            )
+        # Membership writes are set-based: one DELETE, one INSERT and one
+        # listener reset, whatever the number of selected artists.
+        changed = entity_writes._remove_stored_members(
+            current, kind, entity["id"], to_remove
+        )
+        changed += entity_writes._add_stored_members(
+            current,
+            kind,
+            entity["id"],
+            [(item["artist_id"], item.get("reason") or "") for item in to_add],
+            source="ai",
+            model=plan.get("model"),
+        )
+        mark_artists_listeners_facets_stale(current, changed)
         before_broader = current_value(kind, entity, "broader")
         if attrs:
             entity_writes.update_entity(kind, slug, attrs, session=current)

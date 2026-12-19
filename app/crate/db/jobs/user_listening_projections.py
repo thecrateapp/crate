@@ -10,6 +10,7 @@ the full recompute as the reference result.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -772,6 +773,35 @@ def mark_artist_listeners_facets_stale(session, artist_id: int) -> int:
     ).rowcount
 
 
+def mark_artists_listeners_facets_stale(session, artist_ids: Sequence[int]) -> int:
+    """``mark_artist_listeners_facets_stale`` for many artists in one statement.
+
+    Used when one edit changes the stored memberships of a set of artists (an
+    approved scene or label refinement).
+    """
+    ids = sorted(set(artist_ids))
+    if not ids:
+        return 0
+    return session.execute(
+        text(
+            """
+            UPDATE user_listening_projection_state state
+            SET facet_stats_version = 0
+            WHERE state.facet_stats_version <> 0
+              AND state.user_id IN (
+                  SELECT stats.user_id
+                  FROM library_artists artist
+                  JOIN user_artist_stats stats
+                    ON stats.stat_window = 'all_time'
+                   AND stats.artist_name = artist.name
+                  WHERE artist.id = ANY(:artist_ids)
+              )
+            """
+        ),
+        {"artist_ids": ids},
+    ).rowcount
+
+
 def mark_entity_listeners_facets_stale(session, kind: str, entity_id: int) -> int:
     """Reset the facet marker of every user with rollup rows for one entity.
 
@@ -895,6 +925,7 @@ __all__ = [
     "FACET_BACKFILL_PER_SWEEP",
     "FACET_STATS_VERSION",
     "mark_artist_listeners_facets_stale",
+    "mark_artists_listeners_facets_stale",
     "mark_entity_listeners_facets_stale",
     "rebuild_user_facet_stats_only",
     "users_pending_facet_backfill",
