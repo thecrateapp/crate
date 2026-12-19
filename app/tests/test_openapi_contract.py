@@ -2179,6 +2179,36 @@ def test_openapi_types_catalog_facet_admin_routes(test_app):
         ].endswith(f"/{model}")
 
 
+def test_openapi_exposes_entity_refinement_routes(test_app):
+    spec = test_app.get("/openapi.json").json()
+    paths = spec["paths"]
+    for kind in ("scenes", "labels"):
+        refine = paths[f"/api/{kind}/{{slug}}/refine"]["post"]
+        approve = paths[f"/api/{kind}/{{slug}}/refine/approve"]["post"]
+        for operation in (refine, approve):
+            assert operation["tags"] == ["genres"]
+            assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}]
+            assert {"401", "403", "404", "409", "422"} <= set(operation["responses"])
+        assert refine["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith("/TaskEnqueueResponse")
+        assert approve["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith("/EntityRefinementApprovalOut")
+        assert approve["requestBody"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith("/EntityRefinementApprovalRequest")
+    request = spec["components"]["schemas"]["EntityRefinementApprovalRequest"]
+    assert request["required"] == ["task_id"]
+    assert set(request["properties"]) == {
+        "task_id",
+        "remove_artist_ids",
+        "add_artist_ids",
+        "metadata_fields",
+        "aliases",
+    }
+
+
 def test_openapi_exposes_authenticated_scene_and_label_entities(test_app):
     paths = test_app.get("/openapi.json").json()["paths"]
     for kind, schema in (("scenes", "SceneOut"), ("labels", "LabelOut")):

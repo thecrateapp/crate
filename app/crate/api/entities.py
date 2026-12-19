@@ -20,6 +20,10 @@ from crate.api.openapi_responses import (
 from crate.api.artwork_delivery import deliver_artwork
 from crate.api.permissions import require_permission
 from crate.api.schemas.common import TaskEnqueueResponse
+from crate.api.schemas.entity_refinement import (
+    EntityRefinementApprovalOut,
+    EntityRefinementApprovalRequest,
+)
 from crate.api.schemas.entities import (
     AliasRequest,
     AnchorRequest,
@@ -52,7 +56,12 @@ from crate.db.queries.entity_play_tracks import (
     PLAY_TRACKS_LIMIT,
     list_entity_play_tracks,
 )
+from crate.db.queries.entity_refinement import (
+    entity_refinement_dedup_key,
+    latest_entity_refinement_task_id,
+)
 from crate.db.repositories import entities as repository
+from crate.db.repositories.entity_refinement import apply_entity_refinement
 from crate.db.repositories.tasks import create_task
 from crate.entity_covers import (
     delete_entity_cover,
@@ -60,7 +69,14 @@ from crate.entity_covers import (
     entity_cover_public_url,
 )
 from crate.entities import EntityValidationError
+from crate.entity_refinement import (
+    EntityRefinementResult,
+    RefinementSelectionError,
+    parse_refinement_result,
+    reviewed_refinement_plan,
+)
 from crate.llm.prompts.entity_description import ENTITY_DESCRIPTION_ACTIONS
+from crate.llm.prompts.entity_refinement import ENTITY_REFINEMENT_ACTIONS
 from crate.worker_handlers.entities import ARTIST_ACTION
 
 _RESPONSES = merge_responses(
@@ -223,6 +239,55 @@ def _queue_enrichment(
     return {"task_id": task_id}
 
 
+_REFINE_APPROVE_RESPONSES = merge_responses(
+    AUTH_ERROR_RESPONSES,
+    {
+        404: error_response("Entity not found."),
+        409: error_response(
+            "The refinement has not completed, a newer one exists, or the "
+            "change conflicts with existing data."
+        ),
+        422: error_response(
+            "The task is not a refinement of this entity, or the selection is "
+            "not in its proposal or does not validate."
+        ),
+    },
+)
+
+
+def _reviewed_refinement(
+    kind: EntityKind, entity: dict, task_id: str
+) -> EntityRefinementResult:
+    """The proposal of a completed refinement task about this entity.
+
+    422 when the task is not a refinement of this entity (another entity,
+    another kind, another task type); 409 when it has not completed or a newer
+    completed refinement of the entity exists.
+    """
+    from crate.db.queries.tasks import get_task
+
+    entity_uid = str(entity["entity_uid"])
+    task = get_task(task_id) or {}
+    params = task.get("params") or {}
+    if (
+        task.get("type") != "refine_entity"
+        or params.get("kind") != kind
+        or str(params.get("entity_uid") or "") != entity_uid
+    ):
+        raise HTTPException(422, f"task_id is not a refinement of this {kind}")
+    if task.get("status") != "completed":
+        raise HTTPException(409, "The refinement has not completed")
+    if latest_entity_refinement_task_id(kind, entity_uid) != task_id:
+        raise HTTPException(409, f"A newer refinement of this {kind} exists")
+    try:
+        result = parse_refinement_result(task.get("result"))
+    except RefinementSelectionError as error:
+        raise HTTPException(422, str(error)) from error
+    if result.entity.kind != kind or result.entity.entity_uid != entity_uid:
+        raise HTTPException(422, f"task_id is not a refinement of this {kind}")
+    return result
+
+
 def _router_for(entity_kind: EntityKind) -> APIRouter:
     router = APIRouter(prefix=f"/api/{entity_kind}s", tags=["genres"])
     output = SceneOut if entity_kind == "scene" else LabelOut
@@ -265,6 +330,67 @@ def _router_for(entity_kind: EntityKind) -> APIRouter:
             },
             f"entity-description:{entity_kind}:{entity['entity_uid']}",
         )
+
+    @router.post(
+        "/{slug}/refine",
+        response_model=TaskEnqueueResponse,
+        responses=_RESPONSES,
+        summary=f"Queue an AI refinement proposal for a {entity_kind}",
+    )
+    def refine(request: Request, slug: str):
+        actor = require_permission(request, _ASSIGN)
+        entity = _entity_or_404(entity_kind, slug)
+        entity_uid = str(entity["entity_uid"])
+        return _queue_enrichment(
+            "refine_entity",
+            ENTITY_REFINEMENT_ACTIONS[entity_kind],
+            actor,
+            {"kind": entity_kind, "slug": entity["slug"], "entity_uid": entity_uid},
+            entity_refinement_dedup_key(entity_kind, entity_uid),
+        )
+
+    @router.post(
+        "/{slug}/refine/approve",
+        response_model=EntityRefinementApprovalOut,
+        responses=_REFINE_APPROVE_RESPONSES,
+        summary=f"Apply selected items of a {entity_kind} refinement proposal",
+    )
+    def approve_refinement(
+        request: Request, slug: str, body: EntityRefinementApprovalRequest
+    ):
+        # Each part needs its own capability, checked before anything is read
+        # or written: a caller without one gets 403 and nothing is applied.
+        members = bool(body.remove_artist_ids or body.add_artist_ids)
+        curation = bool(body.metadata_fields or body.aliases)
+        if members or not curation:
+            require_permission(request, _ASSIGN)
+        if curation:
+            require_permission(request, _CURATE)
+        entity = _entity_or_404(entity_kind, slug)
+        result = _reviewed_refinement(entity_kind, entity, body.task_id)
+        try:
+            plan = reviewed_refinement_plan(
+                result,
+                remove_artist_ids=body.remove_artist_ids,
+                add_artist_ids=body.add_artist_ids,
+                metadata_fields=body.metadata_fields,
+                aliases=body.aliases,
+            )
+        except RefinementSelectionError as error:
+            raise HTTPException(422, str(error)) from error
+        summary = _write(
+            apply_entity_refinement, entity_kind, str(entity["entity_uid"]), plan
+        )
+        artists = sorted({*summary["removed"], *summary["added"]})
+        cache_events.broadcast_invalidation(
+            "library",
+            "browse:artists",
+            *(f"artist:{artist_id}" for artist_id in artists),
+            f"{entity_kind}:{summary['slug']}",
+            *summary["touched"],
+        )
+        cache_events.wait_for_cache_invalidation()
+        return summary
 
     @router.get(
         "",
