@@ -128,6 +128,22 @@ def test_answer_cuts_long_lists_and_reasons_instead_of_failing():
     assert len(answer.aliases) == 12
 
 
+def test_answer_schema_sent_to_the_provider_stays_strict():
+    schema = EntityRefinementAnswer.model_json_schema()
+    defs = schema["$defs"]
+    assert defs["DoubtfulMember"]["properties"]["reason"]["minLength"] == 1
+    assert defs["DoubtfulMember"]["properties"]["confidence"]["enum"] == [
+        "high",
+        "medium",
+        "low",
+    ]
+    assert defs["FieldChange"]["properties"]["field"]["maxLength"] == 40
+    assert defs["AliasSuggestion"]["properties"]["alias"]["maxLength"] == 400
+    # Parsing leniency must not leak into what the provider receives.
+    assert "description" not in schema
+    assert "rejected" not in json.dumps(schema)
+
+
 # --- pure: validation ---------------------------------------------------------
 
 REFERENCES = {
@@ -180,6 +196,50 @@ def test_members_are_routed_by_their_stored_source():
     assert "never proposed" in dropped["remove:1"]
     assert dropped["remove:999"] == "not a listed member"
     assert result.saved is False and result.model == "fixture-model"
+
+
+def test_a_malformed_item_is_dropped_and_the_rest_of_the_answer_survives():
+    # A whitespace-only reason passes the provider's minLength but is empty once
+    # clipped; it, and items a lax provider lets through, must not sink the task.
+    result = _validate(
+        {
+            "doubtful_members": [
+                {"artist_id": 3, "reason": "   ", "confidence": "high"},
+                {"artist_id": 2, "reason": "ai row", "confidence": "Medium"},
+                {"artist_id": "x", "reason": "bad id", "confidence": "high"},
+            ],
+            "missing_members": [
+                {"artist_id": 10, "reason": "Bristol trip hop", "confidence": "high"},
+                "Tricky",
+            ],
+            "changes": [
+                {"field": "first_year", "value": 1988, "reason": "Blue Lines"},
+                {"field": "f" * 41, "value": "x", "reason": "long field"},
+                {"field": "place", "value": {"city": "Bristol"}, "reason": "dict"},
+            ],
+            "aliases": [
+                {"alias": "Bristol Trip Hop", "reason": "press"},
+                {"alias": "a" * 401, "reason": "too long"},
+            ],
+            "summary": "Mostly fine.",
+        }
+    )
+
+    assert [(item.artist_id, item.confidence) for item in result.members.remove] == [
+        (2, "medium")
+    ]
+    assert [item.artist_id for item in result.members.add] == [10]
+    assert [item.field for item in result.metadata.changes] == ["first_year"]
+    assert [item.alias for item in result.metadata.aliases] == ["Bristol Trip Hop"]
+    assert result.summary == "Mostly fine."
+    dropped = _dropped(result)
+    assert dropped["remove:3"].startswith("malformed item: reason")
+    assert dropped["remove:x"].startswith("malformed item: artist_id")
+    assert dropped["add:#2"].startswith("malformed item")
+    assert dropped["field:" + "f" * 40].startswith("malformed item: field")
+    assert dropped["field:place"].startswith("malformed item: value")
+    assert dropped["alias:" + "a" * 80].startswith("malformed item: alias")
+    assert all(len(why) <= 200 for why in dropped.values())
 
 
 def test_additions_come_only_from_the_candidate_list():

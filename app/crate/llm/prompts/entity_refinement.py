@@ -12,7 +12,14 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NamedTuple
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 ENTITY_REFINEMENT_ACTIONS = {"scene": "scenes.refine", "label": "labels.refine"}
 
@@ -69,14 +76,22 @@ class _Reasoned(BaseModel):
         return _clip(value, MAX_REASON_CHARS) if isinstance(value, str) else value
 
 
+def _lower(value: Any) -> Any:
+    return value.strip().lower() if isinstance(value, str) else value
+
+
 class DoubtfulMember(_Reasoned):
     artist_id: int
     confidence: Confidence
+
+    _confidence_case = field_validator("confidence", mode="before")(_lower)
 
 
 class MissingMember(_Reasoned):
     artist_id: int
     confidence: Confidence
+
+    _confidence_case = field_validator("confidence", mode="before")(_lower)
 
 
 class FieldChange(_Reasoned):
@@ -88,12 +103,47 @@ class AliasSuggestion(_Reasoned):
     alias: str = Field(min_length=1, max_length=400)
 
 
+_MAX_WHY_CHARS = 200
+
+
+def _item_label(prefix: str, key: str, item: Any, index: int) -> str:
+    """How `dropped` names a malformed item: its id, field or alias if any."""
+    value = item.get(key) if isinstance(item, Mapping) else None
+    text = _clip(value, 80) if isinstance(value, (str, int)) else ""
+    if key == "field":
+        text = text[:40]
+    return f"{prefix}:{text}" if text else f"{prefix}:#{index + 1}"
+
+
+def _why(error: ValidationError) -> str:
+    first = error.errors()[0]
+    where = ".".join(str(part) for part in first["loc"]) or "item"
+    return f"malformed item: {where}: {first['msg']}"[:_MAX_WHY_CHARS]
+
+
+# Answer list -> (item model, cap, `dropped` prefix, key that names an item).
+_ITEM_LISTS: dict[str, tuple[type[_Reasoned], int, str, str]] = {
+    "doubtful_members": (DoubtfulMember, MAX_MEMBER_ITEMS, "remove", "artist_id"),
+    "missing_members": (MissingMember, MAX_MEMBER_ITEMS, "add", "artist_id"),
+    "changes": (FieldChange, MAX_CHANGES, "field", "field"),
+    "aliases": (AliasSuggestion, MAX_ALIASES, "alias", "alias"),
+}
+
+
+# The model's answer. Its JSON schema (sent to the provider) stays strict, and
+# deliberately has no docstring, which would become the schema's description.
+# Parsing is tolerant per item: an item that fails its own constraints (a reason
+# that is only whitespace, a value of the wrong type, an overlong alias) is left
+# out and kept in `rejected`, so `validate_refinement` lists it under `dropped`
+# and the rest of the answer survives. Only a malformed answer as a whole fails.
 class EntityRefinementAnswer(BaseModel):
     doubtful_members: list[DoubtfulMember] = Field(default_factory=list)
     missing_members: list[MissingMember] = Field(default_factory=list)
     changes: list[FieldChange] = Field(default_factory=list)
     aliases: list[AliasSuggestion] = Field(default_factory=list)
     summary: str = ""
+
+    _rejected: list[dict[str, str]] = PrivateAttr(default_factory=list)
 
     _members_cap = field_validator(
         "doubtful_members", "missing_members", mode="before"
@@ -105,6 +155,34 @@ class EntityRefinementAnswer(BaseModel):
     @classmethod
     def _clip_summary(cls, value: Any) -> Any:
         return _clip(value, 600) if isinstance(value, str) else value
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _drop_malformed_items(cls, data: Any, handler: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return handler(data)
+        data = dict(data)
+        rejected: list[dict[str, str]] = []
+        for key, (model, cap, prefix, name) in _ITEM_LISTS.items():
+            items = data.get(key)
+            if not isinstance(items, list):
+                continue
+            kept = []
+            for index, item in enumerate(items[:cap]):
+                try:
+                    kept.append(model.model_validate(item))
+                except ValidationError as error:
+                    label = _item_label(prefix, name, item, index)
+                    rejected.append({"item": label, "why": _why(error)})
+            data[key] = kept
+        answer = handler(data)
+        answer._rejected = rejected
+        return answer
+
+    @property
+    def rejected(self) -> list[dict[str, str]]:
+        """Items left out because they failed their own constraints."""
+        return list(self._rejected)
 
 
 SYSTEM_PROMPT = """You are a conservative music librarian reviewing one scene or label

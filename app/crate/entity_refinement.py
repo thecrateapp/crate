@@ -325,7 +325,8 @@ def validate_refinement(
     `get_entity_refinement_references` returned for the slugs in the answer.
     """
     entity = context["entity"]
-    dropped: list[dict[str, str]] = []
+    # Items that failed their own constraints while the answer was parsed.
+    dropped: list[dict[str, str]] = answer.rejected
     members = {row["artist_id"]: row for row in shown_members}
     candidates = {row["artist_id"]: row for row in shown_candidates}
 
