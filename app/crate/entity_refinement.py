@@ -237,7 +237,7 @@ def _normalize(
         return slug
     if field == "anchors":
         values = value if isinstance(value, list) else [value]
-        existing = set(current or [])
+        existing = set(current) if isinstance(current, list) else set()
         slugs = []
         for item in values:
             slug = slugify_entity(_clean(item))

@@ -248,10 +248,9 @@ def apply_entity_refinement(
         if attrs:
             entity_writes.update_entity(kind, slug, attrs, session=current)
         if anchors:
+            existing = [anchor["slug"] for anchor in entity.get("anchors") or []]
             entity_writes.set_anchors(
-                slug,
-                sorted({*current_value(kind, entity, "anchors"), *anchors}),  # type: ignore[misc]
-                session=current,
+                slug, sorted({*existing, *anchors}), session=current
             )
         for alias in aliases:
             entity_writes.add_alias(kind, slug, alias, session=current)
