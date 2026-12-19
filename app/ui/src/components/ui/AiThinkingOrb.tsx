@@ -94,11 +94,15 @@ export function AiThinkingOrb({
       data-ai-orb-state={look.state}
       data-ai-orb-variant={look.variant}
       data-ai-orb-motion={paused || reduced ? "static" : "live"}
+      style={{ "--ai-orb-size": `${size}px` } as CSSProperties}
       className={cn("inline-flex shrink-0 text-white", className)}
     >
       <Orb
         {...look}
         size={size}
+        // Buttons size every descendant svg that has no size-* class (18 px),
+        // which would shrink the orb; the class keeps it at its own size.
+        className="size-(--ai-orb-size) shrink-0"
         paused={paused || reduced}
         // Without a label the library marks the svg aria-hidden itself.
         label={decorative ? undefined : label}

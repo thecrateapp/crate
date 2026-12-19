@@ -60,6 +60,7 @@ describe("AiThinkingOrb", () => {
       size: 20,
       paused: false,
       label: "Analyzing cover",
+      className: "size-(--ai-orb-size) shrink-0",
     });
     const orb = screen.getByRole("img", { name: "Analyzing cover" });
     const host = orb.parentElement;
@@ -70,6 +71,8 @@ describe("AiThinkingOrb", () => {
     expect(host).toHaveAttribute("data-ai-orb-motion", "live");
     // No Crate tint: the library draws in currentColor, white on dark Admin.
     expect(host).toHaveClass("text-white", "shrink-0");
+    // Button sizes bare descendant svgs to 18 px; the orb keeps its own size.
+    expect(host?.style.getPropertyValue("--ai-orb-size")).toBe("20px");
   });
 
   it("freezes on one frame when Crate's reduced-motion preference is on", () => {
@@ -132,6 +135,11 @@ describe("AiThinkingOrb", () => {
         label: undefined,
       }),
     );
+    expect(
+      document
+        .querySelector<HTMLElement>('[data-admin-ux="ai-thinking-orb"]')
+        ?.style.getPropertyValue("--ai-orb-size"),
+    ).toBe("64px");
     expect(screen.queryByRole("img")).toBeNull();
     expect(
       document.querySelector('[data-admin-ux="ai-thinking-orb"] svg'),

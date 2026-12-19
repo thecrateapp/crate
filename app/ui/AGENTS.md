@@ -157,3 +157,17 @@ to20px, keeping button geometry. The catalogue carries the exact upstream Bot SV
 installed Solar2.1.1 predates this newly added icon. Do not substitute Sparkles for AI actions.
 Field captions use the shared uppercase recipe; mark non-label captions explicitly with
 `data-slot="form-field-label"`. Preserve case in values, badges, filters and helper copy.
+
+## AI action orbs
+
+Diego approved the white Solar glyph at rest with a thinking orb while the model runs (2026-12-03)
+and switched the package to `@yogesharc/thinking-orbs` (2026-12-19). Every AI trigger shows it:
+use `AIButton` (it derives the orb from `actionId`) or render `AiThinkingOrb` while the action
+runs, with `AI_BUSY_CONTROL_STYLE` on the busy control. Only `components/ui/AiThinkingOrb.tsx`
+may import the library; `admin-icon-policy.test.ts` enforces that and the per-site coverage.
+The single source of truth is `src/lib/ai-actions.ts`: `AI_ACTION_KIND` maps a registered action id
+to a kind and `AI_KIND_ORB` maps a kind to its orb state and variant; a test reads
+`app/crate/ai/actions.py` so a new action cannot ship without a kind, a permission and an egress
+line. Pass `kind` only where one action id backs a different verb. 20 px for controls, 64 px for
+long waits in dialogs. The orb takes no Crate tint (it draws in `currentColor`, white on dark
+Admin). The review is `Reviews/Admin/AI action orbs`.
