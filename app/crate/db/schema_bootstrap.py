@@ -289,3 +289,9 @@ def create_schema(cur):
     )
 
     create_user_facet_stats_v190_schema(cur)
+
+    from crate.db.schema_sections.ai_action_entity_refine_v191 import (
+        create_ai_action_entity_refine_v191_schema,
+    )
+
+    create_ai_action_entity_refine_v191_schema(cur)

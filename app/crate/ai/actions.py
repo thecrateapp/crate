@@ -1,4 +1,7 @@
-"""The fourteen registered operations, independent of provider and persistence."""
+"""The registered AI operations, independent of provider and persistence.
+
+`ACTIONS` is the closed list (nineteen today); the database CHECKs mirror it.
+"""
 
 from crate.ai.contracts import ActionMaxima, AIAction, AIConfigurationError
 
@@ -123,6 +126,32 @@ ACTIONS: dict[str, AIAction] = {
             60,
             4096,
             "Draft a description from the label's attributes and members.",
+        ),
+        # A refinement answers for up to 150 members and 200 candidates, so it
+        # gets the larger output budget; reasoning tokens count against it.
+        _action(
+            "scenes.refine",
+            "Refine scene",
+            "editorial",
+            "text",
+            "library.metadata.write",
+            "/genres",
+            90,
+            16000,
+            "Propose reviewable member removals, library artists that belong, "
+            "and attribute and alias changes for a scene.",
+        ),
+        _action(
+            "labels.refine",
+            "Refine label",
+            "editorial",
+            "text",
+            "library.metadata.write",
+            "/genres",
+            90,
+            16000,
+            "Propose reviewable member removals, library artists that belong, "
+            "and country and alias changes for a label.",
         ),
         _action(
             "genres.description.generate",

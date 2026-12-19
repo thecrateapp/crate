@@ -58,6 +58,7 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
     "infer_entity_artist": TaskTypeInfo(
         "Artist Scene and Label Proposal", "enrichment"
     ),
+    "refine_entity": TaskTypeInfo("Scene or Label Refinement", "enrichment"),
     "sweep_entity_artists": TaskTypeInfo(
         "Artist Entity Enrichment Sweep", "enrichment"
     ),

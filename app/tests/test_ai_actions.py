@@ -7,7 +7,7 @@ import pytest
 from crate.ai.actions import ACTIONS, get_action, list_actions
 from crate.ai.contracts import AIConfigurationError
 from crate.api.permissions import ALL_CAPABILITIES
-from crate.db.schema_sections.entities_v183 import V183_ACTIONS_SQL
+from crate.db.schema_sections.ai_action_entity_refine_v191 import V191_ACTIONS_SQL
 
 ADMIN_APP = Path(__file__).resolve().parents[1] / "ui" / "src" / "App.tsx"
 
@@ -69,7 +69,28 @@ def test_every_action_location_is_an_admin_route():
 
 
 def test_registry_matches_the_database_action_checks():
-    assert set(re.findall(r"'([^']+)'", V183_ACTIONS_SQL)) == set(ACTIONS)
+    assert set(re.findall(r"'([^']+)'", V191_ACTIONS_SQL)) == set(ACTIONS)
+
+
+@pytest.mark.parametrize("action_id", ["scenes.refine", "labels.refine"])
+def test_entity_refinement_actions_are_registered_for_review(action_id):
+    from crate.actors import TASK_POOL_CONFIG
+    from crate.ai.requeue import AI_CALL_DEADLINE_MARGIN_SECONDS
+
+    action = get_action(action_id)
+    assert action.group == "editorial"
+    assert action.input == "text"
+    assert action.permission == "library.metadata.write"
+    # The Genres page hosts the Scenes and Labels tabs.
+    assert action.location == "/genres"
+    assert action.maxima.max_output_tokens == 16000
+    # The task deadline leaves room for one whole call.
+    assert (
+        action.maxima.timeout_seconds + AI_CALL_DEADLINE_MARGIN_SECONDS
+        <= TASK_POOL_CONFIG["refine_entity"].time_limit_seconds
+    )
+    assert TASK_POOL_CONFIG["refine_entity"].queue == "ai"
+    assert TASK_POOL_CONFIG["refine_entity"].max_retries == 0
 
 
 def test_unknown_action_is_a_closed_error():

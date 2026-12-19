@@ -325,6 +325,7 @@ LABEL_VALUES = {
         "rebuild_instance_listening_days",
         "rebuild_library",
         "recompose_artist_hero",
+        "refine_entity",
         "refine_music_path",
         "refresh_catalog_facets",
         "refresh_collection_insights",
