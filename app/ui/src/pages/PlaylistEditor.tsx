@@ -1372,7 +1372,6 @@ export function PlaylistEditor() {
                   ) : null}
                   <AIButton
                     actionId="playlists.description.generate"
-                    kind="playlist-description"
                     type="button"
                     onClick={handleGenerateDescription}
                     loading={describing}

@@ -1,4 +1,8 @@
 import { useActionLLMStatus } from "@/hooks/use-llm";
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
 import { OpsPageHero } from "@/components/admin/ops-surfaces";
 import {
   PageHeaderAction,
@@ -766,7 +770,9 @@ function OverviewSection({
                 <p className="mt-1 text-xs text-text-muted">
                   {health.bundleCount === 0
                     ? "No bundle yet"
-                    : `${health.bundleCount} bundle${health.bundleCount === 1 ? "" : "s"} available`}
+                    : `${health.bundleCount} bundle${
+                        health.bundleCount === 1 ? "" : "s"
+                      } available`}
                 </p>
               </div>
               <HealthMetric label="Drafts" value={health.draftCount} />
@@ -785,17 +791,22 @@ function OverviewSection({
                   !health.sourceVersion ||
                   draftBusyLocale === health.locale
                 }
+                aria-busy={draftBusyLocale === health.locale || undefined}
+                style={
+                  draftBusyLocale === health.locale
+                    ? AI_BUSY_CONTROL_STYLE
+                    : undefined
+                }
                 onClick={() => {
                   if (!health.sourceVersion) return;
                   void onDraftMissing(health.locale, health.sourceVersion);
                 }}
               >
                 {draftBusyLocale === health.locale ? (
-                  <Loader2
-                    data-admin-ux="translations-draft"
-                    aria-hidden="true"
-                    size={15}
-                    className="animate-spin"
+                  <AiThinkingOrb
+                    actionId="i18n.listen.draft"
+                    label={`Drafting ${health.locale} translations`}
+                    decorative
                   />
                 ) : null}
                 Draft missing/stale with AI

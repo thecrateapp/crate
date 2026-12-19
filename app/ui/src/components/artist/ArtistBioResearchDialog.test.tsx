@@ -100,7 +100,7 @@ describe("ArtistBioResearchDialog", () => {
     });
   });
 
-  it("shows the composing orb while the research runs", async () => {
+  it("shows the reasoning orb while the research runs", async () => {
     vi.mocked(waitForTask).mockReturnValueOnce(new Promise(() => undefined));
     render(
       <ArtistBioResearchDialog
@@ -115,7 +115,10 @@ describe("ArtistBioResearchDialog", () => {
     const orb = await screen.findByRole("img", {
       name: "Researching biography",
     });
-    expect(orb).toHaveAttribute("data-ai-orb-state", "composing");
+    const host = orb.closest('[data-admin-ux="ai-thinking-orb"]');
+    expect(host).toHaveAttribute("data-ai-orb-kind", "biography-research");
+    expect(host).toHaveAttribute("data-ai-orb-state", "reasoning");
+    expect(host).toHaveAttribute("data-ai-orb-variant", "default");
     expect(
       document.querySelector('[data-admin-ux="bio-research-loading"]'),
     ).toBeNull();

@@ -504,7 +504,7 @@ describe("GenreTaxonomyTree", () => {
     expect(enrichButton).toHaveAttribute("aria-busy", "true");
     expect(
       enrichButton.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-    ).toHaveAttribute("data-ai-orb-state", "connecting");
+    ).toHaveAttribute("data-ai-orb-state", "compacting");
     expect(screen.getByTestId("eq-editor")).toHaveAttribute(
       "data-ai-gains",
       "",

@@ -42,6 +42,10 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/use-api";
 import { useTaskPoll } from "@/hooks/use-task-poll";
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 import { ApiError, api } from "@/lib/api";
 import { waitForTask } from "@/lib/tasks";
@@ -286,10 +290,14 @@ function GenreList() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [tagRefresh, setTagRefresh] = useState(0);
-  const activeView = ["taxonomy", "facets", "tags", "scenes", "labels"].includes(
-    searchParams.get("view") ?? "taxonomy",
-  )
-    ? (searchParams.get("view") ?? "taxonomy")
+  const activeView = [
+    "taxonomy",
+    "facets",
+    "tags",
+    "scenes",
+    "labels",
+  ].includes(searchParams.get("view") ?? "taxonomy")
+    ? searchParams.get("view") ?? "taxonomy"
     : "taxonomy";
   const selectedGenreSlug = searchParams.get("genre");
 
@@ -518,6 +526,7 @@ function GenreList() {
                 <DropdownMenuGroup>
                   <DropdownMenuItem
                     disabled={isBusy("infer")}
+                    style={isBusy("infer") ? AI_BUSY_CONTROL_STYLE : undefined}
                     onSelect={() =>
                       void run(
                         "infer",
@@ -537,6 +546,15 @@ function GenreList() {
                       )
                     }
                   >
+                    {isBusy("infer") ? (
+                      <AiThinkingOrb
+                        actionId="genres.description.generate"
+                        kind="taxonomy-inference"
+                        label="Inferring taxonomy"
+                        decorative
+                        className="mr-2"
+                      />
+                    ) : null}
                     <MonoLabel as="span">
                       {isBusy("infer")
                         ? "Inferring taxonomy…"
@@ -545,6 +563,11 @@ function GenreList() {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={isBusy("rebuild-proposal")}
+                    style={
+                      isBusy("rebuild-proposal")
+                        ? AI_BUSY_CONTROL_STYLE
+                        : undefined
+                    }
                     onSelect={() =>
                       void run(
                         "rebuild-proposal",
@@ -559,7 +582,8 @@ function GenreList() {
                           successMessage: (r) => {
                             const summary =
                               (r.summary as
-                                Record<string, unknown> | undefined) || {};
+                                | Record<string, unknown>
+                                | undefined) || {};
                             return `Proposal: ${
                               summary.alias_proposals ?? 0
                             } aliases, ${summary.node_proposals ?? 0} nodes`;
@@ -570,6 +594,14 @@ function GenreList() {
                       )
                     }
                   >
+                    {isBusy("rebuild-proposal") ? (
+                      <AiThinkingOrb
+                        actionId="genres.taxonomy.propose"
+                        label="Building the taxonomy proposal"
+                        decorative
+                        className="mr-2"
+                      />
+                    ) : null}
                     <MonoLabel as="span">
                       {isBusy("rebuild-proposal")
                         ? "Building AI proposal…"

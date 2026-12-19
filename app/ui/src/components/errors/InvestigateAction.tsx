@@ -3,6 +3,11 @@ import { toast } from "sonner";
 
 import { Button } from "@crate/ui/shadcn/button";
 
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
+
 import { useActionLLMStatus } from "@/hooks/use-llm";
 import { useTaskPoll } from "@/hooks/use-task-poll";
 import { api } from "@/lib/api";
@@ -110,8 +115,16 @@ export function InvestigateAction({
           model?.available !== true
         }
         aria-busy={pending || undefined}
+        style={pending ? AI_BUSY_CONTROL_STYLE : undefined}
         onClick={() => void investigate()}
       >
+        {pending ? (
+          <AiThinkingOrb
+            actionId={INVESTIGATE_ACTION}
+            label="Investigating the issue"
+            decorative
+          />
+        ) : null}
         {pending ? "Investigating…" : "Investigate"}
       </Button>
       <p role="status" className="text-sm text-text-muted">

@@ -64,10 +64,13 @@ it("keeps the tag glyph at rest and runs the searching orb while inferring", asy
   // The orb is the progress signal, so the busy control is not dimmed.
   expect(running.style.opacity).toBe("1");
   const orb = running.querySelector('[data-admin-ux="ai-thinking-orb"]');
-  expect(orb?.tagName).toBe("CANVAS");
+  expect(orb).toHaveAttribute("data-ai-orb-kind", "facet-inference");
   expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
-  expect(orb).toHaveAttribute("aria-label", "Inferring facets");
-  expect(orb).toHaveStyle({ width: "20px", height: "20px" });
+  expect(orb).toHaveAttribute("data-ai-orb-variant", "lighthouse");
+  const svg = orb?.querySelector("svg");
+  expect(svg).toHaveAttribute("aria-label", "Inferring facets");
+  expect(svg).toHaveAttribute("width", "20");
+  expect(svg).toHaveAttribute("height", "20");
   expect(
     running.querySelector('[data-admin-ux="artist-infer-facets"]'),
   ).toBeNull();
@@ -104,8 +107,11 @@ it("waits with the 64 px orb, then shows the proposal for review", () => {
   const orb = within(dialog).getByRole("img", {
     name: "Inferring facets for Green Day",
   });
-  expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
-  expect(orb).toHaveStyle({ width: "64px", height: "64px" });
+  const host = orb.closest('[data-admin-ux="ai-thinking-orb"]');
+  expect(host).toHaveAttribute("data-ai-orb-state", "searching");
+  expect(host).toHaveAttribute("data-ai-orb-variant", "lighthouse");
+  expect(orb).toHaveAttribute("width", "64");
+  expect(orb).toHaveAttribute("height", "64");
   expect(
     within(dialog).getByText(
       "Reading the catalog. The model runs only if you refine.",

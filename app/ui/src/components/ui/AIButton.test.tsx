@@ -23,11 +23,7 @@ beforeEach(() => {
 
 describe("AIButton", () => {
   it("renders children", () => {
-    render(
-      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference">
-        Generate
-      </AIButton>,
-    );
+    render(<AIButton actionId="genres.eq.propose">Generate</AIButton>);
     expect(useActionLLMStatusMock).toHaveBeenCalledWith("genres.eq.propose");
     expect(
       screen.getByRole("button", { name: /Generate/i }),
@@ -54,9 +50,7 @@ describe("AIButton", () => {
     useActionLLMStatusMock.mockReturnValue(status);
 
     const { container } = render(
-      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference">
-        Generate
-      </AIButton>,
+      <AIButton actionId="genres.eq.propose">Generate</AIButton>,
     );
 
     expect(container).toBeEmptyDOMElement();
@@ -65,9 +59,7 @@ describe("AIButton", () => {
   it("uses the shared primary recipe and 44px size without a decorative wrapper", () => {
     const { container } = render(
       <>
-        <AIButton actionId="genres.eq.propose" kind="taxonomy-inference">
-          Research with AI
-        </AIButton>
+        <AIButton actionId="genres.eq.propose">Research with AI</AIButton>
         <Button size="lg">Canonical action</Button>
       </>,
     );
@@ -82,13 +74,9 @@ describe("AIButton", () => {
     expect(container.children).toHaveLength(2);
   });
 
-  it("replaces the robot with the composing orb while loading, at full opacity", () => {
+  it("replaces the robot with the action's own orb while loading, at full opacity", () => {
     render(
-      <AIButton
-        actionId="playlists.description.generate"
-        kind="playlist-description"
-        loading
-      >
+      <AIButton actionId="playlists.description.generate" loading>
         Generate description with AI
       </AIButton>,
     );
@@ -99,17 +87,38 @@ describe("AIButton", () => {
     expect(button).toBeDisabled();
     expect(button.style.opacity).toBe("1");
     const orb = button.querySelector('[data-admin-ux="ai-thinking-orb"]');
-    expect(orb?.tagName).toBe("CANVAS");
-    expect(orb).toHaveAttribute("data-ai-orb-state", "composing");
+    expect(orb?.tagName).toBe("SPAN");
+    // The kind comes from the action id alone.
+    expect(orb).toHaveAttribute("data-ai-orb-kind", "playlist-description");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "working");
+    expect(orb).toHaveAttribute("data-ai-orb-variant", "default");
     // The button text names the work; the orb stays out of the accessible name.
-    expect(orb).toHaveAttribute("aria-hidden", "true");
+    expect(orb?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(button.querySelector('[data-admin-ux="ai-bot"]')).toBeNull();
     expect(button.querySelector('[data-slot="button-spinner"]')).toBeNull();
   });
 
+  it("lets a site override the kind derived from the action id", () => {
+    render(
+      <AIButton
+        actionId="genres.description.generate"
+        kind="taxonomy-inference"
+        loading
+      >
+        Infer taxonomy
+      </AIButton>,
+    );
+    const orb = screen
+      .getByRole("button", { name: "Infer taxonomy" })
+      .querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(orb).toHaveAttribute("data-ai-orb-kind", "taxonomy-inference");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "reasoning");
+    expect(orb).toHaveAttribute("data-ai-orb-variant", "twins");
+  });
+
   it("is disabled when loading", () => {
     render(
-      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference" loading>
+      <AIButton actionId="genres.eq.propose" loading>
         Generate
       </AIButton>,
     );
@@ -118,7 +127,7 @@ describe("AIButton", () => {
 
   it("is disabled when disabled prop is true", () => {
     render(
-      <AIButton actionId="genres.eq.propose" kind="taxonomy-inference" disabled>
+      <AIButton actionId="genres.eq.propose" disabled>
         Generate
       </AIButton>,
     );
@@ -128,11 +137,7 @@ describe("AIButton", () => {
   it("calls onClick when clicked", async () => {
     const handleClick = vi.fn();
     render(
-      <AIButton
-        actionId="genres.eq.propose"
-        kind="taxonomy-inference"
-        onClick={handleClick}
-      >
+      <AIButton actionId="genres.eq.propose" onClick={handleClick}>
         Generate
       </AIButton>,
     );
@@ -144,11 +149,7 @@ describe("AIButton", () => {
     const user = userEvent.setup();
     const onClick = vi.fn();
     const { rerender } = render(
-      <AIButton
-        actionId="playlists.description.generate"
-        kind="playlist-description"
-        onClick={onClick}
-      >
+      <AIButton actionId="playlists.description.generate" onClick={onClick}>
         Generate description with AI
       </AIButton>,
     );
@@ -162,7 +163,6 @@ describe("AIButton", () => {
     rerender(
       <AIButton
         actionId="playlists.description.generate"
-        kind="playlist-description"
         onClick={onClick}
         loading
       >
@@ -176,11 +176,7 @@ describe("AIButton", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
 
     rerender(
-      <AIButton
-        actionId="playlists.description.generate"
-        kind="playlist-description"
-        onClick={onClick}
-      >
+      <AIButton actionId="playlists.description.generate" onClick={onClick}>
         Generate description with AI
       </AIButton>,
     );
@@ -196,7 +192,6 @@ describe("AIButton", () => {
     render(
       <AIButton
         actionId="playlists.description.generate"
-        kind="playlist-description"
         type="submit"
         className="w-full"
         aria-describedby="generation-help"

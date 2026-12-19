@@ -1683,7 +1683,6 @@ const approvedUx = new Map([
   ["Browse:browse-batch-cancel", ["@crate/ui/icons", "X"]],
 
   ["I18nReview:translations-refresh", ["lucide-react", "Loader2"]],
-  ["I18nReview:translations-draft", ["lucide-react", "Loader2"]],
   ["I18nReview:translations-export", ["lucide-react", "Loader2"]],
   ["I18nReview:translations-reject", ["lucide-react", "Loader2"]],
   ["I18nReview:translations-publish", ["lucide-react", "Loader2"]],
@@ -2909,39 +2908,92 @@ it("does not let badge icon props or opaque spreads bypass the migrated page gua
   }
 });
 
-// Diego approved D1 on 2026-12-03: AI actions keep their white Solar glyph at
-// rest and show the library's thinking orb, not a spinner, while the model runs.
+// Diego approved D1 on 2026-12-03 (AI actions keep their white Solar glyph at
+// rest and show a thinking orb, not a spinner, while the model runs) and
+// switched the package to @yogesharc/thinking-orbs on 2026-12-19. Every
+// production file that triggers a registered AI action must show the orb.
 describe("Admin AI action running state", () => {
+  // Each site and the orb it names: `kind="..."` where the site picks the
+  // verb itself, `actionId="..."` where the orb derives its kind, or an
+  // AIButton whose actionId derives it.
   const sites = [
-    ["components/artist/ArtistFacetInferenceAction.tsx", "facet-inference"],
-    ["components/artist/ArtistFacetInferenceDialog.tsx", "facet-inference"],
-    ["components/genres/RawTagActions.tsx", "facet-inference"],
-    ["components/genres/RawTagActions.tsx", "taxonomy-inference"],
-    ["components/album/AlbumHeader.tsx", "album-enrichment"],
-    ["components/artist/ArtistArtworkGallery.tsx", "artwork-analysis"],
-    ["components/genres/GenreTaxonomyTree.tsx", "taxonomy-node-enrichment"],
-    ["components/artist/ArtistBioResearchDialog.tsx", "biography-research"],
+    [
+      "components/artist/ArtistFacetInferenceAction.tsx",
+      'kind="facet-inference"',
+    ],
+    [
+      "components/artist/ArtistFacetInferenceDialog.tsx",
+      'kind="facet-inference"',
+    ],
+    ["components/genres/RawTagActions.tsx", 'kind="facet-inference"'],
+    ["components/genres/RawTagActions.tsx", 'kind="taxonomy-inference"'],
+    ["components/album/AlbumHeader.tsx", 'kind="album-enrichment"'],
+    ["components/artist/ArtistArtworkGallery.tsx", 'kind="artwork-analysis"'],
+    [
+      "components/genres/GenreTaxonomyTree.tsx",
+      'kind="taxonomy-node-enrichment"',
+    ],
+    [
+      "components/artist/ArtistBioResearchDialog.tsx",
+      'kind="biography-research"',
+    ],
+    ["pages/I18nReview.tsx", 'actionId="i18n.listen.draft"'],
+    [
+      "components/errors/InvestigateAction.tsx",
+      "actionId={INVESTIGATE_ACTION}",
+    ],
+    ["components/errors/TriageBacklog.tsx", "actionId={TRIAGE_ACTION}"],
+    ["components/shows/ShowSourcePanel.tsx", "actionId={runningAction}"],
+    ["pages/Genres.tsx", 'actionId="genres.description.generate"'],
+    ["pages/Genres.tsx", 'actionId="genres.taxonomy.propose"'],
+    ["pages/PlaylistEditor.tsx", 'actionId="playlists.description.generate"'],
+    [
+      "components/entities/EntityDescriptionEditor.tsx",
+      "actionId={`${kind}s.description.generate`}",
+    ],
   ] as const;
 
-  it.each(sites)("%s runs %s with the thinking orb", (path, kind) => {
+  it.each(sites)("%s runs the thinking orb for %s", (path, marker) => {
     const source = readFileSync(resolve(process.cwd(), "src", path), "utf8");
-    expect(source).toContain(`kind="${kind}"`);
-    expect(source).toContain('from "@/components/ui/AiThinkingOrb"');
+    expect(source).toContain(marker);
+    expect(source).toMatch(
+      /from "@\/components\/ui\/(AiThinkingOrb|AIButton)"/,
+    );
+  });
+
+  // Files that read a registered action's availability but run no action as a
+  // control, so they own no running state.
+  const NOT_A_RUNNING_CONTROL: Record<string, string> = {
+    "pages/Settings.tsx":
+      "music_paths.refine is a settings switch whose status badge reads availability; the AI runs later in Smart Mix paths, and the Loader2 there is the save of the setting, not the model",
+    "components/artist/ArtistBioResearchAction.tsx":
+      "an entry button that only opens ArtistBioResearchDialog, which owns the running orb",
+  };
+
+  it("leaves no AI trigger without the thinking orb", () => {
+    const root = resolve(process.cwd(), "src");
+    const triggers = productionTsx(root)
+      .filter((path) => /useActionLLMStatus\(/.test(readFileSync(path, "utf8")))
+      .map((path) => path.split("/src/")[1] as string)
+      .filter(
+        (path) =>
+          !["hooks/use-llm.tsx", "components/ui/AIButton.tsx"].includes(path) &&
+          !(path in NOT_A_RUNNING_CONTROL),
+      );
+    const missing = triggers.filter((path) => {
+      const source = readFileSync(resolve(root, path), "utf8");
+      return !/<(AIButton|AiThinkingOrb)\b/.test(source);
+    });
+    expect(missing).toEqual([]);
   });
 
   it("retires the spinner glyphs that AI work used to show", () => {
-    const bio = readFileSync(
-      resolve(
-        process.cwd(),
-        "src/components/artist/ArtistBioResearchDialog.tsx",
-      ),
-      "utf8",
+    const read = (path: string) =>
+      readFileSync(resolve(process.cwd(), "src", path), "utf8");
+    expect(read("components/artist/ArtistBioResearchDialog.tsx")).not.toContain(
+      "bio-research-loading",
     );
-    expect(bio).not.toContain("bio-research-loading");
-    const tree = readFileSync(
-      resolve(process.cwd(), "src/components/genres/GenreTaxonomyTree.tsx"),
-      "utf8",
-    );
+    const tree = read("components/genres/GenreTaxonomyTree.tsx");
     const enrich = tree.slice(
       tree.indexOf('title="Enrich with AI"'),
       tree.indexOf(
@@ -2951,14 +3003,40 @@ describe("Admin AI action running state", () => {
     );
     expect(enrich).toContain("<AiThinkingOrb");
     expect(enrich).not.toContain("Loader2");
+    const i18n = read("pages/I18nReview.tsx");
+    expect(i18n).not.toContain('data-admin-ux="translations-draft"');
+    const draft = i18n.slice(
+      i18n.indexOf("Draft missing/stale with AI for"),
+      i18n.indexOf(
+        "</Button>",
+        i18n.indexOf("Draft missing/stale with AI for"),
+      ),
+    );
+    expect(draft).toContain("<AiThinkingOrb");
+    expect(draft).not.toContain("Loader2");
   });
 
   it("keeps the thinking-orbs library behind the single Admin wrapper", () => {
     const importers = productionTsx(resolve(process.cwd(), "src")).filter(
-      (path) => /from "thinking-orbs/.test(readFileSync(path, "utf8")),
+      (path) =>
+        /from "(@yogesharc\/)?thinking-orbs/.test(readFileSync(path, "utf8")),
     );
     expect(importers.map((path) => path.split("/src/")[1])).toEqual([
       "components/ui/AiThinkingOrb.tsx",
     ]);
+  });
+
+  it("no longer depends on the retired thinking-orbs package", () => {
+    for (const manifest of ["package.json", "app/ui/package.json"]) {
+      const json = JSON.parse(readFileSync(join(repo, manifest), "utf8"));
+      expect(
+        { ...json.dependencies, ...json.devDependencies },
+        manifest,
+      ).not.toHaveProperty("thinking-orbs");
+    }
+    const ui = JSON.parse(
+      readFileSync(join(repo, "app/ui/package.json"), "utf8"),
+    );
+    expect(ui.dependencies).toHaveProperty("@yogesharc/thinking-orbs");
   });
 });

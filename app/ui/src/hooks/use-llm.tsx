@@ -19,13 +19,17 @@ export interface ActionLLMStatus {
   error_code: string | null;
 }
 // Domain permissions mirror the registered operations, not provider capabilities.
-const permissions: Record<string, string> = {
+// The orb each action shows while it runs lives in `@/lib/ai-actions`; the
+// registry test keeps both maps in step with app/crate/ai/actions.py.
+export const AI_ACTION_PERMISSIONS: Record<string, string> = {
   "shows.extract.vision": "curation.shows.write",
   "shows.extract.text": "curation.shows.write",
   "shows.extract.ocr_text": "curation.shows.write",
   "artwork.hero.analyze": "library.metadata.write",
   "artists.bio.research": "library.metadata.write",
   "artists.facets.infer": "library.metadata.write",
+  "scenes.description.generate": "curation.genres.write",
+  "labels.description.generate": "curation.genres.write",
   "genres.description.generate": "curation.genres.write",
   "genres.taxonomy.propose": "curation.genres.write",
   "genres.eq.propose": "curation.genres.write",
@@ -96,11 +100,12 @@ function ActionStatuses({ children }: { children: ReactNode }) {
 export function useActionLLMStatus(actionId: string): ActionLLMStatus | null {
   const auth = useContext(AuthContext);
   const allowed =
-    !!permissions[actionId] && !!auth?.hasCapability(permissions[actionId]);
+    !!AI_ACTION_PERMISSIONS[actionId] &&
+    !!auth?.hasCapability(AI_ACTION_PERMISSIONS[actionId]);
   const context = useContext(LLMStatusContext);
   const subscribe = context?.subscribe;
   useEffect(() => {
     if (allowed && subscribe) return subscribe(actionId);
   }, [allowed, actionId, subscribe]);
-  return allowed ? (context?.statuses[actionId] ?? null) : null;
+  return allowed ? context?.statuses[actionId] ?? null : null;
 }

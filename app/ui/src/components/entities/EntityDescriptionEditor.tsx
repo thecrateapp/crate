@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { Button } from "@crate/ui/shadcn/button";
 import { Textarea } from "@crate/ui/shadcn/textarea";
+import { AIButton } from "@/components/ui/AIButton";
 import { useTaskPoll } from "@/hooks/use-task-poll";
 import { generateDescription, saveDescription, type EntityKind, type MusicEntity } from "@/lib/entities-api";
 
@@ -63,9 +64,10 @@ export function EntityDescriptionEditor({ kind, entity, onSaved }: {
       {draftId && <p className="text-sm text-text-secondary">AI draft · review before saving</p>}
       {error && <p role="alert" className="text-sm text-state-warning-text">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={busy || saving} onClick={() => void generate()}>
+        {/* Gated on the model: scenes.description.generate / labels.description.generate. */}
+        <AIButton type="button" actionId={`${kind}s.description.generate`} loading={busy} disabled={saving} onClick={() => void generate()}>
           {busy ? "Generating…" : "Generate"}
-        </Button>
+        </AIButton>
         <Button type="button" disabled={saving || busy} onClick={() => void save()}>
           {saving ? "Saving…" : "Save description"}
         </Button>

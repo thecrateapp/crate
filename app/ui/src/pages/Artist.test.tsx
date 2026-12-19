@@ -594,8 +594,11 @@ describe("facet inference wait", () => {
     const orb = await screen.findByRole("img", {
       name: "Inferring facets for Artist",
     });
-    expect(orb).toHaveAttribute("data-ai-orb-state", "searching");
-    expect(orb).toHaveStyle({ width: "64px" });
+    expect(orb.closest('[data-admin-ux="ai-thinking-orb"]')).toHaveAttribute(
+      "data-ai-orb-state",
+      "searching",
+    );
+    expect(orb).toHaveAttribute("width", "64");
     expect(
       screen.getByText(
         "Reading the catalog. The model runs only if you refine.",

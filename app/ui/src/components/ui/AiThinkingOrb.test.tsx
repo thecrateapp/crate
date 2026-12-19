@@ -6,55 +6,70 @@ const { orbProps } = vi.hoisted(() => ({
   orbProps: vi.fn(),
 }));
 
-vi.mock("thinking-orbs", () => ({
-  ThinkingOrb: (props: Record<string, unknown>) => {
+// The library draws into an svg with requestAnimationFrame; the wrapper's
+// contract is the props it passes, so assert on those.
+vi.mock("@yogesharc/thinking-orbs", () => ({
+  Orb: (props: Record<string, unknown>) => {
     orbProps(props);
-    const { state, size, theme, paused, ...rest } = props;
-    void state;
-    void size;
-    void theme;
-    void paused;
-    return <canvas role="img" {...rest} />;
+    const { label } = props;
+    return label ? (
+      <svg role="img" aria-label={String(label)} />
+    ) : (
+      <svg aria-hidden="true" />
+    );
   },
 }));
 
-import { AI_ACTION_ORB_STATE, AiThinkingOrb } from "./AiThinkingOrb";
+import { AiThinkingOrb } from "./AiThinkingOrb";
+
+function stubOsReducedMotion(matches: boolean) {
+  const listeners = new Set<() => void>();
+  const media = {
+    get matches() {
+      return matches;
+    },
+    media: "(prefers-reduced-motion: reduce)",
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  };
+  vi.spyOn(window, "matchMedia").mockReturnValue(
+    media as unknown as MediaQueryList,
+  );
+  return {
+    set(value: boolean) {
+      matches = value;
+      listeners.forEach((fn) => fn());
+    },
+  };
+}
 
 afterEach(() => {
   act(() => {
     setUiPreferences({ motion: "system" });
   });
+  vi.restoreAllMocks();
   orbProps.mockClear();
 });
 
 describe("AiThinkingOrb", () => {
-  it("maps each AI action to the verb its orb shows", () => {
-    expect(AI_ACTION_ORB_STATE).toEqual({
-      "facet-inference": "searching",
-      "album-enrichment": "searching",
-      "taxonomy-inference": "connecting",
-      "taxonomy-node-enrichment": "connecting",
-      "biography-research": "composing",
-      "playlist-description": "composing",
-      "artwork-analysis": "shaping",
-    });
-  });
-
-  it("renders the library orb at 20 px with dark ink and an accessible name", () => {
+  it("renders the library orb at 20 px with the kind's state, variant and an accessible name", () => {
     render(<AiThinkingOrb kind="artwork-analysis" label="Analyzing cover" />);
-    expect(orbProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        state: "shaping",
-        size: 20,
-        // Admin is dark-only and sets no theme marker; never follow the OS.
-        theme: "dark",
-        paused: false,
-      }),
-    );
+    expect(orbProps).toHaveBeenLastCalledWith({
+      state: "using",
+      variant: "zoom",
+      size: 20,
+      paused: false,
+      label: "Analyzing cover",
+    });
     const orb = screen.getByRole("img", { name: "Analyzing cover" });
-    expect(orb).toHaveAttribute("data-admin-ux", "ai-thinking-orb");
-    expect(orb).toHaveAttribute("data-ai-orb-state", "shaping");
-    expect(orb).not.toHaveAttribute("aria-hidden");
+    const host = orb.parentElement;
+    expect(host).toHaveAttribute("data-admin-ux", "ai-thinking-orb");
+    expect(host).toHaveAttribute("data-ai-orb-kind", "artwork-analysis");
+    expect(host).toHaveAttribute("data-ai-orb-state", "using");
+    expect(host).toHaveAttribute("data-ai-orb-variant", "zoom");
+    expect(host).toHaveAttribute("data-ai-orb-motion", "live");
+    // No Crate tint: the library draws in currentColor, white on dark Admin.
+    expect(host).toHaveClass("text-white", "shrink-0");
   });
 
   it("freezes on one frame when Crate's reduced-motion preference is on", () => {
@@ -68,9 +83,39 @@ describe("AiThinkingOrb", () => {
     expect(orbProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ paused: true }),
     );
+    expect(
+      document.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toHaveAttribute("data-ai-orb-motion", "static");
   });
 
-  it("can stay out of the accessibility tree inside a labelled text button", () => {
+  it("follows the OS reduced-motion query live, which the library reads only once", () => {
+    const os = stubOsReducedMotion(false);
+    render(<AiThinkingOrb kind="facet-inference" label="Inferring facets" />);
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: false }),
+    );
+    act(() => os.set(true));
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: true }),
+    );
+  });
+
+  it("starts frozen when the OS already prefers reduced motion", () => {
+    stubOsReducedMotion(true);
+    render(<AiThinkingOrb kind="album-enrichment" label="Enriching album" />);
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: true }),
+    );
+  });
+
+  it("honours an explicit paused override", () => {
+    render(<AiThinkingOrb kind="error-triage" label="Triaging" paused />);
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: true }),
+    );
+  });
+
+  it("stays out of the accessibility tree and renders at 64 px for long waits", () => {
     render(
       <AiThinkingOrb
         kind="playlist-description"
@@ -80,10 +125,16 @@ describe("AiThinkingOrb", () => {
       />,
     );
     expect(orbProps).toHaveBeenLastCalledWith(
-      expect.objectContaining({ state: "composing", size: 64 }),
+      expect.objectContaining({
+        state: "working",
+        variant: "default",
+        size: 64,
+        label: undefined,
+      }),
     );
+    expect(screen.queryByRole("img")).toBeNull();
     expect(
-      document.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      document.querySelector('[data-admin-ux="ai-thinking-orb"] svg'),
     ).toHaveAttribute("aria-hidden", "true");
   });
 });

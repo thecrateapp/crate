@@ -464,7 +464,10 @@ describe("ArtistArtworkGallery queued analysis", () => {
     expect(running.style.opacity).toBe("1");
     expect(
       running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-    ).toHaveAttribute("data-ai-orb-state", "shaping");
+    ).toHaveAttribute("data-ai-orb-state", "using");
+    expect(
+      running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toHaveAttribute("data-ai-orb-variant", "zoom");
     expect(
       running.querySelector('[data-admin-ux="artwork-ai-generate"]'),
     ).toBeNull();

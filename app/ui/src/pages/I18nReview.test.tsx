@@ -287,6 +287,43 @@ describe("I18nReview", () => {
     );
   });
 
+  it("shows the translation-draft orb on the draft button while the model queues", async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const original = mockApi.getMockImplementation()!;
+    mockApi.mockImplementation((url, ...args) =>
+      String(url).endsWith("/draft-missing")
+        ? new Promise((resolve) => {
+            release = () => resolve({ queued: true });
+          })
+        : original(url, ...args),
+    );
+
+    render(<I18nReview />);
+
+    const draft = await screen.findByRole("button", {
+      name: "Draft missing/stale with AI for es",
+    });
+    expect(draft.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
+    await user.click(draft);
+
+    await waitFor(() => expect(draft).toBeDisabled());
+    expect(draft).toHaveAttribute("aria-busy", "true");
+    expect(draft.style.opacity).toBe("1");
+    const orb = draft.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(orb).toHaveAttribute("data-ai-orb-kind", "translation-draft");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "using");
+    expect(orb).toHaveAttribute("data-ai-orb-variant", "scroll");
+    expect(orb?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+    release();
+    await waitFor(() =>
+      expect(
+        draft.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toBeNull(),
+    );
+  });
+
   it("reviews and publishes a Listen translation bundle", async () => {
     const user = userEvent.setup();
 
@@ -300,10 +337,11 @@ describe("I18nReview", () => {
     expect(
       screen
         .getAllByText("Needs review")
-        .some((node) =>
-          node
-            .closest('[data-slot="info-badge"]')
-            ?.className.includes("text-state-warning-text"),
+        .some(
+          (node) =>
+            node
+              .closest('[data-slot="info-badge"]')
+              ?.className.includes("text-state-warning-text"),
         ),
     ).toBe(true);
 

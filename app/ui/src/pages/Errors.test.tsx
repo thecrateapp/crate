@@ -544,6 +544,9 @@ describe("Errors", () => {
     expect(
       screen.getByText("42 open issues have no AI triage of the latest event."),
     ).toBeInTheDocument();
+    expect(
+      backlogButton()!.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toBeNull();
     await userEvent.click(backlogButton()!);
 
     expect(apiMock).toHaveBeenCalledWith(
@@ -556,6 +559,40 @@ describe("Errors", () => {
       ),
     );
     expect(refetchMock).toHaveBeenCalled();
+  });
+
+  it("shows the triage orb on the backlog button while it queues", async () => {
+    serve({ summary: sampleSummary({ untriaged: 5 }) });
+    renderWithAdminProviders(<Errors />, { route: "/errors" });
+    await issueTable();
+    const list = apiMock.getMockImplementation()!;
+    let release!: () => void;
+    apiMock.mockImplementation((url: string, method = "GET") =>
+      url === "/api/admin/errors/triage-backlog"
+        ? new Promise((resolve) => {
+            release = () =>
+              resolve({ queued: 5, deduplicated: 0, limit: 100, task_ids: [] });
+          })
+        : list(url, method),
+    );
+
+    await userEvent.click(backlogButton()!);
+
+    const running = await screen.findByRole("button", { name: "Queuing…" });
+    expect(running).toBeDisabled();
+    expect(running).toHaveAttribute("aria-busy", "true");
+    expect(running.style.opacity).toBe("1");
+    const orb = running.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(orb).toHaveAttribute("data-ai-orb-kind", "error-triage");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "background");
+    expect(orb).toHaveAttribute("data-ai-orb-variant", "default");
+
+    release();
+    await waitFor(() =>
+      expect(
+        backlogButton()!.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toBeNull(),
+    );
   });
 
   it("names the 100 a backlog press queues when more are waiting", async () => {

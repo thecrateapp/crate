@@ -91,9 +91,9 @@ if (typeof window.matchMedia !== "function") {
   });
 }
 
-// jsdom has no 2D canvas. The AI thinking orb (thinking-orbs) paints onto
-// one, so give canvases an inert 2D context: every drawing call is a no-op
-// and tests assert on the element, its state and accessible name instead.
+// jsdom has no 2D canvas. Crop and composition canvases paint onto one, so
+// give canvases an inert 2D context: every drawing call is a no-op and tests
+// assert on the element instead.
 if (typeof HTMLCanvasElement !== "undefined") {
   const inertContext = new Proxy(
     {},
@@ -109,5 +109,27 @@ if (typeof HTMLCanvasElement !== "undefined") {
     value: function getContext(kind: string) {
       return kind === "2d" ? inertContext : null;
     },
+  });
+}
+
+// The AI thinking orb (@yogesharc/thinking-orbs) draws SVG and only animates
+// while it is on screen; jsdom has no IntersectionObserver. The inert stub never
+// reports an intersection, so the orb draws its first frame and stays still.
+if (typeof globalThis.IntersectionObserver === "undefined") {
+  class TestIntersectionObserver {
+    readonly root = null;
+    readonly rootMargin = "";
+    readonly thresholds = [];
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  }
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    value: TestIntersectionObserver,
+    writable: true,
+    configurable: true,
   });
 }

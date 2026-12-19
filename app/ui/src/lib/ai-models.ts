@@ -49,6 +49,11 @@ const FEATURE_SENDS: Record<string, string> = {
   "shows.extract.ocr_text": "Sends: text read by local OCR, never the image",
   "artwork.hero.analyze": "Sends: the artist photo",
   "artists.bio.research": "Sends: collected sources and evidence",
+  "artists.facets.infer":
+    "Sends: the artist's catalogue record, genres, albums and the known scenes and labels",
+  "scenes.description.generate":
+    "Sends: the scene's attributes, anchor labels and members",
+  "labels.description.generate": "Sends: the label's attributes and members",
   "genres.description.generate":
     "Sends: the genre, its context and seed artists",
   "genres.taxonomy.propose": "Sends: genres and their current relationships",
