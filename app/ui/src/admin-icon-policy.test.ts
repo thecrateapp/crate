@@ -2930,6 +2930,11 @@ describe("Admin AI action running state", () => {
       "components/entities/EntityDescriptionEditor.tsx",
       "actionId={`${kind}s.description.generate`}",
     ],
+    ["components/entities/EntityRefinementAction.tsx", "actionId={actionId}"],
+    [
+      "components/entities/EntityRefinementDialog.tsx",
+      'kind="entity-refinement"',
+    ],
   ] as const;
 
   it.each(sites)("%s runs the thinking orb for %s", (path, marker) => {

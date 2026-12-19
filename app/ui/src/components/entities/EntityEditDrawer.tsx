@@ -17,6 +17,7 @@ import {
 } from "@/lib/entities-api";
 import { EntityCoverField } from "./EntityCoverField";
 import { EntityDescriptionEditor } from "./EntityDescriptionEditor";
+import { EntityRefinementAction } from "./EntityRefinementAction";
 
 type Props = {
   kind: EntityKind;
@@ -220,6 +221,9 @@ export function EntityEditDrawer({ kind, entity, readOnly = false, onClose, onSa
               {readOnly ? <p className="whitespace-pre-wrap text-sm">{entity.description || "No description"}</p> :
                 <EntityDescriptionEditor kind={kind} entity={entity} onSaved={onSaved} />}
             </section>
+
+            {/* Not behind readOnly: members need library.metadata.write only. */}
+            <EntityRefinementAction kind={kind} entity={entity} onApplied={onSaved} />
 
             {Boolean(entity.members?.length) && <section className="space-y-3 border-t border-border pt-4">
               <h3 className="font-display font-semibold">Artists</h3>
