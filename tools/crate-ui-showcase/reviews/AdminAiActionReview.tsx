@@ -26,8 +26,8 @@ import type { AiActionKind } from "../../../app/ui/src/lib/ai-actions";
 import "./admin-ai-action-review.css";
 
 /* Review scene for Admin AI action treatments. Diego approved D1 on
-   2026-12-03 (the glyph at rest, a thinking orb while the model works) and on
-   2026-12-19 moved it to the @yogesharc/thinking-orbs package, so D1 renders
+   2026-12-03 (a thinking orb while the model works) and on 2026-12-19 moved
+   it to the @yogesharc/thinking-orbs package with an idle orb at rest, so D1 renders
    the real AiThinkingOrb wrapper. A, B and C stay as the reviewed history; D2
    (a page-local cyan orb on the old library's engine) was retired with that
    package. Controls are the actual shared Button / ActionButton at the sizes
@@ -60,7 +60,7 @@ const CANDIDATES: { id: Candidate; title: string; summary: string }[] = [
     id: "d1",
     title: "Glyph + orb",
     summary:
-      "The white Solar glyph at rest, with no extra signal. While inferring, the glyph is replaced by a 20 px thinking orb in the library's own ink, whose state and variant are the action's verb.",
+      "A shared idle orb (idle, blink) at rest, replacing the white Solar glyph on 2026-12-19. While inferring it becomes a 20 px thinking orb in the library's own ink, whose state and variant are the action's verb.",
   },
 ];
 
@@ -83,15 +83,18 @@ function LibraryOrb({
   kind,
   size = 20,
   label,
+  running = true,
 }: {
   kind: AiActionKind;
   size?: 20 | 64;
   label: string;
+  running?: boolean;
 }) {
   const reduced = useContext(ReviewReducedMotion);
   return (
     <AiThinkingOrb
       kind={kind}
+      running={running}
       size={size}
       paused={reduced}
       label={label}
@@ -123,7 +126,7 @@ function AiFx({
   );
 }
 
-/** The control's glyph slot: the Solar glyph, and the orb for D1 while inferring. */
+/** The control's glyph slot: the Solar glyph for A–C; D1 wears the idle orb and swaps in the kind's orb while inferring. */
 function AiGlyph({
   candidate,
   state,
@@ -135,8 +138,10 @@ function AiGlyph({
   verb: AiActionKind;
   children: ReactNode;
 }) {
-  if (candidate === "d1" && isInferring(state))
-    return <LibraryOrb kind={verb} label="Working" />;
+  if (candidate === "d1")
+    return (
+      <LibraryOrb kind={verb} running={isInferring(state)} label="Working" />
+    );
   return <>{children}</>;
 }
 
@@ -525,13 +530,14 @@ export function AdminAiActionReview() {
             AI actions carry their own signal.
           </h1>
           <p className="m-0 max-w-3xl text-sm text-text-muted">
-            Diego approved D1 on 2026-12-03: the white Solar glyph at rest, and
-            a thinking orb while the model works, with no Crate tint. On
-            2026-12-19 the orb moved to the @yogesharc/thinking-orbs package; it
-            ships in Admin at 20 px in every AI action and at 64 px in the Infer
-            facets wait. A, B and C remain below as the reviewed history. Each
-            context places an ordinary action beside the AI one. Every
-            action&apos;s own orb is in the AI action orbs review.
+            Diego approved D1 on 2026-12-03: a thinking orb while the model
+            works, with no Crate tint. On 2026-12-19 the orb moved to the
+            @yogesharc/thinking-orbs package and the robot glyph at rest became
+            a shared idle orb (idle, blink). It ships in Admin at 20 px in every
+            AI action and at 64 px in the biography and Infer facets waits. A, B
+            and C remain below as the reviewed history. Each context places an
+            ordinary action beside the AI one. Every action&apos;s own orb is in
+            the AI action orbs review.
           </p>
           <FormField layout="inline" label="Reduce motion in this review">
             <Switch

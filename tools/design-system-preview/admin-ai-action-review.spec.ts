@@ -124,12 +124,10 @@ for (const [width, touch] of [
       const section = page.locator('[data-candidate-section="d1"]');
       await expect(section).toBeVisible();
       const header = section.locator('[data-review-context="header"]');
-      // D1 keeps the glyph at rest and runs the orb while inferring.
+      // D1 wears the idle orb at rest and runs the kind's orb while inferring.
       await expect(
-        header.locator(
-          '[data-review-state="idle"] [data-admin-ux="ai-thinking-orb"]',
-        ),
-      ).toHaveCount(0);
+        header.locator('[data-review-state="idle"] [data-ai-orb-phase="idle"]'),
+      ).toHaveCount(2);
       await expect(
         header.locator(
           '[data-review-state="inferring"] [data-admin-ux="ai-thinking-orb"][data-ai-orb-motion="live"]',

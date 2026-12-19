@@ -162,7 +162,7 @@ it("preserves album enrichment completion and refresh", async () => {
   expect(refreshed).toHaveBeenCalledOnce();
 });
 
-it("shows the searching orb while enrichment runs and the robot at rest", async () => {
+it("shows the searching orb while enrichment runs and the idle orb at rest", async () => {
   let finish!: (value: Awaited<ReturnType<typeof waitForTask>>) => void;
   vi.mocked(waitForTask).mockReturnValueOnce(
     new Promise((resolve) => {
@@ -171,8 +171,11 @@ it("shows the searching orb while enrichment runs and the robot at rest", async 
   );
   renderHeader(<AlbumHeader {...baseProps} canEditArtwork={false} canEnrich />);
   const idle = screen.getByRole("button", { name: "Enrich" });
-  expect(idle.querySelector('[data-admin-ux="album-enrich"]')).not.toBeNull();
-  expect(idle.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
+  // No robot glyph: the idle orb (idle, blink) is the control's resting glyph.
+  expect(idle.querySelector('[data-admin-ux="ai-bot"]')).toBeNull();
+  const idleOrb = idle.querySelector('[data-admin-ux="ai-thinking-orb"]');
+  expect(idleOrb).toHaveAttribute("data-ai-orb-state", "idle");
+  expect(idleOrb).toHaveAttribute("data-ai-orb-variant", "blink");
 
   await userEvent.click(idle);
   const running = await screen.findByRole("button", {
@@ -185,7 +188,9 @@ it("shows the searching orb while enrichment runs and the robot at rest", async 
   expect(
     running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
   ).toHaveAttribute("data-ai-orb-state", "searching");
-  expect(running.querySelector('[data-admin-ux="album-enrich"]')).toBeNull();
+  expect(
+    running.querySelectorAll('[data-admin-ux="ai-thinking-orb"]'),
+  ).toHaveLength(1);
 
   finish({ status: "completed" } as Awaited<ReturnType<typeof waitForTask>>);
   expect(await screen.findByRole("button", { name: "Enrich" })).toBeEnabled();

@@ -1,4 +1,4 @@
-import { Bot, Minus, TagHorizontal, Trash2 } from "@crate/ui/icons";
+import { Minus, TagHorizontal, Trash2 } from "@crate/ui/icons";
 import { ActionButton, ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { ActionIconButton } from "@crate/ui/primitives/ActionIconButton";
 import {
@@ -49,16 +49,15 @@ export function RawTagActions({
             style={inferringFacet ? AI_BUSY_CONTROL_STYLE : undefined}
             onClick={() => onClassify(tag)}
           >
-            {inferringFacet ? (
+            {canSuggest || inferringFacet ? (
               <AiThinkingOrb
                 kind="facet-inference"
+                running={inferringFacet}
                 label={`Inferring facet for ${tag.name}`}
               />
             ) : (
-              <TagHorizontal
-                aria-hidden="true"
-                className={canSuggest ? "size-4 text-white" : undefined}
-              />
+              // Setting a facet by hand runs no model, so it keeps its tag glyph.
+              <TagHorizontal aria-hidden="true" />
             )}
           </ActionButton>
           {canSuggest ? (
@@ -74,14 +73,11 @@ export function RawTagActions({
               style={inferringTaxonomy ? AI_BUSY_CONTROL_STYLE : undefined}
               onClick={() => onInfer(tag)}
             >
-              {inferringTaxonomy ? (
-                <AiThinkingOrb
-                  kind="taxonomy-inference"
-                  label={`Inferring taxonomy for ${tag.name}`}
-                />
-              ) : (
-                <Bot aria-hidden="true" className="size-4 text-white" />
-              )}
+              <AiThinkingOrb
+                kind="taxonomy-inference"
+                running={inferringTaxonomy}
+                label={`Inferring taxonomy for ${tag.name}`}
+              />
             </ActionButton>
           ) : null}
           <ActionButton

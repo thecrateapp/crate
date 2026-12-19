@@ -546,15 +546,14 @@ function GenreList() {
                       )
                     }
                   >
-                    {isBusy("infer") ? (
-                      <AiThinkingOrb
-                        actionId="genres.description.generate"
-                        kind="taxonomy-inference"
-                        label="Inferring taxonomy"
-                        decorative
-                        className="mr-2"
-                      />
-                    ) : null}
+                    <AiThinkingOrb
+                      actionId="genres.description.generate"
+                      kind="taxonomy-inference"
+                      running={isBusy("infer")}
+                      label="Inferring taxonomy"
+                      decorative
+                      className="mr-2"
+                    />
                     <MonoLabel as="span">
                       {isBusy("infer")
                         ? "Inferring taxonomy…"
@@ -594,14 +593,13 @@ function GenreList() {
                       )
                     }
                   >
-                    {isBusy("rebuild-proposal") ? (
-                      <AiThinkingOrb
-                        actionId="genres.taxonomy.propose"
-                        label="Building the taxonomy proposal"
-                        decorative
-                        className="mr-2"
-                      />
-                    ) : null}
+                    <AiThinkingOrb
+                      actionId="genres.taxonomy.propose"
+                      running={isBusy("rebuild-proposal")}
+                      label="Building the taxonomy proposal"
+                      decorative
+                      className="mr-2"
+                    />
                     <MonoLabel as="span">
                       {isBusy("rebuild-proposal")
                         ? "Building AI proposal…"

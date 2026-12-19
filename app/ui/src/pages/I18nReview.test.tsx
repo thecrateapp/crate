@@ -304,7 +304,9 @@ describe("I18nReview", () => {
     const draft = await screen.findByRole("button", {
       name: "Draft missing/stale with AI for es",
     });
-    expect(draft.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
+    expect(
+      draft.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+    ).toHaveAttribute("data-ai-orb-phase", "idle");
     await user.click(draft);
 
     await waitFor(() => expect(draft).toBeDisabled());
@@ -320,7 +322,7 @@ describe("I18nReview", () => {
     await waitFor(() =>
       expect(
         draft.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-      ).toBeNull(),
+      ).toHaveAttribute("data-ai-orb-phase", "idle"),
     );
   });
 

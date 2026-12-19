@@ -28,18 +28,18 @@ describe("AIButton", () => {
     expect(
       screen.getByRole("button", { name: /Generate/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button").querySelector("svg")).toHaveAttribute(
-      "data-admin-ux",
-      "ai-bot",
-    );
-    expect(screen.getByRole("button").querySelector("svg")).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
-    expect(screen.getByRole("button").querySelector("svg")).toHaveClass(
-      "size-4",
-      "scale-125",
-    );
+    // At rest the button wears the idle orb, not the robot glyph.
+    const orb = screen
+      .getByRole("button")
+      .querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(orb).toHaveAttribute("data-ai-orb-phase", "idle");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "idle");
+    expect(orb).toHaveAttribute("data-ai-orb-variant", "blink");
+    expect(orb?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(orb?.querySelector("svg")).toHaveAttribute("width", "20");
+    expect(
+      screen.getByRole("button").querySelector('[data-admin-ux="ai-bot"]'),
+    ).toBeNull();
   });
 
   it.each([
@@ -183,7 +183,7 @@ describe("AIButton", () => {
     expect(screen.getByRole("button")).toBe(button);
     expect(button).toBeEnabled();
     expect(button).not.toHaveAttribute("aria-busy");
-    expect(button.querySelector('[data-admin-ux="ai-bot"]')).not.toBeNull();
+    expect(button.querySelector('[data-ai-orb-phase="idle"]')).not.toBeNull();
     expect(button.querySelector('[data-slot="button-spinner"]')).toBeNull();
   });
 

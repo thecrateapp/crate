@@ -386,7 +386,10 @@ it.each([
       await user.type(screen.getByLabelText("Pasted text"), "2027-03-02 Sala");
     if (kind) await user.click(radio(method));
     const find = screen.getByRole("button", { name: "Find dates" });
-    expect(find.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
+    // A model method wears the idle orb at rest; local methods stay plain.
+    const rest = find.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    if (kind) expect(rest).toHaveAttribute("data-ai-orb-phase", "idle");
+    else expect(rest).toBeNull();
     await user.click(find);
     await waitFor(() => expect(find).toBeDisabled());
     const orb = find.querySelector('[data-admin-ux="ai-thinking-orb"]');
@@ -398,6 +401,7 @@ it.each([
     }
     expect(find).toHaveAttribute("aria-busy", "true");
     expect(find.style.opacity).toBe("1");
+    expect(orb).toHaveAttribute("data-ai-orb-phase", "running");
     expect(orb).toHaveAttribute("data-ai-orb-kind", kind);
   },
 );

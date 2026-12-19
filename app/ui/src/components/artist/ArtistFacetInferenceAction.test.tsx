@@ -44,15 +44,18 @@ beforeEach(() => {
   llm.actions = [];
 });
 
-it("keeps the tag glyph at rest and runs the searching orb while inferring", async () => {
+it("wears the idle orb at rest and runs the searching orb while inferring", async () => {
   const onClick = vi.fn();
   const { rerender } = render(<ArtistFacetInferenceAction onClick={onClick} />);
   const action = screen.getByRole("button", { name: "Infer facets" });
   expect(action).toHaveAttribute("data-size", "icon-lg");
-  expect(
-    action.querySelector('[data-admin-ux="artist-infer-facets"]'),
-  ).toBeInTheDocument();
-  expect(action.querySelector('[data-admin-ux="ai-thinking-orb"]')).toBeNull();
+  const idleOrb = action.querySelector('[data-admin-ux="ai-thinking-orb"]');
+  expect(idleOrb).toHaveAttribute("data-ai-orb-phase", "idle");
+  expect(idleOrb).toHaveAttribute("data-ai-orb-state", "idle");
+  expect(idleOrb).toHaveAttribute("data-ai-orb-variant", "blink");
+  // The idle orb is decorative and sized like the running one.
+  expect(idleOrb?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(idleOrb?.querySelector("svg")).toHaveAttribute("width", "20");
   await userEvent.click(action);
   expect(onClick).toHaveBeenCalledOnce();
 
@@ -71,9 +74,8 @@ it("keeps the tag glyph at rest and runs the searching orb while inferring", asy
   expect(svg).toHaveAttribute("aria-label", "Inferring facets");
   expect(svg).toHaveAttribute("width", "20");
   expect(svg).toHaveAttribute("height", "20");
-  expect(
-    running.querySelector('[data-admin-ux="artist-infer-facets"]'),
-  ).toBeNull();
+  expect(running.querySelectorAll('[data-admin-ux="ai-thinking-orb"]')).toHaveLength(1);
+  expect(orb).toHaveAttribute("data-ai-orb-phase", "running");
   expect(running.querySelector(".animate-spin")).toBeNull();
 });
 

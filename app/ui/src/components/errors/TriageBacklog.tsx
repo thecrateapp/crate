@@ -82,13 +82,12 @@ export function TriageBacklog({
         style={sending ? AI_BUSY_CONTROL_STYLE : undefined}
         onClick={() => void queue()}
       >
-        {sending ? (
-          <AiThinkingOrb
-            actionId={TRIAGE_ACTION}
-            label="Queuing issues for AI triage"
-            decorative
-          />
-        ) : null}
+        <AiThinkingOrb
+          actionId={TRIAGE_ACTION}
+          running={sending}
+          label="Queuing issues for AI triage"
+          decorative
+        />
         {sending ? "Queuing…" : `Triage backlog (${formatCount(count)})`}
       </Button>
       <p role="status" className="text-sm text-text-muted">

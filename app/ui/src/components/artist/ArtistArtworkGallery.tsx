@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { Button } from "@crate/ui/shadcn/button";
-import { Bot, ImagePlus, Loader2, Search, Trash2 } from "@crate/ui/icons";
+import { ImagePlus, Loader2, Search, Trash2 } from "@crate/ui/icons";
 import { ActionButton, ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { toast } from "sonner";
@@ -563,18 +563,11 @@ export function ArtistArtworkGallery({
                         style={pending ? AI_BUSY_CONTROL_STYLE : undefined}
                         onClick={() => void analyze(candidate)}
                       >
-                        {pending ? (
-                          <AiThinkingOrb
-                            kind="artwork-analysis"
-                            label={`Analyzing ${candidate.label}`}
-                          />
-                        ) : (
-                          <Bot
-                            data-admin-ux="artwork-ai-generate"
-                            aria-hidden="true"
-                            className="text-white"
-                          />
-                        )}
+                        <AiThinkingOrb
+                          kind="artwork-analysis"
+                          running={pending}
+                          label={`Analyzing ${candidate.label}`}
+                        />
                       </ActionButton>
                       <Button
                         size="sm"

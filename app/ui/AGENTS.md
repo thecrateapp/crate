@@ -152,22 +152,24 @@ retains its API with the common informative recipe. No local type/geometry overr
 Solar through `@crate/ui/icons` is the official icon set for Admin and Listen. New and newly
 reviewed glyph sites use that catalogue. Earlier registered Lucide sites remain bounded until
 migration in their owning groups; this is not a claim that all Admin glyphs have migrated.
-AIButton now uses the exact official Solar Bot Outline, with a16px layout slot scaled visually
-to20px, keeping button geometry. The catalogue carries the exact upstream Bot SVG because the
-installed Solar2.1.1 predates this newly added icon. Do not substitute Sparkles for AI actions.
+AI actions show no glyph: since 2026-12-19 they wear the shared idle orb (see AI action orbs
+below) and the Solar Bot robot is retired from AI controls. Do not substitute Sparkles or Bot
+for AI actions.
 Field captions use the shared uppercase recipe; mark non-label captions explicitly with
 `data-slot="form-field-label"`. Preserve case in values, badges, filters and helper copy.
 
 ## AI action orbs
 
-Diego approved the white Solar glyph at rest with a thinking orb while the model runs (2026-12-03)
-and switched the package to `@yogesharc/thinking-orbs` (2026-12-19). Every AI trigger shows it:
-use `AIButton` (it derives the orb from `actionId`) or render `AiThinkingOrb` while the action
-runs, with `AI_BUSY_CONTROL_STYLE` on the busy control. Only `components/ui/AiThinkingOrb.tsx`
+Diego approved a thinking orb while the model runs (2026-12-03), switched the package to
+`@yogesharc/thinking-orbs` and replaced the robot glyph at rest with the package idle orb
+(`idle`, `blink`, `AI_IDLE_ORB`) on 2026-12-19. Every AI trigger wears it, at rest and running:
+use `AIButton` (it derives the orb from `actionId`) or render
+`<AiThinkingOrb actionId=... running={busy} />` inside the control, with `AI_BUSY_CONTROL_STYLE`
+on the busy control. No AI control shows a Bot or tag glyph; the policy test enforces it. Only `components/ui/AiThinkingOrb.tsx`
 may import the library; `admin-icon-policy.test.ts` enforces that and the per-site coverage.
 The single source of truth is `src/lib/ai-actions.ts`: `AI_ACTION_KIND` maps a registered action id
 to a kind and `AI_KIND_ORB` maps a kind to its orb state and variant; a test reads
 `app/crate/ai/actions.py` so a new action cannot ship without a kind, a permission and an egress
 line. Pass `kind` only where one action id backs a different verb. 20 px for controls, 64 px for
-long waits in dialogs. The orb takes no Crate tint (it draws in `currentColor`, white on dark
+the long waits that have room (the biography research and facet inference dialogs). The orb takes no Crate tint (it draws in `currentColor`, white on dark
 Admin). The review is `Reviews/Admin/AI action orbs`.

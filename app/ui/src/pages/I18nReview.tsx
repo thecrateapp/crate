@@ -802,13 +802,12 @@ function OverviewSection({
                   void onDraftMissing(health.locale, health.sourceVersion);
                 }}
               >
-                {draftBusyLocale === health.locale ? (
-                  <AiThinkingOrb
-                    actionId="i18n.listen.draft"
-                    label={`Drafting ${health.locale} translations`}
-                    decorative
-                  />
-                ) : null}
+                <AiThinkingOrb
+                  actionId="i18n.listen.draft"
+                  running={draftBusyLocale === health.locale}
+                  label={`Drafting ${health.locale} translations`}
+                  decorative
+                />
                 Draft missing/stale with AI
               </Button>
             </article>

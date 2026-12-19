@@ -73,6 +73,16 @@ export const AI_KIND_ORB = {
 } as const satisfies Record<AiActionKind, OrbLook>;
 
 /**
+ * What every AI control shows at rest, in place of a glyph (Diego, 2026-12-19):
+ * the library's idle state with its blinking variant. One look for all kinds,
+ * so a control reads as AI before it runs and the running orb takes its place.
+ */
+export const AI_IDLE_ORB = {
+  state: "idle",
+  variant: "blink",
+} as const satisfies OrbLook;
+
+/**
  * Registered AI action ids and the orb kind each shows by default. A site
  * that runs one action for two different verbs passes its own `kind`.
  */
@@ -94,18 +104,18 @@ export const AI_ACTION_KIND: Record<string, AiActionKind> = {
   "ops.error.triage": "error-triage",
   "ops.error.investigate": "error-investigation",
   "smart_mix.transition.refine": "transition-refinement",
-  // Not registered in app/crate/ai/actions.py yet: the scene and label
-  // refinement tasks add them. Kept here so the orb is ready; the registry
-  // test lists them as the only ids allowed to be ahead of the backend.
+  // Scene and label refinement: registered in app/crate/ai/actions.py since
+  // 280a8cc70. A control for them lands with the refinement review UI.
   "scenes.refine": "entity-refinement",
   "labels.refine": "entity-refinement",
 };
 
-/** Ids that may appear here before the backend registers them. */
-export const AI_ACTION_KIND_AHEAD_OF_BACKEND: readonly string[] = [
-  "scenes.refine",
-  "labels.refine",
-];
+/**
+ * Ids that may be mapped here before the backend registers them. Empty while
+ * every mapped id is in app/crate/ai/actions.py; list a new id here first if
+ * Admin lands ahead of its backend, and the registry test will allow it.
+ */
+export const AI_ACTION_KIND_AHEAD_OF_BACKEND: readonly string[] = [];
 
 export function aiActionKind(actionId: string): AiActionKind | undefined {
   return AI_ACTION_KIND[actionId];

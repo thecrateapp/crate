@@ -201,11 +201,13 @@ export function ShowSourcePanel({
   disabled?: boolean;
 }) {
   const locked = disabled || source.busy || source.uncertain;
-  // Only the model methods call a registered AI action; OCR and parsing run locally.
-  const runningAction =
-    source.busy && source.method && isModelMethod(source.method)
+  // Only the model methods call a registered AI action; OCR and parsing run
+  // locally, so those leave Find dates a plain button.
+  const aiAction =
+    source.method && isModelMethod(source.method)
       ? MODEL_METHOD_ACTION[source.method]
       : null;
+  const runningAction = source.busy ? aiAction : null;
   return (
     <section
       aria-label="Import source"
@@ -304,9 +306,10 @@ export function ShowSourcePanel({
           style={runningAction ? AI_BUSY_CONTROL_STYLE : undefined}
           onClick={source.extract}
         >
-          {runningAction ? (
+          {aiAction ? (
             <AiThinkingOrb
-              actionId={runningAction}
+              actionId={aiAction}
+              running={runningAction !== null}
               label="Reading the source with AI"
               decorative
             />

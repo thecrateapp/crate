@@ -118,13 +118,12 @@ export function InvestigateAction({
         style={pending ? AI_BUSY_CONTROL_STYLE : undefined}
         onClick={() => void investigate()}
       >
-        {pending ? (
-          <AiThinkingOrb
-            actionId={INVESTIGATE_ACTION}
-            label="Investigating the issue"
-            decorative
-          />
-        ) : null}
+        <AiThinkingOrb
+          actionId={INVESTIGATE_ACTION}
+          running={pending}
+          label="Investigating the issue"
+          decorative
+        />
         {pending ? "Investigating…" : "Investigate"}
       </Button>
       <p role="status" className="text-sm text-text-muted">

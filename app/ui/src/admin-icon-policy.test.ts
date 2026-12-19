@@ -1554,11 +1554,6 @@ const approvedUx = new Map([
     "ArtistFacetInferenceDialog:artist-infer-facets-loading",
     ["@crate/ui/icons", "Loader2"],
   ],
-  ["ArtistBioResearchAction:artist-research-bio", ["@crate/ui/icons", "Bot"]],
-  [
-    "ArtistFacetInferenceAction:artist-infer-facets",
-    ["@crate/ui/icons", "TagHorizontal"],
-  ],
   ["ArtistArtworkGallery:artwork-upload", ["@crate/ui/icons", "ImagePlus"]],
   ["ArtistArtworkGallery:artwork-search", ["@crate/ui/icons", "Search"]],
   ["ArtistArtworkGallery:artwork-loading", ["@crate/ui/icons", "Loader2"]],
@@ -1567,7 +1562,6 @@ const approvedUx = new Map([
     "ArtistArtworkGallery:artwork-upload-loading",
     ["@crate/ui/icons", "Loader2"],
   ],
-  ["ArtistArtworkGallery:artwork-ai-generate", ["@crate/ui/icons", "Bot"]],
   ["ArtistArtworkGallery:artwork-ai-loading", ["@crate/ui/icons", "Loader2"]],
   ["TrackTable:track-sync-lyrics", ["@crate/ui/icons", "AlignLeft"]],
   ["TrackTable:track-move-search-loading", ["@crate/ui/icons", "Loader2"]],
@@ -1575,7 +1569,6 @@ const approvedUx = new Map([
   ["TrackTable:track-download", ["@crate/ui/icons", "Download"]],
   ["TidalAlbumCard:album-acquire-tidal", ["@crate/ui/icons", "Download"]],
   ["TagEditor:album-save-tags", ["@crate/ui/icons", "Save"]],
-  ["AlbumHeader:album-enrich", ["@crate/ui/icons", "Bot"]],
   ["AlbumHeader:album-download", ["@crate/ui/icons", "Download"]],
   ["AlbumHeader:album-sync-lyrics", ["@crate/ui/icons", "AlignLeft"]],
   ["AlbumHeader:album-write-metadata", ["@crate/ui/icons", "Save"]],
@@ -1755,7 +1748,6 @@ const approvedUx = new Map([
   ["SearchBar:search-field", ["lucide-react", "Search"]],
   ["SearchBar:search-loading", ["lucide-react", "Loader2"]],
   ["SearchBar:search-clear", ["lucide-react", "X"]],
-  ["AIButton:ai-bot", ["@crate/ui/icons", "Bot"]],
   [
     "CommandPalette:palette-close",
     ["@crate/ui/shadcn/overlay-close-button", "OverlayCloseButton"],
@@ -2583,19 +2575,6 @@ describe("Admin icon retirement policy — migrated Admin surfaces", () => {
       expect(violations(new Map([[file, source]]), entries)).toHaveLength(1);
     }
   });
-  it("does not extend an Album glyph approval to another symbol or duplicate site", () => {
-    const path = "app/ui/src/components/album/AlbumHeader.tsx";
-    for (const source of [
-      'import {Search} from "@crate/ui/icons"; const view=<Search data-admin-ux="album-enrich"/>;',
-      'import {Bot} from "@crate/ui/icons"; const view=<><Bot data-admin-ux="album-enrich"/><Bot data-admin-ux="album-enrich"/></>;',
-    ])
-      expect(
-        violations(
-          new Map([[path, source]]),
-          analyzeSource(path, source).entries,
-        ),
-      ).toHaveLength(1);
-  });
   it("rejects unnamed or duplicated local composition controls instead of hiding dynamic entries", () => {
     const path = "app/ui/src/components/artist/HeroCompositionCanvas.tsx";
     for (const source of [
@@ -2943,7 +2922,7 @@ describe("Admin AI action running state", () => {
       "actionId={INVESTIGATE_ACTION}",
     ],
     ["components/errors/TriageBacklog.tsx", "actionId={TRIAGE_ACTION}"],
-    ["components/shows/ShowSourcePanel.tsx", "actionId={runningAction}"],
+    ["components/shows/ShowSourcePanel.tsx", "actionId={aiAction}"],
     ["pages/Genres.tsx", 'actionId="genres.description.generate"'],
     ["pages/Genres.tsx", 'actionId="genres.taxonomy.propose"'],
     ["pages/PlaylistEditor.tsx", 'actionId="playlists.description.generate"'],
@@ -2956,6 +2935,10 @@ describe("Admin AI action running state", () => {
   it.each(sites)("%s runs the thinking orb for %s", (path, marker) => {
     const source = readFileSync(resolve(process.cwd(), "src", path), "utf8");
     expect(source).toContain(marker);
+    // One element serves rest and run: running={...} swaps idle for the kind's
+    // orb. AIButton does it itself; the 64 px dialog waits mount only while running.
+    if (!source.includes("<AIButton") && !source.includes("size={64}"))
+      expect(source).toMatch(/running=\{/);
     expect(source).toMatch(
       /from "@\/components\/ui\/(AiThinkingOrb|AIButton)"/,
     );
@@ -3014,6 +2997,18 @@ describe("Admin AI action running state", () => {
     );
     expect(draft).toContain("<AiThinkingOrb");
     expect(draft).not.toContain("Loader2");
+  });
+
+  it("retires the robot glyph: AI controls wear the idle orb at rest", () => {
+    const root = resolve(process.cwd(), "src");
+    const robots = productionTsx(root)
+      .filter((path) => /\bBot\b/.test(readFileSync(path, "utf8")))
+      .map((path) => path.split("/src/")[1]);
+    expect(robots).toEqual([]);
+    for (const [path] of sites)
+      expect(readFileSync(resolve(root, path), "utf8"), path).not.toContain(
+        'data-admin-ux="ai-bot"',
+      );
   });
 
   it("keeps the thinking-orbs library behind the single Admin wrapper", () => {

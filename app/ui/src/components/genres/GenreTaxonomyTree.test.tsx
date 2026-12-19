@@ -533,7 +533,7 @@ describe("GenreTaxonomyTree", () => {
     expect(enrichButton).not.toHaveAttribute("aria-busy");
     expect(
       enrichButton.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-    ).toBeNull();
+    ).toHaveAttribute("data-ai-orb-state", "idle");
     expect(
       screen.getByText("Enrichment proposal ready to review"),
     ).toBeVisible();

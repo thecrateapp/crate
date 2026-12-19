@@ -6,6 +6,7 @@ import { featureSends } from "@/lib/ai-models";
 import {
   AI_ACTION_KIND,
   AI_ACTION_KIND_AHEAD_OF_BACKEND,
+  AI_IDLE_ORB,
   AI_KIND_ORB,
   aiActionKind,
   aiOrbLook,
@@ -40,7 +41,7 @@ describe("AI action orb map", () => {
     for (const id of extra)
       expect(AI_ACTION_KIND_AHEAD_OF_BACKEND, id).toContain(id);
     for (const id of AI_ACTION_KIND_AHEAD_OF_BACKEND)
-      expect(AI_ACTION_KIND[id]).toBe("entity-refinement");
+      expect(AI_ACTION_KIND[id], id).toBeDefined();
   });
 
   it("gates every registered id on a permission and describes what it sends", () => {
@@ -63,12 +64,20 @@ describe("AI action orb map", () => {
     expect(new Set(looks).size).toBe(kinds.length);
   });
 
+  it("keeps one idle orb for every control, apart from every running look", () => {
+    expect(AI_IDLE_ORB).toEqual({ state: "idle", variant: "blink" });
+    for (const kind of Object.keys(AI_KIND_ORB) as AiActionKind[])
+      expect(aiOrbLook(kind).state, kind).not.toBe("idle");
+  });
+
   it("uses only kinds that exist", () => {
     for (const kind of Object.values(AI_ACTION_KIND))
       expect(AI_KIND_ORB[kind]).toBeDefined();
   });
 
   it("gives scene and label refinement the entity-refinement kind", () => {
+    expect(backendIds).toContain("scenes.refine");
+    expect(backendIds).toContain("labels.refine");
     expect(aiActionKind("scenes.refine")).toBe("entity-refinement");
     expect(aiActionKind("labels.refine")).toBe("entity-refinement");
     expect(aiOrbLook("entity-refinement")).toEqual({

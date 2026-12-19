@@ -118,6 +118,60 @@ describe("AiThinkingOrb", () => {
     );
   });
 
+  it("wears the shared idle orb at rest, decorative, at the control's size and white", () => {
+    render(
+      <AiThinkingOrb
+        actionId="artists.facets.infer"
+        running={false}
+        label="Inferring facets"
+      />,
+    );
+    expect(orbProps).toHaveBeenLastCalledWith({
+      state: "idle",
+      variant: "blink",
+      size: 20,
+      paused: false,
+      label: undefined,
+      className: "size-(--ai-orb-size) shrink-0",
+    });
+    // Idle is the same for every kind and never names itself to assistive tech.
+    expect(screen.queryByRole("img")).toBeNull();
+    const host = document.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(host).toHaveAttribute("data-ai-orb-phase", "idle");
+    expect(host).toHaveAttribute("data-ai-orb-state", "idle");
+    expect(host).toHaveAttribute("data-ai-orb-variant", "blink");
+    expect(host).not.toHaveAttribute("data-ai-orb-kind");
+    expect(host).toHaveClass("text-white", "shrink-0");
+  });
+
+  it("renders the idle orb without an action or kind", () => {
+    render(<AiThinkingOrb running={false} label="Anything" />);
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ state: "idle", variant: "blink" }),
+    );
+  });
+
+  it("freezes the idle orb under reduced motion like the running ones", () => {
+    const os = stubOsReducedMotion(false);
+    render(<AiThinkingOrb running={false} label="Anything" />);
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: false }),
+    );
+    act(() => {
+      setUiPreferences({ motion: "reduced" });
+    });
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: true }),
+    );
+    act(() => {
+      setUiPreferences({ motion: "system" });
+    });
+    act(() => os.set(true));
+    expect(orbProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paused: true }),
+    );
+  });
+
   it("stays out of the accessibility tree and renders at 64 px for long waits", () => {
     render(
       <AiThinkingOrb

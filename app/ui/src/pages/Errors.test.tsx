@@ -544,9 +544,13 @@ describe("Errors", () => {
     expect(
       screen.getByText("42 open issues have no AI triage of the latest event."),
     ).toBeInTheDocument();
-    expect(
-      backlogButton()!.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-    ).toBeNull();
+    // At rest the button wears the shared idle orb (idle, blink).
+    const idle = backlogButton()!.querySelector(
+      '[data-admin-ux="ai-thinking-orb"]',
+    );
+    expect(idle).toHaveAttribute("data-ai-orb-phase", "idle");
+    expect(idle).toHaveAttribute("data-ai-orb-state", "idle");
+    expect(idle).toHaveAttribute("data-ai-orb-variant", "blink");
     await userEvent.click(backlogButton()!);
 
     expect(apiMock).toHaveBeenCalledWith(
@@ -591,7 +595,7 @@ describe("Errors", () => {
     await waitFor(() =>
       expect(
         backlogButton()!.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-      ).toBeNull(),
+      ).toHaveAttribute("data-ai-orb-phase", "idle"),
     );
   });
 

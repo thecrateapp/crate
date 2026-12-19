@@ -674,7 +674,7 @@ backend requests. See `docs/technical/evidence/observability/pr1a-checkpoint-2.m
 
 `Reviews/Admin/AI action orbs` and `review-admin-ai-action-orbs.html` share
 AdminAiActionOrbsReview. The scene renders the real Admin `AiThinkingOrb` and the state/variant
-map in `app/ui/src/lib/ai-actions.ts` for every AI action kind: idle (white Solar robot) and
+map in `app/ui/src/lib/ai-actions.ts` for every AI action kind: idle (the shared idle orb, idle/blink) and
 running at 20 px inside the shared lg Button, running at 64 px, and the frozen reduced-motion
 frame, with the action ids each kind covers. Admin-local, so no catalogue entry or hash is
 needed. Browser checks: `admin-ai-action-orbs-review.spec.ts`, both hosts. Baselines come from CI.

@@ -28,6 +28,8 @@ export const AI_ACTION_PERMISSIONS: Record<string, string> = {
   "artwork.hero.analyze": "library.metadata.write",
   "artists.bio.research": "library.metadata.write",
   "artists.facets.infer": "library.metadata.write",
+  "scenes.refine": "library.metadata.write",
+  "labels.refine": "library.metadata.write",
   "scenes.description.generate": "curation.genres.write",
   "labels.description.generate": "curation.genres.write",
   "genres.description.generate": "curation.genres.write",

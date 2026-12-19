@@ -119,6 +119,8 @@ describe("ArtistBioResearchDialog", () => {
     expect(host).toHaveAttribute("data-ai-orb-kind", "biography-research");
     expect(host).toHaveAttribute("data-ai-orb-state", "reasoning");
     expect(host).toHaveAttribute("data-ai-orb-variant", "default");
+    // The research can wait up to 10 minutes, so it gets the 64 px orb.
+    expect(orb).toHaveAttribute("width", "64");
     expect(
       document.querySelector('[data-admin-ux="bio-research-loading"]'),
     ).toBeNull();

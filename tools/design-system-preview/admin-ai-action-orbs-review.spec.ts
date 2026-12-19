@@ -44,13 +44,22 @@ for (const [width, touch] of [
         }),
       );
       expect(new Set(looks).size).toBe(KINDS);
-      // Idle keeps the robot, running replaces it, reduced motion holds a frame.
-      await expect(
-        page.locator('[data-matrix-cell="idle"] [data-admin-ux="ai-bot"]'),
-      ).toHaveCount(KINDS);
+      // Idle is one shared idle/blink orb, no robot anywhere, running swaps in
+      // the kind's orb, and reduced motion holds a frame.
+      await expect(page.locator('[data-admin-ux="ai-bot"]')).toHaveCount(0);
       await expect(
         page.locator(
-          '[data-matrix-cell="running-20"] [data-admin-ux="ai-bot"]',
+          '[data-matrix-cell="idle"] [data-ai-orb-phase="idle"][data-ai-orb-state="idle"][data-ai-orb-variant="blink"]',
+        ),
+      ).toHaveCount(KINDS);
+      const idleBox = await page
+        .locator('[data-matrix-cell="idle"] svg')
+        .first()
+        .evaluate((node) => node.clientWidth);
+      expect(idleBox).toBe(20);
+      await expect(
+        page.locator(
+          '[data-matrix-cell="running-20"] [data-ai-orb-phase="idle"]',
         ),
       ).toHaveCount(0);
       await expect(

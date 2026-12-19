@@ -4,7 +4,12 @@ import {
   getUiPreferences,
   subscribeUiPreferences,
 } from "@crate/ui/lib/interface-preferences";
-import { aiActionKind, aiOrbLook, type AiActionKind } from "@/lib/ai-actions";
+import {
+  AI_IDLE_ORB,
+  aiActionKind,
+  aiOrbLook,
+  type AiActionKind,
+} from "@/lib/ai-actions";
 import { cn } from "@crate/ui/lib/cn";
 
 export { type AiActionKind } from "@/lib/ai-actions";
@@ -51,20 +56,21 @@ export function useAiOrbMotionReduced(): boolean {
 }
 
 /**
- * The approved running state for Admin AI actions (Diego, 2026-12-03, D1;
- * package switched to @yogesharc/thinking-orbs on 2026-12-19): the action
- * keeps its white Solar glyph at rest and shows this orb while the model
- * works. The look comes from the action kind (see `@/lib/ai-actions`). The
- * orb draws in `currentColor`; Admin's V3 identity is dark-only, so it
- * defaults to white like the glyph it replaces and takes no Crate tint.
+ * The orb every Admin AI control wears (Diego, 2026-12-03, D1; package
+ * switched to @yogesharc/thinking-orbs on 2026-12-19; the robot glyph retired
+ * for an idle orb on 2026-12-19). At rest (`running={false}`) it is the shared
+ * idle orb (idle, blink); while the model works it is the look of the action's
+ * kind (see `@/lib/ai-actions`). The orb draws in `currentColor`; Admin's V3
+ * identity is dark-only, so it defaults to white and takes no Crate tint.
  * Crate's own reduced-motion preference and the OS preference both freeze it
- * on one frame.
+ * on one frame, idle or running.
  */
 export function AiThinkingOrb({
   kind,
   actionId,
   label,
   decorative = false,
+  running = true,
   size = 20,
   paused,
   className,
@@ -77,6 +83,11 @@ export function AiThinkingOrb({
   label: string;
   /** Hide it from assistive tech when the control's own text names the work. */
   decorative?: boolean;
+  /**
+   * False shows the shared idle orb (idle, blink) that every AI control wears
+   * at rest. It is always decorative: the control's own name says what it does.
+   */
+  running?: boolean;
   /** Pixels; 20 for controls, 64 for long waits in dialogs. */
   size?: number;
   /** Force the frozen frame; reduced-motion preferences always freeze it. */
@@ -85,12 +96,13 @@ export function AiThinkingOrb({
 }) {
   const reduced = useAiOrbMotionReduced();
   const resolved = kind ?? (actionId ? aiActionKind(actionId) : undefined);
-  if (!resolved) return null;
-  const look = aiOrbLook(resolved);
+  if (running && !resolved) return null;
+  const look = running && resolved ? aiOrbLook(resolved) : AI_IDLE_ORB;
   return (
     <span
       data-admin-ux="ai-thinking-orb"
-      data-ai-orb-kind={resolved}
+      data-ai-orb-phase={running ? "running" : "idle"}
+      data-ai-orb-kind={running ? resolved : undefined}
       data-ai-orb-state={look.state}
       data-ai-orb-variant={look.variant}
       data-ai-orb-motion={paused || reduced ? "static" : "live"}
@@ -105,7 +117,7 @@ export function AiThinkingOrb({
         className="size-(--ai-orb-size) shrink-0"
         paused={paused || reduced}
         // Without a label the library marks the svg aria-hidden itself.
-        label={decorative ? undefined : label}
+        label={decorative || !running ? undefined : label}
       />
     </span>
   );

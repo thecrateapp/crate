@@ -1,5 +1,4 @@
 import { type ComponentProps } from "react";
-import { Bot, CRATE_ICON_SIZE } from "@crate/ui/icons";
 import { Button } from "@crate/ui/shadcn/button";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 import type { AiActionKind } from "@/lib/ai-actions";
@@ -43,21 +42,13 @@ export function AIButton({
       className={className}
       loading={false}
     >
-      {loading ? (
-        <AiThinkingOrb
-          actionId={actionId}
-          kind={kind}
-          label="Generating with AI"
-          decorative
-        />
-      ) : (
-        <Bot
-          data-admin-ux="ai-bot"
-          aria-hidden="true"
-          size={CRATE_ICON_SIZE.sm}
-          className="size-4 shrink-0 scale-125 text-white"
-        />
-      )}
+      <AiThinkingOrb
+        actionId={actionId}
+        kind={kind}
+        running={loading}
+        label="Generating with AI"
+        decorative
+      />
       {children}
     </Button>
   );

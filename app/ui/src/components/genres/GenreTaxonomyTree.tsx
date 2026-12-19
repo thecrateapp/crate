@@ -29,7 +29,7 @@ import { waitForTask } from "@/lib/tasks";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { GenrePill } from "@crate/ui/domain/genres/GenrePill";
-import { Bot, ChevronRight } from "@crate/ui/icons";
+import { ChevronRight } from "@crate/ui/icons";
 import { ActionButton } from "@crate/ui/primitives/ActionGroup";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { Button } from "@crate/ui/shadcn/button";
@@ -566,14 +566,11 @@ function NodeDetailPanel({
             onClick={inferNodeProposal}
             disabled={savingKey !== null && savingKey !== "proposal"}
           >
-            {savingKey === "proposal" ? (
-              <AiThinkingOrb
-                kind="taxonomy-node-enrichment"
-                label="Enriching genre with AI"
-              />
-            ) : (
-              <Bot aria-hidden="true" className="text-white" />
-            )}
+            <AiThinkingOrb
+              kind="taxonomy-node-enrichment"
+              running={savingKey === "proposal"}
+              label="Enriching genre with AI"
+            />
           </ActionIconButton>
         ) : null}
         {canCreatePlaylists && !empty ? (

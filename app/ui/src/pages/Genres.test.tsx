@@ -537,7 +537,7 @@ describe("Genres page", () => {
       const idle = screen.getByRole("menuitem", { name: idleName });
       expect(
         idle.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-      ).toBeNull();
+      ).toHaveAttribute("data-ai-orb-phase", "idle");
       await user.click(idle);
 
       await user.keyboard("{Escape}");
@@ -857,10 +857,11 @@ describe("Genres page", () => {
 
       renderGenreList("/genres?view=tags");
       const idle = screen.getByRole("button", { name: idleName });
-      expect(idle.querySelector("svg")).not.toBeNull();
-      expect(
-        idle.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-      ).toBeNull();
+      // At rest the control wears the idle orb, not a robot or tag glyph.
+      const idleOrb = idle.querySelector('[data-admin-ux="ai-thinking-orb"]');
+      expect(idleOrb).toHaveAttribute("data-ai-orb-state", "idle");
+      expect(idleOrb).toHaveAttribute("data-ai-orb-variant", "blink");
+      expect(idle.querySelectorAll("svg")).toHaveLength(1);
       await user.click(idle);
 
       const running = await screen.findByRole("button", { name: runningName });

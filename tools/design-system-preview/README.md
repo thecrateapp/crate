@@ -935,7 +935,7 @@ inferring and disabled states in the artist header, a dense genre-tag row and th
 beside ordinary actions, plus a live context where AI actions simulate a 3 s inference. The effect
 is review-only CSS in `../crate-ui-showcase/reviews/admin-ai-action-review.css`; no production
 component changes until a direction is approved. The page has a review-local reduced-motion switch.
-D1 (the glyph at rest, a thinking orb while inferring) is approved and renders the real Admin
+D1 (the idle orb at rest, a running orb while inferring) is approved and renders the real Admin
 `AiThinkingOrb` wrapper around the `@yogesharc/thinking-orbs` package (switched from the earlier
 `thinking-orbs` on 2026-12-19, which also retired the D2 page-local `CrateOrb` prototype and the
 root `thinking-orbs` devDependency). The orb draws in `currentColor`, so there is no Crate tint.
@@ -945,9 +945,8 @@ root `thinking-orbs` devDependency). The orb draws in `currentColor`, so there i
 Open <http://127.0.0.1:5186/review-admin-ai-action-orbs.html> (Storybook: `Reviews/Admin/AI action
 orbs`). Every AI action kind with its orb state and variant, idle and running at 20 px inside the
 shared lg Button, running at 64 px for long waits, and the reduced-motion frame, plus the action ids
-each kind covers. The rows come from `app/ui/src/lib/ai-actions.ts` (the single source of truth;
+each kind covers. Idle is the shared idle orb (idle, blink) in the same control. The rows come from `app/ui/src/lib/ai-actions.ts` (the single source of truth;
 a pairing change is one line there) and the orbs are the real `AiThinkingOrb`, so the page cannot
-drift from Admin. `scenes.refine` and `labels.refine` are marked "backend pending" until their
-registry entries land. The page has a review-local reduced-motion switch and issues no backend
+drift from Admin. The page has a review-local reduced-motion switch and issues no backend
 requests. Browser checks: `admin-ai-action-orbs-review.spec.ts`, both hosts at 390/1440 px; the PNG
 baselines come from CI only.

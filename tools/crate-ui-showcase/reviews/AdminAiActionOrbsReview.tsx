@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Bot, CRATE_ICON_SIZE } from "@crate/ui/icons";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
@@ -11,7 +10,6 @@ import {
 } from "../../../app/ui/src/components/ui/AiThinkingOrb";
 import {
   AI_ACTION_KIND,
-  AI_ACTION_KIND_AHEAD_OF_BACKEND,
   AI_KIND_ORB,
   type AiActionKind,
 } from "../../../app/ui/src/lib/ai-actions";
@@ -50,14 +48,23 @@ const actionsOf = (kind: AiActionKind) =>
     .filter(([, value]) => value === kind)
     .map(([id]) => id);
 
-function IdleButton({ label }: { label: string }) {
+function IdleButton({
+  kind,
+  label,
+  paused,
+}: {
+  kind: AiActionKind;
+  label: string;
+  paused: boolean;
+}) {
   return (
     <Button size="lg" variant="default" data-matrix-control="idle">
-      <Bot
-        data-admin-ux="ai-bot"
-        aria-hidden="true"
-        size={CRATE_ICON_SIZE.sm}
-        className="size-4 shrink-0 scale-125 text-white"
+      <AiThinkingOrb
+        kind={kind}
+        running={false}
+        label={label}
+        paused={paused}
+        decorative
       />
       {label}
     </Button>
@@ -112,15 +119,12 @@ function KindRow({ kind, paused }: { kind: AiActionKind; paused: boolean }) {
           {actions.map((id) => (
             <li key={id} className="flex flex-wrap items-center gap-2">
               <code>{id}</code>
-              {AI_ACTION_KIND_AHEAD_OF_BACKEND.includes(id) ? (
-                <InfoBadge tone="neutral">backend pending</InfoBadge>
-              ) : null}
             </li>
           ))}
         </ul>
       </td>
       <td className="p-3" data-matrix-cell="idle">
-        <IdleButton label={label} />
+        <IdleButton kind={kind} label={label} paused={paused} />
       </td>
       <td className="p-3" data-matrix-cell="running-20">
         <RunningButton kind={kind} label={label} paused={paused} />
@@ -159,9 +163,10 @@ export function AdminAiActionOrbsReview() {
         </h1>
         <p className="m-0 max-w-3xl text-sm text-text-muted">
           Each kind of AI work maps to one thinking-orbs state and variant, so
-          two different actions never read the same. At rest the control keeps
-          its white Solar robot; while the model works the robot is replaced by
-          the orb, with no Crate tint. Buttons use 20 px; long waits in dialogs
+          two different actions never read the same. At rest every AI control
+          wears the same idle orb (idle, blink) in place of a glyph; while the
+          model works it becomes the kind&apos;s orb, with no Crate tint.
+          Buttons use 20 px; the long waits in the biography and facet dialogs
           use 64 px. The Idle, Waiting and Retrying states are never used for
           running work. Confirm or change any pairing and it is a one-line edit
           in app/ui/src/lib/ai-actions.ts.
