@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { FacetPillRow } from "@crate/ui/domain/genres/FacetPill";
 import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
-import { CRATE_ICON_SIZE, Play, Share2, Tag } from "@crate/ui/icons";
+import { CRATE_ICON_SIZE, Play, Radio, Share2, Tag } from "@crate/ui/icons";
 import { useIsDesktop } from "@crate/ui/lib/use-breakpoint";
 
 import { AlbumCard } from "@/components/cards/AlbumCard";
@@ -53,9 +53,18 @@ function FacetActionBar({
       }
       primaryActions={[
         {
-          key: "radio",
+          key: "play",
           label: t("player.play"),
           icon: <Play size={CRATE_ICON_SIZE.md} fill="currentColor" />,
+          onClick: () => void actions.playMembers(),
+          loading: actions.startingPlay,
+          ariaLabel: t("facet.actions.play", { kind }),
+        },
+        {
+          key: "radio",
+          label: t("radio.title"),
+          icon: <Radio size={CRATE_ICON_SIZE.md} />,
+          tone: "neutral" as const,
           onClick: () => void actions.playRadio(),
           loading: actions.startingRadio,
           ariaLabel: t("facet.actions.playRadio", { kind }),

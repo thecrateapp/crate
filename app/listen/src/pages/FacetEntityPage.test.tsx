@@ -215,9 +215,13 @@ describe("FacetEntityPage", () => {
       screen.getByRole("heading", { level: 1, name: "Madchester" }),
     ).toBeInTheDocument();
     expect(screen.getByText("23 artists")).toBeInTheDocument();
+    // Play queues the members; the radio is its own button beside it.
+    expect(
+      screen.getByRole("button", { name: "Play scene" }),
+    ).toHaveTextContent("Play");
     expect(
       screen.getByRole("button", { name: "Play scene radio" }),
-    ).toHaveTextContent("Play");
+    ).toHaveTextContent("Radio");
     expect(
       document.querySelector('[data-slot="facet-pill-row"]'),
     ).not.toBeNull();

@@ -28,15 +28,25 @@ for (const host of ["storybook", "standalone"] as const)
       const meta = page.getByTestId("page-hero-meta");
       await expect(meta).toHaveText("23 artists");
 
-      // One primary action: Play starts the facet radio.
+      // Play queues the members; Radio is its own action beside it.
       const play = page.getByRole("button", {
-        name: "Play scene radio",
+        name: "Play scene",
         exact: true,
       });
       await expect(play).toBeVisible();
       await expect(play).toHaveText("Play");
+      const radio = page.getByRole("button", {
+        name: "Play scene radio",
+        exact: true,
+      });
+      await expect(radio).toBeVisible();
+      await expect(radio).toHaveText("Radio");
       await expect(page.getByRole("button", { name: /radio/i })).toHaveCount(1);
       await play.click();
+      await expect(page.getByLabel("Fixture event")).toHaveText(
+        "Madchester play requested",
+      );
+      await radio.click();
       await expect(page.getByLabel("Fixture event")).toHaveText(
         "Madchester radio requested",
       );

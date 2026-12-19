@@ -2,6 +2,7 @@ import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ItemActionMenuEntry } from "@/components/actions/ItemActionMenu";
+import { api } from "@/lib/api";
 import { startShapedRadio } from "@/lib/radio";
 import { openShareSheet } from "@/lib/social-share";
 import {
@@ -19,6 +20,10 @@ const notify = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/radio", () => ({ startShapedRadio: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
 vi.mock("@crate/ui/lib/notify", () => ({ notify }));
 vi.mock("@/lib/social-share", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/social-share")>()),
@@ -60,10 +65,60 @@ describe("useFacetPageActions", () => {
   beforeEach(() => {
     viewportState.isDesktop = false;
     vi.mocked(startShapedRadio).mockReset();
+    vi.mocked(api).mockReset();
     vi.mocked(openShareSheet).mockClear();
     notify.info.mockReset();
     notify.error.mockReset();
     notify.success.mockReset();
+  });
+
+  it("plays the members' tracks, not a radio, under the page name", async () => {
+    vi.mocked(api).mockResolvedValue({
+      items: [
+        { track_id: 11, title: "One", artist: "Alpha", album: "Debut" },
+        { track_id: 12, title: "Two", artist: "Beta", album: "Second" },
+      ],
+    });
+    const { result, playerActionsValue } = renderActions({
+      kind: "label",
+      slug: "factory-records",
+      name: "Factory Records",
+      imageUrl: null,
+    });
+
+    await act(() => actions(result).playMembers());
+
+    expect(api).toHaveBeenCalledWith("/api/labels/factory-records/tracks");
+    const [tracks, startIndex, source] = vi.mocked(playerActionsValue.playAll)
+      .mock.calls[0] ?? [[], -1, null];
+    expect(tracks.map((track) => track.title)).toEqual(["One", "Two"]);
+    expect(startIndex).toBe(0);
+    expect(source).toEqual({ type: "queue", name: "Factory Records" });
+    expect(startShapedRadio).not.toHaveBeenCalled();
+    expect(actions(result).startingPlay).toBe(false);
+  });
+
+  it("tells the listener when the page has no playable tracks", async () => {
+    vi.mocked(api).mockResolvedValue({ items: [] });
+    const { result, playerActionsValue } = renderActions();
+
+    await act(() => actions(result).playMembers());
+
+    expect(notify.info).toHaveBeenCalledWith(
+      "This scene has no playable tracks yet",
+    );
+    expect(playerActionsValue.playAll).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed play and lets the listener retry", async () => {
+    vi.mocked(api).mockRejectedValue(new Error("boom"));
+    const { result, playerActionsValue } = renderActions();
+
+    await act(() => actions(result).playMembers());
+
+    expect(notify.error).toHaveBeenCalledWith("Failed to play scene");
+    expect(playerActionsValue.playAll).not.toHaveBeenCalled();
+    expect(actions(result).startingPlay).toBe(false);
   });
 
   it("starts the facet radio for the kind and slug and plays it", async () => {

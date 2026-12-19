@@ -7,8 +7,10 @@ import { Copy, Share2 } from "@crate/ui/icons";
 import { type ItemActionMenuEntry } from "@/components/actions/ItemActionMenu";
 import { action } from "@/components/actions/shared";
 import { usePlayerActions } from "@/contexts/PlayerContext";
+import { api } from "@/lib/api";
 import { facetPagePath } from "@/lib/facet-routes";
 import { startShapedRadio } from "@/lib/radio";
+import { toRadioTrack, type RadioTrackPayload } from "@/lib/radio-model";
 import { publicShareUrl } from "@/lib/share-url";
 import { openShareSheet } from "@/lib/social-share";
 
@@ -30,6 +32,28 @@ export function useFacetPageActions({
   const isDesktop = useIsDesktop();
   const { playAll } = usePlayerActions();
   const [startingRadio, setStartingRadio] = useState(false);
+  const [startingPlay, setStartingPlay] = useState(false);
+
+  // Play queues the page's own artists, best tracks first; the radio is the
+  // separate action that goes beyond them.
+  const playMembers = useCallback(async () => {
+    if (!slug || startingPlay) return;
+    setStartingPlay(true);
+    try {
+      const { items } = await api<{ items: RadioTrackPayload[] }>(
+        `/api/${kind}s/${encodeURIComponent(slug)}/tracks`,
+      );
+      if (!items.length) {
+        notify.info(t("facet.toasts.playUnavailable", { kind }));
+        return;
+      }
+      playAll(items.map(toRadioTrack), 0, { type: "queue", name });
+    } catch {
+      notify.error(t("facet.toasts.playFailed", { kind }));
+    } finally {
+      setStartingPlay(false);
+    }
+  }, [kind, name, playAll, slug, startingPlay, t]);
 
   const playRadio = useCallback(async () => {
     if (!slug || startingRadio) return;
@@ -98,5 +122,12 @@ export function useFacetPageActions({
     [copyLink, isDesktop, kind, share, t],
   );
 
-  return { startingRadio, playRadio, share, menuActions };
+  return {
+    startingPlay,
+    playMembers,
+    startingRadio,
+    playRadio,
+    share,
+    menuActions,
+  };
 }

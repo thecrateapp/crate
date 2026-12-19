@@ -28,6 +28,7 @@ from crate.api.schemas.entities import (
     EntityListOut,
     EntityMemberListOut,
     EntityMutationOut,
+    EntityPlayTracksOut,
     EntitySweepRequest,
     LabelCreate,
     LabelOut,
@@ -47,6 +48,10 @@ from crate.db.queries.entities import (
     list_entities,
 )
 from crate.artwork_variants import ArtworkAsset
+from crate.db.queries.entity_play_tracks import (
+    PLAY_TRACKS_LIMIT,
+    list_entity_play_tracks,
+)
 from crate.db.repositories import entities as repository
 from crate.db.repositories.tasks import create_task
 from crate.entity_covers import (
@@ -320,6 +325,23 @@ def _router_for(entity_kind: EntityKind) -> APIRouter:
         require_permission(request, _VIEW)
         entity = _entity_page_or_404(entity_kind, slug, limit, offset)
         return {"items": entity["members"], "total": entity["artist_count"]}
+
+    @router.get(
+        "/{slug}/tracks",
+        response_model=EntityPlayTracksOut,
+        responses=_RESPONSES,
+        summary=f"List the tracks Play queues for a {entity_kind}",
+    )
+    def play_tracks(
+        request: Request,
+        slug: str,
+        limit: Annotated[int, Query(ge=1, le=PLAY_TRACKS_LIMIT)] = PLAY_TRACKS_LIMIT,
+    ):
+        require_permission(request, _VIEW)
+        entity = _entity_or_404(entity_kind, slug)
+        return {
+            "items": list_entity_play_tracks(entity_kind, entity["slug"], limit=limit)
+        }
 
     @router.put(
         "/{slug}/artists/{artist_id}",
