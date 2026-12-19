@@ -2830,6 +2830,33 @@ function productionTsx(directory: string): string[] {
   });
 }
 
+/** Production `.ts` and `.tsx` modules under `directory` (tests excluded). */
+function productionSources(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    return entry.isDirectory()
+      ? productionSources(path)
+      : /\.tsx?$/.test(entry.name) && !entry.name.includes(".test.")
+        ? [path]
+        : [];
+  });
+}
+
+const ORB_PACKAGE = String.raw`["'](?:@yogesharc\/)?thinking-orbs["']`;
+const ORB_IMPORT = new RegExp(
+  String.raw`(?:^|\n)[ \t]*(?:import|export)\b[^;]*?from\s*${ORB_PACKAGE}` +
+    String.raw`|(?:^|\n)[ \t]*import\s*${ORB_PACKAGE}` +
+    String.raw`|\bimport\s*\(\s*${ORB_PACKAGE}`,
+  "g",
+);
+
+/** Statements that load the orb package at runtime (type-only ones are erased). */
+function runtimeOrbImports(source: string): string[] {
+  return (source.match(ORB_IMPORT) ?? [])
+    .map((statement) => statement.trim())
+    .filter((statement) => !/^(?:import|export)\s+type\b/.test(statement));
+}
+
 describe("Admin operational surface consumer contracts", () => {
   it("does not pass decorative icons or opaque props to retired operational surfaces", () => {
     const found = productionTsx(join(repo, "app/ui/src")).flatMap((path) =>
@@ -3017,9 +3044,22 @@ describe("Admin AI action running state", () => {
   });
 
   it("keeps the thinking-orbs library behind the single Admin wrapper", () => {
-    const importers = productionTsx(resolve(process.cwd(), "src")).filter(
-      (path) =>
-        /from "(@yogesharc\/)?thinking-orbs/.test(readFileSync(path, "utf8")),
+    // The detector itself: type-only imports are erased, everything else runs.
+    expect(
+      runtimeOrbImports(
+        'import type { OrbLook } from "@yogesharc/thinking-orbs";',
+      ),
+    ).toEqual([]);
+    for (const leak of [
+      'import { Orb } from "@yogesharc/thinking-orbs";',
+      'export { Orb } from "@yogesharc/thinking-orbs";',
+      'import "@yogesharc/thinking-orbs";',
+      'const orbs = await import("@yogesharc/thinking-orbs");',
+    ])
+      expect(runtimeOrbImports(leak), leak).toHaveLength(1);
+    // .ts modules count too: a runtime import there would bypass the wrapper.
+    const importers = productionSources(resolve(process.cwd(), "src")).filter(
+      (path) => runtimeOrbImports(readFileSync(path, "utf8")).length > 0,
     );
     expect(importers.map((path) => path.split("/src/")[1])).toEqual([
       "components/ui/AiThinkingOrb.tsx",
