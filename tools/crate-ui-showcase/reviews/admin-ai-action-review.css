@@ -322,25 +322,10 @@
   background-position: 50% 0;
 }
 
-/* ───────────── D1 / D2 · Crate orb ─────────────
-   The orb canvas paints itself (AdminAiActionCrateOrb.tsx). D2 uses it as the
-   glyph at rest, so a still frame sits slightly dimmer and brightens on
-   hover/focus. Disabled orbs lose their colour like the other candidates. */
+/* ───────────── D1 · thinking orb ─────────────
+   The orb draws itself as an svg in currentColor. Disabled controls that are
+   not the busy one lose their colour like the other candidates. */
 
-.ai-fx[data-candidate="d2"] canvas[data-orb-motion="static"] {
-  opacity: 0.82;
-  transition:
-    opacity 200ms var(--ai-ease),
-    filter 200ms var(--ai-ease);
-}
-
-.ai-fx[data-candidate="d2"][data-force="hover"] canvas,
-.ai-fx[data-candidate="d2"] [data-slot="button"]:hover canvas,
-.ai-fx[data-candidate="d2"] [data-slot="button"]:focus-visible canvas {
-  opacity: 1;
-  filter: brightness(1.25);
-}
-
-.ai-fx [data-slot="button"]:disabled:not([aria-busy="true"]) canvas {
+.ai-fx [data-slot="button"]:disabled:not([aria-busy="true"]) svg {
   filter: grayscale(1);
 }

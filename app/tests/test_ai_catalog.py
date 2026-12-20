@@ -38,6 +38,8 @@ IDS = {
     "smart_mix.transition.refine",
     "scenes.description.generate",
     "labels.description.generate",
+    "scenes.refine",
+    "labels.refine",
 }
 
 

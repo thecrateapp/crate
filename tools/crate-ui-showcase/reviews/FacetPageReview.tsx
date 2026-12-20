@@ -31,7 +31,14 @@ import { HeroActionBar } from "@crate/ui/domain/hero";
 import { MediaGrid, SectionHeader } from "@crate/ui/domain/lists";
 import { EmptyState } from "@crate/ui/domain/states";
 import { PageHeader } from "@crate/ui/domain/navigation/PageHeader";
-import { CRATE_ICON_SIZE, Copy, Play, Share2, Tag } from "@crate/ui/icons";
+import {
+  CRATE_ICON_SIZE,
+  Copy,
+  Play,
+  Radio,
+  Share2,
+  Tag,
+} from "@crate/ui/icons";
 import { FormField } from "@crate/ui/primitives/FormField";
 import { SegmentedControl } from "@crate/ui/primitives/SegmentedControl";
 import { useIsDesktop } from "@crate/ui/lib/use-breakpoint";
@@ -388,9 +395,17 @@ function FacetReviewPage({
             }
             primaryActions={[
               {
-                key: "radio",
+                key: "play",
                 label: t("player.play"),
                 icon: <Play size={CRATE_ICON_SIZE.md} fill="currentColor" />,
+                onClick: () => onEvent(`${model.name} play requested`),
+                ariaLabel: t("facet.actions.play", { kind }),
+              },
+              {
+                key: "radio",
+                label: t("radio.title"),
+                icon: <Radio size={CRATE_ICON_SIZE.md} />,
+                tone: "neutral" as const,
                 onClick: () => onEvent(`${model.name} radio requested`),
                 ariaLabel: t("facet.actions.playRadio", { kind }),
               },

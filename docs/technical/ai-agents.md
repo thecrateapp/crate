@@ -56,7 +56,7 @@ sources:
 
 # AI agents configuration
 
-Crate routes its fourteen registered language model actions through explicit provider
+Crate routes its nineteen registered language model actions through explicit provider
 connections and immutable model profile versions. Admin exposes the configuration
 at `/ai` (**AI models**), with Default model, Features, Providers, Advanced and
 Activity panels; `/ai-agents` redirects to it. Domain buttons check their own action
@@ -181,14 +181,14 @@ They share the global invocation idempotency namespace, with unknown usage and c
 Unsupported inherited state is visible but cannot be chosen as a new validated adapter.
 
 Activation compares the reviewed configuration fingerprint and revision, then
-atomically snapshots all fourteen inherited actions into internal immutable profiles
+atomically snapshots every registered action into internal immutable profiles
 and bindings. It preserves native omitted options and each action's inherited
 behavior. It does not copy environment API keys into the database. Prepared bindings
 remain pending before activation. Activation is explicit and one-time; creating a
 connection or profile does not activate it.
 
 **Default model.** Choosing a default model (`POST /api/admin/ai/default-model`) is
-the normal way to reach activation. For each of the fourteen actions, Crate derives a
+the normal way to reach activation. For each registered action, Crate derives a
 profile from the chosen model and requested reasoning alone, with no read of prior
 configuration: an image action requires an image-capable model with a known
 per-image token bound (`AI_ACTION_NEEDS_IMAGE`, `AI_IMAGE_BOUND_UNKNOWN`); output and
@@ -218,7 +218,7 @@ rule to every binding it writes, so an enabled image binding whose model can no
 longer run it fails activation with that code.
 Only an action left with no such fallback, such as one without enough context on
 the chosen model, still fails the whole assignment closed with `AI_SETUP_BLOCKED`,
-and activation itself stays all-or-nothing across the fourteen actions. After
+and activation itself stays all-or-nothing across every registered action. After
 activation nothing is turned off: incompatible features keep their current binding
 (`kept_current`). Activating keeps each inherited on/off state: Music Paths
 refinement stays off when the Settings switch is off, or when it runs on Ollama

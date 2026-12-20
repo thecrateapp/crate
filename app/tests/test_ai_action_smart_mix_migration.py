@@ -14,6 +14,7 @@ from crate.db.schema_sections.ai_action_smart_mix_refine_v151 import (
     create_ai_action_smart_mix_refine_v151_schema,
     drop_ai_action_smart_mix_refine_v151_schema,
 )
+from crate.db.schema_sections.ai_action_entity_refine_v191 import V191_NEW_ACTIONS
 from crate.db.schema_sections.entities_v183 import V183_NEW_ACTIONS
 from crate.db.tx import transaction_scope
 from sqlalchemy import text
@@ -61,7 +62,9 @@ def test_migration_and_bootstrap_use_the_same_schema(monkeypatch):
     # Revision 151 admits every action that existed then; later revisions
     # (174 adds artist facet inference) widen the CHECKs themselves.
     actions_at_151 = [
-        a for a in ACTIONS if a not in (*V174_NEW_ACTIONS, *V183_NEW_ACTIONS)
+        a
+        for a in ACTIONS
+        if a not in (*V174_NEW_ACTIONS, *V183_NEW_ACTIONS, *V191_NEW_ACTIONS)
     ]
     for statement in added:
         for action_id in actions_at_151:

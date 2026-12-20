@@ -3,6 +3,10 @@ import { toast } from "sonner";
 
 import { Button } from "@crate/ui/shadcn/button";
 
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 import { api } from "@/lib/api";
@@ -28,7 +32,11 @@ function queuedText(result: TriageBacklogResult): string {
     result.deduplicated > 0
       ? ` ${plural(result.deduplicated, "was", "were")} already queued.`
       : "";
-  return `Queued ${plural(result.queued, "issue", "issues")} for AI triage. Results appear in the list as each one finishes.${already}`;
+  return `Queued ${plural(
+    result.queued,
+    "issue",
+    "issues",
+  )} for AI triage. Results appear in the list as each one finishes.${already}`;
 }
 
 /**
@@ -71,16 +79,29 @@ export function TriageBacklog({
         variant="outline"
         disabled={sending || model?.available !== true}
         aria-busy={sending || undefined}
+        style={sending ? AI_BUSY_CONTROL_STYLE : undefined}
         onClick={() => void queue()}
       >
+        <AiThinkingOrb
+          actionId={TRIAGE_ACTION}
+          running={sending}
+          label="Queuing issues for AI triage"
+          decorative
+        />
         {sending ? "Queuing…" : `Triage backlog (${formatCount(count)})`}
       </Button>
       <p role="status" className="text-sm text-text-muted">
         {unavailable
           ? "No usable model is bound to Triage error issue. Bind one in AI models to triage the backlog."
           : untriaged > TRIAGE_BACKLOG_LIMIT
-            ? `${formatCount(untriaged)} open issues have no AI triage of their latest event. Each press queues the ${TRIAGE_BACKLOG_LIMIT} with the highest score.`
-            : `${plural(untriaged, "open issue has", "open issues have")} no AI triage of the latest event.`}
+            ? `${formatCount(
+                untriaged,
+              )} open issues have no AI triage of their latest event. Each press queues the ${TRIAGE_BACKLOG_LIMIT} with the highest score.`
+            : `${plural(
+                untriaged,
+                "open issue has",
+                "open issues have",
+              )} no AI triage of the latest event.`}
       </p>
     </div>
   );

@@ -15,7 +15,7 @@ test("Admin AI action story renders the approved D1 and the candidate history", 
     }),
     // The first story render compiles the scene, which can exceed 5 s.
   ).toBeVisible({ timeout: 30_000 });
-  for (const id of ["a", "b", "c", "d1", "d2"])
+  for (const id of ["a", "b", "c", "d1"])
     await expect(
       frame.locator(`[data-candidate-section="${id}"]`),
     ).toBeVisible();
@@ -24,7 +24,7 @@ test("Admin AI action story renders the approved D1 and the candidate history", 
   ).toHaveText("Approved · 2026-12-03");
   await expect(
     frame.locator(
-      '[data-candidate-section="d1"] [data-review-context="dialog"] canvas[role="img"]',
+      '[data-candidate-section="d1"] [data-review-context="dialog"] svg[role="img"]',
     ),
   ).toHaveAttribute("aria-label", "Inferring facets for Caspian Drift");
   expect(errors).toEqual([]);

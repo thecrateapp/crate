@@ -448,6 +448,9 @@ export default defineConfig({
         reviewAdminAiAction: fileURLToPath(
           new URL("review-admin-ai-action.html", import.meta.url),
         ),
+        reviewAdminAiActionOrbs: fileURLToPath(
+          new URL("review-admin-ai-action-orbs.html", import.meta.url),
+        ),
         reviewAdminStatusColors: fileURLToPath(
           new URL("review-admin-status-colors.html", import.meta.url),
         ),

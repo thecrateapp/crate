@@ -31,7 +31,9 @@ for (const width of [1440, 768, 390])
       await expect(
         main.getByRole("article", { name: "es locale health" }),
       ).toBeVisible();
-      await expect(main.locator("svg")).toHaveCount(1);
+      await expect(
+        main.locator('svg:not([data-admin-ux="ai-thinking-orb"] svg)'),
+      ).toHaveCount(1);
       await expect(
         main.locator('svg[data-admin-ux="header-refresh"]'),
       ).toHaveCount(1);
@@ -96,7 +98,9 @@ for (const width of [1440, 768, 390])
       await expect(
         main.getByRole("button", { name: "Publish bundle", exact: true }),
       ).toBeDisabled();
-      await expect(main.locator("svg")).toHaveCount(1);
+      await expect(
+        main.locator('svg:not([data-admin-ux="ai-thinking-orb"] svg)'),
+      ).toHaveCount(1);
       await expect(
         main.locator('svg[data-admin-ux="header-refresh"]'),
       ).toHaveCount(1);

@@ -134,26 +134,32 @@ for (const width of [1440, 768, 390]) {
       const ai = page.getByRole("button", { name: "Investigar con IA" });
       await expect(ai).toBeVisible();
       await target44(ai);
-      await expect(ai.locator('svg[data-admin-ux="ai-bot"]')).toHaveCount(1);
-      const glyphBox = await ai
-        .locator('svg[data-admin-ux="ai-bot"]')
-        .boundingBox();
-      expect(glyphBox!.width).toBe(20);
-      expect(glyphBox!.height).toBe(20);
       await expect(ai).toHaveCSS("height", "44px");
-      await expect(ai.locator('svg[data-admin-ux="ai-bot"]')).toHaveCSS(
-        "width",
-        "16px",
-      );
+      // The robot glyph is retired: at rest the button wears the idle orb.
+      await expect(ai.locator('[data-admin-ux="ai-bot"]')).toHaveCount(0);
+      const orb = ai.locator('[data-admin-ux="ai-thinking-orb"]');
+      await expect(orb).toHaveCount(1);
+      await expect(orb).toHaveAttribute("data-ai-orb-phase", "idle");
+      await expect(ai.locator("svg")).toHaveCount(1);
+      const orbBox = await orb.locator("svg").boundingBox();
+      expect(orbBox!.width).toBe(20);
+      expect(orbBox!.height).toBe(20);
       await ai.click();
       await expect(ai).toBeDisabled();
       await expect(ai).toHaveAttribute("aria-busy", "true");
+      // While the model runs, the action's own orb is the progress signal.
+      await expect(orb).toHaveAttribute("data-ai-orb-phase", "running");
+      await expect(orb).toHaveAttribute(
+        "data-ai-orb-kind",
+        "biography-research",
+      );
+      await expect(ai).toHaveCSS("opacity", "1");
       await expect(ai.locator("svg")).toHaveCount(1);
       await page
         .getByRole("button", { name: "Terminar muestra de IA" })
         .click();
       await expect(ai).toBeEnabled();
-      await expect(ai.locator('svg[data-admin-ux="ai-bot"]')).toHaveCount(1);
+      await expect(orb).toHaveAttribute("data-ai-orb-phase", "idle");
       await page
         .getByRole("checkbox", { name: "Servicio de IA disponible" })
         .uncheck();

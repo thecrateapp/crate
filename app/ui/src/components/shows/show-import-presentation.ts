@@ -26,6 +26,13 @@ export function isModelMethod(method: ExtractionMethod): method is ModelMethod {
   return MODEL_METHODS.has(method);
 }
 
+/** The registered AI action each model method runs (app/crate/ai/actions.py). */
+export const MODEL_METHOD_ACTION: Record<ModelMethod, string> = {
+  vision: "shows.extract.vision",
+  text_llm: "shows.extract.text",
+  ocr_text_llm: "shows.extract.ocr_text",
+};
+
 /** Shown while an accepted review or save waits to be confirmed. */
 export const UNCERTAIN_TEXT =
   "We lost contact before this was confirmed. Retrying continues the same request.";

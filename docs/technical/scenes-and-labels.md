@@ -5,8 +5,8 @@ section: architecture
 audience: [operator, developer]
 status: canonical
 order: 91
-verified: 2026-12-08
-sources: [app/crate/db/schema_sections/entities_v183.py, app/crate/api/entities.py, app/crate/entities_seed.py, app/crate/worker_handlers/entities.py, app/crate/artist_facet_inference.py]
+verified: 2026-12-19
+sources: [app/crate/db/schema_sections/entities_v183.py, app/crate/api/entities.py, app/crate/entities_seed.py, app/crate/worker_handlers/entities.py, app/crate/artist_facet_inference.py, app/crate/entity_refinement.py, app/crate/llm/prompts/entity_refinement.py, app/crate/db/queries/entity_refinement.py, app/crate/db/repositories/entity_refinement.py, app/crate/api/schemas/entity_refinement.py]
 ---
 
 # Scenes and labels
@@ -41,9 +41,65 @@ Assign a provider profile in AI settings to each action you intend to use.
 | `artists.facets.infer` | Suggest artist memberships from the local vocabulary and approved evidence. |
 | `scenes.description.generate` | Draft a scene description from the entity and its members. |
 | `labels.description.generate` | Draft a label description from the entity and its members. |
+| `scenes.refine` | Propose member removals, missing library artists, attribute and alias changes for a scene. |
+| `labels.refine` | Propose member removals, missing library artists, country and alias changes for a label. |
 
 Inference exposes unsupported values with a reason. A draft for an entity outside the vocabulary needs explicit review by someone with both curation and metadata capabilities. Descriptions can be edited before saving. Saving the unchanged draft preserves the model attribution.
 
 The `entities.ai_apply_mode` setting governs new-artist enrichment. `review` is the default and exposes pending suggestions on the artist page. `auto` applies matches in the existing vocabulary. `off` disables the new-artist hook. The **Run artist enrichment** action in the Scenes tab queues a bounded sweep for artists without scene or label memberships. Enrichment uses the configured daily AI budget.
+
+## Refine a scene or label with AI
+
+A refinement reviews one entity and produces a single proposal; nothing changes until a curator approves part of it. It follows the `artists.facets.infer` pattern: the request accepts the action's AI configuration, the `refine_entity` task resumes it on the `ai` queue, makes one model call with a private response, and stores the validated proposal as its result. Revision 191 admits `scenes.refine` and `labels.refine` in the AI action CHECKs. Like the description actions, they need a profile bound in AI settings before they run.
+
+The task reads its context in bounded SQL. It lists up to 150 members, each with its stored membership source (`manual`, `seed`, `ai`) and any derived membership (`tag` from a hybrid raw tag, `catalog` from a MusicBrainz label). It builds up to 200 candidates: library artists outside the entity that share raw tags or genres with its members or its linked raw tags. A shared genre counts less the more artists carry it. A scene also gets up to 200 scenes it may name as broader (never itself or a scene below it) and the labels its members share. The prompt holds this record as JSON and treats every name, tag and description as data. It is cut to 60,000 characters, dropping candidates before members.
+
+The answer is validated before it becomes the proposal, and anything that fails is listed under `dropped` with the reason instead of failing the task:
+
+- `members.remove` only holds stored `ai` or `seed` rows. A manual membership is never proposed for removal. A member that exists only through a tag or the catalog becomes a non-actionable `members.derived` finding, because this flow cannot remove it. `also_derived` warns that a removed artist will still appear through a tag or the catalog.
+- `members.add` only holds artists from the candidate list the prompt showed. Any other id is dropped, so the model cannot invent artists or re-add members.
+- `metadata.changes` covers `kind`, `place`, `country`, `first_year`, `last_year`, `genre_slug` (a genre taxonomy node), `broader` and `anchors` for a scene, and only `country` for a label. The model can never set a label's MusicBrainz MBID. Years must be past years, a city scene keeps a place, and `last_year` cannot precede `first_year`. `anchors` only adds labels; approving it never removes an anchor.
+- `metadata.aliases` passes the same collision guard as manual aliases.
+- An item that breaks its own shape (a reason that is only whitespace, a value of the wrong type, an overlong alias) is dropped as a `malformed item` and the rest of the answer is kept. An answer that is not an object, or whose lists are not lists, still fails the task.
+
+The proposal (the task result) has this shape:
+
+```json
+{
+  "entity": {"kind": "label", "slug": "blue-room", "name": "Blue Room", "entity_uid": "…"},
+  "members": {
+    "remove": [{"artist_id": 41, "name": "Noisia", "source": "seed", "reason": "Drum and bass, unlike the downtempo roster.", "confidence": "high", "also_derived": []}],
+    "add": [{"artist_id": 77, "name": "Tricky", "reason": "Shares the roster's trip hop releases.", "confidence": "medium"}],
+    "derived": [{"artist_id": 52, "name": "Pendulum", "via": ["catalog"], "reason": "Drum and bass act.", "confidence": "medium"}]
+  },
+  "metadata": {
+    "changes": [{"field": "country", "current": null, "proposed": "GB", "reason": "Bristol label."}],
+    "aliases": [{"alias": "Blue Room Released", "reason": "Name on early sleeves."}]
+  },
+  "summary": "One outlier and a missing country.",
+  "dropped": [{"item": "add:999", "why": "not a listed candidate"}],
+  "context": {"members": 38, "member_total": 38, "candidates": 200, "truncated": false},
+  "model": "provider/model",
+  "saved": false
+}
+```
+
+`POST /api/{scenes|labels}/{slug}/refine/approve` applies a selection of the newest completed refinement of the entity:
+
+```json
+{"task_id": "…", "remove_artist_ids": [41], "add_artist_ids": [77], "metadata_fields": ["country"], "aliases": ["Blue Room Released"]}
+```
+
+| Route | Capability |
+| --- | --- |
+| `POST /api/{scenes\|labels}/{slug}/refine` | `library.metadata.write` |
+| `POST …/refine/approve` with member ids | `library.metadata.write` |
+| `POST …/refine/approve` with fields or aliases | `curation.genres.write` |
+
+Each part's capability is checked before anything is read or written. A task about another entity or kind, or any selected item that is not in its proposal (including a derived finding), is a 422. A task that has not completed, or that a newer completed refinement supersedes, is a 409. Selected scene fields must also validate together; clearing a city's place without changing its kind is a 422. The approval re-checks the selection under the entity write lock and writes it in one transaction through the entity repository: removals delete only stored `ai`/`seed` rows, additions store `ai` rows with the proposal's model and reason as evidence and never replace a stored row, and membership edits reset the listeners' facet rollups like any other membership change. Items that are no longer valid, such as a member made manual, a field edited since the proposal or an alias taken in the meantime, are skipped with the reason. That is also why repeating an approval applies nothing:
+
+```json
+{"slug": "blue-room", "removed": [41], "added": [77], "metadata_applied": ["country"], "aliases_added": ["Blue Room Released"], "still_listed": [], "skipped": []}
+```
 
 Dedicated scene and label pages in Listen are phase 2.

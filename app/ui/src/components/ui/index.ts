@@ -34,7 +34,6 @@ export { AdminSelect, type AdminSelectOption } from "./AdminSelect";
 export { AIButton } from "./AIButton";
 export {
   AiThinkingOrb,
-  AI_ACTION_ORB_STATE,
   AI_BUSY_CONTROL_STYLE,
   type AiActionKind,
 } from "./AiThinkingOrb";

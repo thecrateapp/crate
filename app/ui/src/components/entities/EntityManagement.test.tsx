@@ -7,8 +7,11 @@ import { EntityList } from "./EntityList";
 import { EntityMergeDialog } from "./EntityMergeDialog";
 import { ApiError, api } from "@/lib/api";
 
-const { useApi, pollTask } = vi.hoisted(() => ({ useApi: vi.fn(), pollTask: vi.fn() }));
+const { useApi, pollTask, useActionLLMStatus } = vi.hoisted(() => ({
+  useApi: vi.fn(), pollTask: vi.fn(), useActionLLMStatus: vi.fn(),
+}));
 vi.mock("@/hooks/use-api", () => ({ useApi }));
+vi.mock("@/hooks/use-llm", () => ({ useActionLLMStatus }));
 vi.mock("@/hooks/use-task-poll", () => ({ useTaskPoll: () => ({ pollTask }) }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ hasCapability: () => true }) }));
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -70,6 +73,17 @@ it("EntityMergeDialog requires a different target", () => {
   expect(screen.getByRole("button", { name: "Merge scene" })).toBeDisabled();
 });
 
+beforeEach(() => useActionLLMStatus.mockReturnValue({ available: true }));
+
+it("EntityDescriptionEditor gates Generate on the kind's own AI action", () => {
+  render(<EntityDescriptionEditor kind="label" entity={scene} onSaved={vi.fn()} />);
+  expect(useActionLLMStatus).toHaveBeenCalledWith("labels.description.generate");
+  useActionLLMStatus.mockReturnValue({ available: false });
+  render(<EntityDescriptionEditor kind="scene" entity={scene} onSaved={vi.fn()} />);
+  expect(useActionLLMStatus).toHaveBeenLastCalledWith("scenes.description.generate");
+  expect(screen.getAllByRole("button", { name: "Generate" })).toHaveLength(1);
+});
+
 it("EntityDescriptionEditor generate fills the draft and saves with the task id", async () => {
   vi.mocked(api).mockImplementation(async (_url, method) => method === "POST" ? { task_id: "draft-1" } : scene);
   pollTask.mockImplementation((_id, complete) => complete({ description: "Draft from evidence" }));
@@ -89,6 +103,10 @@ it("EntityDescriptionEditor locks the text while a draft is being generated", as
   fireEvent.click(screen.getByRole("button", { name: "Generate" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Generating…" })).toBeDisabled());
   expect(screen.getByLabelText("Description")).toBeDisabled();
+  // The running action shows the entity-description orb, not a text-only state.
+  expect(
+    screen.getByRole("button", { name: "Generating…" }).querySelector('[data-ai-orb-kind="entity-description"]'),
+  ).not.toBeNull();
 });
 
 it("EntityList waits for a pause in typing before it searches", () => {

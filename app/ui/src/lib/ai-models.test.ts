@@ -121,12 +121,24 @@ describe("featureSends", () => {
     ["artwork.hero.analyze", "Sends: the artist photo"],
     ["artists.bio.research", "Sends: collected sources and evidence"],
     [
+      "artists.facets.infer",
+      "Sends: the artist's name, type, country, area, active years and MusicBrainz id, their genres and tags, their catalogue facet values, the catalogue's facet vocabulary, and their scenes, labels and albums",
+    ],
+    [
       "genres.description.generate",
       "Sends: the genre, its context and seed artists",
     ],
     [
       "genres.taxonomy.propose",
       "Sends: genres and their current relationships",
+    ],
+    [
+      "scenes.refine",
+      "Sends: the scene's name, aliases, description, raw tags, kind, place, country, genre, years, broader scene and anchor labels; up to 150 members with their album counts, tags, genres and how they joined; up to 200 library artists that share tags or genres with them; and up to 200 scenes and 200 labels it may point to",
+    ],
+    [
+      "labels.refine",
+      "Sends: the label's name, aliases, description, country, raw tags and anchored scenes; up to 150 members with their album counts, tags, genres and how they joined; and up to 200 library artists that share tags or genres with them",
     ],
     ["genres.eq.propose", "Sends: the genre and its context"],
     [

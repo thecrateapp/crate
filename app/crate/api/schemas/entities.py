@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from crate.api.schemas.radio import RadioTrack
 from crate.entity_covers import entity_cover_public_url
 
 SceneKind = Literal["city", "region", "national", "collective", "translocal"]
@@ -100,6 +101,12 @@ class EntityListOut(BaseModel):
 class EntityMemberListOut(BaseModel):
     items: list[EntityMemberOut]
     total: int
+
+
+class EntityPlayTracksOut(BaseModel):
+    """The queue Play starts on a scene or label page, in the radio track shape."""
+
+    items: list[RadioTrack]
 
 
 class DescriptionPatch(BaseModel):

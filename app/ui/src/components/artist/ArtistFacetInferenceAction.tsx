@@ -1,4 +1,3 @@
-import { TagHorizontal } from "@crate/ui/icons";
 import { ActionButton } from "@crate/ui/primitives/ActionGroup";
 import {
   AI_BUSY_CONTROL_STYLE,
@@ -27,15 +26,11 @@ export function ArtistFacetInferenceAction({
       style={loading ? AI_BUSY_CONTROL_STYLE : undefined}
       onClick={onClick}
     >
-      {loading ? (
-        <AiThinkingOrb kind="facet-inference" label="Inferring facets" />
-      ) : (
-        <TagHorizontal
-          data-admin-ux="artist-infer-facets"
-          aria-hidden="true"
-          className="text-white"
-        />
-      )}
+      <AiThinkingOrb
+        kind="facet-inference"
+        running={loading}
+        label="Inferring facets"
+      />
     </ActionButton>
   );
 }

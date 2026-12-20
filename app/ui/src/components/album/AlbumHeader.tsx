@@ -2,7 +2,6 @@ import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { useState } from "react";
 import { Link } from "react-router";
 import {
-  Bot,
   Download,
   AlignLeft,
   Save,
@@ -346,18 +345,11 @@ export function AlbumHeader({
                 aria-busy={analyzing || undefined}
                 style={analyzing ? AI_BUSY_CONTROL_STYLE : undefined}
               >
-                {analyzing ? (
-                  <AiThinkingOrb
-                    kind="album-enrichment"
-                    label="Enriching album"
-                  />
-                ) : (
-                  <Bot
-                    data-admin-ux="album-enrich"
-                    aria-hidden="true"
-                    className="text-white"
-                  />
-                )}
+                <AiThinkingOrb
+                  kind="album-enrichment"
+                  running={analyzing}
+                  label="Enriching album"
+                />
               </ActionButton>
             ) : null}
             {canDownload ? (

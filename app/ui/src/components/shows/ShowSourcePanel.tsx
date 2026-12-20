@@ -8,7 +8,16 @@ import { Input } from "@crate/ui/shadcn/input";
 import { Textarea } from "@crate/ui/shadcn/textarea";
 import { RelativeTime } from "@/components/admin/RelativeTime";
 import { ExtractionMethodCards } from "./ExtractionMethodCards";
-import { countLabel, draftRowView } from "./show-import-presentation";
+import {
+  AI_BUSY_CONTROL_STYLE,
+  AiThinkingOrb,
+} from "@/components/ui/AiThinkingOrb";
+import {
+  MODEL_METHOD_ACTION,
+  countLabel,
+  draftRowView,
+  isModelMethod,
+} from "./show-import-presentation";
 import type { ShowSourceState } from "./use-show-source";
 
 function imageFiles(files: FileList | File[] | null | undefined): File[] {
@@ -192,6 +201,13 @@ export function ShowSourcePanel({
   disabled?: boolean;
 }) {
   const locked = disabled || source.busy || source.uncertain;
+  // Only the model methods call a registered AI action; OCR and parsing run
+  // locally, so those leave Find dates a plain button.
+  const aiAction =
+    source.method && isModelMethod(source.method)
+      ? MODEL_METHOD_ACTION[source.method]
+      : null;
+  const runningAction = source.busy ? aiAction : null;
   return (
     <section
       aria-label="Import source"
@@ -286,8 +302,18 @@ export function ShowSourcePanel({
         <Button
           type="button"
           disabled={!source.canExtract || disabled}
+          aria-busy={runningAction ? true : undefined}
+          style={runningAction ? AI_BUSY_CONTROL_STYLE : undefined}
           onClick={source.extract}
         >
+          {aiAction ? (
+            <AiThinkingOrb
+              actionId={aiAction}
+              running={runningAction !== null}
+              label="Reading the source with AI"
+              decorative
+            />
+          ) : null}
           Find dates
         </Button>
         {source.uncertain ? (

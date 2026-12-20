@@ -123,7 +123,7 @@ function sourceApi(routes: Partial<Record<RouteName, Route>> = {}) {
   };
   vi.mocked(api).mockImplementation(async (...args: ApiArgs) => {
     const name = routeOf(args[0]);
-    const handler = name ? (routes[name] ?? defaults[name]) : undefined;
+    const handler = name ? routes[name] ?? defaults[name] : undefined;
     if (!handler) throw new Error(`Unexpected request ${args[0]}`);
     return handler(...args);
   });
@@ -369,6 +369,42 @@ it("finds dates in pasted text without AI and returns every row", async () => {
     }),
   );
 });
+
+it.each([
+  ["Text rules", null],
+  ["AI text reading", "show-extraction-text"],
+  ["AI image reading", "show-extraction-image"],
+] as const)(
+  "shows the orb on Find dates only while a model reads the source (%s)",
+  async (method, kind) => {
+    sourceApi({ jobs: () => new Promise(() => {}) });
+    const user = userEvent.setup();
+    render(<Harness />);
+    if (kind === "show-extraction-image")
+      await user.upload(screen.getByLabelText("Images"), [png()]);
+    else
+      await user.type(screen.getByLabelText("Pasted text"), "2027-03-02 Sala");
+    if (kind) await user.click(radio(method));
+    const find = screen.getByRole("button", { name: "Find dates" });
+    // A model method wears the idle orb at rest; local methods stay plain.
+    const rest = find.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    if (kind) expect(rest).toHaveAttribute("data-ai-orb-phase", "idle");
+    else expect(rest).toBeNull();
+    await user.click(find);
+    await waitFor(() => expect(find).toBeDisabled());
+    const orb = find.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    if (!kind) {
+      // Local rules never call a model, so no AI signal.
+      expect(orb).toBeNull();
+      expect(find).not.toHaveAttribute("aria-busy");
+      return;
+    }
+    expect(find).toHaveAttribute("aria-busy", "true");
+    expect(find.style.opacity).toBe("1");
+    expect(orb).toHaveAttribute("data-ai-orb-phase", "running");
+    expect(orb).toHaveAttribute("data-ai-orb-kind", kind);
+  },
+);
 
 it.each(["vision", "text_llm", "ocr_text_llm"] as const)(
   "uses %s with its own exact model consent",
@@ -887,10 +923,11 @@ it("replays an aborted readiness acceptance with the same key when reopened", as
   sourceApi({
     availability: () => stale(),
     extractions: (_url, _method, _body, options) =>
-      new Promise((_, reject) =>
-        options?.signal?.addEventListener("abort", () =>
-          reject(new DOMException("Closed", "AbortError")),
-        ),
+      new Promise(
+        (_, reject) =>
+          options?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Closed", "AbortError")),
+          ),
       ),
   });
   const { rerender } = render(<Harness />);
@@ -944,7 +981,9 @@ it("describes each method radio by its cost and why it is off", async () => {
     "Reads the image on your server. Nothing leaves Crate. Free · local OCR",
   );
   expect(radio("AI image reading")).toHaveAccessibleDescription(
-    `Sends the poster or screenshot to the AI model. AI ${reasonText("AI_ACTION_DISABLED")}`,
+    `Sends the poster or screenshot to the AI model. AI ${reasonText(
+      "AI_ACTION_DISABLED",
+    )}`,
   );
 });
 

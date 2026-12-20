@@ -857,6 +857,7 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "ENTITY_TASK_HANDLERS",
         (
             "generate_entity_description",
+            "refine_entity",
             "infer_entity_artist",
             "sweep_entity_artists",
             "import_entity_seed",

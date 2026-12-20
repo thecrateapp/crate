@@ -1,4 +1,4 @@
-"""Scene and label description drafts, artist inference and manual sweeps."""
+"""Scene and label description drafts and refinements, artist inference and sweeps."""
 
 from __future__ import annotations
 
@@ -144,6 +144,56 @@ def _handle_generate_entity_description(
     }
 
 
+def _handle_refine_entity(task_id: str, params: dict, config: dict) -> dict:
+    """Propose one reviewable refinement of a scene or label; nothing is saved.
+
+    The context (members, candidates, vocabulary) is read in bounded SQL, the
+    model is asked once, and its answer is checked against the current
+    database. The result is the proposal a curator approves item by item.
+    """
+    del config
+    from crate.db.queries.entity_refinement import (
+        get_entity_refinement_context,
+        get_entity_refinement_references,
+    )
+    from crate.entity_refinement import refine_entity
+    from crate.llm.prompts.entity_refinement import ENTITY_REFINEMENT_ACTIONS
+
+    kind, slug = params.get("kind"), params.get("slug")
+    if kind not in ENTITY_REFINEMENT_ACTIONS or not isinstance(slug, str):
+        return {"error": "Unknown refinement entity"}
+    context = get_entity_refinement_context(kind, slug)
+    if context is None or (
+        params.get("entity_uid")
+        and params["entity_uid"] != str(context["entity"]["entity_uid"])
+    ):
+        return {"error": "Entity no longer exists"}
+    entity_id = context["entity"]["id"]
+    try:
+        call = resume_action(
+            ENTITY_REFINEMENT_ACTIONS[kind],
+            params.get("ai_acceptance"),
+            actor_id=params.get("actor_user_id"),
+            job_id=task_id,
+        )
+        return refine_entity(
+            kind,
+            context,
+            ai_call=call,
+            load_references=lambda genres, scenes, labels: (
+                get_entity_refinement_references(
+                    kind,
+                    entity_id,
+                    genre_slugs=genres,
+                    scene_slugs=scenes,
+                    label_slugs=labels,
+                )
+            ),
+        )
+    except AIConfigurationError as error:
+        return {"error": error.message, "error_code": error.code}
+
+
 def _handle_import_entity_seed(task_id: str, params: dict, config: dict) -> dict:
     del task_id, config
     from crate.entities_seed import MEMBERSHIPS, VOCABULARY, _import_files
@@ -166,6 +216,7 @@ def _handle_import_entity_seed(task_id: str, params: dict, config: dict) -> dict
 
 ENTITY_TASK_HANDLERS: dict[str, TaskHandler] = {
     "generate_entity_description": _handle_generate_entity_description,
+    "refine_entity": _handle_refine_entity,
     "infer_entity_artist": _handle_infer_entity_artist,
     "sweep_entity_artists": _handle_sweep_entity_artists,
     "import_entity_seed": _handle_import_entity_seed,

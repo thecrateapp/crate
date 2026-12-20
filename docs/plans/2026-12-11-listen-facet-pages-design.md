@@ -52,7 +52,7 @@ not store links in the old format. `?decade` and `?playlistCategory` stay as the
 A single `FacetPage` layout with three data adapters, so the three kinds cannot drift:
 
 1. Hero (`PageHero` editorial). Generalise `GenreHeroView` into `FacetHeroView` with `eyebrow` and
-   `subtitle` (place and years). A single Play, which starts the facet radio (see 7.1); Share on desktop; on mobile Share moves into the menu.
+   `subtitle` (place and years). Play (the members' tracks) and Radio (see 7.1); Share on desktop; on mobile Share moves into the menu.
 2. Facet pills. Genre pills link to `/genres/:slug`; origin and "also known as" stay plain.
 3. Context tiles: scenes show "Part of", "Inside" and "Label"; labels show "Scene"; genres keep
    their related genres. Reuse `GenreTileView` (`variant="related"`): the relation kicker, the name,
@@ -291,7 +291,13 @@ stay valid; they are refreshed only by the `update-listen-visual` CI job.
 
 ## 7.1 Implemented deviations from the approved mockup
 
-- One primary action, "Play", which starts the facet radio; there is no separate Radio button.
+- Two primary actions on scene and label pages (amended 2026-12-19): "Play" queues the page's own
+  artists, and "Radio" (neutral tone, as the genre hero's second action) starts the facet radio.
+  Play used to start the radio, which pulled in tracks by artists that are not members (a drum and
+  bass act on a label page); the radio stays one tap away for listeners who want the neighbourhood.
+  `GET /api/{scenes,labels}/{slug}/tracks` returns the Play queue: the members listed on the page,
+  up to 5 tracks per artist and 100 in total, interleaved so every artist's best track comes first.
+  Track membership is per artist, so a member's tracks released on other labels are included.
 - The hero meta shows only the artist count.
 - The genre page hero carries a "Genre" eyebrow, like the scene and label eyebrows.
 - The listening line and the Heard filter came with phase 3 (section 6) and are not in the phase 1 review.

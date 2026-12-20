@@ -472,14 +472,17 @@ function ResearchDialogBody({
       {loading ? (
         <div
           aria-live="polite"
-          className="flex items-center gap-3 rounded-lg border border-accent-action/20 bg-accent-action/5 p-5 text-sm text-text-secondary-strong"
+          className="grid justify-items-center gap-3 rounded-lg border border-accent-action/20 bg-accent-action/5 p-6 text-center text-sm text-text-secondary-strong"
         >
           <AiThinkingOrb
             kind="biography-research"
+            size={64}
             label="Researching biography"
           />
-          Searching MusicBrainz, Wikipedia, Last.fm and official pages, then
-          consolidating evidence…
+          <p className="m-0">
+            Searching MusicBrainz, Wikipedia, Last.fm and official pages, then
+            consolidating evidence…
+          </p>
         </div>
       ) : null}
       {error ? (

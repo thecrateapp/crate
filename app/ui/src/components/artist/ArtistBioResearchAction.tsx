@@ -1,5 +1,5 @@
-import { Bot } from "@crate/ui/icons";
 import { ActionButton } from "@crate/ui/primitives/ActionGroup";
+import { AiThinkingOrb } from "@/components/ui/AiThinkingOrb";
 import { useActionLLMStatus } from "@/hooks/use-llm";
 
 /** The artist workflow supplies model availability; the shared action owns its presentation. */
@@ -19,10 +19,10 @@ export function ArtistBioResearchAction({
       disabled={disabled}
       onClick={onClick}
     >
-      <Bot
-        data-admin-ux="artist-research-bio"
-        aria-hidden="true"
-        className="text-white"
+      <AiThinkingOrb
+        actionId="artists.bio.research"
+        running={false}
+        label="Researching biography"
       />
     </ActionButton>
   );

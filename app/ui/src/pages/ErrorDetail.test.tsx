@@ -593,6 +593,11 @@ describe("ErrorDetail", () => {
     const pending = screen.getByRole("button", { name: "Investigating…" });
     expect(pending).toBeDisabled();
     expect(pending).toHaveAttribute("aria-busy", "true");
+    expect(pending.style.opacity).toBe("1");
+    const orb = pending.querySelector('[data-admin-ux="ai-thinking-orb"]');
+    expect(orb).toHaveAttribute("data-ai-orb-kind", "error-investigation");
+    expect(orb).toHaveAttribute("data-ai-orb-state", "using");
+    expect(orb).toHaveAttribute("data-ai-orb-variant", "record");
     expect(
       screen.getByText(/The model is reading the latest event/),
     ).toBeInTheDocument();

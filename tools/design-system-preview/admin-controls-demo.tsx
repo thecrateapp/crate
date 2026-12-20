@@ -8,11 +8,46 @@ import { SearchBar } from "../../app/ui/src/components/layout/SearchBar";
 import { AIButton } from "../../app/ui/src/components/ui/AIButton";
 import { AdminSelect } from "../../app/ui/src/components/ui/AdminSelect";
 import { LLMStatusProvider } from "../../app/ui/src/hooks/use-llm";
+import {
+  AuthContext,
+  type AuthContextValue,
+} from "../../app/ui/src/contexts/AuthContext";
 import { Button } from "@crate/ui/shadcn/button";
 import { applyCrateIdentity } from "@crate/ui/lib/crate-identity";
 import { installFocusRingMotion } from "@crate/ui/lib/focus-ring-motion";
-import { completeSearch, setLlmAvailable } from "./admin-navigation-fixtures";
+import {
+  completeSearch,
+  offerAiAction,
+  setLlmAvailable,
+} from "./admin-navigation-fixtures";
 import "./admin-navigation-demo.css";
+// The sample AI action: biography research, gated on library.metadata.write.
+const AI_ACTION = "artists.bio.research";
+offerAiAction(AI_ACTION);
+const GRANTED = ["library.metadata.write"];
+const SAMPLE_USER = {
+  id: 999,
+  name: "Revisor de muestra",
+  email: "reviewer@example.test",
+  role: "admin",
+  roles: ["admin"],
+};
+const SAMPLE_AUTH: AuthContextValue = {
+  user: SAMPLE_USER,
+  actualUser: SAMPLE_USER,
+  loading: false,
+  isAdmin: true,
+  canAccessAdmin: true,
+  hasCapability: (capability) => GRANTED.includes(capability),
+  hasAnyCapability: (required) =>
+    required.some((capability) => GRANTED.includes(capability)),
+  logout: () => {},
+  refetch: () => {},
+  rolePresets: [],
+  previewRole: null,
+  setPreviewRole: () => {},
+  clearRolePreview: () => {},
+};
 function Demo() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +102,11 @@ function Demo() {
         </FormField>
         <div className="flex flex-wrap items-center gap-4">
           <LLMStatusProvider key={String(available)}>
-            <AIButton loading={busy} onClick={() => setBusy(true)}>
+            <AIButton
+              actionId={AI_ACTION}
+              loading={busy}
+              onClick={() => setBusy(true)}
+            >
               Investigar con IA
             </AIButton>
           </LLMStatusProvider>
@@ -113,8 +152,10 @@ const dispose = installFocusRingMotion();
 if (import.meta.hot) import.meta.hot.dispose(dispose);
 flushSync(() =>
   createRoot(document.getElementById("root")!).render(
-    <MemoryRouter>
-      <Demo />
-    </MemoryRouter>,
+    <AuthContext.Provider value={SAMPLE_AUTH}>
+      <MemoryRouter>
+        <Demo />
+      </MemoryRouter>
+    </AuthContext.Provider>,
   ),
 );

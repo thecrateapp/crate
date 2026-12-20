@@ -935,8 +935,18 @@ inferring and disabled states in the artist header, a dense genre-tag row and th
 beside ordinary actions, plus a live context where AI actions simulate a 3 s inference. The effect
 is review-only CSS in `../crate-ui-showcase/reviews/admin-ai-action-review.css`; no production
 component changes until a direction is approved. The page has a review-local reduced-motion switch.
-D1 (glyph, then orb while inferring) and D2 (orb as the glyph) add a page-local `CrateOrb`
-prototype in `../crate-ui-showcase/reviews/AdminAiActionCrateOrb.tsx`. It drives the
-`thinking-orbs/engine` geometry (root devDependency, pinned `0.3.2`) with its own token-coloured
-cyan painter, one shared animation clock, offscreen/hidden-tab pausing and a static frame under
-reduced motion. Each action's orb state is its verb; 16 px cells are the 20 px preset scaled.
+D1 (the idle orb at rest, a running orb while inferring) is approved and renders the real Admin
+`AiThinkingOrb` wrapper around the `@yogesharc/thinking-orbs` package (switched from the earlier
+`thinking-orbs` on 2026-12-19, which also retired the D2 page-local `CrateOrb` prototype and the
+root `thinking-orbs` devDependency). The orb draws in `currentColor`, so there is no Crate tint.
+
+## Admin — AI action orb matrix
+
+Open <http://127.0.0.1:5186/review-admin-ai-action-orbs.html> (Storybook: `Reviews/Admin/AI action
+orbs`). Every AI action kind with its orb state and variant, idle and running at 20 px inside the
+shared lg Button, running at 64 px for long waits, and the reduced-motion frame, plus the action ids
+each kind covers. Idle is the shared idle orb (idle, blink) in the same control. The rows come from `app/ui/src/lib/ai-actions.ts` (the single source of truth;
+a pairing change is one line there) and the orbs are the real `AiThinkingOrb`, so the page cannot
+drift from Admin. The page has a review-local reduced-motion switch and issues no backend
+requests. Browser checks: `admin-ai-action-orbs-review.spec.ts`, both hosts at 390/1440 px; the PNG
+baselines come from CI only.

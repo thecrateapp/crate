@@ -99,6 +99,9 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     # Manually requested artist facet proposal, independent of enrichment.
     "generate_entity_description": TaskPoolConfig("ai", 0, 180, 0),
     "infer_entity_artist": TaskPoolConfig("ai_bulk", 2, 180, 0),
+    # A curator's scene or label refinement: context reads (bounded SQL), then one
+    # scenes.refine / labels.refine call (≤ 90s) plus the 30s call margin.
+    "refine_entity": TaskPoolConfig("ai", 0, 180, 0),
     "sweep_entity_artists": TaskPoolConfig("default", 1, 180, 0),
     "import_entity_seed": TaskPoolConfig("default", 1, 300, 0),
     "infer_artist_facets": TaskPoolConfig("ai", 0, 180, 0),

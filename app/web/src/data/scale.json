@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 10826,
-  "vitest": 8052,
-  "goTests": 459,
+  "pytest": 11129,
+  "vitest": 8422,
+  "goTests": 464,
   "rustTests": 465,
-  "taskTypes": 185,
-  "migrations": 187,
+  "taskTypes": 186,
+  "migrations": 191,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
@@ -17,6 +17,7 @@
       "refine_music_path",
       "analyze_artist_hero_candidate",
       "generate_entity_description",
+      "refine_entity",
       "infer_artist_facets",
       "triage_error_issue",
       "investigate_error_issue",

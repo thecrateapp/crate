@@ -316,7 +316,9 @@ describe("Genres page", () => {
   it("prefills the Tags search and status from a link out of Labels", () => {
     useApiMock.mockImplementation(() => empty());
 
-    renderGenreList("/genres?view=tags&tagStatus=hybrid&tagQuery=factory-sound");
+    renderGenreList(
+      "/genres?view=tags&tagStatus=hybrid&tagQuery=factory-sound",
+    );
 
     expect(screen.getByRole("searchbox", { name: "Search tags" })).toHaveValue(
       "factory-sound",
@@ -334,7 +336,9 @@ describe("Genres page", () => {
 
     renderGenreList("/genres?view=labels");
 
-    expect(screen.getByRole("tab", { name: "Labels", selected: true })).toBeVisible();
+    expect(
+      screen.getByRole("tab", { name: "Labels", selected: true }),
+    ).toBeVisible();
     expect(screen.getByRole("tab", { name: "Scenes" })).toBeVisible();
   });
 
@@ -502,6 +506,59 @@ describe("Genres page", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  it.each([
+    [
+      "Infer taxonomy",
+      "Inferring taxonomy…",
+      "taxonomy-inference",
+      "reasoning",
+      "twins",
+    ],
+    [
+      "Build proposal with AI",
+      "Building AI proposal…",
+      "taxonomy-proposal",
+      "background",
+      "spiral",
+    ],
+  ])(
+    "shows the thinking orb on the %s maintenance action while it runs",
+    async (idleName, runningName, kind, state, variant) => {
+      apiMock.mockReturnValue(new Promise(() => undefined));
+      renderGenreList();
+      const user = userEvent.setup();
+      const open = () =>
+        user.click(
+          screen.getByRole("button", { name: "Taxonomy maintenance" }),
+        );
+
+      await open();
+      const idle = screen.getByRole("menuitem", { name: idleName });
+      expect(
+        idle.querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toHaveAttribute("data-ai-orb-phase", "idle");
+      await user.click(idle);
+
+      await user.keyboard("{Escape}");
+      await open();
+      const running = await screen.findByRole("menuitem", {
+        name: runningName,
+      });
+      expect(running).toHaveAttribute("aria-disabled", "true");
+      expect(running.style.opacity).toBe("1");
+      const orb = running.querySelector('[data-admin-ux="ai-thinking-orb"]');
+      expect(orb).toHaveAttribute("data-ai-orb-kind", kind);
+      expect(orb).toHaveAttribute("data-ai-orb-state", state);
+      expect(orb).toHaveAttribute("data-ai-orb-variant", variant);
+      // Enrich descriptions queues no model, so it never shows an orb.
+      expect(
+        screen
+          .getByRole("menuitem", { name: "Enrich descriptions" })
+          .querySelector('[data-admin-ux="ai-thinking-orb"]'),
+      ).toBeNull();
+    },
+  );
 
   it("applies Hide empty genres to canonical genres in grid view", () => {
     useApiMock.mockImplementation((url: string | null) =>
@@ -773,15 +830,21 @@ describe("Genres page", () => {
   });
 
   it.each([
-    ["Infer facet for Dream pop", "Inferring facet for Dream pop", "searching"],
+    [
+      "Infer facet for Dream pop",
+      "Inferring facet for Dream pop",
+      "searching",
+      "lighthouse",
+    ],
     [
       "Infer taxonomy for Dream pop",
       "Inferring taxonomy for Dream pop",
-      "connecting",
+      "reasoning",
+      "twins",
     ],
   ])(
     "shows the thinking orb on %s while the model runs",
-    async (idleName, runningName, orbState) => {
+    async (idleName, runningName, orbState, orbVariant) => {
       const user = userEvent.setup();
       useActionLLMStatusMock.mockReturnValue({ available: true });
       useApiMock.mockImplementation((url: string | null) =>
@@ -794,20 +857,25 @@ describe("Genres page", () => {
 
       renderGenreList("/genres?view=tags");
       const idle = screen.getByRole("button", { name: idleName });
-      expect(idle.querySelector("svg")).not.toBeNull();
-      expect(
-        idle.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-      ).toBeNull();
+      // At rest the control wears the idle orb, not a robot or tag glyph.
+      const idleOrb = idle.querySelector('[data-admin-ux="ai-thinking-orb"]');
+      expect(idleOrb).toHaveAttribute("data-ai-orb-state", "idle");
+      expect(idleOrb).toHaveAttribute("data-ai-orb-variant", "blink");
+      expect(idle.querySelectorAll("svg")).toHaveLength(1);
       await user.click(idle);
 
       const running = await screen.findByRole("button", { name: runningName });
       expect(running).toBeDisabled();
       expect(running).toHaveAttribute("aria-busy", "true");
       expect(running.style.opacity).toBe("1");
-      expect(running.querySelector("svg")).toBeNull();
+      // The orb's own svg replaces the idle glyph; no second icon remains.
+      expect(running.querySelectorAll("svg")).toHaveLength(1);
       expect(
-        running.querySelector('[data-admin-ux="ai-thinking-orb"]'),
-      ).toHaveAttribute("data-ai-orb-state", orbState);
+        running.querySelector('[data-admin-ux="ai-thinking-orb"] svg'),
+      ).not.toBeNull();
+      const orb = running.querySelector('[data-admin-ux="ai-thinking-orb"]');
+      expect(orb).toHaveAttribute("data-ai-orb-state", orbState);
+      expect(orb).toHaveAttribute("data-ai-orb-variant", orbVariant);
       expect(
         screen.getByRole("button", { name: "Ignore Dream pop" }),
       ).toBeDisabled();
@@ -1022,7 +1090,19 @@ describe("Genres facets pane", () => {
 it("Genres Scenes tab lists entities from the API", () => {
   useApiMock.mockImplementation((url: string) => ({
     data: url?.startsWith("/api/scenes?")
-      ? { items: [{ slug: "kent", name: "Kent Session", kind: "collective", reviewed: true, source: "seed", artist_count: 2 }], total: 1 }
+      ? {
+          items: [
+            {
+              slug: "kent",
+              name: "Kent Session",
+              kind: "collective",
+              reviewed: true,
+              source: "seed",
+              artist_count: 2,
+            },
+          ],
+          total: 1,
+        }
       : null,
     loading: false,
     error: null,
