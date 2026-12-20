@@ -114,6 +114,10 @@ describe("cast sender", () => {
     vi.clearAllMocks();
     runtimeMock.isNative = false;
     vi.unstubAllEnvs();
+    // The suite must not depend on the build environment: a release build sets
+    // these two, and the default-receiver tests expect Google's receiver.
+    vi.stubEnv("VITE_CAST_CUSTOM_RECEIVER_ENABLED", "false");
+    vi.stubEnv("VITE_CAST_RECEIVER_APP_ID", "CC1AD845");
     ensureMediaAccessUrlMock.mockImplementation(
       async (url: string) =>
         `${url}${url.includes("?") ? "&" : "?"}media_ticket=artwork-ticket`,

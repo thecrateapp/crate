@@ -29,6 +29,10 @@ ARG VITE_SENTRY_ENVIRONMENT=production
 ARG VITE_SENTRY_RELEASE=
 ARG SENTRY_ORG=ninja-development
 ARG SENTRY_PROJECT=crate-listen
+# The Cast pair comes from the repository variables CAST_CUSTOM_RECEIVER_ENABLED
+# and CAST_RECEIVER_APP_ID. The release manifest rebuilds this image only when a
+# file under app/listen or app/shared changes, so a change to those variables
+# ships together with a commit under app/listen.
 ARG VITE_CAST_CUSTOM_RECEIVER_ENABLED=false
 ARG VITE_CAST_RECEIVER_APP_ID=CC1AD845
 ARG VITE_CRATE_CONNECT_FEATURE_ENABLED=false
