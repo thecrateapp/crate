@@ -26,7 +26,8 @@ than the receiver HTML.
 Keep the custom receiver disabled until Google has registered the receiver URL
 and both sender applications use the resulting application ID.
 
-Production `.env`:
+Production `.env` while the custom receiver is disabled (the default for any
+install that has not registered its own receiver):
 
 ```dotenv
 CRATE_CAST_CUSTOM_RECEIVER_ENABLED=false
@@ -35,6 +36,20 @@ CRATE_CAST_RECEIVER_HOST=cast.lespedants.org
 SENTRY_CAST_RECEIVER_DSN=
 SENTRY_CAST_RECEIVER_TRACES_SAMPLE_RATE=0.05
 ```
+
+Since 2026-12-20 the `lespedants.org` production server runs with the custom
+receiver enabled, using the registered production application `Crate Cast`:
+
+```dotenv
+CRATE_CAST_CUSTOM_RECEIVER_ENABLED=true
+CRATE_CAST_RECEIVER_APP_ID=B9F3B56C
+```
+
+The matching repository variables are `CAST_CUSTOM_RECEIVER_ENABLED=true` and
+`CAST_RECEIVER_APP_ID=B9F3B56C`. The enabled flag is read at build time by the
+Listen image and the Android and iOS builds, so the images and apps built
+before that date still use Google's Default Media Receiver. The development
+application `Crate Cast Dev` (`D5CF474C`) is registered for hardware tests.
 
 `CAST_RECEIVER_APP_ID` is public configuration, not a secret. The Android and
 iOS workflows inject these same variables into the web bundle and native SDKs.
