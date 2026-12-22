@@ -348,6 +348,14 @@ export const listen: ListenPage = {
           body: "Start from a scene, then let Crate lead you sideways.",
         },
         {
+          title: "Genre, scene and label pages",
+          body: "Each genre, scene and label has a page with its top artists and albums and related tiles. On a scene or label, Play queues its members, up to five tracks per artist and a hundred in all, and Radio is its own button. The page also shows your own listening over the last 90 days and an All, Heard or New to you filter. Artist biographies link to these pages.",
+        },
+        {
+          title: "Your map",
+          body: "A rail on Home ranks the genres, scenes and labels you play, adds scenes close to them, and links to a page with all of them.",
+        },
+        {
           title: "Radar",
           body: "Upcoming shows, new releases and pre-releases from the artists you follow.",
         },
