@@ -60,6 +60,7 @@ export const apps = {
         "Open Crate and enter the address of your server.",
         "From then on, Crate checks for new versions in Settings and installs them from there. Releases before the updater was added have to be replaced by hand once.",
       ],
+      note: "Android Auto is a preview. It needs the app from version 3.6.0. The APK does not come from Google Play, so in Android Auto's settings you tap the version number ten times to turn on developer mode, then enable Unknown sources. In the car you can browse your library, search by voice and play radios and mixes. There is no Downloads section yet, and it has been tried with Android's Desktop Head Unit emulator, not on every car.",
       links: linksFor("Android"),
     },
     {

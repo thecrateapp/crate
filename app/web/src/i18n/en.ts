@@ -22,7 +22,7 @@ export const en = {
   "statement.1":
     'Crate is free, open-source software that takes music back from the streaming platforms and returns it to the people who give it meaning: fans and artists. <span class="hl">There\'s no subscription, and your listening never leaves your server.</span>',
   "statement.2":
-    "Install it on your server, bring your files and invite your friends. A Crate server is a small community, and federation connects it to others.",
+    "Install it on your server, bring your files and invite your friends. A Crate server is a small community, and federation, still in development, will connect it to others.",
   "statement.3":
     'Own your music. Support your artists. <span class="hl">Refuse the middleman.</span>',
   "screencast.label": "Crate walkthrough",
@@ -155,7 +155,7 @@ export const en = {
   "paths.saved": "Saved · can be regenerated",
   "working.title": "What we're working on",
   "working.lede":
-    "Jams is being built in the open and has no date. Decks is in public beta, with builds for Linux, macOS and Windows.",
+    "Jams and Federation are being built in the open and have no date. Decks is in public beta, with builds for Linux, macOS and Windows.",
   "working.progress": "In development",
   "working.link": "What we're working on",
   "working.jams.title": "Jams",
@@ -163,6 +163,11 @@ export const en = {
     "Rooms with one shared queue, votes and DJ modes. It stays behind a feature flag until it is finished.",
   "working.jams.facts":
     "rooms · shared queue · votes · DJ modes · behind a flag",
+  "working.federation.title": "Federation",
+  "working.federation.body":
+    "Servers that pair and share catalogues. Each server signs with its own Ed25519 identity, a pairing needs approval on both sides, and playback from a paired server is relayed through yours. It is still being finished, and the protocol is documented.",
+  "working.federation.facts":
+    "Ed25519 identities · approved pairings · relayed playback · protocol documented",
   "working.decks.title": "Crate Decks",
   "working.decks.body":
     "DJ software built on Mixxx, for Linux, macOS and Windows. It uses your Crate server as its library: search, the original audio, track analysis and transition plans from Crate's planner. It signs in like Listen, without an access token.",
