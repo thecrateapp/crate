@@ -76,7 +76,7 @@ export const listen: ListenPage = {
   meta: {
     title: "Listen · Crate",
     description:
-      "Gapless playback, Smart Mix with beatmatched transitions on Android, Radio and Paths built on audio analysis, offline mirrors, federation and apps for desktop, Android and the web.",
+      "Gapless playback, Smart Mix with beatmatched transitions on Android, Radio and Paths built on audio analysis, offline mirrors and apps for desktop, Android, iPhone and the web.",
   },
   eyebrow: "Listen",
   title: "Play what you own.",
@@ -205,7 +205,7 @@ export const listen: ListenPage = {
         },
         platforms: {
           eyebrow: "Where it plays",
-          title: "Shipped on Android.",
+          title: "Shipped on Android and iPhone.",
           items: [
             {
               name: "Android",
@@ -219,8 +219,8 @@ export const listen: ListenPage = {
             },
             {
               name: "iOS",
-              status: "planned",
-              body: "Smart Mix on iPhone.",
+              status: "available",
+              body: "The native iPhone app plays the queue with two native decks: Smart Mix crossfades and the equalizer. Beatmatch and Bass swap need the server to enable them.",
             },
             {
               name: "VirtualDJ",
@@ -229,8 +229,8 @@ export const listen: ListenPage = {
             },
             {
               name: "Crate Decks",
-              status: "in-development",
-              body: "Crate's transition plans, played by a Mixxx-based DJ app for Linux.",
+              status: "beta",
+              body: "Crate's transition plans, played by a Mixxx-based DJ app in public beta for Linux, macOS and Windows.",
             },
           ],
           note: "Off by default. Server operators opt in with environment variables: CRATE_SMART_MIX_ENABLED, plus one each for Android crossfade, Beatmatch and Bass swap.",
@@ -348,6 +348,14 @@ export const listen: ListenPage = {
           body: "Start from a scene, then let Crate lead you sideways.",
         },
         {
+          title: "Genre, scene and label pages",
+          body: "Each genre, scene and label has a page with its top artists and albums and related tiles. On a scene or label, Play queues its members, up to five tracks per artist and a hundred in all, and Radio is its own button. The page also shows your own listening over the last 90 days and an All, Heard or New to you filter. Artist biographies link to these pages.",
+        },
+        {
+          title: "Your map",
+          body: "A rail on Home ranks the genres, scenes and labels you play, adds scenes close to them, and links to a page with all of them.",
+        },
+        {
           title: "Radar",
           body: "Upcoming shows, new releases and pre-releases from the artists you follow.",
         },
@@ -399,7 +407,9 @@ export const listen: ListenPage = {
         },
         {
           title: "Federation",
-          body: "Pair your server with other Crate servers. Every server signs with its own Ed25519 identity, pairings need approval, and playback from a paired server is relayed through yours.",
+          body: "Pair your server with other Crate servers. Every server signs with its own Ed25519 identity, pairings need approval, and playback from a paired server is relayed through yours. It is still being finished.",
+          status: "in-development",
+          link: { href: "/developers#working-on", label: t("working.link") },
         },
         {
           title: "Jams",
@@ -415,15 +425,21 @@ export const listen: ListenPage = {
       features: [
         {
           title: "Desktop",
-          body: "Apps for macOS, Windows and Linux with native media controls.",
+          body: "Apps for macOS, Windows and Linux with native media controls. They update themselves from Settings, Updates, except the .deb, .rpm and Arch packages.",
         },
         {
           title: "Android",
-          body: "A signed Android app, with Smart Mix: beatmatched transitions and bass swap.",
+          body: "A signed Android app, with Smart Mix: beatmatched transitions and bass swap. It updates itself from Settings, Updates.",
+          link: { href: "/apps", label: "Install on Android" },
+        },
+        {
+          title: "iPhone and iPad",
+          body: "A native app with its own playback engine: gapless crossfades, the equalizer and offline downloads that continue in the background. You install it with SideStore, it needs iOS 16.4 or later, and with a free Apple ID it expires every seven days unless SideStore renews it.",
+          link: { href: "/apps", label: "Install on iPhone" },
         },
         {
           title: "Web",
-          body: "Listen installs as a PWA, including on iPhone from Safari.",
+          body: "Listen runs in any browser and installs as a PWA. The native app is the better choice on iPhone.",
         },
         {
           title: "Offline",
@@ -431,7 +447,12 @@ export const listen: ListenPage = {
         },
         {
           title: "Cast",
-          body: "Send playback to Google Cast devices.",
+          body: "Send playback to Google Cast devices. On Android, plays made on Google's default receiver count in your history. Crate's own receiver, which holds the full queue, is built and enabled on the server but has not been tested on a real device yet.",
+        },
+        {
+          title: "Android Auto",
+          body: "A preview: browse your library, search by voice and play radios and mixes on the car screen. It needs the Android app from 3.6.0 and Unknown sources turned on in Android Auto's developer settings. There is no Downloads section yet.",
+          link: { href: "/apps", label: "How to set it up" },
         },
         {
           title: "More than one server",
@@ -468,7 +489,7 @@ export const listen: ListenPage = {
     {
       title: "For DJs",
       lede: [
-        "Your library inside DJ software: a plugin for VirtualDJ today, and Crate Decks for Linux on the way.",
+        "Your library inside DJ software: a plugin for VirtualDJ, and Crate Decks, in public beta for Linux, macOS and Windows.",
       ],
       features: [
         {
@@ -483,9 +504,12 @@ export const listen: ListenPage = {
         },
         {
           title: "Crate Decks",
-          status: "in-development",
-          body: "A DJ app for Linux built on Mixxx. It uses your Crate server as its library, with the original audio, track analysis and transition plans from Crate's planner.",
-          link: { href: "/developers#working-on", label: t("working.link") },
+          status: "beta",
+          body: "A DJ app built on Mixxx, in public beta for Linux, macOS and Windows. It uses your Crate server as its library, with the original audio, track analysis and transition plans from Crate's planner.",
+          link: {
+            href: "https://decks.cratemusic.app/releases",
+            label: t("working.decks.link"),
+          },
         },
       ],
       plugin: {

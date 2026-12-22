@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chapterId } from "../../lib/chapters";
 import { admin } from "./en";
+import { HEALTH_CHECKS } from "./viz";
 
 describe("admin chapters", () => {
   const mcp = admin.chapters.find((chapter) => chapter.id === "mcp");
@@ -12,6 +13,32 @@ describe("admin chapters", () => {
     );
     expect(ids.filter((id) => id === "mcp")).toHaveLength(1);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("derives the Health count from the check list, not from a typed number", () => {
+    const health = admin.chapters[0]!.features?.[0];
+    expect(health?.title).toBe(`${HEALTH_CHECKS.length} checks`);
+  });
+
+  it("scopes the backup claim to PostgreSQL and tells operators what to copy themselves", () => {
+    const backups = admin.chapters
+      .flatMap((chapter) => chapter.features ?? [])
+      .find((feature) => feature.title === "Backups");
+    expect(backups?.body).toMatch(/PostgreSQL database only/);
+    expect(backups?.body).toMatch(/music, your \.env file and your secrets/);
+    expect(backups?.body).toMatch(/temporary database/);
+    expect(backups?.body).not.toMatch(
+      /restores the whole server|automatic restore/i,
+    );
+  });
+
+  it("presents catalog facets as optional and reviewed", () => {
+    const facets = admin.chapters
+      .flatMap((chapter) => chapter.features ?? [])
+      .find((feature) => feature.title === "Facets from the catalog");
+    expect(facets?.status).toBe("opt-in");
+    expect(facets?.body).toMatch(/off by default/);
+    expect(facets?.body).toMatch(/same review/);
   });
 
   it("marks MCP as available and opt-in", () => {

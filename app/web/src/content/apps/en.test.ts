@@ -61,6 +61,15 @@ describe("apps page content", () => {
     ]);
   });
 
+  it("presents Android Auto as a preview with its install step and limits", () => {
+    const android = apps.platforms.find((p) => p.id === "android");
+    expect(android?.note).toMatch(/Android Auto is a preview/);
+    expect(android?.note).toMatch(/Unknown sources/);
+    expect(android?.note).toMatch(/no Downloads section/i);
+    expect(android?.note).toMatch(/Desktop Head Unit/);
+    expect(android?.note).not.toMatch(/Play Store/i);
+  });
+
   it("tells Mac users the Open Anyway steps, not the old right-click trick", () => {
     const mac = apps.platforms.find((p) => p.id === "macos");
     const text = mac?.steps.join(" ") ?? "";

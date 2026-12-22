@@ -46,7 +46,7 @@ test("the genre wheel explains where an inherited EQ comes from", async ({
   await expect(wheel.locator("[data-walk-preset]")).toHaveText("jazz");
 });
 
-test("Listen points Jams and Crate Decks at the roadmap on /developers, which keeps shipped work off it", async ({
+test("Listen points Jams and Federation at the roadmap on /developers, where Crate Decks is a public beta and shipped work stays off it", async ({
   page,
 }) => {
   await page.goto("/listen");
@@ -57,14 +57,18 @@ test("Listen points Jams and Crate Decks at the roadmap on /developers, which ke
   await expect(page).toHaveURL(/\/developers#working-on$/);
   const roadmap = page.locator("#working-on");
   await expect(roadmap).toBeInViewport();
-  await expect(roadmap.locator(".status-badge")).toHaveCount(2);
+  await expect(roadmap.locator(".status-badge")).toHaveCount(3);
   await expect(roadmap.locator(".status-badge").nth(0)).toHaveText(
     "In development",
   );
   await expect(roadmap.locator(".status-badge").nth(1)).toHaveText(
+    "In development",
+  );
+  await expect(roadmap.locator(".status-badge").nth(2)).toHaveText(
     "Public beta",
   );
   await expect(roadmap).toContainText("Jams");
+  await expect(roadmap).toContainText("Federation");
   await expect(roadmap).toContainText("Crate Decks");
   await expect(roadmap).toContainText("Linux, macOS, Windows");
   await expect(
@@ -73,6 +77,20 @@ test("Listen points Jams and Crate Decks at the roadmap on /developers, which ke
   expect(await roadmap.textContent()).not.toMatch(/neither is released/i);
   expect(await roadmap.textContent()).not.toMatch(
     /smart mix|beatmatch|bass swap|automix|virtualdj/i,
+  );
+});
+
+test("Listen presents Crate Decks as a public beta and links to its releases", async ({
+  page,
+}) => {
+  await page.goto("/listen");
+  const body = await page.locator("main").textContent();
+  expect(body).not.toMatch(/Decks for Linux on the way/i);
+  await expect(
+    page.locator("a[href='https://decks.cratemusic.app/releases']"),
+  ).toHaveCount(1);
+  await expect(page.locator(".status-badge.beta").first()).toHaveText(
+    "Public beta",
   );
 });
 
@@ -217,7 +235,7 @@ test("the home teasers are decorative and leave the card links with short names"
   );
 });
 
-test("the Smart Mix chapter ships Beatmatch and Bass swap on Android and VirtualDJ, and keeps Crate Decks coming", async ({
+test("the Smart Mix chapter ships Beatmatch and Bass swap on Android and VirtualDJ, and lists Crate Decks as a public beta", async ({
   page,
 }) => {
   await page.goto("/listen");
@@ -236,13 +254,16 @@ test("the Smart Mix chapter ships Beatmatch and Bass swap on Android and Virtual
     "Smart Mix, Beatmatch and Bass swap",
   );
   await expect(status("Web and desktop")).toHaveText("Available");
-  await expect(status("iOS")).toHaveText("Planned");
+  await expect(status("iOS")).toHaveText("Available");
+  await expect(chapter.locator('[data-platform="iOS"]')).toContainText(
+    "Beatmatch and Bass swap need the server to enable them",
+  );
   await expect(status("VirtualDJ")).toHaveText("Available");
-  await expect(status("Crate Decks")).toHaveText("In development");
+  await expect(status("Crate Decks")).toHaveText("Public beta");
   expect(await page.locator("main").textContent()).not.toMatch(/automix/i);
 });
 
-test("For DJs offers the VirtualDJ plugin from its own release and keeps Crate Decks in development", async ({
+test("For DJs offers the VirtualDJ plugin from its own release and lists Crate Decks as a public beta", async ({
   page,
 }) => {
   await page.goto("/listen");
@@ -253,7 +274,7 @@ test("For DJs offers the VirtualDJ plugin from its own release and keeps Crate D
     chapter.locator("h3", { hasText: title }).locator(".status-badge");
   await expect(badge("VirtualDJ plugin")).toHaveText("Available");
   await expect(badge("Queue from Crate")).toHaveText("Available");
-  await expect(badge("Crate Decks")).toHaveText("In development");
+  await expect(badge("Crate Decks")).toHaveText("Public beta");
 
   const downloads = chapter.locator("[data-plugin-download]");
   await expect(downloads).toHaveCount(3);

@@ -1,4 +1,5 @@
 import type { ChapterContent, PageIntro } from "../../lib/chapters";
+import { HEALTH_CHECKS } from "./viz";
 
 export interface AdminPage extends PageIntro {
   chapters: ChapterContent[];
@@ -19,7 +20,7 @@ export const admin: AdminPage = {
       lede: ["Find what is wrong before a listener does."],
       features: [
         {
-          title: "17 checks",
+          title: `${HEALTH_CHECKS.length} checks`,
           body: "Health checks the files and the catalog together: duplicate albums and tracks, orphaned and stale rows, folders that drift from the artist layout, files on disk that were never indexed.",
         },
         {
@@ -128,6 +129,19 @@ export const admin: AdminPage = {
           body: "Suggest new genres and relations, and write genre descriptions.",
           status: "optional-llm",
         },
+        {
+          title: "Facets",
+          body: "A tag such as 80s hardcore carries a genre and an era. Crate keeps the original tag and adds the genre and the artist facets origin, scene, era and label beside it, so Radio, Paths, smart playlists and Home mixes can use them. Inferred values are proposals: a curator reviews them, and nothing is created on its own when you upgrade.",
+        },
+        {
+          title: "Scenes and labels",
+          body: "Scenes and labels are managed entities with aliases, a description, a country and anchors, and live in their own tabs under Genres. The artist page shows an artist's scenes and labels and lets you add or remove them.",
+        },
+        {
+          title: "Facets from the catalog",
+          body: "Crate Brain, an optional catalog service that is off by default, supplies origin, era and label facets for artists. They go through the same review, a batch can be undone, and a catalog value can be suppressed. Inferring facets reads the catalog only; a model is called when you choose to refine with AI.",
+          status: "opt-in",
+        },
       ],
     },
     {
@@ -168,6 +182,14 @@ export const admin: AdminPage = {
           title: "System",
           body: "System metrics, a view of the running stack and the service logs.",
           link: { href: "#observability", label: "Observability" },
+        },
+        {
+          title: "Backups",
+          body: "Admin manages the database backups on System, Backups: destinations on a local folder, S3-compatible storage such as Cloudflare R2, Backblaze B2, SFTP, Google Drive or Dropbox; a schedule, retention by day, week and month, a run history, alerts, verification and restore drills. A drill restores a backup into a temporary database to prove it works. The backup covers the PostgreSQL database only: keep separate copies of your music, your .env file and your secrets.",
+        },
+        {
+          title: "Recovery kit",
+          body: "One encrypted file with each destination's location and repository password, the SFTP key, the restore steps and the fingerprint of the credential key. You choose its passphrase and store it away from the server, because it is the way back when the server is gone. It does not hold the other provider credentials: keep those in a password manager.",
         },
         {
           title: "Crate Agent and Crate Operator",
