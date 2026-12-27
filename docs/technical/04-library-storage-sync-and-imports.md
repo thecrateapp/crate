@@ -9,6 +9,7 @@ verified: 2026-11-19
 sources:
   [
     app/crate/library_sync.py,
+    app/crate/library_volumes.py,
     app/crate/storage_layout.py,
     app/crate/worker_handlers,
     docker-compose.yaml,
@@ -88,6 +89,45 @@ services:
 ```
 
 Read-only services that stream or analyse those files need the same read-only mount.
+
+### Library pooled from several volumes
+
+`library_path` can be a union of several disks, for example mergerfs over a local disk and a
+network share. When one volume drops, its folders leave the tree while the rest stays. Sync and
+repair read an absent path as a deleted one, so they would drop the index rows of everything on
+that volume. `CRATE_LIBRARY_VOLUMES` (`app/crate/library_volumes.py`) prevents that.
+
+It holds comma-separated volume names, for example `local,storagebox`; each name matches
+`^[a-z0-9][a-z0-9-]{0,31}$`. Unset or empty, the guard is off. Each volume keeps a marker file
+`<library_path>/.crate-volume-<name>` that exists only on that volume. The union shows every
+marker, so a missing marker means its volume is missing. Create each marker on the volume's own
+mount, not through the union, whose create policy picks the branch:
+
+```bash
+touch /mnt/hdd/music/.crate-volume-local
+touch /mnt/storagebox/music/.crate-volume-storagebox
+```
+
+A volume counts as missing when its marker is absent, when `stat` on the marker fails with any
+other error (a failing mount surfacing `EIO`), or when its name is invalid (logged once as an
+error). The check runs right before each deletion batch. While a volume is missing:
+
+- sync keeps indexing what it finds and keeps the rows of absent artists, albums and tracks; the
+  `library_sync` result reports `skipped_missing_volumes` and `missing_volumes`, and the worker
+  logs one warning per run naming the missing volumes
+- repair skips stale artist, album and track deletions and duplicate or shadow track cleanups
+  with an absent copy; the repair summary counts them in `skipped_missing_volumes` and the issues
+  stay open. A stale row whose path exists again is skipped too, so a report taken during an
+  outage cannot delete live rows later
+- reviewed repair and sync plans refuse such deletions when prepared, and return
+  `LIBRARY_VOLUME_UNAVAILABLE` when the volume drops before they are applied
+
+Deletions a user asks for (deleting an artist, album or track, quarantine) are not affected.
+Dot-prefixed paths are internal, so sync never indexes or removes the markers.
+
+The variable reaches the read-write workers (`crate-worker`, `crate-fast-worker`,
+`crate-maintenance-worker`). Mount a network volume so that a dead server returns an error
+instead of hanging (for CIFS, `soft`): a hung `stat` on the marker blocks the task that checks it.
 
 ## Storage models
 
