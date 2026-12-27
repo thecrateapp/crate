@@ -445,16 +445,32 @@ def _inspect_docker(tmp_path: Path) -> dict:
     return {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
 
 
-def _operator_drift(tmp_path: Path, overlay: str, **files: str) -> list[str]:
+def _script_array(name: str) -> str:
+    script = (ROOT / "scripts/deploy-remote.sh").read_text()
+    start = script.index(f"{name}=(")
+    return script[start : script.index("\n", start) + 1]
+
+
+OPERATOR_DEPLOY_OVERLAY = ".deploy/crate-operator.compose.yaml"
+BASE_FILES = "/srv/docker-compose.yaml,/srv/docker-compose.project.yaml"
+
+
+def _overlay_drift(
+    tmp_path: Path, selected: list[str], operator: str = "", **files: str
+) -> list[str]:
     env = _inspect_docker(tmp_path)
     for service, config in files.items():
         env[f"FAKE_FILES_{service}"] = config
+    compose = " ".join(f"-f {path}" for path in selected)
     script = (
-        "OPERATOR_IDENTITY_SERVICES=(crate-api crate-worker crate-fast-worker "
-        "crate-maintenance-worker)\n"
-        f'OPERATOR_OVERLAY="{overlay}"\n'
-        + _shell_function("operator_overlay_drift_services")
-        + "operator_overlay_drift_services\n"
+        f"COMPOSE=(docker compose {compose})\n"
+        f'OPERATOR_OVERLAY="{operator}"\n'
+        + _script_array("OPERATOR_IDENTITY_SERVICES")
+        + _script_array("APP_METRICS_SERVICES")
+        + _shell_function("overlay_is_selected")
+        + _shell_function("services_missing_overlay")
+        + _shell_function("overlay_drift_services")
+        + "overlay_drift_services\n"
     )
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", script],
@@ -470,14 +486,13 @@ def _operator_drift(tmp_path: Path, overlay: str, **files: str) -> list[str]:
 def test_deploy_recreates_identity_services_created_without_the_operator_overlay(
     tmp_path: Path,
 ) -> None:
-    with_overlay = "/srv/docker-compose.yaml,/srv/.deploy/crate-operator.compose.yaml"
-    without_overlay = "/srv/docker-compose.yaml,/srv/docker-compose.project.yaml"
-    drifted = _operator_drift(
+    drifted = _overlay_drift(
         tmp_path,
-        ".deploy/crate-operator.compose.yaml",
-        crate_api=without_overlay,
-        crate_worker=with_overlay,
-        crate_maintenance_worker=without_overlay,
+        [OPERATOR_DEPLOY_OVERLAY],
+        OPERATOR_DEPLOY_OVERLAY,
+        crate_api=BASE_FILES,
+        crate_worker=f"{BASE_FILES},/srv/{OPERATOR_DEPLOY_OVERLAY}",
+        crate_maintenance_worker=BASE_FILES,
         # crate-fast-worker is not running: docker inspect fails and it is skipped.
     )
     assert drifted == ["crate-api", "crate-maintenance-worker"]
@@ -486,7 +501,104 @@ def test_deploy_recreates_identity_services_created_without_the_operator_overlay
 def test_deploy_leaves_identity_services_alone_without_an_operator_overlay(
     tmp_path: Path,
 ) -> None:
-    assert _operator_drift(tmp_path, "", crate_api="/srv/docker-compose.yaml") == []
+    assert _overlay_drift(tmp_path, [], crate_api=BASE_FILES) == []
+
+
+def test_deploy_recreates_services_created_without_the_metrics_overlays(
+    tmp_path: Path,
+) -> None:
+    drifted = _overlay_drift(
+        tmp_path,
+        [PROJECTOR_OVERLAY, APP_METRICS_OVERLAY],
+        crate_api=BASE_FILES,
+        crate_worker=f"{BASE_FILES},/srv/{APP_METRICS_OVERLAY}",
+        crate_readplane=BASE_FILES,
+        crate_projector=BASE_FILES,
+    )
+    assert sorted(set(drifted)) == [
+        "crate-api",
+        "crate-projector",
+        "crate-readplane",
+    ]
+
+
+def test_deploy_does_not_chase_a_metrics_overlay_it_is_not_applying(
+    tmp_path: Path,
+) -> None:
+    # The metrics network is gone, so only the projector overlay is selected:
+    # recreating crate-api could not put the metrics overlay back.
+    assert _overlay_drift(tmp_path, [PROJECTOR_OVERLAY], crate_api=BASE_FILES) == []
+
+
+def test_deploy_warns_when_a_named_monitoring_network_is_missing(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / APP_METRICS_OVERLAY).parent.mkdir(parents=True)
+    (tmp_path / APP_METRICS_OVERLAY).write_text("services: {}\n")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(exist_ok=True)
+    docker = fake_bin / "docker"
+    docker.write_text("#!/usr/bin/env bash\nexit 1\n")
+    docker.chmod(0o755)
+    script = (ROOT / "scripts/deploy-remote.sh").read_text()
+    selection = script[
+        script.index("env_file_value() {") : script.index("compose_has_service() {")
+    ]
+
+    def run(env_file: str) -> subprocess.CompletedProcess:
+        (tmp_path / ".env").write_text(env_file)
+        return subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                "COMPOSE=(docker compose)\n"
+                + selection
+                + "printf '%s\\n' \"${COMPOSE[@]}\"\n",
+            ],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"},
+        )
+
+    named = run("OBS_APP_METRICS_NETWORK=crate-observability_app-metrics\n")
+    assert "crate-observability_app-metrics not found" in named.stderr
+    assert "compose.app-metrics.yaml is not applied" in named.stderr
+    assert APP_METRICS_OVERLAY not in named.stdout
+    # Monitoring that was never installed here is not worth a warning.
+    assert run("").stderr == ""
+
+
+def test_deploy_verifies_that_the_api_serves_metrics_when_the_overlay_applies(
+    tmp_path: Path,
+) -> None:
+    def run(selected: list[str], wait_rc: str) -> subprocess.CompletedProcess:
+        compose = " ".join(f"-f {path}" for path in selected)
+        script = (
+            "log() { :; }\n"
+            'wait_for_container_http_url() { echo "waited: $*"; return "$FAKE_WAIT_RC"; }\n'
+            f"COMPOSE=(docker compose {compose})\n"
+            + _shell_function("overlay_is_selected")
+            + _shell_function("verify_metrics_endpoint")
+            + "verify_metrics_endpoint\n"
+        )
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "FAKE_WAIT_RC": wait_rc},
+        )
+
+    applied = run([APP_METRICS_OVERLAY], "0")
+    assert applied.returncode == 0
+    assert "waited: crate-api http://127.0.0.1:9200/metrics" in applied.stdout
+    assert run([APP_METRICS_OVERLAY], "1").returncode == 1
+    skipped = run([], "1")
+    assert skipped.returncode == 0 and skipped.stdout == ""
 
 
 def test_deploy_verifies_that_the_api_can_read_the_telegram_callback_key(
@@ -516,9 +628,11 @@ def test_deploy_verifies_that_the_api_can_read_the_telegram_callback_key(
     assert "callback key" in failed.stderr
 
 
-def test_deploy_runs_the_operator_checks_in_up_and_verify() -> None:
-    assert "operator_overlay_drift_services" in _shell_function("cmd_up")
-    assert "verify_operator_identity" in _shell_function("cmd_verify")
+def test_deploy_runs_the_overlay_checks_in_up_and_verify() -> None:
+    assert "overlay_drift_services" in _shell_function("cmd_up")
+    verify = _shell_function("cmd_verify")
+    assert "verify_operator_identity" in verify
+    assert "verify_metrics_endpoint" in verify
 
 
 @pytest.mark.parametrize(
