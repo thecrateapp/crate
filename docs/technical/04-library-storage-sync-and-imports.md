@@ -125,6 +125,11 @@ error). The check runs right before each deletion batch. While a volume is missi
 Deletions a user asks for (deleting an artist, album or track, quarantine) are not affected.
 Dot-prefixed paths are internal, so sync never indexes or removes the markers.
 
+While a volume is missing, an indexed album whose folder is absent also counts as live, so its row
+is never moved to another path. Avoid moving or renaming albums during an outage: an album moved
+then (storage migration, folder repairs, acquisition) stays unindexed at its new path, and a
+replaced copy keeps its old track rows, until the first sync after the volume returns.
+
 The variable reaches the read-write workers (`crate-worker`, `crate-fast-worker`,
 `crate-maintenance-worker`). Mount a network volume so that a dead server returns an error
 instead of hanging (for CIFS, `soft`): a hung `stat` on the marker blocks the task that checks it.
