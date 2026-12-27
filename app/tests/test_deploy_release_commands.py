@@ -388,6 +388,140 @@ def test_remote_deploy_refuses_a_running_operator_without_its_overlay(
 
 
 @pytest.mark.parametrize(
+    ("principals", "overlay_file", "expected"),
+    [
+        # Stopped Operator, principals still in .env: the overlay stays.
+        ("principal-a,principal-b", True, "deploy/operator/compose.operator.yaml"),
+        # Configured but the Operator files are not on this host: nothing to apply.
+        ("principal-a,principal-b", False, None),
+        # An empty value is not a configured Operator.
+        ("", True, None),
+        ('""', True, None),
+    ],
+)
+def test_remote_deploy_keeps_the_operator_overlay_while_the_operator_is_stopped(
+    tmp_path: Path, principals: str, overlay_file: bool, expected: str | None
+) -> None:
+    (tmp_path / ".env").write_text(f"CRATE_OPERATOR_PRINCIPAL_IDS={principals}\n")
+    if overlay_file:
+        overlay = tmp_path / "deploy/operator/compose.operator.yaml"
+        overlay.parent.mkdir(parents=True)
+        overlay.write_text("services: {}\n")
+    env, _log = _fake_docker(tmp_path)
+    env["FAKE_RUNNING"] = "crate-api"
+    result = subprocess.run(
+        [
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            _compose_setup() + "printf 'overlay=%s\\n' \"$OPERATOR_OVERLAY\"\n",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert f"overlay={expected or ''}" in result.stdout.splitlines()
+
+
+def _inspect_docker(tmp_path: Path) -> dict:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(exist_ok=True)
+    docker = fake_bin / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == inspect ]]; then\n'
+        '  service="${@: -1}"\n'
+        '  var="FAKE_FILES_${service//-/_}"\n'
+        '  [[ -v "$var" ]] || exit 1\n'
+        "  printf '%s\\n' \"${!var}\"\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [[ "$1" == exec ]]; then exit "${FAKE_EXEC_RC:-0}"; fi\n'
+    )
+    docker.chmod(0o755)
+    return {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
+
+
+def _operator_drift(tmp_path: Path, overlay: str, **files: str) -> list[str]:
+    env = _inspect_docker(tmp_path)
+    for service, config in files.items():
+        env[f"FAKE_FILES_{service}"] = config
+    script = (
+        "OPERATOR_IDENTITY_SERVICES=(crate-api crate-worker crate-fast-worker "
+        "crate-maintenance-worker)\n"
+        f'OPERATOR_OVERLAY="{overlay}"\n'
+        + _shell_function("operator_overlay_drift_services")
+        + "operator_overlay_drift_services\n"
+    )
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return result.stdout.split()
+
+
+def test_deploy_recreates_identity_services_created_without_the_operator_overlay(
+    tmp_path: Path,
+) -> None:
+    with_overlay = "/srv/docker-compose.yaml,/srv/.deploy/crate-operator.compose.yaml"
+    without_overlay = "/srv/docker-compose.yaml,/srv/docker-compose.project.yaml"
+    drifted = _operator_drift(
+        tmp_path,
+        ".deploy/crate-operator.compose.yaml",
+        crate_api=without_overlay,
+        crate_worker=with_overlay,
+        crate_maintenance_worker=without_overlay,
+        # crate-fast-worker is not running: docker inspect fails and it is skipped.
+    )
+    assert drifted == ["crate-api", "crate-maintenance-worker"]
+
+
+def test_deploy_leaves_identity_services_alone_without_an_operator_overlay(
+    tmp_path: Path,
+) -> None:
+    assert _operator_drift(tmp_path, "", crate_api="/srv/docker-compose.yaml") == []
+
+
+def test_deploy_verifies_that_the_api_can_read_the_telegram_callback_key(
+    tmp_path: Path,
+) -> None:
+    def run(overlay: str, exec_rc: str) -> subprocess.CompletedProcess:
+        env = _inspect_docker(tmp_path)
+        env["FAKE_EXEC_RC"] = exec_rc
+        script = (
+            "log() { :; }\n"
+            f'OPERATOR_OVERLAY="{overlay}"\n'
+            + _shell_function("verify_operator_identity")
+            + "verify_operator_identity\n"
+        )
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    assert run(".deploy/crate-operator.compose.yaml", "0").returncode == 0
+    assert run("", "1").returncode == 0, "nothing to verify without the overlay"
+    failed = run(".deploy/crate-operator.compose.yaml", "1")
+    assert failed.returncode == 1
+    assert "callback key" in failed.stderr
+
+
+def test_deploy_runs_the_operator_checks_in_up_and_verify() -> None:
+    assert "operator_overlay_drift_services" in _shell_function("cmd_up")
+    assert "verify_operator_identity" in _shell_function("cmd_verify")
+
+
+@pytest.mark.parametrize(
     ("running", "agent_image", "recreated"),
     [
         ("crate-agent", "img", [["--profile", "agent", "crate-agent"]]),
