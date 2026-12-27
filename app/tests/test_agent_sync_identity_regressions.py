@@ -356,3 +356,95 @@ def test_sync_preview_hides_smart_mix_source_revision_but_apply_payload_keeps_it
     # Applying the plan still carried smart_mix_source_revision through to the
     # upsert, so the now-stale profile from the earlier source is no longer served.
     assert get_track_mix_profile(track["id"]) is None
+
+
+def _track_count(track_id):
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return session.execute(
+            text("SELECT COUNT(*) FROM library_tracks WHERE id=:id"), {"id": track_id}
+        ).scalar_one()
+
+
+def _prepare_removal(pg_db, tmp_path, monkeypatch, suffix):
+    """Seed an indexed track, then make the album scan find no tracks."""
+    from crate.library_sync import LibrarySync
+
+    track, album, config, _plan = _ExactSyncFixtures()._prepare(
+        pg_db, tmp_path, monkeypatch, suffix=suffix
+    )
+
+    def _scan_without_tracks(_self, directory, artist):
+        scan = _frozen_scan(directory, artist)
+        scan["track_payloads"] = []
+        return scan
+
+    monkeypatch.setattr(LibrarySync, "prepare_album_sync", _scan_without_tracks)
+    return track, album, config
+
+
+def _volumes(monkeypatch, root, setting, markers):
+    if setting is None:
+        monkeypatch.delenv("CRATE_LIBRARY_VOLUMES", raising=False)
+    else:
+        monkeypatch.setenv("CRATE_LIBRARY_VOLUMES", setting)
+    for name in markers:
+        (root / f".crate-volume-{name}").write_text("")
+
+
+@pytest.mark.parametrize(
+    "setting,markers,deletes",
+    [
+        ("local,box", ("local",), False),
+        ("local,box", ("local", "box"), True),
+        (None, (), True),
+    ],
+    ids=["box_missing", "all_present", "unset"],
+)
+def test_sync_plan_removes_indexes_only_with_all_library_volumes(
+    pg_db, tmp_path, monkeypatch, setting, markers, deletes
+):
+    from crate.agent_sync import apply_operation, compile_operation
+
+    track, album, config = _prepare_removal(
+        pg_db, tmp_path, monkeypatch, f"volume-{setting}-{len(markers)}"
+    )
+    _volumes(monkeypatch, tmp_path, setting, markers)
+    parameters = {"scope": "album", "entity_uid": album["entity_uid"]}
+
+    if not deletes:
+        with pytest.raises(ValueError, match=r"Library volumes are missing \(box\)"):
+            compile_operation("library_sync", parameters, config)
+        assert _track_count(track["id"]) == 1
+        return
+
+    plan = compile_operation("library_sync", parameters, config)
+    assert plan["document"]["impact"]["removed_indexes"] == 1
+    assert plan["execution"]["albums"][0]["removes_indexes"] == 1
+    result = apply_operation(
+        "library_sync", plan["execution"], config, task_id="sync", authorize=_authorize
+    )
+    assert result["execution"]["status"] == "completed"
+    assert _track_count(track["id"]) == 0
+
+
+def test_sync_plan_applied_after_a_volume_is_lost_keeps_the_indexes(
+    pg_db, tmp_path, monkeypatch
+):
+    from crate.agent_sync import apply_operation, compile_operation
+
+    track, album, config = _prepare_removal(pg_db, tmp_path, monkeypatch, "volume-lost")
+    _volumes(monkeypatch, tmp_path, "local,box", ("local", "box"))
+    plan = compile_operation(
+        "library_sync", {"scope": "album", "entity_uid": album["entity_uid"]}, config
+    )
+    (tmp_path / ".crate-volume-box").unlink()
+
+    result = apply_operation(
+        "library_sync", plan["execution"], config, task_id="sync", authorize=_authorize
+    )
+
+    assert result["execution"]["status"] == "conflict"
+    assert result["execution"]["items"][0]["code"] == "LIBRARY_VOLUME_UNAVAILABLE"
+    assert _track_count(track["id"]) == 1

@@ -37,6 +37,7 @@ from crate.db.jobs.sync import (
     get_tracks_by_album_id,
     merge_artist_into,
 )
+from crate.library_volumes import LibraryVolumeGuard
 from crate.storage_layout import canonical_entity_uid, entity_uid_for
 from crate.utils import COVER_NAMES, PHOTO_NAMES, normalize_key, to_datetime
 from crate.smart_mix.source import smart_mix_source_revision_from_stat
@@ -201,8 +202,11 @@ class LibrarySync:
             config.get("audio_extensions", [".flac", ".mp3", ".m4a", ".ogg", ".opus"])
         )
         self.exclude_dirs = set(config.get("exclude_dirs", []))
+        # Rows of absent paths stay while a configured library volume is missing.
+        self.volume_guard = LibraryVolumeGuard(self.library_path)
 
     def full_sync(self, progress_callback=None) -> dict:
+        self.volume_guard.reset()
         artists_added = 0
         artists_updated = 0
         tracks_total = 0
@@ -308,6 +312,8 @@ class LibrarySync:
             "internal_removed": internal_removed,
             "tracks_total": tracks_total,
             "failed_artists": failed_artists,
+            "skipped_missing_volumes": self.volume_guard.skipped,
+            "missing_volumes": list(self.volume_guard.missing_volumes),
         }
 
     def _is_internal_path(self, path: Path) -> bool:
@@ -410,11 +416,14 @@ class LibrarySync:
         album_dir = Path(path)
         try:
             if not album_dir.is_dir():
-                return False
-            audio_files, _latest_mtime = self._scan_album_tree(album_dir)
+                live = False
+            else:
+                audio_files, _latest_mtime = self._scan_album_tree(album_dir)
+                live = bool(audio_files)
         except OSError:
             return True
-        return bool(audio_files)
+        # Its audio may be on a missing library volume: keep the row where it is.
+        return live or bool(self.volume_guard.missing())
 
     def _iter_album_audio_files(self, album_dir: Path) -> list[Path]:
         all_audio, _latest_mtime = self._scan_album_tree(album_dir)
@@ -617,8 +626,17 @@ class LibrarySync:
                 artist_name,
             )
         else:
-            for path in existing_paths - synced_paths:
-                delete_album(path)
+            stale_paths = existing_paths - synced_paths
+            if stale_paths and self.volume_guard.missing():
+                self.volume_guard.skipped += len(stale_paths)
+                log.debug(
+                    "Kept %d absent albums of %s while library volumes are missing",
+                    len(stale_paths),
+                    artist_name,
+                )
+            else:
+                for path in stale_paths:
+                    delete_album(path)
 
         self._refresh_artist_summary_unlocked(artist_name, artist_dirs)
 
@@ -685,7 +703,14 @@ class LibrarySync:
             indexed_track_count = (
                 get_album_track_count(existing_album_id) if existing_album_id else 0
             )
-            if existing_album_id and indexed_track_count == 0:
+            if (
+                existing_album_id
+                and indexed_track_count == 0
+                and self.volume_guard.missing()
+            ):
+                # Its audio may sit on the missing volume of a split folder.
+                self.volume_guard.skipped += 1
+            elif existing_album_id and indexed_track_count == 0:
                 log.info(
                     "Removing empty album index for sidecar-only directory %s",
                     album_dir,
@@ -1008,6 +1033,14 @@ class LibrarySync:
                 for old_path in set(get_tracks_by_album_id(album_id)) - synced_paths
                 if not Path(old_path).exists()
             }
+        if stale_track_paths and self.volume_guard.missing():
+            self.volume_guard.skipped += len(stale_track_paths)
+            log.debug(
+                "Kept %d absent tracks of %s while library volumes are missing",
+                len(stale_track_paths),
+                album_dir,
+            )
+            stale_track_paths = set()
         for old_path in stale_track_paths:
             delete_track_by_path(old_path)
 
@@ -1078,8 +1111,13 @@ class LibrarySync:
         return merged
 
     def remove_stale(self) -> int:
+        """Drop rows whose folders are gone; ``volume_guard.skipped`` counts kept ones."""
+        self.volume_guard.reset()
         removed = 0
         artists, _ = get_library_artists(per_page=100000, include_internal=True)
+        # Checked once per batch: a marker stat per row would cost a network
+        # round trip each on a remote volume.
+        volumes_missing = bool(self.volume_guard.missing())
 
         # Build set of canonical artist names (those with albums) and their claimed folders
         canonical_folders = set()
@@ -1130,11 +1168,15 @@ class LibrarySync:
                 album_paths = get_album_paths_for_artist(row["name"])
                 if any(Path(p).is_dir() for p in album_paths):
                     continue
+                if volumes_missing:
+                    self.volume_guard.skipped += 1
+                    continue
                 if self._delete_artist_if_current(row["name"]):
                     removed += 1
                     log.info("Removed stale artist: %s", row["name"])
 
         albums = get_all_album_paths()
+        volumes_missing = bool(self.volume_guard.missing())
 
         for row in albums:
             try:
@@ -1152,6 +1194,9 @@ class LibrarySync:
                 log.info("Removed internal library album row: %s", row["path"])
                 continue
             if not Path(row["path"]).is_dir():
+                if volumes_missing:
+                    self.volume_guard.skipped += 1
+                    continue
                 delete_album(row["path"])
                 log.info("Removed stale album: %s", row["path"])
 
