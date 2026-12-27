@@ -170,4 +170,63 @@ def fetch_stack_resources(
     }
 
 
-__all__ = ["PrometheusUnavailableError", "QUERIES", "fetch_stack_resources"]
+def _api_data(base_url: str, path: str, opener: Callable) -> dict:
+    url = f"{base_url.rstrip('/')}{path}"
+    try:
+        with opener(url, timeout=TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read())
+    except Exception as error:
+        raise PrometheusUnavailableError(str(error)) from error
+    if payload.get("status") != "success":
+        raise PrometheusUnavailableError(payload.get("error") or "Unexpected result")
+    return payload.get("data") or {}
+
+
+def fetch_alert_state(
+    base_url: str,
+    *,
+    opener: Callable = urllib.request.urlopen,
+    now: Callable[[], float] = time.time,
+) -> dict:
+    """Firing alerts and how many alerting rules Prometheus has loaded.
+
+    The rule count lets the reader tell "nothing fires" from "nothing is evaluated".
+    A pending alert has not held for its `for` window yet and is left out.
+    """
+    alerts = _api_data(base_url, "/api/v1/alerts", opener).get("alerts") or []
+    groups = _api_data(base_url, "/api/v1/rules?type=alert", opener).get("groups") or []
+    rules_loaded = sum(
+        1
+        for group in groups
+        for rule in group.get("rules") or []
+        if rule.get("type") == "alerting"
+    )
+    firing = []
+    for alert in alerts:
+        if alert.get("state") != "firing":
+            continue
+        labels = alert.get("labels") or {}
+        annotations = alert.get("annotations") or {}
+        firing.append(
+            {
+                "name": labels.get("alertname") or "",
+                "service": labels.get("service") or "",
+                "severity": labels.get("severity") or "",
+                "active_at": alert.get("activeAt"),
+                "summary": annotations.get("summary") or "",
+                "description": annotations.get("description") or "",
+            }
+        )
+    return {
+        "observed_at": datetime.fromtimestamp(now(), tz=timezone.utc).isoformat(),
+        "rules_loaded": rules_loaded,
+        "firing": firing,
+    }
+
+
+__all__ = [
+    "PrometheusUnavailableError",
+    "QUERIES",
+    "fetch_alert_state",
+    "fetch_stack_resources",
+]

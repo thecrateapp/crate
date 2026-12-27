@@ -605,3 +605,47 @@ def test_worker_live_reader_drops_legacy_hard_coded_systems(monkeypatch):
     state = ops_runtime_views.get_worker_live_state()
     assert state is not None
     assert "systems" not in state
+
+
+def _evaluate_without_db(monkeypatch):
+    from crate.ops_overview import service
+
+    monkeypatch.setattr(service, "get_ops_runtime_state", lambda key: None)
+    monkeypatch.setattr(service, "list_problem_silences", lambda: [])
+    monkeypatch.setattr(service, "save_overview", lambda payload, **kw: None)
+    return service.run_overview_evaluation(NOW, include_slow=True)
+
+
+def test_monitoring_is_hidden_until_the_projector_publishes_alert_state(
+    monkeypatch, sources
+):
+    payload = _evaluate_without_db(monkeypatch)
+
+    assert not [s for s in payload["subsystems"] if s["id"] == "monitoring"]
+
+
+def test_a_firing_prometheus_alert_reaches_the_overview_as_a_critical_problem(
+    monkeypatch, sources
+):
+    sources.states["prometheus_alerts"] = {
+        "available": True,
+        "rules_loaded": 2,
+        "firing": [
+            {
+                "name": "CrateAppCollectorMissing",
+                "service": "crate-api",
+                "severity": "critical",
+                "summary": "crate-api is not a Prometheus target",
+                "description": "Recreate it with the app-metrics overlay.",
+            }
+        ],
+        "updated_at": NOW,
+    }
+
+    payload = _evaluate_without_db(monkeypatch)
+
+    assert payload["verdict"] == "critical"
+    assert _subsystem(payload, "monitoring")["state"] == "critical"
+    problem = next(p for p in payload["problems"] if p["subsystem"] == "monitoring")
+    assert problem["key"] == "monitoring:CrateAppCollectorMissing:crate-api"
+    assert problem["href"] == "/stack"

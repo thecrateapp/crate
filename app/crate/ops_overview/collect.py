@@ -108,6 +108,7 @@ def collect_signals(
         issue_counts=_safe("issue_counts", get_issue_counts),
         federation=_safe("federation", federation_health_snapshot),
         key_health=_safe("key_health", get_key_material_health),
+        prometheus_alerts=_state("prometheus_alerts"),
         imports_pending=_imports_pending(),
         oldest_pending_import_at=_safe(
             "oldest_pending_import", oldest_pending_import_at

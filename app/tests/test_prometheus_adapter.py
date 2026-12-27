@@ -289,3 +289,92 @@ def test_database_queries_are_named_by_the_service_that_sent_them():
     )
 
     assert resources["queries"] == {"crate-api": 1200.0, "crate-readplane": 300.0}
+
+
+def _alert_api(alerts=(), groups=(), seen=None):
+    def opener(url, timeout):
+        if seen is not None:
+            seen.append((url, timeout))
+        if url.endswith("/api/v1/alerts"):
+            return _Response({"status": "success", "data": {"alerts": list(alerts)}})
+        if url.endswith("/api/v1/rules?type=alert"):
+            return _Response({"status": "success", "data": {"groups": list(groups)}})
+        raise AssertionError(url)
+
+    return opener
+
+
+def _alert(state, name="CrateAppCollectorMissing", service="crate-api", **extra):
+    return {
+        "state": state,
+        "activeAt": "2026-12-27T10:00:00.123Z",
+        "labels": {"alertname": name, "service": service, "severity": "critical"},
+        "annotations": {"summary": f"{service} is gone", "description": "Redeploy."},
+        **extra,
+    }
+
+
+def _rule_groups(*types):
+    return [{"name": "g", "rules": [{"type": kind, "name": "r"} for kind in types]}]
+
+
+def test_alert_state_keeps_firing_alerts_and_counts_loaded_rules():
+    from crate.observability import prometheus_adapter
+
+    seen = []
+    state = prometheus_adapter.fetch_alert_state(
+        "http://crate-prometheus:9090/",
+        opener=_alert_api(
+            alerts=[_alert("firing"), _alert("pending", service="crate-worker")],
+            groups=_rule_groups("alerting", "alerting", "recording"),
+            seen=seen,
+        ),
+        now=lambda: 1730462405.0,
+    )
+
+    assert state == {
+        "observed_at": "2024-11-01T12:00:05+00:00",
+        "rules_loaded": 2,
+        "firing": [
+            {
+                "name": "CrateAppCollectorMissing",
+                "service": "crate-api",
+                "severity": "critical",
+                "active_at": "2026-12-27T10:00:00.123Z",
+                "summary": "crate-api is gone",
+                "description": "Redeploy.",
+            }
+        ],
+    }
+    assert [url for url, _ in seen] == [
+        "http://crate-prometheus:9090/api/v1/alerts",
+        "http://crate-prometheus:9090/api/v1/rules?type=alert",
+    ]
+    assert {timeout for _, timeout in seen} == {prometheus_adapter.TIMEOUT_SECONDS}
+
+
+def test_alert_state_with_no_rules_reports_zero_loaded_instead_of_all_clear():
+    from crate.observability import prometheus_adapter
+
+    state = prometheus_adapter.fetch_alert_state(
+        "http://crate-prometheus:9090", opener=_alert_api()
+    )
+
+    assert state["rules_loaded"] == 0
+    assert state["firing"] == []
+
+
+@pytest.mark.parametrize(
+    "opener",
+    [
+        lambda url, timeout: (_ for _ in ()).throw(OSError("refused")),
+        lambda url, timeout: _Response({"status": "error", "error": "bad"}),
+    ],
+)
+def test_alert_state_raises_when_prometheus_does_not_answer(opener):
+    from crate.observability import prometheus_adapter
+
+    with pytest.raises(prometheus_adapter.PrometheusUnavailableError):
+        prometheus_adapter.fetch_alert_state(
+            "http://crate-prometheus:9090", opener=opener
+        )

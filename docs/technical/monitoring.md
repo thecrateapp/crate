@@ -230,6 +230,13 @@ them: compare the panels with System Health for the same windows and record
 Prometheus CPU, memory, disk growth and series per job. The monitoring README
 lists what to measure.
 
+The availability alerts in `alert-rules.yml` are the exception: `crate-app` target
+down, or missing because a service was recreated without the metrics overlay.
+Prometheus evaluates them from the first deploy and sends nothing. The projector
+copies the firing ones into `ops_runtime` and the Admin overview shows them as
+problems linking to the Stack page; it shows "no signal" when Prometheus does
+not answer, the copy is stale or no alert rules are loaded.
+
 ## One deploy at a time
 
 Application deploys, Operator deploys and monitoring deploys share a lease in
@@ -271,9 +278,11 @@ missing summary or section is unavailable, never zero.
 
 ## Limitations
 
-- Prometheus sends no alerts itself and there is no external probe yet; the
-  Crate Operator supervisor is the alerting path, and its Prometheus rules are
-  disabled until enabled after the shadow period.
+- Prometheus sends no notifications itself and there is no external probe yet.
+  The availability alerts reach the Admin overview only; the Crate Operator
+  supervisor is the path to Telegram, and its Prometheus rules are disabled until
+  enabled after the shadow period. A supervisor rule that reads `up` cannot see a
+  target that disappeared, which `CrateAppCollectorMissing` covers.
 - The monitoring release SHA is not reported by containers, so
   `get_stack_status` shows the deployment and its health but not the release.
 - Radio, Music Paths and early-skip metrics stay in the PostgreSQL history;

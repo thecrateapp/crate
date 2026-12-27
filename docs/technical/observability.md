@@ -542,6 +542,13 @@ playback. They ship disabled. Monitoring first runs a shadow period of 7 to 14
 days without alerts; after it, each rule is enabled on its own once its noise and
 threshold have been reviewed.
 
+Two availability alerts are not part of that shadow period: a `crate-app` scrape
+target that is down, and one that is missing altogether (a service recreated
+without the metrics overlay drops off the metrics network, so its target
+disappears instead of reading 0). Prometheus evaluates them, and the Admin
+overview lists the firing ones under Monitoring, linking to the Stack page. They
+send nothing to Telegram.
+
 `errors-critical` alerts when at least one open issue is in the Errors critical
 lane, reading the counts `get_error_summary` serves (short ids, services and
 scores, never event text). It also ships disabled and is enabled only after its
