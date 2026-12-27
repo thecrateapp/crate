@@ -280,7 +280,7 @@ tests:
         values: "1x40"
     promql_expr_test:
       - expr: crate:scrape_up_expected:by_service
-        eval_time: 3m
+        eval_time: 2m
         exp_samples:
           - labels: 'crate:scrape_up_expected:by_service{service="crate-api"}'
             value: 1
