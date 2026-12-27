@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from crate.agent_metadata import _fingerprint
 from crate.artist_photo import observe_artist_photo
 from crate.audio import audio_format_rank, read_tags
+from crate.library_volumes import missing_library_volumes
 from crate.db.repositories.agent_repairs import (
     _deleted_rows,
     apply_repair_item,
@@ -111,6 +112,13 @@ def _prepare(source: dict, config: dict) -> dict:
         if _contained(raw, config).exists():
             raise ValueError(
                 "A supposedly missing library path exists; rerun the check"
+            )
+        missing = missing_library_volumes(config["library_path"])
+        if missing:
+            raise ValueError(
+                "Library volumes are missing ("
+                + ", ".join(missing)
+                + "); absent paths may be on them, so nothing is deleted"
             )
         item["absent_paths"] = [raw]
     elif check == "zombie_artists":
@@ -464,6 +472,8 @@ def _check_files(item: dict, config: dict, authorize: Callable) -> dict:
     root_info = Path(config["library_path"]).resolve(strict=True).stat()
     if {"device": root_info.st_dev, "inode": root_info.st_ino} != item["library_root"]:
         return {"status": "conflict", "code": "LIBRARY_ROOT_CHANGED"}
+    if item["absent_paths"] and missing_library_volumes(config["library_path"]):
+        return {"status": "conflict", "code": "LIBRARY_VOLUME_UNAVAILABLE"}
     for raw in item["absent_paths"]:
         if _contained(raw, config).exists():
             return {"status": "conflict", "code": "SOURCE_CHANGED"}

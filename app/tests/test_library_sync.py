@@ -1,5 +1,6 @@
 """Tests for crate.library_sync — filesystem-to-DB synchronization."""
 
+import logging
 import os
 import tempfile
 import threading
@@ -8,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -1484,3 +1486,277 @@ def test_album_dir_mtimes_are_read_by_path_in_one_query(pg_db) -> None:
 
     assert mtimes["/music/mtime/synced"] == 1700000000.5
     assert mtimes["/music/mtime/unsynced"] is None
+
+
+class TestLibraryVolumeGuard:
+    """Absent rows stay while a CRATE_LIBRARY_VOLUMES marker is missing."""
+
+    SCENARIOS = {
+        # scenario: (CRATE_LIBRARY_VOLUMES, markers present, deletions expected)
+        "box_missing": ("local,box", ("local",), False),
+        "all_present": ("local,box", ("local", "box"), True),
+        "unset": (None, (), True),
+    }
+
+    @pytest.fixture(autouse=True)
+    def _isolate_artwork_task_queue(self):
+        with patch("crate.library_sync.queue_artwork_materialization"):
+            yield
+
+    def _volumes(self, monkeypatch, lib: Path, scenario: str) -> bool:
+        setting, markers, deletes = self.SCENARIOS[scenario]
+        if setting is None:
+            monkeypatch.delenv("CRATE_LIBRARY_VOLUMES", raising=False)
+        else:
+            monkeypatch.setenv("CRATE_LIBRARY_VOLUMES", setting)
+        for name in markers:
+            (lib / f".crate-volume-{name}").write_text("")
+        return deletes
+
+    @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
+    def test_sync_artist_dirs_deletes_absent_albums_only_with_all_volumes(
+        self, monkeypatch, tmp_path, caplog, scenario
+    ):
+        from crate.library_sync import LibrarySync
+
+        deletes = self._volumes(monkeypatch, tmp_path, scenario)
+        artist_dir = tmp_path / "Artist"
+        (artist_dir / "Present").mkdir(parents=True)
+        (artist_dir / "Present" / "cover.jpg").write_bytes(b"art")
+        gone = str(artist_dir / "Gone")
+
+        with (
+            patch(
+                "crate.library_sync.get_library_artist",
+                return_value={"name": "Artist"},
+            ),
+            patch(
+                "crate.library_sync.get_library_albums",
+                return_value=[{"id": 7, "path": gone, "track_count": 3}],
+            ),
+            patch("crate.library_sync.get_album_id_by_path", return_value=None),
+            patch.object(LibrarySync, "_refresh_artist_summary_unlocked"),
+            patch("crate.library_sync.delete_album") as mock_delete_album,
+            caplog.at_level(logging.WARNING, logger="crate.library_volumes"),
+        ):
+            sync = LibrarySync({"library_path": str(tmp_path)})
+            sync.sync_artist_dirs("Artist", [artist_dir])
+
+        if deletes:
+            mock_delete_album.assert_called_once_with(gone)
+            assert sync.volume_guard.skipped == 0
+            assert "library volumes are missing" not in caplog.text
+        else:
+            mock_delete_album.assert_not_called()
+            assert sync.volume_guard.skipped == 1
+            assert sync.volume_guard.missing_volumes == ["box"]
+            assert "library volumes are missing: box" in caplog.text
+
+    @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
+    def test_remove_stale_deletes_absent_rows_only_with_all_volumes(
+        self, monkeypatch, tmp_path, scenario
+    ):
+        from crate.library_sync import LibrarySync
+
+        deletes = self._volumes(monkeypatch, tmp_path, scenario)
+        gone_album = str(tmp_path / "Gone Artist" / "Album")
+        artists = [
+            {
+                "name": "Gone Artist",
+                "folder_name": "Gone Artist",
+                "album_count": 1,
+                "track_count": 3,
+            }
+        ]
+
+        with (
+            patch(
+                "crate.library_sync.get_library_artists",
+                return_value=(artists, 1),
+            ),
+            patch("crate.library_sync.get_album_paths_for_artist", return_value=[]),
+            patch(
+                "crate.library_sync.get_all_album_paths",
+                return_value=[{"path": gone_album}],
+            ),
+            patch("crate.library_sync.delete_artist") as mock_delete_artist,
+            patch("crate.library_sync.delete_album") as mock_delete_album,
+        ):
+            sync = LibrarySync({"library_path": str(tmp_path)})
+            removed = sync.remove_stale()
+
+        if deletes:
+            assert removed == 1
+            mock_delete_artist.assert_called_once_with("Gone Artist")
+            mock_delete_album.assert_called_once_with(gone_album)
+            assert sync.volume_guard.skipped == 0
+        else:
+            assert removed == 0
+            mock_delete_artist.assert_not_called()
+            mock_delete_album.assert_not_called()
+            assert sync.volume_guard.skipped == 2
+
+    @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
+    def test_sync_album_deletes_absent_tracks_only_with_all_volumes(
+        self, monkeypatch, tmp_path, scenario
+    ):
+        from crate.library_sync import LibrarySync
+
+        deletes = self._volumes(monkeypatch, tmp_path, scenario)
+        album_dir = tmp_path / "Artist" / "Album"
+        album_dir.mkdir(parents=True)
+        present = album_dir / "01.flac"
+        present.write_bytes(b"\x00" * 1024)
+        absent = str(album_dir / "02.flac")
+        existing = {"updated_at": None, "title": "Two", "track_number": 2}
+
+        with (
+            patch(
+                "crate.library_sync.get_library_artist",
+                return_value={"name": "Artist"},
+            ),
+            patch(
+                "crate.library_sync.upsert_scanned_album",
+                side_effect=_fake_upsert_scanned_album,
+            ),
+            patch("crate.library_sync.get_album_id_by_path", return_value=1),
+            patch(
+                "crate.library_sync.get_tracks_by_album_id",
+                return_value={absent: existing},
+            ),
+            patch(
+                "crate.library_sync.read_tags",
+                return_value={"artist": "Artist", "album": "Album", "title": "One"},
+            ),
+            patch.object(LibrarySync, "_refresh_artist_summary_unlocked"),
+            patch("crate.library_sync.delete_track_by_path") as mock_delete_track,
+        ):
+            sync = LibrarySync(
+                {"library_path": str(tmp_path), "audio_extensions": [".flac"]}
+            )
+            sync.sync_album(album_dir, "Artist")
+
+        if deletes:
+            mock_delete_track.assert_called_once_with(absent)
+        else:
+            mock_delete_track.assert_not_called()
+            assert sync.volume_guard.skipped == 1
+
+    def test_full_sync_reports_skipped_deletions(self, monkeypatch, tmp_path):
+        from crate.library_sync import LibrarySync
+
+        self._volumes(monkeypatch, tmp_path, "box_missing")
+        (tmp_path / "Artist").mkdir()
+
+        def _sync_artist_dirs(self, artist_name, artist_dirs):
+            if self.volume_guard.missing():
+                self.volume_guard.skipped += 4
+            return 0
+
+        with (
+            patch("crate.library_sync.get_album_dir_mtimes", return_value={}),
+            patch("crate.library_sync.get_library_artists", return_value=([], 0)),
+            patch("crate.library_sync.get_all_album_paths", return_value=[]),
+            patch.object(LibrarySync, "sync_artist_dirs", _sync_artist_dirs),
+        ):
+            sync = LibrarySync({"library_path": str(tmp_path)})
+            first = sync.full_sync()
+            (tmp_path / ".crate-volume-box").write_text("")
+            second = sync.full_sync()
+
+        assert first["skipped_missing_volumes"] == 4
+        assert first["missing_volumes"] == ["box"]
+        # Each run starts from zero.
+        assert second["skipped_missing_volumes"] == 0
+        assert second["missing_volumes"] == []
+
+    def test_markers_at_the_library_root_are_not_synced(self, monkeypatch, tmp_path):
+        from crate.library_sync import LibrarySync
+
+        self._volumes(monkeypatch, tmp_path, "all_present")
+
+        with (
+            patch("crate.library_sync.get_album_dir_mtimes", return_value={}),
+            patch("crate.library_sync.get_library_artists", return_value=([], 0)),
+            patch("crate.library_sync.get_all_album_paths", return_value=[]),
+            patch.object(LibrarySync, "sync_artist_dirs") as mock_sync_artist,
+        ):
+            result = LibrarySync({"library_path": str(tmp_path)}).full_sync()
+
+        mock_sync_artist.assert_not_called()
+        assert result["skipped_missing_volumes"] == 0
+
+
+def _insert_artist_with_album(root: Path, album_path: Path) -> int:
+    from sqlalchemy import text
+
+    from crate.db.tx import transaction_scope
+
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "INSERT INTO library_artists(name,entity_uid,folder_name,album_count,"
+                "track_count,total_size,has_photo) VALUES ('Artist',"
+                "CAST(:uid AS uuid),'Artist',1,1,100,0)"
+            ),
+            {"uid": str(uuid4())},
+        )
+        album_id = session.execute(
+            text(
+                "INSERT INTO library_albums(artist,name,path,entity_uid,track_count,"
+                "total_size,total_duration,formats_json) VALUES ('Artist','Gone',"
+                ":path,CAST(:uid AS uuid),1,100,180,'[\"flac\"]'::jsonb) RETURNING id"
+            ),
+            {"uid": str(uuid4()), "path": str(album_path)},
+        ).scalar_one()
+        session.execute(
+            text(
+                "INSERT INTO library_tracks(album_id,artist,album,filename,title,path,"
+                "entity_uid,track_number,disc_number,duration,size,format) VALUES "
+                "(:album,'Artist','Gone','song.flac','Song',:path,CAST(:uid AS uuid),"
+                "1,1,180,100,'flac')"
+            ),
+            {
+                "album": album_id,
+                "uid": str(uuid4()),
+                "path": str(album_path / "song.flac"),
+            },
+        )
+    return album_id
+
+
+def _album_rows(album_id: int) -> int:
+    from sqlalchemy import text
+
+    from crate.db.tx import read_scope
+
+    with read_scope() as session:
+        return session.execute(
+            text("SELECT COUNT(*) FROM library_albums WHERE id=:id"), {"id": album_id}
+        ).scalar_one()
+
+
+@pytest.mark.parametrize("scenario", sorted(TestLibraryVolumeGuard.SCENARIOS))
+def test_sync_artist_keeps_absent_album_rows_while_a_volume_is_missing(
+    pg_db, monkeypatch, tmp_path, scenario
+):
+    from crate.library_sync import LibrarySync
+
+    setting, markers, deletes = TestLibraryVolumeGuard.SCENARIOS[scenario]
+    if setting is None:
+        monkeypatch.delenv("CRATE_LIBRARY_VOLUMES", raising=False)
+    else:
+        monkeypatch.setenv("CRATE_LIBRARY_VOLUMES", setting)
+    for name in markers:
+        (tmp_path / f".crate-volume-{name}").write_text("")
+    artist_dir = tmp_path / "Artist"
+    (artist_dir / "Present").mkdir(parents=True)
+    (artist_dir / "Present" / "cover.jpg").write_bytes(b"art")
+    album_id = _insert_artist_with_album(tmp_path, artist_dir / "Gone")
+
+    with patch("crate.library_sync.queue_artwork_materialization"):
+        sync = LibrarySync({"library_path": str(tmp_path)})
+        sync.sync_artist(artist_dir)
+
+    assert _album_rows(album_id) == (0 if deletes else 1)
+    assert sync.volume_guard.skipped == (0 if deletes else 1)

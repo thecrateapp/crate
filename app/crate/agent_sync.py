@@ -17,6 +17,7 @@ from crate.db.queries.agent_sync import (
 from crate.db.repositories.agent_sync import apply_sync_album
 from crate.entity_ids import track_entity_uid
 from crate.library_sync import LibrarySync
+from crate.library_volumes import missing_library_volumes
 
 
 def _directory(raw: str, config: dict) -> Path:
@@ -102,6 +103,7 @@ def compile_operation(operation: str, parameters: dict, config: dict) -> dict:
     for album in albums:
         uid = album["entity_uid"]
         state = read_sync_state(uid)
+        removes = 0
         directory = _directory(album["path"], config)
         manifest = _manifest(directory)
         prepared = sync.prepare_album_sync(directory, album["artist"])
@@ -205,6 +207,7 @@ def compile_operation(operation: str, parameters: dict, config: dict) -> dict:
                     "entity_uid": str(track["entity_uid"]),
                 }
                 if track["path"] not in paths:
+                    removes += 1
                     changes.append(
                         {
                             "entity_uid": str(track["entity_uid"]),
@@ -227,9 +230,17 @@ def compile_operation(operation: str, parameters: dict, config: dict) -> dict:
                 "database_version": sync_state_version(state),
                 "manifest": manifest,
                 "prepared": prepared,
+                "removes_indexes": removes,
             }
         )
     deletes = sum(change["action"] == "remove_index" for change in changes)
+    missing = missing_library_volumes(config["library_path"]) if deletes else []
+    if missing:
+        raise ValueError(
+            "Library volumes are missing ("
+            + ", ".join(missing)
+            + "); the sync would remove the indexes of tracks that may be on them"
+        )
     return {
         "document": {
             "operation": operation,
@@ -273,8 +284,19 @@ def apply_operation(
     if operation != "library_sync":
         raise ValueError("Unsupported sync operation")
     results = []
+    missing = missing_library_volumes(config["library_path"])
     for album in execution["albums"]:
         authorize()
+        # Plans frozen before removes_indexes existed count as removing.
+        if missing and album.get("removes_indexes", 1):
+            results.append(
+                {
+                    "entity_uid": album["entity_uid"],
+                    "status": "conflict",
+                    "code": "LIBRARY_VOLUME_UNAVAILABLE",
+                }
+            )
+            continue
 
         def validate_source(album=album):
             return _manifest(_directory(album["path"], config)) == album["manifest"]
