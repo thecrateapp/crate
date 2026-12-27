@@ -159,6 +159,7 @@ func Env(s Settings) *envfile.Values {
 var MountedFiles = map[string]string{
 	"prometheus.yml":                                      "crate-prometheus",
 	"recording-rules.yml":                                 "crate-prometheus",
+	"alert-rules.yml":                                     "crate-prometheus",
 	"docker-proxy.haproxy.cfg":                            "crate-observability-docker-proxy",
 	"runtime-proxy.haproxy.cfg":                           "crate-observability-docker-proxy",
 	"grafana/provisioning/dashboards/infrastructure.yaml": "crate-grafana",

@@ -16,3 +16,5 @@ promtool() {
 promtool check config /etc/prometheus/prometheus.yml
 promtool check rules /etc/prometheus/recording-rules.yml
 promtool test rules /etc/prometheus/recording-rules.test.yml
+promtool check rules /etc/prometheus/alert-rules.yml
+promtool test rules /etc/prometheus/alert-rules.test.yml

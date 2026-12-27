@@ -1,0 +1,141 @@
+rule_files:
+  - alert-rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  # Every expected service is scraped and healthy: nothing fires.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="crate-app", service="crate-api"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-fast-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-maintenance-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-analysis-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-playback-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-projector"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-readplane"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-media-worker"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CrateAppCollectorDown
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CrateAppCollectorMissing
+        exp_alerts: []
+
+  # A target that is listed but fails every scrape.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="crate-app", service="crate-api"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-worker"}'
+        values: "0x60"
+      - series: 'up{job="crate-app", service="crate-fast-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-maintenance-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-analysis-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-playback-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-projector"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-readplane"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-media-worker"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CrateAppCollectorDown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: CrateAppCollectorDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: crate-app
+              service: crate-worker
+            exp_annotations:
+              summary: "crate-worker is not answering Prometheus scrapes"
+              description: "The metrics port of crate-worker has failed every scrape for 10 minutes. Its dashboards go quiet while the service itself may be fine."
+      - eval_time: 12m
+        alertname: CrateAppCollectorMissing
+        exp_alerts: []
+
+  # A service left the app-metrics network: its target vanishes instead of going to 0.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="crate-app", service="crate-api"}'
+        values: "1x10 _x50"
+      - series: 'up{job="crate-app", service="crate-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-fast-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-maintenance-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-analysis-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-playback-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-projector"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-readplane"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-media-worker"}'
+        values: "1x60"
+    alert_rule_test:
+      # Still inside the 5 minute staleness window, then inside the 10 minute hold.
+      - eval_time: 12m
+        alertname: CrateAppCollectorMissing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CrateAppCollectorMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: crate-api
+            exp_annotations:
+              summary: "crate-api is not a Prometheus target"
+              description: "Prometheus has had no target for crate-api for 10 minutes. It was probably recreated without the app-metrics overlay, or its container is gone. Redeploy, or recreate it with deploy/observability/compose.app-metrics.yaml."
+      - eval_time: 25m
+        alertname: CrateAppCollectorDown
+        exp_alerts: []
+
+  # A short gap (restart, one missed scrape round) does not fire.
+  - interval: 30s
+    input_series:
+      - series: 'up{job="crate-app", service="crate-api"}'
+        values: "1x10 _x12 1x40"
+      - series: 'up{job="crate-app", service="crate-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-fast-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-maintenance-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-analysis-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-playback-worker"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-projector"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-readplane"}'
+        values: "1x60"
+      - series: 'up{job="crate-app", service="crate-media-worker"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CrateAppCollectorMissing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CrateAppCollectorMissing
+        exp_alerts: []

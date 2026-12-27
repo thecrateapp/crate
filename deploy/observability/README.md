@@ -622,13 +622,37 @@ does (see `docs/technical/crate-brain.md`).
 
 `scripts/observability-check.sh` runs `promtool check config`, `check rules` and
 the rule unit tests in `recording-rules.test.yml` (counter reset, no data, idle
-traffic, lost collector) with the pinned Prometheus image and no network; CI runs
+traffic, lost collector) and in `alert-rules.test.yml` (target down, target
+missing, short gap) with the pinned Prometheus image and no network; CI runs
 it on every change.
+
+### Availability alerts
+
+`alert-rules.yml` is the one alert group that does not wait for the shadow
+period, because the failure it catches is the one the dashboards cannot show: a
+service that stops reaching Prometheus. Both alerts are `critical` and hold for 10
+minutes:
+
+- `CrateAppCollectorDown`: a `crate-app` target exists and `up` is 0.
+- `CrateAppCollectorMissing`: one of the nine application services has no
+  `crate-app` target at all. A container created without
+  `compose.app-metrics.yaml` leaves the `app-metrics` network, its DNS name stops
+  resolving and the target vanishes instead of going to 0, so `up == 0` alone
+  would stay silent. The service list in this rule must match the names under
+  `crate-app` in `prometheus.yml`; a test compares them.
+
+Nothing receives these alerts yet. They show on the Prometheus Alerts page
+(`/alerts`) and as the `ALERTS` series, which is where to look after a deploy or
+when a dashboard goes quiet. Routing them to Telegram, e-mail or the admin
+dashboard needs a receiver and a secret, and is a separate change. A deployment
+that does not run one of the nine services will see `CrateAppCollectorMissing`
+for it; trim the list in that case.
 
 ### Shadow period
 
-The application dashboards and rules run in shadow for 7 to 14 days before any
-alert reads them. There are no alert receivers during shadow. Record, for the
+The application dashboards and the recording rules run in shadow for 7 to 14
+days before any alert other than the availability alerts above reads them. There
+are no notification receivers during shadow. Record, for the
 whole overlay (Prometheus, Grafana, exporters and the application metrics ports):
 
 - CPU, RSS and IO of Prometheus and of each application container, compared

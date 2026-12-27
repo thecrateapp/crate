@@ -7,8 +7,10 @@ global:
 
 rule_files:
   - /etc/prometheus/recording-rules.yml
+  - /etc/prometheus/alert-rules.yml
 
-# Shadow-only: recording rules and dashboards, no alert receivers.
+# Recording rules and dashboards run in shadow. Alert rules cover availability only
+# (a target down or missing) and have no receivers: they show on the Alerts page.
 scrape_configs:
   - job_name: prometheus
     static_configs:

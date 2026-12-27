@@ -27,6 +27,7 @@ BUNDLE_FILES = tuple(
         "compose.containerd.yaml",
         "prometheus.yml",
         "recording-rules.yml",
+        "alert-rules.yml",
         "docker-proxy.haproxy.cfg",
         "runtime-proxy.haproxy.cfg",
         "grafana/provisioning/dashboards/infrastructure.yaml",
@@ -47,6 +48,7 @@ STATEFUL_SERVICES = ("crate-prometheus", "crate-grafana")
 MOUNTED_FILES = {
     PREFIX + "prometheus.yml": "crate-prometheus",
     PREFIX + "recording-rules.yml": "crate-prometheus",
+    PREFIX + "alert-rules.yml": "crate-prometheus",
     PREFIX + "docker-proxy.haproxy.cfg": "crate-observability-docker-proxy",
     PREFIX + "runtime-proxy.haproxy.cfg": "crate-observability-docker-proxy",
     PREFIX + "grafana/provisioning/dashboards/infrastructure.yaml": "crate-grafana",

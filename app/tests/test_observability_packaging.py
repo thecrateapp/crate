@@ -50,7 +50,7 @@ def test_every_rule_and_dashboard_file_ships_in_the_monitoring_release():
     release = _release()
     bundled = set(release.BUNDLE_FILES)
 
-    for name in ("recording-rules.yml", "prometheus.yml"):
+    for name in ("recording-rules.yml", "alert-rules.yml", "prometheus.yml"):
         assert f"deploy/observability/{name}" in bundled
         assert release.MOUNTED_FILES[f"deploy/observability/{name}"] == (
             "crate-prometheus"
@@ -58,6 +58,7 @@ def test_every_rule_and_dashboard_file_ships_in_the_monitoring_release():
     for path in (OBSERVABILITY / "grafana/dashboards").glob("*.json"):
         assert str(path.relative_to(ROOT)) in bundled, path.name
     assert "deploy/observability/recording-rules.test.yml" not in bundled
+    assert "deploy/observability/alert-rules.test.yml" not in bundled
 
 
 def test_application_dashboards_read_only_recorded_series_from_prometheus():
@@ -175,7 +176,68 @@ def test_check_script_runs_promtool_offline_and_ci_calls_it():
         "check config /etc/prometheus/prometheus.yml",
         "check rules /etc/prometheus/recording-rules.yml",
         "test rules /etc/prometheus/recording-rules.test.yml",
+        "check rules /etc/prometheus/alert-rules.yml",
+        "test rules /etc/prometheus/alert-rules.test.yml",
     ):
         assert f"promtool {command}" in script
     workflow = (ROOT / ".github/workflows/test-observability.yml").read_text()
     assert "scripts/observability-check.sh" in workflow
+
+
+def _alert_rules():
+    return yaml.safe_load((OBSERVABILITY / "alert-rules.yml").read_text())
+
+
+def _crate_app_services() -> list[str]:
+    config = yaml.safe_load((OBSERVABILITY / "prometheus.yml").read_text())
+    [job] = [j for j in config["scrape_configs"] if j["job_name"] == "crate-app"]
+    [discovery] = job["dns_sd_configs"]
+    return list(discovery["names"])
+
+
+def test_alert_rules_are_not_recording_rules():
+    # metric_reference.py reads rule["record"] from every rule of recording-rules.yml.
+    for group in _rules()["groups"]:
+        assert all("alert" not in rule for rule in group["rules"])
+    for group in _alert_rules()["groups"]:
+        assert all("alert" in rule and "record" not in rule for rule in group["rules"])
+
+
+def test_missing_collector_alert_lists_exactly_the_scraped_services():
+    rules = {
+        rule["alert"]: rule
+        for group in _alert_rules()["groups"]
+        for rule in group["rules"]
+    }
+    assert set(rules) == {"CrateAppCollectorDown", "CrateAppCollectorMissing"}
+    expected = re.findall(
+        r'"service", "([a-z-]+)", "", ""', rules["CrateAppCollectorMissing"]["expr"]
+    )
+    assert expected == _crate_app_services()
+
+
+def test_availability_alerts_hold_before_firing_and_never_use_vector_zero():
+    for group in _alert_rules()["groups"]:
+        for rule in group["rules"]:
+            assert rule["for"] == "10m", rule["alert"]
+            assert rule["labels"]["severity"] == "critical"
+            assert "vector(0)" not in rule["expr"], rule["alert"]
+            assert 'job="crate-app"' in rule["expr"], rule["alert"]
+
+
+def test_alert_rule_tests_cover_down_missing_and_short_gaps():
+    tests = yaml.safe_load((OBSERVABILITY / "alert-rules.test.yml").read_text())
+    assert tests["rule_files"] == ["alert-rules.yml"]
+    series = {
+        item["series"] for case in tests["tests"] for item in case["input_series"]
+    }
+    for service in _crate_app_services():
+        assert f'up{{job="crate-app", service="{service}"}}' in series, service
+    names = {
+        (test["alertname"], bool(test["exp_alerts"]))
+        for case in tests["tests"]
+        for test in case["alert_rule_test"]
+    }
+    assert ("CrateAppCollectorDown", True) in names
+    assert ("CrateAppCollectorMissing", True) in names
+    assert ("CrateAppCollectorMissing", False) in names
