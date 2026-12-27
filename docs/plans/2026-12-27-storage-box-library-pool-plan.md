@@ -27,12 +27,12 @@ S3 object storage (Crate needs a POSIX tree; an rclone mount is slower for scans
 
 ## Target layout
 
-| Path | What |
-| --- | --- |
-| `/mnt/music-local` | the 6 TB HDD (today mounted at `/mnt/music`) |
-| `/mnt/storagebox` | CIFS mount of the Storage Box sub-account |
+| Path                    | What                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `/mnt/music-local`      | the 6 TB HDD (today mounted at `/mnt/music`)                                                |
+| `/mnt/storagebox`       | CIFS mount of the Storage Box sub-account                                                   |
 | `/mnt/storagebox/music` | the Storage Box branch (a subdirectory, so it does not exist when the share is not mounted) |
-| `/mnt/music` | the mergerfs pool of `/mnt/music-local` and `/mnt/storagebox/music` |
+| `/mnt/music`            | the mergerfs pool of `/mnt/music-local` and `/mnt/storagebox/music`                         |
 
 Marker files, one per branch, used by the volume guard (PR `fix/library-volume-guard`):
 `/mnt/music-local/.crate-volume-local` and `/mnt/storagebox/music/.crate-volume-storagebox`,
