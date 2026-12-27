@@ -2,3 +2,4 @@
 # One advisory ID (PYSEC-, GHSA- or CVE-) per line, followed by a comment with the
 # affected package, why it does not apply or cannot be fixed yet, who accepted it and
 # when to review it again. Remove the line as soon as a fixed release is locked.
+CVE-2026-137940  # pillow 13.0.0: integer overflow in ImageMath; Crate never imports ImageMath and no fixed release exists. Accepted by Diego on 2026-12-27; review when Pillow ships a fix.
