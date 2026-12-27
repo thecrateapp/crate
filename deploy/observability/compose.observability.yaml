@@ -59,6 +59,7 @@ services:
     volumes:
       - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./deploy/observability/recording-rules.yml:/etc/prometheus/recording-rules.yml:ro
+      - ./deploy/observability/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
       - ${OBS_DATA_DIR:-/var/lib/crate-observability}/prometheus:/prometheus
 
   crate-grafana:

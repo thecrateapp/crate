@@ -466,7 +466,7 @@ def test_prometheus_scrapes_only_infrastructure_with_bounded_intervals():
             "30s",
             "60s",
         }
-    assert not config.get("alerting"), "PR0 is shadow-only, without notification routes"
+    assert not config.get("alerting"), "no notification routes are configured yet"
 
 
 @pytest.mark.parametrize(
@@ -867,12 +867,16 @@ def test_prometheus_discovers_only_app_metrics_ports_and_loads_the_rules():
         {"source_labels": ["__name__"], "regex": "crate_.+", "action": "keep"}
     ]
     assert job["sample_limit"] == 20000
-    assert config["rule_files"] == ["/etc/prometheus/recording-rules.yml"]
+    assert config["rule_files"] == [
+        "/etc/prometheus/recording-rules.yml",
+        "/etc/prometheus/alert-rules.yml",
+    ]
     prometheus = _overlay()["services"]["crate-prometheus"]
-    assert (
-        "./deploy/observability/recording-rules.yml:/etc/prometheus/recording-rules.yml:ro"
-        in prometheus["volumes"]
-    )
+    for name in ("recording-rules.yml", "alert-rules.yml"):
+        assert (
+            f"./deploy/observability/{name}:/etc/prometheus/{name}:ro"
+            in prometheus["volumes"]
+        )
 
 
 def test_prometheus_scrapes_the_catalog_service_as_its_own_job():

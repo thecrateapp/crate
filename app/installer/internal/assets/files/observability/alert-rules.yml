@@ -1,0 +1,48 @@
+# Availability alerts for the application metrics. Unlike the dashboards they are
+# not shadow-only: a service that stops reaching Prometheus is the failure the
+# dashboards cannot show, because its series just disappear.
+#
+# These rules have no notification route. Prometheus evaluates them and lists
+# them on its Alerts page; nothing is sent anywhere.
+groups:
+  - name: crate-app-availability
+    interval: 30s
+    rules:
+      # The target exists and does not answer.
+      - alert: CrateAppCollectorDown
+        expr: up{job="crate-app"} == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is not answering Prometheus scrapes"
+          description: >-
+            The metrics port of {{ $labels.service }} has failed every scrape for
+            10 minutes. Its dashboards go quiet while the service itself may be fine.
+
+      # The target is gone: the service has no DNS name on the app-metrics network,
+      # which is what a container created without compose.app-metrics.yaml looks like.
+      # The names are the ones prometheus.yml discovers for job crate-app.
+      - alert: CrateAppCollectorMissing
+        expr: |
+          (
+            label_replace(vector(1), "service", "crate-api", "", "")
+            or label_replace(vector(1), "service", "crate-worker", "", "")
+            or label_replace(vector(1), "service", "crate-fast-worker", "", "")
+            or label_replace(vector(1), "service", "crate-maintenance-worker", "", "")
+            or label_replace(vector(1), "service", "crate-analysis-worker", "", "")
+            or label_replace(vector(1), "service", "crate-playback-worker", "", "")
+            or label_replace(vector(1), "service", "crate-projector", "", "")
+            or label_replace(vector(1), "service", "crate-readplane", "", "")
+            or label_replace(vector(1), "service", "crate-media-worker", "", "")
+          )
+          unless on (service) up{job="crate-app"}
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is not a Prometheus target"
+          description: >-
+            Prometheus has had no target for {{ $labels.service }} for 10 minutes. It
+            was probably recreated without the app-metrics overlay, or its container is
+            gone. Redeploy, or recreate it with deploy/observability/compose.app-metrics.yaml.

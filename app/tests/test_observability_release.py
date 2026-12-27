@@ -25,6 +25,7 @@ FILES = (
     "deploy/observability/compose.containerd.yaml",
     "deploy/observability/prometheus.yml",
     "deploy/observability/recording-rules.yml",
+    "deploy/observability/alert-rules.yml",
     "deploy/observability/docker-proxy.haproxy.cfg",
     "deploy/observability/runtime-proxy.haproxy.cfg",
     "deploy/observability/grafana/provisioning/datasources/prometheus.yaml",

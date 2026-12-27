@@ -42,12 +42,29 @@ select_operator_overlay() {
   fi
 }
 select_operator_overlay
-# A running Crate Operator keeps its overlay through every stage: without it
-# crate-api and the workers lose the operator identity. Service retirement is
-# explicit: application deployment must not remove other project members.
+# A configured Crate Operator keeps its overlay through every stage: without it
+# crate-api and the workers lose the operator identity, and crate-api loses the
+# callback key that verifies every Telegram approval (each event answers 403).
+# The Operator counts as configured while it runs and while .env still names its
+# principals, so a stopped Operator cannot make a deploy drop the overlay.
+# Service retirement is explicit: application deployment must not remove other
+# project members.
 OPERATOR_OVERLAY=""
+OPERATOR_IDENTITY_SERVICES=(crate-api crate-worker crate-fast-worker crate-maintenance-worker)
+# Services compose.app-metrics.yaml opens to Prometheus (crate-brain only joins
+# with its profile and is not a project service here).
+APP_METRICS_SERVICES=(crate-api crate-worker crate-fast-worker crate-maintenance-worker crate-analysis-worker crate-playback-worker crate-projector crate-readplane crate-media-worker)
+operator_principals_configured() {
+  local value
+  value="$(grep -E '^CRATE_OPERATOR_PRINCIPAL_IDS=' .env 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"'[:space:]" || true)"
+  [[ -n "$value" ]]
+}
 select_running_operator_overlay() {
-  [[ -n "$(docker ps -q -f name='^crate-operator$')" ]] || return 0
+  local running=""
+  [[ -z "$(docker ps -q -f name='^crate-operator$')" ]] || running=1
+  if [[ -z "$running" ]] && ! operator_principals_configured; then
+    return 0
+  fi
   if [[ " ${COMPOSE[*]} " == *" .deploy/crate-operator.compose.yaml "* ]]; then
     OPERATOR_OVERLAY=.deploy/crate-operator.compose.yaml
     return 0
@@ -60,6 +77,9 @@ select_running_operator_overlay() {
       return 0
     fi
   done
+  # Only a running Operator makes the missing overlay fatal: .env alone may name
+  # principals on a host that never installed the Operator files.
+  [[ -z "$running" ]] && return 0
   echo "crate-operator is running but deploy/operator/compose.operator.yaml is missing" >&2
   exit 1
 }
@@ -177,7 +197,12 @@ select_monitoring_overlays() {
   while read -r overlay variable default; do
     [[ -f "$overlay" ]] || continue
     network="$(env_value "$variable")"
-    docker network inspect "${network:-$default}" >/dev/null 2>&1 || continue
+    if ! docker network inspect "${network:-$default}" >/dev/null 2>&1; then
+      # A network named in .env means monitoring is installed on this host: say
+      # so, because the services recreated now would leave Prometheus unseen.
+      [[ -z "$network" ]] || echo "warning: monitoring network ${network} not found; $(basename "$overlay") is not applied" >&2
+      continue
+    fi
     COMPOSE+=(-f "$overlay")
   done <<'OVERLAYS'
 deploy/observability/compose.projector-prometheus.yaml OBS_PROMETHEUS_QUERY_NETWORK crate_prometheus-query
@@ -1015,20 +1040,75 @@ refresh_running_brain() {
     || log "Catalog service recreation failed; the deployed release is unaffected"
 }
 
+overlay_is_selected() {
+  [[ " ${COMPOSE[*]} " == *" $1 "* ]]
+}
+
+# Of the services after the overlay path, those whose container was created
+# without that overlay, one per line. A service that is not running is skipped.
+services_missing_overlay() {
+  local overlay="$1" service files
+  shift
+  overlay_is_selected "$overlay" || return 0
+  for service in "$@"; do
+    files="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$service" 2>/dev/null)" || continue
+    [[ -n "$files" ]] || continue
+    [[ "$files" == *"$(basename "$overlay")"* ]] || printf '%s\n' "$service"
+  done
+}
+
+# Services created without an overlay this deploy applies, for example by a
+# hand-run `docker compose up`. Without the operator overlay crate-api cannot
+# verify Telegram approvals; without the metrics overlays a service silently
+# drops out of Prometheus. A deploy recreates only the services whose image
+# changed, so without this the drift would outlive every release.
+overlay_drift_services() {
+  [[ -z "$OPERATOR_OVERLAY" ]] || services_missing_overlay "$OPERATOR_OVERLAY" "${OPERATOR_IDENTITY_SERVICES[@]}"
+  services_missing_overlay deploy/observability/compose.app-metrics.yaml "${APP_METRICS_SERVICES[@]}"
+  services_missing_overlay deploy/observability/compose.projector-prometheus.yaml crate-projector
+}
+
 cmd_up() {
   local changed_services="$BACKUP_DIR/changed_services"
-  local services=()
+  local services=() drifted=() service
 
   refresh_running_brain
   if [[ -f "$changed_services" ]]; then
     mapfile -t services < "$changed_services"
   fi
+  mapfile -t drifted < <(overlay_drift_services)
+  for service in "${drifted[@]}"; do
+    [[ " ${services[*]} " == *" $service "* ]] && continue
+    log "Recreating ${service}: it was created without an overlay this deploy applies"
+    services+=("$service")
+  done
   if (( ${#services[@]} == 0 )); then
     log "No application service changed; leaving the running stack untouched"
     return 0
   fi
   log "Restarting only ${#services[@]} changed application service(s)"
   dc up -d --no-build --no-deps "${services[@]}"
+}
+
+# With the Operator overlay selected, crate-api must read the key that verifies
+# Telegram approvals. Without it every approval event answers 403 and no write
+# the Operator proposes can be confirmed, while the API still reports healthy.
+verify_operator_identity() {
+  [[ -n "$OPERATOR_OVERLAY" ]] || return 0
+  log "Checking that crate-api can verify Crate Operator approvals"
+  if ! docker exec crate-api test -r /run/crate-telegram-secrets/callback-key; then
+    echo "crate-api cannot read the Telegram callback key; it runs without the Crate Operator overlay" >&2
+    return 1
+  fi
+}
+
+# With the metrics overlay selected, crate-api must serve its metrics port: a
+# container created without the overlay stays healthy but drops out of
+# Prometheus, and the dashboards go quiet without any error.
+verify_metrics_endpoint() {
+  overlay_is_selected deploy/observability/compose.app-metrics.yaml || return 0
+  log "Checking that crate-api serves metrics for Prometheus"
+  wait_for_container_http_url crate-api "http://127.0.0.1:9200/metrics"
 }
 
 cmd_verify() {
@@ -1058,6 +1138,9 @@ cmd_verify() {
     log "Checking readplane readiness from inside the backend container"
     wait_for_container_http_url crate-api "http://crate-readplane:8686/readyz"
   fi
+
+  verify_operator_identity
+  verify_metrics_endpoint
 
   if [[ "$DEPLOY_PUBLIC_CHECKS" != "0" && -n "$domain" ]]; then
     command -v curl >/dev/null

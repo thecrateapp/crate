@@ -42,6 +42,7 @@ var ObservabilityFiles = []string{
 	"compose.containerd.yaml",
 	"prometheus.yml",
 	"recording-rules.yml",
+	"alert-rules.yml",
 	"docker-proxy.haproxy.cfg",
 	"runtime-proxy.haproxy.cfg",
 	"grafana/provisioning/dashboards/infrastructure.yaml",
