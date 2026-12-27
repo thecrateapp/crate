@@ -33,6 +33,7 @@ from crate.db.repositories.library import (
     get_library_artist,
 )
 from crate.db.repositories.library_quarantine import quarantine_album
+from crate.library_volumes import LibraryVolumeGuard
 from crate.repair_catalog import REPAIR_CATALOG, REPAIR_CATALOG_BY_CHECK
 from crate.storage_layout import (
     UnsafeMutationPathError,
@@ -61,6 +62,40 @@ class LibraryRepair:
         self.extensions = set(
             config.get("audio_extensions", [".flac", ".mp3", ".m4a", ".ogg", ".opus"])
         )
+        # Rows of absent paths stay while a configured library volume is missing.
+        self.volume_guard = LibraryVolumeGuard(self.library_path)
+
+    def _skip_for_missing_volumes(self, result: dict) -> bool:
+        """Mark ``result`` skipped when a library volume is missing; check before deleting."""
+        missing = self.volume_guard.missing()
+        if not missing:
+            return False
+        self.volume_guard.skipped += 1
+        result["applied"] = False
+        result["fs_write"] = False
+        result["skipped_missing_volumes"] = True
+        result["details"] = {
+            **(result.get("details") or {}),
+            "reason": "library volumes are missing: " + ", ".join(missing),
+            "missing_volumes": missing,
+        }
+        return True
+
+    @staticmethod
+    def _skip_present_path(result: dict, path: Path, kind: str) -> bool:
+        """Skip a stale-row deletion whose path exists again (a report from an outage)."""
+        try:
+            present = path.is_dir() if kind == "directory" else path.is_file()
+        except OSError:
+            present = True
+        if not present:
+            return False
+        result["applied"] = False
+        result["details"] = {
+            **(result.get("details") or {}),
+            "reason": f"the {kind} exists again; rerun the health check",
+        }
+        return True
 
     def _ensure_in_library(self, *paths: Path) -> None:
         for path in paths:
@@ -351,6 +386,7 @@ class LibraryRepair:
         plan_item_ids: list[str] | None = None,
         confirm_risky: bool = False,
     ) -> dict:
+        self.volume_guard.reset()
         issues = report.get("issues", [])
         if expected_plan_version is not None or plan_item_ids is not None:
             preview = self.preview(report, auto_only=auto_only, global_only=global_only)
@@ -500,6 +536,7 @@ class LibraryRepair:
                     if event_callback:
                         event_callback(self._build_item_event_payload(item_result))
 
+        summary["skipped_missing_volumes"] = self.volume_guard.skipped
         return {
             "actions": actions,
             "item_results": item_results,
@@ -508,6 +545,7 @@ class LibraryRepair:
             "db_changed": db_changed,
             "resolved_ids": resolved_ids,
             "unsupported_checks": sorted(unsupported_checks),
+            "missing_volumes": list(self.volume_guard.missing_volumes),
         }
 
     def _build_event_payload(self, check: str, result: dict) -> dict:
@@ -779,9 +817,17 @@ class LibraryRepair:
             "fs_write": False,
         }
 
-        if not dry_run:
-            delete_artist(artist_name)
-            log_audit("delete_stale_artist", "artist", artist_name, task_id=task_id)
+        if dry_run:
+            return result
+        expected_path = details.get("expected_path")
+        if expected_path and self._skip_present_path(
+            result, Path(expected_path), "directory"
+        ):
+            return result
+        if self._skip_for_missing_volumes(result):
+            return result
+        delete_artist(artist_name)
+        log_audit("delete_stale_artist", "artist", artist_name, task_id=task_id)
 
         return result
 
@@ -799,15 +845,20 @@ class LibraryRepair:
             "fs_write": False,
         }
 
-        if not dry_run:
-            delete_album(path)
-            log_audit(
-                "delete_stale_album",
-                "album",
-                album_name,
-                details={"path": path},
-                task_id=task_id,
-            )
+        if dry_run:
+            return result
+        if path and self._skip_present_path(result, Path(path), "directory"):
+            return result
+        if self._skip_for_missing_volumes(result):
+            return result
+        delete_album(path)
+        log_audit(
+            "delete_stale_album",
+            "album",
+            album_name,
+            details={"path": path},
+            task_id=task_id,
+        )
 
         return result
 
@@ -824,9 +875,14 @@ class LibraryRepair:
             "fs_write": False,
         }
 
-        if not dry_run:
-            delete_track(track_path)
-            log_audit("delete_stale_track", "track", track_path, task_id=task_id)
+        if dry_run:
+            return result
+        if track_path and self._skip_present_path(result, Path(track_path), "file"):
+            return result
+        if self._skip_for_missing_volumes(result):
+            return result
+        delete_track(track_path)
+        log_audit("delete_stale_track", "track", track_path, task_id=task_id)
 
         return result
 
@@ -1333,6 +1389,12 @@ class LibraryRepair:
             )
             return result
 
+        # An absent copy may be on a missing library volume: decide when it is back.
+        if not all(
+            Path(path).exists() for path in [keep_path, *remove_paths] if path
+        ) and self._skip_for_missing_volumes(result):
+            return result
+
         removed_paths: list[str] = []
         missing_paths: list[str] = []
         quarantined_paths: list[str] = []
@@ -1475,6 +1537,12 @@ class LibraryRepair:
             result["message"] = (
                 f"Would delete {len(remove_paths)} shadow quality track file(s) for {artist}/{album}"
             )
+            return result
+
+        # An absent row file may be on a missing library volume: keep its row.
+        if not all(
+            Path(path).exists() for path in remove_paths
+        ) and self._skip_for_missing_volumes(result):
             return result
 
         removed_paths: list[str] = []
