@@ -40,6 +40,25 @@ def test_route_manifest_covers_interactive_sse_and_stream_reads():
     assert "/api/tracks/" in by_class["stream"]
 
 
+def test_listen_readplane_upstream_re_resolves_recreated_containers():
+    # A recreated crate-api or crate-readplane gets a new IP. Without `resolve`
+    # nginx keeps the address it looked up at startup and Listen gets 502s.
+    nginx = (ROOT / "app/listen/nginx.conf").read_text()
+    upstream = nginx.split("upstream crate_readplane_backend {", 1)[1].split("}", 1)[0]
+
+    assert "zone crate_readplane_backend " in upstream
+    assert "resolver 127.0.0.11 valid=10s;" in upstream
+    servers = [
+        line.strip()
+        for line in upstream.splitlines()
+        if line.strip().startswith("server ")
+    ]
+    assert servers == [
+        "server crate-readplane:8686 max_fails=2 fail_timeout=5s resolve;",
+        "server crate-api:8585 backup resolve;",
+    ]
+
+
 def test_listen_proxy_uses_bounded_route_specific_readplane_locations():
     nginx = (ROOT / "app/listen/nginx.conf").read_text()
 
@@ -49,7 +68,7 @@ def test_listen_proxy_uses_bounded_route_specific_readplane_locations():
     assert "HEAD http://crate_readplane_backend;" in method_map
     assert "default http://crate-api:8585;" in method_map
     assert "upstream crate_readplane_backend" in nginx
-    assert "server crate-api:8585 backup;" in nginx
+    assert "server crate-api:8585 backup resolve;" in nginx
     assert "location = /api/cache/events" in nginx
     assert "location = /api/me/home/discovery-stream" in nginx
     search_stream = nginx.split("location = /api/catalog/search-stream {", 1)[1].split(
