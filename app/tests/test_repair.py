@@ -1490,3 +1490,196 @@ class TestRepairOrchestration:
 
         result = repair.repair(report, dry_run=True)
         assert result["actions"] == []
+
+
+VOLUME_SCENARIOS = {
+    # scenario: (CRATE_LIBRARY_VOLUMES, markers present, deletions expected)
+    "box_missing": ("local,box", ("local",), False),
+    "all_present": ("local,box", ("local", "box"), True),
+    "unset": (None, (), True),
+}
+
+
+def _library_volumes(monkeypatch, lib: Path, scenario: str) -> bool:
+    setting, markers, deletes = VOLUME_SCENARIOS[scenario]
+    if setting is None:
+        monkeypatch.delenv("CRATE_LIBRARY_VOLUMES", raising=False)
+    else:
+        monkeypatch.setenv("CRATE_LIBRARY_VOLUMES", setting)
+    for name in markers:
+        (lib / f".crate-volume-{name}").write_text("")
+    return deletes
+
+
+class TestLibraryVolumeGuardRepair:
+    @pytest.mark.parametrize("scenario", sorted(VOLUME_SCENARIOS))
+    def test_stale_rows_are_deleted_only_with_all_volumes(
+        self, monkeypatch, tmp_path, scenario
+    ):
+        from crate.repair import LibraryRepair
+
+        deletes = _library_volumes(monkeypatch, tmp_path, scenario)
+        album_path = str(tmp_path / "Artist" / "Album")
+        track_path = str(tmp_path / "Artist" / "Album" / "01.flac")
+        report = {
+            "issues": [
+                {
+                    "id": 1,
+                    "check": "stale_albums",
+                    "auto_fixable": True,
+                    "details": {
+                        "artist": "Artist",
+                        "album": "Album",
+                        "path": album_path,
+                    },
+                },
+                {
+                    "id": 2,
+                    "check": "stale_tracks",
+                    "auto_fixable": True,
+                    "details": {"track_path": track_path, "artist": "Artist"},
+                },
+            ]
+        }
+
+        with (
+            patch("crate.repair.delete_album") as mock_delete_album,
+            patch("crate.repair.delete_track") as mock_delete_track,
+            patch("crate.repair.log_audit"),
+        ):
+            result = LibraryRepair({"library_path": str(tmp_path)}).repair(
+                report, dry_run=False, auto_only=False
+            )
+
+        if deletes:
+            mock_delete_album.assert_called_once_with(album_path)
+            mock_delete_track.assert_called_once_with(track_path)
+            assert result["summary"]["applied"] == 2
+            assert result["summary"]["skipped_missing_volumes"] == 0
+            assert result["missing_volumes"] == []
+            assert result["resolved_ids"] == [1, 2]
+        else:
+            mock_delete_album.assert_not_called()
+            mock_delete_track.assert_not_called()
+            assert result["summary"]["applied"] == 0
+            assert result["summary"]["skipped"] == 2
+            assert result["summary"]["skipped_missing_volumes"] == 2
+            assert result["missing_volumes"] == ["box"]
+            assert result["resolved_ids"] == []
+            for item in result["item_results"]:
+                assert item["outcome"] == "skipped"
+                assert "library volumes are missing: box" in item["message"]
+
+    def test_dry_run_preview_is_unchanged_while_a_volume_is_missing(
+        self, monkeypatch, tmp_path
+    ):
+        from crate.repair import LibraryRepair
+
+        _library_volumes(monkeypatch, tmp_path, "box_missing")
+        issue = {"details": {"path": str(tmp_path / "Gone"), "album": "Gone"}}
+
+        result = LibraryRepair({"library_path": str(tmp_path)})._fix_stale_albums(
+            issue, dry_run=True
+        )
+
+        assert "skipped_missing_volumes" not in result
+        assert "details" not in result
+
+    @pytest.mark.parametrize(
+        "check,fixer,kind",
+        [
+            ("stale_albums", "_fix_stale_albums", "directory"),
+            ("stale_artists", "_fix_stale_entries", "directory"),
+            ("stale_tracks", "_fix_stale_tracks", "file"),
+        ],
+    )
+    def test_stale_row_whose_path_is_back_is_kept(
+        self, monkeypatch, tmp_path, check, fixer, kind
+    ):
+        from crate.repair import LibraryRepair
+
+        monkeypatch.delenv("CRATE_LIBRARY_VOLUMES", raising=False)
+        path = tmp_path / "Artist" / "Album"
+        if kind == "directory":
+            path.mkdir(parents=True)
+        else:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"audio")
+        issue = {
+            "details": {
+                "artist": "Artist",
+                "album": "Album",
+                "path": str(path),
+                "expected_path": str(path),
+                "track_path": str(path),
+            }
+        }
+
+        with (
+            patch("crate.repair.delete_album") as mock_delete_album,
+            patch("crate.repair.delete_artist") as mock_delete_artist,
+            patch("crate.repair.delete_track") as mock_delete_track,
+        ):
+            result = getattr(LibraryRepair({"library_path": str(tmp_path)}), fixer)(
+                issue, dry_run=False
+            )
+
+        assert result["applied"] is False
+        assert "exists again" in result["details"]["reason"]
+        mock_delete_album.assert_not_called()
+        mock_delete_artist.assert_not_called()
+        mock_delete_track.assert_not_called()
+
+    @pytest.mark.parametrize("scenario", sorted(VOLUME_SCENARIOS))
+    def test_shadow_quality_rows_of_absent_files_wait_for_missing_volumes(
+        self, monkeypatch, tmp_path, scenario
+    ):
+        from crate.repair import LibraryRepair
+
+        deletes = _library_volumes(monkeypatch, tmp_path, scenario)
+        canonical_dir = tmp_path / "artist-uid" / "album-uid"
+        legacy_dir = tmp_path / "Little Simz" / "2025" / "Lotus"
+        canonical_dir.mkdir(parents=True)
+        legacy_dir.mkdir(parents=True)
+        present = legacy_dir / "01. Thief.m4a"
+        present.write_bytes(b"\x00" * 2000)
+        absent = legacy_dir / "02. Flood.m4a"
+        tracks = [
+            {
+                "album_id": 1353,
+                "title": "",
+                "path": str(path),
+                "track_number": 0,
+                "duration": 0,
+            }
+            for path in (present, absent)
+        ]
+        issue = {
+            "details": {
+                "album_id": 1353,
+                "artist": "Little Simz",
+                "album": "Lotus",
+                "canonical_album_path": str(canonical_dir),
+                "paths": [str(present), str(absent)],
+            }
+        }
+
+        with (
+            patch("crate.repair.get_tracks_by_paths", return_value=tracks),
+            patch("crate.repair.count_valid_album_tracks", return_value=13),
+            patch("crate.repair.delete_track") as mock_delete_track,
+            patch("crate.repair.log_audit"),
+        ):
+            result = LibraryRepair(
+                {"library_path": str(tmp_path)}
+            )._fix_shadow_quality_tracks(issue, dry_run=False, task_id="task-1")
+
+        if deletes:
+            assert result["applied"] is True
+            assert mock_delete_track.call_count == 2
+            assert present.exists() is False
+        else:
+            assert result["applied"] is False
+            assert result["skipped_missing_volumes"] is True
+            mock_delete_track.assert_not_called()
+            assert present.exists() is True

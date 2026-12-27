@@ -1249,3 +1249,71 @@ def test_repairs_for_two_distinct_artists_complete_as_one_bounded_batch(repair_w
     assert result["execution"]["status"] == "completed"
     assert _one("SELECT COUNT(*) FROM library_artists WHERE has_photo=1") == 2
     assert _one("SELECT COUNT(*) FROM health_issues WHERE status='fixed'") == 2
+
+
+def _library_volumes(monkeypatch, root, setting, markers):
+    if setting is None:
+        monkeypatch.delenv("CRATE_LIBRARY_VOLUMES", raising=False)
+    else:
+        monkeypatch.setenv("CRATE_LIBRARY_VOLUMES", setting)
+    for name in markers:
+        (root / f".crate-volume-{name}").write_text("")
+
+
+@pytest.mark.parametrize(
+    "check,table",
+    [("stale_albums", "library_albums"), ("stale_tracks", "library_tracks")],
+)
+@pytest.mark.parametrize(
+    "setting,markers,deletes",
+    [
+        ("local,box", ("local",), False),
+        ("local,box", ("local", "box"), True),
+        (None, (), True),
+    ],
+    ids=["box_missing", "all_present", "unset"],
+)
+def test_stale_repairs_wait_for_missing_library_volumes(
+    repair_world, monkeypatch, check, table, setting, markers, deletes
+):
+    world = repair_world
+    _library_volumes(monkeypatch, world["root"], setting, markers)
+    issue = _issue(world, check)
+
+    plan = _plan(world, issue)
+
+    if deletes:
+        assert plan["document"]["executable"] is True
+        assert _apply(world, plan)["execution"]["status"] == "completed"
+        assert _one(f"SELECT COUNT(*) FROM {table}") == 0
+        return
+    assert plan["document"]["executable"] is False
+    change = plan["document"]["changes"][0]
+    assert change["support"] == "manual"
+    assert "Library volumes are missing (box)" in change["reason"]
+    with pytest.raises(ValueError, match="entire repair selection"):
+        _apply(world, plan)
+    assert _one(f"SELECT COUNT(*) FROM {table}") == 1
+    assert (
+        _one("SELECT status FROM health_issues WHERE id=:id", {"id": issue}) == "open"
+    )
+
+
+def test_a_volume_lost_after_planning_blocks_the_stale_delete(
+    repair_world, monkeypatch
+):
+    world = repair_world
+    _library_volumes(monkeypatch, world["root"], "local,box", ("local", "box"))
+    issue = _issue(world, "stale_albums")
+    plan = _plan(world, issue)
+    assert plan["document"]["executable"] is True
+    (world["root"] / ".crate-volume-box").unlink()
+
+    result = _apply(world, plan)
+
+    assert result["execution"]["status"] != "completed"
+    assert result["execution"]["items"][0]["code"] == "LIBRARY_VOLUME_UNAVAILABLE"
+    assert _one("SELECT COUNT(*) FROM library_albums") == 1
+    assert (
+        _one("SELECT status FROM health_issues WHERE id=:id", {"id": issue}) == "open"
+    )
