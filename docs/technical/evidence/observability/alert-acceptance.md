@@ -21,7 +21,7 @@ for enabling them, one rule at a time, after the PR3B shadow period.
 | Group         | Rule (subsystem/id)                | Source                                   | Trigger / clear   |
 | ------------- | ---------------------------------- | ---------------------------------------- | ----------------- |
 | Observability | `observability/prometheus`         | `prometheus-up` (availability)           | unreachable       |
-| Observability | `observability/app-scrape-down`    | `min(crate:scrape_up:by_service)`        | ≤ 0 / ≥ 1         |
+| Observability | `observability/app-scrape-down`    | `min(crate:scrape_up_expected:by_service)` | ≤ 0 / ≥ 1       |
 | Observability | `observability/app-scrape-age`     | `max(crate:scrape_age_seconds:…)`        | ≥ 120 s / ≤ 60 s  |
 | Observability | `observability/app-sample-limit`   | `max(crate:scrape_sample_limit_hit:…)`   | ≥ 1 / 0           |
 | Observability | `observability/monitoring-status`  | MCP `get_stack_status` monitoring status | not `running`     |

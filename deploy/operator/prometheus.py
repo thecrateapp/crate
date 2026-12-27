@@ -34,7 +34,10 @@ class Query:
 
 QUERIES = {
     "prometheus-up": Query('up{job="prometheus"}', "min"),
-    "app-scrape-up-min": Query("crate:scrape_up:by_service", "min"),
+    # The expected-services series reads 0 for a target that is down or gone, so a
+    # service that left the metrics network (or all of them) opens an incident
+    # instead of reading as "no data".
+    "app-scrape-up-min": Query("crate:scrape_up_expected:by_service", "min"),
     "app-scrape-age-max": Query("crate:scrape_age_seconds:by_service", "max"),
     "app-sample-limit-hit": Query("crate:scrape_sample_limit_hit:by_service", "max"),
     "queue-depth-max": Query("crate:worker_queue_depth:last2m", "max"),

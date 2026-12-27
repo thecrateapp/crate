@@ -6,6 +6,26 @@ groups:
     rules:
       - record: crate:scrape_up:by_service
         expr: max by (service) (up{job="crate-app"})
+      # Same reading for the nine expected services, but a service with no target at
+      # all reads 0 instead of vanishing: a container created without the metrics
+      # overlay is down for this purpose. The Operator supervisor reads this one, so
+      # losing every target cannot read as "no data". Keep the names in step with
+      # the crate-app job in prometheus.yml.
+      - record: crate:scrape_up_expected:by_service
+        expr: |
+          max by (service) (up{job="crate-app"})
+          or
+          (
+            label_replace(vector(1), "service", "crate-api", "", "")
+            or label_replace(vector(1), "service", "crate-worker", "", "")
+            or label_replace(vector(1), "service", "crate-fast-worker", "", "")
+            or label_replace(vector(1), "service", "crate-maintenance-worker", "", "")
+            or label_replace(vector(1), "service", "crate-analysis-worker", "", "")
+            or label_replace(vector(1), "service", "crate-playback-worker", "", "")
+            or label_replace(vector(1), "service", "crate-projector", "", "")
+            or label_replace(vector(1), "service", "crate-readplane", "", "")
+            or label_replace(vector(1), "service", "crate-media-worker", "", "")
+          ) * 0
       - record: crate:scrape_samples:by_service
         expr: sum by (service) (scrape_samples_scraped{job="crate-app"})
       - record: crate:scrape_age_seconds:by_service
