@@ -241,3 +241,34 @@ def test_alert_rule_tests_cover_down_missing_and_short_gaps():
     assert ("CrateAppCollectorDown", True) in names
     assert ("CrateAppCollectorMissing", True) in names
     assert ("CrateAppCollectorMissing", False) in names
+
+
+def test_expected_collector_series_lists_exactly_the_scraped_services():
+    [rule] = [
+        rule
+        for group in _rules()["groups"]
+        for rule in group["rules"]
+        if rule["record"] == "crate:scrape_up_expected:by_service"
+    ]
+    expected = re.findall(r'"service", "([a-z-]+)", "", ""', rule["expr"])
+    assert expected == _crate_app_services()
+    # A missing target reads 0, never nothing: only `vector(1) * 0` may stand in for it.
+    assert rule["expr"].rstrip().endswith(") * 0")
+    assert "vector(0)" not in rule["expr"]
+
+
+def test_rule_tests_cover_a_vanished_target_and_losing_every_collector():
+    tests = yaml.safe_load((OBSERVABILITY / "recording-rules.test.yml").read_text())
+    cases = {case["name"]: case for case in tests["tests"]}
+    names = " ".join(cases)
+    assert "has vanished" in names and "losing every collector" in names
+    for case in tests["tests"]:
+        if "expected" not in " ".join(
+            test["expr"] for test in case.get("promql_expr_test", [])
+        ):
+            continue
+        scraped = {
+            item["series"].split('service="')[1].split('"')[0]
+            for item in case["input_series"]
+        }
+        assert scraped == set(_crate_app_services()), case["name"]

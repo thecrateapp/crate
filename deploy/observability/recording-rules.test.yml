@@ -256,3 +256,125 @@ tests:
       - expr: crate:brain_request_duration_seconds:p95_5m
         eval_time: 5m
         exp_samples: []
+
+  - name: an expected collector reads 0 when its target is down or has vanished
+    interval: 30s
+    input_series:
+      - series: 'up{job="crate-app",service="crate-api",instance="10.0.0.2:9200"}'
+        values: "1x40"
+      - series: 'up{job="crate-app",service="crate-worker",instance="10.0.0.3:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-fast-worker",instance="10.0.0.4:9200"}'
+        values: "1x40"
+      - series: 'up{job="crate-app",service="crate-maintenance-worker",instance="10.0.0.5:9200"}'
+        values: "1x40"
+      - series: 'up{job="crate-app",service="crate-analysis-worker",instance="10.0.0.6:9200"}'
+        values: "1x40"
+      - series: 'up{job="crate-app",service="crate-playback-worker",instance="10.0.0.7:9200"}'
+        values: "1x40"
+      - series: 'up{job="crate-app",service="crate-projector",instance="10.0.0.8:9200"}'
+        values: "1x40"
+      - series: 'up{job="crate-app",service="crate-readplane",instance="10.0.0.9:9200"}'
+        values: "1x5 0x35"
+      - series: 'up{job="crate-app",service="crate-media-worker",instance="10.0.0.10:9200"}'
+        values: "1x40"
+    promql_expr_test:
+      - expr: crate:scrape_up_expected:by_service
+        eval_time: 2m
+        exp_samples:
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-api"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-fast-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-maintenance-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-analysis-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-playback-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-projector"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-readplane"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-media-worker"}'
+            value: 1
+      - expr: crate:scrape_up_expected:by_service
+        eval_time: 10m
+        exp_samples:
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-api"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-worker"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-fast-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-maintenance-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-analysis-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-playback-worker"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-projector"}'
+            value: 1
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-readplane"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-media-worker"}'
+            value: 1
+      - expr: min(crate:scrape_up_expected:by_service)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+
+  - name: losing every collector reads 0 for the expected services, not no data
+    interval: 30s
+    input_series:
+      - series: 'up{job="crate-app",service="crate-api",instance="10.0.0.2:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-worker",instance="10.0.0.3:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-fast-worker",instance="10.0.0.4:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-maintenance-worker",instance="10.0.0.5:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-analysis-worker",instance="10.0.0.6:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-playback-worker",instance="10.0.0.7:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-projector",instance="10.0.0.8:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-readplane",instance="10.0.0.9:9200"}'
+        values: "1x5 _x35"
+      - series: 'up{job="crate-app",service="crate-media-worker",instance="10.0.0.10:9200"}'
+        values: "1x5 _x35"
+    promql_expr_test:
+      - expr: crate:scrape_up:by_service
+        eval_time: 10m
+        exp_samples: []
+      - expr: crate:scrape_up_expected:by_service
+        eval_time: 10m
+        exp_samples:
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-api"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-worker"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-fast-worker"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-maintenance-worker"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-analysis-worker"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-playback-worker"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-projector"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-readplane"}'
+            value: 0
+          - labels: 'crate:scrape_up_expected:by_service{service="crate-media-worker"}'
+            value: 0
+      - expr: min(crate:scrape_up_expected:by_service)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 0

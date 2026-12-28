@@ -19,7 +19,7 @@
     {
       "title": "Collectors up",
       "type": "timeseries",
-      "description": "1 when the last scrape of the service's internal metrics port succeeded, 0 when it failed. No data means the service is not discovered.",
+      "description": "1 when the last scrape of the service's internal metrics port succeeded, 0 when it failed or when the service has no target at all (for example, it was recreated without the metrics overlay).",
       "datasource": {
         "type": "prometheus",
         "uid": "crate-prometheus"
@@ -40,7 +40,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "crate:scrape_up:by_service",
+          "expr": "crate:scrape_up_expected:by_service",
           "datasource": {
             "type": "prometheus",
             "uid": "crate-prometheus"

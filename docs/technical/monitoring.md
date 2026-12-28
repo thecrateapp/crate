@@ -281,8 +281,11 @@ missing summary or section is unavailable, never zero.
 - Prometheus sends no notifications itself and there is no external probe yet.
   The availability alerts reach the Admin overview only; the Crate Operator
   supervisor is the path to Telegram, and its Prometheus rules are disabled until
-  enabled after the shadow period. A supervisor rule that reads `up` cannot see a
-  target that disappeared, which `CrateAppCollectorMissing` covers.
+  enabled after the shadow period. Its `app-scrape-down` rule reads
+  `crate:scrape_up_expected:by_service`, which is 0 for an expected service whose
+  target is down or gone, so a service recreated without the metrics overlay
+  (or all of them) opens an incident instead of reading as no data. It is the one
+  supervisor rule worth enabling before the shadow period ends.
 - The monitoring release SHA is not reported by containers, so
   `get_stack_status` shows the deployment and its health but not the release.
 - Radio, Music Paths and early-skip metrics stay in the PostgreSQL history;

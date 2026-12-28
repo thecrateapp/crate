@@ -400,3 +400,31 @@ def test_summary_rules_ship_disabled_and_read_the_mcp_summary_tools():
     assert all(rule["enabled"] is False for rule in summary)
     monitoring = Rule(**next(r for r in summary if r["id"] == "monitoring-status"))
     assert (monitoring.kind, monitoring.expected) == ("drift", "running")
+
+
+def test_scrape_rule_reads_the_series_that_counts_a_vanished_target_as_down():
+    from pathlib import Path
+
+    import yaml
+
+    query = QUERIES["app-scrape-up-min"]
+    assert query.selector == "crate:scrape_up_expected:by_service"
+    rules = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2]
+            / "deploy/observability/recording-rules.yml"
+        ).read_text()
+    )
+    recorded = {r["record"] for g in rules["groups"] for r in g["rules"]}
+    assert query.selector in recorded
+
+
+def test_scrape_rule_reports_a_zero_so_the_supervisor_can_open_an_incident(
+    monkeypatch,
+):
+    reader_, _ = reader(monkeypatch, answers_for("app-scrape-up-min", "0"))
+
+    source = reader_.call("prometheus_query", {"query": "app-scrape-up-min"})
+
+    assert source["availability"] == "available"
+    assert source["data"] == {"value": 0.0}

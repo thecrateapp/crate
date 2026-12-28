@@ -387,13 +387,16 @@ Queue depth and running tasks, wait and duration per queue and task type, and re
 
 ## Recording rules
 
-Prometheus evaluates 43 recording rules from
+Prometheus evaluates 44 recording rules from
 `deploy/observability/recording-rules.yml`. Ratios and percentiles come with
-the sample they were computed from, and no rule turns missing data into zero.
+the sample they were computed from, and no rule turns missing data into zero,
+except `crate:scrape_up_expected:by_service`: an expected collector with no
+target at all is down, so it reads 0.
 
 | Rule | Group | Reads |
 | --- | --- | --- |
 | `crate:scrape_up:by_service` | crate-app-collection | Prometheus scrape metadata |
+| `crate:scrape_up_expected:by_service` | crate-app-collection | Prometheus scrape metadata |
 | `crate:scrape_samples:by_service` | crate-app-collection | Prometheus scrape metadata |
 | `crate:scrape_age_seconds:by_service` | crate-app-collection | Prometheus scrape metadata |
 | `crate:scrape_sample_limit_hit:by_service` | crate-app-collection | Prometheus scrape metadata |
