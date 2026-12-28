@@ -108,6 +108,14 @@ def generate_snapshot_batch(
                     lambda *_args, **_kwargs: deepcopy(recent_plays or {}),
                 )
             )
+        # Snapshots carry genres but no facets, so coherence is scored on genre
+        # alone and no facet neighbours join the captured pool.
+        stack.enter_context(
+            patch.object(radio_engine, "_load_facet_rows", lambda *_a, **_k: {})
+        )
+        stack.enter_context(
+            patch.object(radio_engine, "_facet_neighbour_keys", lambda *_a, **_k: [])
+        )
         stack.enter_context(
             patch.object(
                 radio_engine,
