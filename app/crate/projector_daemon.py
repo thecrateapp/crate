@@ -38,6 +38,18 @@ def _live_activity_sampler():
     )
 
 
+def _alert_state_fetcher():
+    """Reader for Prometheus alert state, or None when monitoring is not wired in."""
+    prometheus = os.environ.get("CRATE_PROMETHEUS_URL", "").strip()
+    if not prometheus:
+        return None
+    from functools import partial
+
+    from crate.observability.prometheus_adapter import fetch_alert_state
+
+    return partial(fetch_alert_state, prometheus)
+
+
 def run_projector_loop(
     stop_event: threading.Event,
     *,
@@ -58,6 +70,8 @@ def run_projector_loop(
     last_agent_health_warm: float | None = None
     last_outbox_cleanup: float | None = None
     live_sampler = _live_activity_sampler()
+    fetch_alerts = _alert_state_fetcher()
+    last_alert_publish: float | None = None
     while not stop_event.is_set():
         now = time.monotonic()
         processed: int | None = None
@@ -122,6 +136,22 @@ def run_projector_loop(
             live_activity.publish_if_watched(live_sampler, events=processed)
         except Exception:
             log.debug("Live stack activity publish failed", exc_info=True)
+        if fetch_alerts is not None:
+            from crate.observability.alert_state import (
+                PUBLISH_INTERVAL_SECONDS,
+                publish_alert_state,
+            )
+
+            now = time.monotonic()
+            if (
+                last_alert_publish is None
+                or now - last_alert_publish >= PUBLISH_INTERVAL_SECONDS
+            ):
+                last_alert_publish = now
+                try:
+                    publish_alert_state(fetch_alerts)
+                except Exception:
+                    log.debug("Prometheus alert state publish failed", exc_info=True)
         stop_event.wait(interval)
     log.info("Projector loop stopped")
 

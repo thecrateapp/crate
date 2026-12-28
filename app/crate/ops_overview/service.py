@@ -19,6 +19,7 @@ from crate.ops_overview.checks import (
     events,
     federation,
     library,
+    monitoring,
     playback,
     services,
     storage,
@@ -46,6 +47,7 @@ CHECKS = (
     library,
     federation,
     acquisition,
+    monitoring,
 )
 SLOW_CHECK_IDS = frozenset({"playback", "library"})
 # Below 2 x the 60 s evaluation cadence so loop jitter still lands the heartbeat

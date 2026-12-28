@@ -167,3 +167,101 @@ def test_live_activity_failures_never_stop_the_projector(monkeypatch):
     )
 
     assert projections == [1, 1]
+
+
+def test_alert_state_fetcher_needs_a_prometheus_url(monkeypatch):
+    from crate import projector_daemon
+
+    monkeypatch.delenv("CRATE_PROMETHEUS_URL", raising=False)
+    assert projector_daemon._alert_state_fetcher() is None
+
+    monkeypatch.setenv("CRATE_PROMETHEUS_URL", "  ")
+    assert projector_daemon._alert_state_fetcher() is None
+
+    monkeypatch.setenv("CRATE_PROMETHEUS_URL", "http://crate-prometheus:9090")
+    fetch = projector_daemon._alert_state_fetcher()
+    assert fetch.args == ("http://crate-prometheus:9090",)
+
+
+def _quiet_projector(monkeypatch):
+    from crate import domain_event_relay, projector
+    from crate.db import domain_event_outbox, home_warming
+
+    monkeypatch.setattr("crate.role_readiness.progress", lambda _name: None)
+    monkeypatch.setattr(
+        domain_event_relay,
+        "relay_domain_events",
+        lambda **_kwargs: {"claimed": 0, "delivered": 0, "failed": 0},
+    )
+    monkeypatch.setattr(
+        projector,
+        "process_domain_events",
+        lambda **_kwargs: {"processed": 0, "failed": 0},
+    )
+    monkeypatch.setattr(home_warming, "warm_recent_home_discovery_snapshots", lambda: 0)
+    monkeypatch.setattr(
+        domain_event_outbox, "cleanup_delivered_outbox", lambda **_kw: 0, raising=False
+    )
+
+
+class _StopAfter:
+    def __init__(self, iterations):
+        self.left = iterations
+
+    def is_set(self):
+        return self.left <= 0
+
+    def wait(self, _interval):
+        self.left -= 1
+
+
+def test_projector_publishes_alert_state_once_per_interval(monkeypatch):
+    from crate import projector_daemon
+    from crate.observability import alert_state
+
+    _quiet_projector(monkeypatch)
+    monkeypatch.setenv("CRATE_PROMETHEUS_URL", "http://crate-prometheus:9090")
+    published = []
+    monkeypatch.setattr(
+        alert_state, "publish_alert_state", lambda fetch: published.append(fetch)
+    )
+
+    projector_daemon.run_projector_loop(
+        _StopAfter(3), home_warm_interval_seconds=0, interval_seconds=0.5
+    )
+
+    assert len(published) == 1
+
+
+def test_projector_does_not_read_alert_state_without_monitoring(monkeypatch):
+    from crate import projector_daemon
+    from crate.observability import alert_state
+
+    _quiet_projector(monkeypatch)
+    monkeypatch.delenv("CRATE_PROMETHEUS_URL", raising=False)
+    published = []
+    monkeypatch.setattr(
+        alert_state, "publish_alert_state", lambda fetch: published.append(fetch)
+    )
+
+    projector_daemon.run_projector_loop(_StopAfter(2), home_warm_interval_seconds=0)
+
+    assert published == []
+
+
+def test_a_failed_alert_publish_does_not_stop_the_projector(monkeypatch):
+    from crate import projector_daemon
+    from crate.observability import alert_state
+
+    _quiet_projector(monkeypatch)
+    monkeypatch.setenv("CRATE_PROMETHEUS_URL", "http://crate-prometheus:9090")
+
+    def boom(_fetch):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(alert_state, "publish_alert_state", boom)
+    iterations = _StopAfter(2)
+
+    projector_daemon.run_projector_loop(iterations, home_warm_interval_seconds=0)
+
+    assert iterations.left == 0

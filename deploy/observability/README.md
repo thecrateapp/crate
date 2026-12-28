@@ -641,12 +641,17 @@ minutes:
   would stay silent. The service list in this rule must match the names under
   `crate-app` in `prometheus.yml`; a test compares them.
 
-Nothing receives these alerts yet. They show on the Prometheus Alerts page
-(`/alerts`) and as the `ALERTS` series, which is where to look after a deploy or
-when a dashboard goes quiet. Routing them to Telegram, e-mail or the admin
-dashboard needs a receiver and a secret, and is a separate change. A deployment
-that does not run one of the nine services will see `CrateAppCollectorMissing`
-for it; trim the list in that case.
+There is no notification receiver and no secret. The alerts show on the
+Prometheus Alerts page (`/alerts`), as the `ALERTS` series, and in the Admin
+overview: `crate-projector` (the only process on the `prometheus-query` network)
+reads `/api/v1/alerts` and `/api/v1/rules` every 30 seconds and stores them in
+`ops_runtime_state` under `prometheus_alerts`, and the overview's `monitoring`
+check turns each firing alert into a problem that links to the Stack page. The
+check says "no signal", never "all clear", when that state is stale, Prometheus
+does not answer, or no alert rules are loaded; it stays hidden where the
+projector never publishes (no `CRATE_PROMETHEUS_URL`). Pending alerts do not show.
+A deployment that does not run one of the nine services will see
+`CrateAppCollectorMissing` for it; trim the list in that case.
 
 ### Shadow period
 

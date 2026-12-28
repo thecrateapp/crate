@@ -22,6 +22,8 @@ class Signals:
     issue_counts: dict[str, int] | None = None
     federation: dict[str, Any] | None = None
     key_health: dict[str, Any] | None = None
+    # Alert state the projector copies from Prometheus; None when monitoring is not wired in.
+    prometheus_alerts: dict[str, Any] | None = None
     imports_pending: int | None = None
     oldest_pending_import_at: datetime | None = None
     events_lag_history: tuple[int, ...] = ()
