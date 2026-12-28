@@ -6,6 +6,7 @@ but without a destination — it radiates outward from a seed, shaped
 in real time by like/dislike feedback.
 """
 
+import functools
 import json
 import logging
 import random
@@ -14,6 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from crate.artist_coherence import CoherenceContext, spread
 from crate.config import radio_rotation_enabled, transition_fit_enabled
 from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.observability.recommendations import note_radio_relaxation
@@ -32,17 +34,18 @@ from crate.db.paths import (
 from crate.db.paths_candidates import (
     _ARTIST_REPEAT_PENALTY,
     _MAX_CONSECUTIVE_SAME_ARTIST,
-    _W_ARTIST_AFFINITY,
-    _W_BLISS,
     _W_ERA,
-    _W_GENRE_OVERLAP,
     _audio_transition_penalty,
     _curation_penalty,
     _era_penalty,
     _latest_track_context,
     _vector_distance,
 )
-from crate.db.paths_similarity import _artist_affinity, make_radio_genre_overlap_scorer
+from crate.db.paths_similarity import (
+    _artist_affinity,
+    _expand_genre_weights,
+    make_radio_genre_overlap_scorer,
+)
 from crate.db.queries.paths import find_candidate_rows, find_seeded_radio_candidate_rows
 from crate.db.queries.smart_mix_transition_edges import attach_transition_edges
 from crate.db.queries.global_catalog import get_global_radio_seed_tracks
@@ -103,19 +106,30 @@ _SEEDED_RADIO_CANDIDATE_POOL_SIZE = 140
 _RADIO_EXPANDED_POOL_SIZE = 420
 _CONTEXTUAL_RADIO_W_BLISS = 0.01
 _CONTEXTUAL_RADIO_W_ARTIST_AFFINITY = 0.44
-_CONTEXTUAL_RADIO_W_GENRE_OVERLAP = 0.26
+_CONTEXTUAL_RADIO_W_GENRE_OVERLAP = 0.12
 _TRACK_RADIO_W_BLISS = 0.16
 _TRACK_RADIO_W_ARTIST_AFFINITY = 0.30
-_TRACK_RADIO_W_GENRE_OVERLAP = 0.20
-# Bonus (subtracted from the penalty score) for candidates whose artist shares
-# the seed's artist facets; scaled by the matched share of seed facets.
-_RADIO_W_FACET_AFFINITY = 0.14
+_TRACK_RADIO_W_GENRE_OVERLAP = 0.12
+_DISCOVERY_RADIO_W_BLISS = 0.12
+_DISCOVERY_RADIO_W_ARTIST_AFFINITY = 0.22
+_DISCOVERY_RADIO_W_GENRE_OVERLAP = 0.08
+# How much a step must stay in the context of the previous artist and the seed
+# (genre, scene, era, origin and label; see crate.artist_coherence). It outweighs
+# the audio terms so a better bliss match cannot carry an unrelated artist. The
+# lowered bliss and genre weights above assume this term; `_generate_batch` always
+# builds a coherence context, so there is no context-free path to keep the old ones.
+_RADIO_W_COHERENCE = {"contextual": 1.20, "track": 0.80, "discovery": 1.00}
+# The seed artist scores 1.0 against its own anchors, so its source penalty has to
+# keep pace with the coherence weight or an artist radio opens on the seed's tracks.
 _CONTEXTUAL_RADIO_SOURCE_PENALTY = {
-    "seed": 0.32,
+    "seed": 0.52,
     "similar": 0.0,
     "genre": 0.08,
     "bliss": 0.35,
 }
+# A station about several artists (a facet, a playlist, a crate) is made of the seed
+# artists' own tracks, so their penalty stays at its original size.
+_CONTEXTUAL_MULTI_SEED_PENALTY = 0.32
 _TRACK_RADIO_SOURCE_PENALTY = {
     "seed": 0.22,
     "similar": 0.0,
@@ -503,21 +517,6 @@ def _resolve_seed(
             },
         )
     context = _context_for_seed(seed_type, seed_value, seed_label)
-    seed_artist_names = context.get("seed_artists") or []
-    if seed_artist_names:
-        from crate.db.queries.artist_facets import get_artist_facets_by_names
-
-        profiles = get_artist_facets_by_names(seed_artist_names, session=session)
-        context["seed_facets"] = list(
-            {
-                (str(item["dimension"]), str(item["slug"])): {
-                    "dimension": item["dimension"],
-                    "slug": item["slug"],
-                }
-                for profile in profiles.values()
-                for item in profile
-            }.values()
-        )
     return seed_vec, seed_label, context
 
 
@@ -1364,31 +1363,90 @@ def _seeded_radio_genres(
     return result[:limit]
 
 
-def _apply_facet_affinity(
-    candidates: list[dict], seed_facets: list[dict] | None, *, db_session=None
-) -> list[dict]:
-    """Annotate each candidate with the share of seed facets its artist carries."""
-    if not seed_facets or not candidates:
-        return candidates
-    wanted = {
-        (str(item.get("dimension") or ""), str(item.get("slug") or ""))
-        for item in seed_facets
-    }
-    wanted.discard(("", ""))
-    if not wanted:
-        return candidates
+_RADIO_FACET_NEIGHBOUR_LIMIT = 16
+_RADIO_FACET_NEIGHBOUR_ANCHORS = 12
+
+
+def _facet_neighbour_keys(
+    seed_artists: list[str],
+    *,
+    exclude: set[str] | None = None,
+    db_session=None,
+) -> list[str]:
+    """Lowercase names of artists that share scene, era, label or origin with the seed.
+
+    Similar-artist graphs and audio distance never reach an artist of the same
+    scene that nobody tagged as similar, so these names join the candidate pool.
+    """
+    anchors = spread(
+        [artist for artist in seed_artists if artist], _RADIO_FACET_NEIGHBOUR_ANCHORS
+    )
+    if not anchors:
+        return []
+    from crate.db.queries.artist_coherence import find_facet_neighbour_artists
+
+    found = find_facet_neighbour_artists(
+        anchors,
+        exclude_names=exclude or (),
+        limit=_RADIO_FACET_NEIGHBOUR_LIMIT,
+        session=db_session,
+    )
+    return [item["artist"].lower().strip() for item in found if item.get("artist")]
+
+
+def _with_facet_neighbours(
+    similar_keys: list[str],
+    seed_artists: list[str],
+    *,
+    excluded_artist_keys: set[str] | None = None,
+    db_session=None,
+) -> list[str]:
+    neighbours = _facet_neighbour_keys(
+        seed_artists, exclude=excluded_artist_keys, db_session=db_session
+    )
+    return list(dict.fromkeys([*similar_keys, *neighbours]))
+
+
+def _load_facet_rows(names: list[str], *, db_session=None) -> dict[str, list[dict]]:
+    """Facet assignments of many artists, keyed by lowercase name, in one query."""
+    if not names:
+        return {}
     from crate.db.queries.artist_facets import get_artist_facets_by_names
 
-    profiles = get_artist_facets_by_names(
-        [str(row.get("artist") or "") for row in candidates], session=db_session
+    return get_artist_facets_by_names(names, session=db_session)
+
+
+def _radio_coherence_context(
+    rows: list[dict],
+    anchors: list[str],
+    recent_artists: list[str],
+    genre_map: dict[str, dict[str, float]],
+    *,
+    db_session=None,
+) -> CoherenceContext:
+    """Profiles of the candidate, seed and recent artists, loaded in one query.
+
+    Genres are expanded with the runtime taxonomy, which also credits related
+    (bridge) genres. The genre-overlap term keeps the static ancestor-only
+    expansion, chosen for radio start-up time; coherence is where bridges count.
+    """
+    names = {
+        str(name).strip().lower()
+        for name in (
+            *(row.get("artist") for row in rows),
+            *anchors,
+            *recent_artists,
+        )
+        if name
+    }
+    facet_rows = _load_facet_rows(sorted(names), db_session=db_session)
+    return CoherenceContext(
+        genre_map=genre_map,
+        facet_rows=facet_rows,
+        anchors=anchors,
+        members=anchors,
+        expand=_expand_genre_weights,
     )
-    for row in candidates:
-        profile = profiles.get(str(row.get("artist") or "").lower(), [])
-        matched = {
-            (str(item.get("dimension")), str(item.get("slug"))) for item in profile
-        } & wanted
-        row["facet_affinity"] = len(matched) / len(wanted)
-    return candidates
 
 
 def _seeded_radio_candidate_rows(
@@ -1406,9 +1464,8 @@ def _seeded_radio_candidate_rows(
     recent_song_keys: set[tuple[str, str]] | None = None,
     disliked_vectors: list[list[float]] | None = None,
     exclude_entity_uids: set[str] | None = None,
-    seed_facets: list[dict] | None = None,
 ) -> list[dict]:
-    rows = _seeded_radio_candidate_pool(
+    return _seeded_radio_candidate_pool(
         target,
         used_track_ids,
         seed_track_ids,
@@ -1423,7 +1480,6 @@ def _seeded_radio_candidate_rows(
         disliked_vectors=disliked_vectors,
         exclude_entity_uids=exclude_entity_uids,
     )
-    return _apply_facet_affinity(rows, seed_facets, db_session=db_session)
 
 
 def _seeded_radio_candidate_pool(
@@ -1444,6 +1500,11 @@ def _seeded_radio_candidate_pool(
 ) -> list[dict]:
     if not seed_artists and not seed_genres:
         return []
+    similar_keys = _with_facet_neighbours(
+        _seeded_radio_similar_keys(seed_artists, sim_graph),
+        seed_artists,
+        db_session=db_session,
+    )
 
     rotation = radio_rotation_enabled()
     hard_ids = set(used_track_ids + seed_track_ids)
@@ -1461,7 +1522,7 @@ def _seeded_radio_candidate_pool(
         target,
         exclude_ids,
         seed_artists=seed_artists,
-        similar_artist_keys=_seeded_radio_similar_keys(seed_artists, sim_graph),
+        similar_artist_keys=similar_keys,
         seed_genres=_seeded_radio_genres(seed_artists, seed_genres, genre_map),
         limit=limit,
         session=db_session,
@@ -1504,7 +1565,7 @@ def _seeded_radio_candidate_pool(
                 target,
                 exclude_ids | cooled_ids | rejected_ids,
                 seed_artists=seed_artists,
-                similar_artist_keys=_seeded_radio_similar_keys(seed_artists, sim_graph),
+                similar_artist_keys=similar_keys,
                 seed_genres=_seeded_radio_genres(seed_artists, seed_genres, genre_map),
                 limit=_RADIO_EXPANDED_POOL_SIZE,
                 session=db_session,
@@ -1550,11 +1611,16 @@ def _discovery_radio_candidate_rows(
         artist.lower().strip() for artist in seed_artists if artist and artist.strip()
     }
     effective_excluded = excluded_keys | seed_artist_keys
-    similar_keys = _seeded_radio_similar_keys(
+    similar_keys = _with_facet_neighbours(
+        _seeded_radio_similar_keys(
+            seed_artists,
+            sim_graph,
+            excluded_artist_keys=effective_excluded,
+            limit=max(_SEEDED_RADIO_SIMILAR_LIMIT, count * 2),
+        ),
         seed_artists,
-        sim_graph,
         excluded_artist_keys=effective_excluded,
-        limit=max(_SEEDED_RADIO_SIMILAR_LIMIT, count * 2),
+        db_session=db_session,
     )
     discovery_rows = find_seeded_radio_candidate_rows(
         target,
@@ -1600,8 +1666,17 @@ def _discovery_radio_candidate_rows(
     return rows
 
 
-def _seeded_radio_source_penalty(candidate: dict, radio_profile: str) -> float:
+def _seed_artist_count(target_artists: list[str]) -> int:
+    """Real seed artists in a target list, which also carries synthetic genre keys."""
+    return sum(1 for name in target_artists if not str(name).startswith("__radio_"))
+
+
+def _seeded_radio_source_penalty(
+    candidate: dict, radio_profile: str, seed_count: int = 1
+) -> float:
     source = str(candidate.get("radio_source") or "").lower()
+    if radio_profile == "contextual" and source == "seed" and seed_count > 1:
+        return _CONTEXTUAL_MULTI_SEED_PENALTY
     if radio_profile == "discovery":
         return _DISCOVERY_RADIO_SOURCE_PENALTY.get(source, 0.0)
     if radio_profile == "track":
@@ -1622,14 +1697,20 @@ def _seeded_radio_weights(radio_profile: str) -> tuple[float, float, float]:
             _CONTEXTUAL_RADIO_W_ARTIST_AFFINITY,
             _CONTEXTUAL_RADIO_W_GENRE_OVERLAP,
         )
-    return (_W_BLISS, _W_ARTIST_AFFINITY, _W_GENRE_OVERLAP)
+    return (
+        _DISCOVERY_RADIO_W_BLISS,
+        _DISCOVERY_RADIO_W_ARTIST_AFFINITY,
+        _DISCOVERY_RADIO_W_GENRE_OVERLAP,
+    )
 
 
 def _is_discovery_fresh_candidate(candidate: dict) -> bool:
     return str(candidate.get("radio_source") or "").lower() in {"similar", "genre"}
 
 
-def _prepare_candidate_signals(rows: list[dict], profile: str) -> dict:
+def _prepare_candidate_signals(
+    rows: list[dict], profile: str, seed_count: int = 1
+) -> dict:
     signals = {}
     for row in rows:
         vector = tuple(float(value) for value in (row.get("bliss_vector") or []))
@@ -1643,7 +1724,7 @@ def _prepare_candidate_signals(rows: list[dict], profile: str) -> dict:
             "curation": _curation_penalty(row),
             "variant": _RADIO_VARIANT_SCORE_PENALTY
             * track_variant_rank(str(row.get("title") or "")),
-            "source": _seeded_radio_source_penalty(row, profile),
+            "source": _seeded_radio_source_penalty(row, profile, seed_count),
         }
     return signals
 
@@ -1692,6 +1773,7 @@ def _select_radio_candidate_from_rows(
     candidate_scores: list | None = None,
     max_consecutive: int | None = _MAX_CONSECUTIVE_SAME_ARTIST,
     transition_scorer: RowTransitionScorer | None = None,
+    coherence: CoherenceContext | None = None,
 ) -> dict | None:
     track_context = _latest_track_context(recent_tracks)
     target_norm = sum(v * v for v in target) ** 0.5
@@ -1782,14 +1864,22 @@ def _select_radio_candidate_from_rows(
         source_penalty = (
             signals["source"]
             if signals
-            else _seeded_radio_source_penalty(candidate, radio_profile)
+            else _seeded_radio_source_penalty(
+                candidate, radio_profile, _seed_artist_count(target_artists)
+            )
         )
+
+        coherence_penalty = 0.0
+        if coherence is not None:
+            coherence_penalty = _RADIO_W_COHERENCE[
+                radio_profile if radio_profile in _RADIO_W_COHERENCE else "discovery"
+            ] * (1.0 - coherence.score(artist, recent_artists))
 
         score = (
             bliss_weight * (distance / max_dist)
             + affinity_weight * (1.0 - affinity)
             + genre_weight * (1.0 - overlap)
-            - _RADIO_W_FACET_AFFINITY * float(candidate.get("facet_affinity") or 0.0)
+            + coherence_penalty
             + _audio_transition_penalty(candidate, track_context, transition_scorer)
             + _W_ERA * _era_penalty(candidate, track_context)
             + (signals["curation"] if signals else _curation_penalty(candidate))
@@ -1955,7 +2045,6 @@ def _generate_batch(
             genre_map,
             count=count,
             db_session=db_session,
-            seed_facets=session.get("seed_facets") or [],
             **(
                 {
                     "used_song_keys": used_song_keys | used_titles,
@@ -1987,6 +2076,16 @@ def _generate_batch(
                 native_candidates.setdefault(entity_uid, row)
         candidate_rows = list(native_candidates.values())
     candidate_rows = _dedupe_radio_candidate_variants(candidate_rows)
+    coherence = _radio_coherence_context(
+        candidate_rows,
+        target_artists,
+        recent_artists,
+        genre_map,
+        db_session=db_session,
+    )
+    select_candidate = functools.partial(
+        _select_radio_candidate_from_rows, coherence=coherence
+    )
     transition_scorer = (
         RowTransitionScorer(genre_map) if transition_fit_enabled() else None
     )
@@ -2001,14 +2100,14 @@ def _generate_batch(
             if not _too_close_to_disliked(row, disliked_vecs)
         ]
         rotation_options["candidate_signals"] = _prepare_candidate_signals(
-            candidate_rows, radio_profile
+            candidate_rows, radio_profile, _seed_artist_count(target_artists)
         )
     artist_affinity_cache: dict[tuple[str, tuple[str, ...]], float] = {}
     genre_overlap_cache: dict[str, float] = {}
     if rotation_options and len(candidate_rows) > _SEEDED_RADIO_CANDIDATE_POOL_SIZE:
         # Score the expanded pool once; subsequent steps retain fresh options and quality anchors.
         scores: list = []
-        _select_radio_candidate_from_rows(
+        select_candidate(
             candidate_rows,
             target,
             used_ids,
@@ -2077,7 +2176,7 @@ def _generate_batch(
                 rows_for_selection = fallback_rows or candidate_rows
 
         relaxation = "none"
-        candidate = _select_radio_candidate_from_rows(
+        candidate = select_candidate(
             rows_for_selection,
             drift,
             used_ids,
@@ -2102,7 +2201,7 @@ def _generate_batch(
         )
         if candidate is None and artist_batch_limit is not None:
             relaxation = "artist_batch"
-            candidate = _select_radio_candidate_from_rows(
+            candidate = select_candidate(
                 rows_for_selection,
                 drift,
                 used_ids,
@@ -2127,7 +2226,7 @@ def _generate_batch(
             )
         if candidate is None and artist_session_limit is not None:
             relaxation = "artist_session"
-            candidate = _select_radio_candidate_from_rows(
+            candidate = select_candidate(
                 rows_for_selection,
                 drift,
                 used_ids,
@@ -2153,7 +2252,7 @@ def _generate_batch(
 
         if candidate is None and is_seeded_context_radio and radio_rotation_enabled():
             relaxation = "consecutive"
-            candidate = _select_radio_candidate_from_rows(
+            candidate = select_candidate(
                 rows_for_selection,
                 drift,
                 used_ids,

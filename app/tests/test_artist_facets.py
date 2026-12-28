@@ -1,7 +1,6 @@
 """Artist facets: constants, effective assignments, approval, radio and rules."""
 
 import json
-from copy import deepcopy
 from typing import get_args
 
 import pytest
@@ -192,82 +191,142 @@ def test_facet_seed_resolves_canonical_slug_and_artists(monkeypatch):
     assert radio_engine._resolve_seed(1, "facet", "era") is None
 
 
-def test_facet_affinity_is_applied_once_on_every_retrieval_path(monkeypatch):
+def test_facet_neighbours_join_the_pool_on_every_retrieval_path(monkeypatch):
     from crate import radio_engine
-    from crate.db.queries import artist_facets
 
-    lookups = []
+    seen = []
 
-    def profiles(names, **_kwargs):
-        lookups.append(list(names))
-        return {"straße": [{"dimension": "era", "slug": "1980s", "name": "1980s"}]}
+    def retrieve(*_args, **kwargs):
+        seen.append(list(kwargs["similar_artist_keys"]))
+        return [
+            {"id": 1, "artist": "Straße", "title": "a", "bliss_vector": [0.2] * 20},
+            {"id": 2, "artist": "Other", "title": "b", "bliss_vector": [0.2] * 20},
+        ]
 
-    monkeypatch.setattr(artist_facets, "get_artist_facets_by_names", profiles)
-    rows = [
-        {"id": 1, "artist": "Straße", "title": "a", "bliss_vector": [0.2] * 20},
-        {"id": 2, "artist": "Other", "title": "b", "bliss_vector": [0.2] * 20},
-    ]
-    monkeypatch.setattr(
-        radio_engine,
-        "find_seeded_radio_candidate_rows",
-        lambda *_a, **_k: deepcopy(rows),
-    )
+    monkeypatch.setattr(radio_engine, "find_seeded_radio_candidate_rows", retrieve)
     monkeypatch.setattr(radio_engine, "find_candidate_rows", lambda *_a, **_k: [])
-    seed_facets = [
-        {"dimension": "era", "slug": "1980s"},
-        {"dimension": "scene", "slug": "sst"},
-    ]
+    monkeypatch.setattr(
+        radio_engine, "_facet_neighbour_keys", lambda *_a, **_k: ["gorilla biscuits"]
+    )
 
     for rotation in ("true", "false"):
         monkeypatch.setenv("CRATE_RADIO_ROTATION_ENABLED", rotation)
-        lookups.clear()
-        result = radio_engine._seeded_radio_candidate_rows(
-            [0.2] * 20,
-            [],
-            [],
-            ["Seed"],
-            [],
-            {},
-            {},
-            count=1,
-            seed_facets=seed_facets,
+        seen.clear()
+        radio_engine._seeded_radio_candidate_rows(
+            [0.2] * 20, [], [], ["Seed"], [], {}, {}, count=1
         )
-        assert len(lookups) == 1
-        assert {row["id"]: row["facet_affinity"] for row in result} == {
-            1: 0.5,
-            2: 0.0,
-        }
-
-    lookups.clear()
-    radio_engine._seeded_radio_candidate_rows(
-        [0.2] * 20, [], [], ["Seed"], [], {}, {}, count=1
-    )
-    assert lookups == []
+        assert seen and all("gorilla biscuits" in keys for keys in seen)
 
 
-def _pick(monkeypatch, *, match_affinity: float) -> int:
+def test_facet_neighbours_are_looked_up_from_the_seed_artists(
+    monkeypatch, radio_without_facet_reads
+):
+    from crate.db.queries import artist_coherence
+
+    real_neighbour_keys, _real_rows = radio_without_facet_reads
+
+    calls = []
+
+    def neighbours(anchors, **kwargs):
+        calls.append((list(anchors), kwargs["exclude_names"]))
+        return [{"artist": "Gorilla Biscuits", "score": 0.5}]
+
+    # The suite stubs the radio helper; the fixture hands over the real one.
+    monkeypatch.setattr(artist_coherence, "find_facet_neighbour_artists", neighbours)
+    keys = real_neighbour_keys(["Youth of Today", ""], exclude={"madball"})
+    assert keys == ["gorilla biscuits"]
+    assert calls == [(["Youth of Today"], {"madball"})]
+    assert real_neighbour_keys([]) == []
+
+
+def _pick_by_context(monkeypatch, *, profile: str) -> str:
+    """Pick between a scene-mate with worse audio and a stranger with better audio."""
     from crate import radio_engine
+    from crate.artist_coherence import CoherenceContext
 
     rows = [
-        {"id": 1, "title": "Plain", "artist": "Plain", "bliss_vector": [0.2] * 20},
+        {
+            "id": 1,
+            "title": "Sounds alike",
+            "artist": "Mogwai",
+            "bliss_vector": [0.2] * 20,
+        },
         {
             "id": 2,
-            "title": "Match",
-            "artist": "Match",
+            "title": "Same scene",
+            "artist": "Gorilla Biscuits",
             "bliss_vector": [0.2] * 20,
-            "facet_affinity": match_affinity,
         },
     ]
-    # Normalized distances 0.95 vs 1.0: the facet bonus outweighs the 0.05 gap.
-    scores = {1: 0.95, 2: 1.0}
+    # Mogwai is the closest by audio; Gorilla Biscuits is the farthest.
+    distances = {1: 0.05, 2: 1.0}
     monkeypatch.setattr(
-        radio_engine, "_vector_distance", lambda row, *_a, **_k: scores[row["id"]]
-    )
-    monkeypatch.setattr(
-        radio_engine, "_seeded_radio_weights", lambda _profile: (1.0, 0.0, 0.0)
+        radio_engine, "_vector_distance", lambda row, *_a, **_k: distances[row["id"]]
     )
     monkeypatch.setattr(radio_engine, "_seeded_radio_source_penalty", lambda *_a: 0.0)
     monkeypatch.setattr(radio_engine, "_curation_penalty", lambda _row: 0.0)
+    context = CoherenceContext(
+        genre_map={
+            "agnostic front": {"hardcore": 1.0, "nyhc": 0.8, "hardcore punk": 0.9},
+            "gorilla biscuits": {"hardcore": 1.0, "nyhc": 0.9, "hardcore punk": 0.7},
+            "mogwai": {"post-rock": 1.0, "ambient": 0.6},
+        },
+        facet_rows={
+            "agnostic front": _facets("new-york-hardcore", "1980s", "roadrunner"),
+            "gorilla biscuits": _facets("new-york-hardcore", "1980s", "roadrunner"),
+            "mogwai": _facets("glasgow-post-rock", "1990s", "chemikal-underground"),
+        },
+        anchors=["Agnostic Front"],
+    )
+    selected = radio_engine._select_radio_candidate_from_rows(
+        rows,
+        [0.2] * 20,
+        set(),
+        set(),
+        set(),
+        {},
+        {},
+        ["Agnostic Front"],
+        {},
+        {},
+        {},
+        ["Agnostic Front"],
+        artist_affinity_cache={},
+        genre_overlap_cache={},
+        genre_overlap=lambda *_a: 0.0,
+        radio_profile=profile,
+        coherence=context,
+    )
+    return selected["artist"]
+
+
+def _facets(scene: str, era: str, label: str) -> list[dict]:
+    return [
+        {"dimension": "scene", "slug": scene},
+        {"dimension": "era", "slug": era},
+        {"dimension": "label", "slug": label},
+    ]
+
+
+@pytest.mark.parametrize("profile", ["contextual", "track", "discovery"])
+def test_a_scene_mate_beats_a_better_audio_match_from_another_world(
+    monkeypatch, profile
+):
+    assert _pick_by_context(monkeypatch, profile=profile) == "Gorilla Biscuits"
+
+
+def test_without_a_coherence_context_audio_still_decides(monkeypatch):
+    from crate import radio_engine
+
+    monkeypatch.setattr(
+        radio_engine, "_vector_distance", lambda row, *_a, **_k: row["d"]
+    )
+    monkeypatch.setattr(radio_engine, "_seeded_radio_source_penalty", lambda *_a: 0.0)
+    monkeypatch.setattr(radio_engine, "_curation_penalty", lambda _row: 0.0)
+    rows = [
+        {"id": 1, "title": "a", "artist": "A", "bliss_vector": [0.2] * 20, "d": 0.1},
+        {"id": 2, "title": "b", "artist": "B", "bliss_vector": [0.2] * 20, "d": 0.9},
+    ]
     selected = radio_engine._select_radio_candidate_from_rows(
         rows,
         [0.2] * 20,
@@ -284,17 +343,9 @@ def _pick(monkeypatch, *, match_affinity: float) -> int:
         artist_affinity_cache={},
         genre_overlap_cache={},
         genre_overlap=lambda *_a: 0.0,
-        radio_profile="track",
+        radio_profile="discovery",
     )
-    return selected["id"]
-
-
-def test_facet_affinity_ranks_matching_artists_first(monkeypatch):
-    from crate import radio_engine
-
-    assert radio_engine._RADIO_W_FACET_AFFINITY > 0.05
-    assert _pick(monkeypatch, match_affinity=0.0) == 1
-    assert _pick(monkeypatch, match_affinity=1.0) == 2
+    assert selected["id"] == 1
 
 
 # --- API permission order ---------------------------------------------------
@@ -1973,3 +2024,79 @@ def test_reviewed_catalog_label_approval_uses_mbid(
         assert [row["slug"] for row in get_artist_entities(artist)["labels"]] == [
             reviewed["slug"]
         ]
+
+
+def test_the_seed_penalty_applies_in_full_only_to_a_single_seed_artist():
+    from crate import radio_engine
+
+    seed = {"radio_source": "seed"}
+
+    single = radio_engine._seeded_radio_source_penalty(seed, "contextual", 1)
+    several = radio_engine._seeded_radio_source_penalty(seed, "contextual", 5)
+
+    assert single > several
+    assert several == radio_engine._CONTEXTUAL_MULTI_SEED_PENALTY
+    assert radio_engine._seeded_radio_source_penalty(
+        {"radio_source": "similar"}, "contextual", 5
+    ) == pytest.approx(0.0)
+    assert radio_engine._seeded_radio_source_penalty(
+        seed, "track", 5
+    ) == radio_engine._seeded_radio_source_penalty(seed, "track", 1)
+
+
+def test_synthetic_genre_keys_do_not_count_as_seed_artists():
+    from crate import radio_engine
+
+    assert radio_engine._seed_artist_count(["Youth of Today"]) == 1
+    assert (
+        radio_engine._seed_artist_count(["Youth of Today", "__radio_seed_genres__"])
+        == 1
+    )
+    assert radio_engine._seed_artist_count(["A", "B", "__radio_seed_genres__"]) == 2
+
+
+def test_facet_neighbours_anchor_on_an_even_sample_of_the_seed(
+    monkeypatch, radio_without_facet_reads
+):
+    from crate.db.queries import artist_coherence
+
+    real_neighbour_keys, _real_rows = radio_without_facet_reads
+    anchors_seen = []
+    monkeypatch.setattr(
+        artist_coherence,
+        "find_facet_neighbour_artists",
+        lambda anchors, **_k: anchors_seen.append(list(anchors)) or [],
+    )
+    members = [f"artist {n:03d}" for n in range(100)]
+
+    real_neighbour_keys(members)
+
+    (anchors,) = anchors_seen
+    assert len(anchors) == 12
+    assert anchors[0] == "artist 000"
+    assert anchors[-1] == "artist 099"
+
+
+def test_the_radio_context_knows_every_seed_artist_and_loads_facets_once(
+    monkeypatch,
+):
+    from crate import radio_engine
+
+    loads = []
+
+    def load(names, **_kwargs):
+        loads.append(list(names))
+        return {}
+
+    monkeypatch.setattr(radio_engine, "_load_facet_rows", load)
+    members = [f"artist {n:03d}" for n in range(60)]
+
+    context = radio_engine._radio_coherence_context(
+        [{"artist": "Candidate"}], members, ["artist 007"], {}
+    )
+
+    assert len(loads) == 1
+    assert {"candidate", "artist 007", "artist 059"} <= set(loads[0])
+    # Past the 16 sampled anchors, a member is still as coherent as the seed.
+    assert "artist 001" not in context.anchors
+    assert context.score("artist 001") == pytest.approx(1.0)

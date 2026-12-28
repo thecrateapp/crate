@@ -229,6 +229,42 @@ def test_runtime_data_dir(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def radio_without_facet_reads(request):
+    """Radio unit tests that fake retrieval must not reach Postgres for facets.
+
+    The engine reads facet neighbours and profiles through two functions; a test
+    that uses `pg_db` exercises the real ones. Restored by hand for the same
+    reason as `isolated_provider_cooldowns`.
+    """
+    if "pg_db" in request.fixturenames:
+        yield None
+        return
+    from crate import radio_engine
+    from crate.db import paths_path_builder, paths_scene
+
+    previous = (radio_engine._facet_neighbour_keys, radio_engine._load_facet_rows)
+    builder_previous = (
+        paths_path_builder._facet_neighbour_keys,
+        paths_path_builder._load_facet_rows,
+    )
+    radio_engine._facet_neighbour_keys = lambda *_args, **_kwargs: []
+    radio_engine._load_facet_rows = lambda *_args, **_kwargs: {}
+    paths_path_builder._facet_neighbour_keys = lambda *_args, **_kwargs: []
+    paths_path_builder._load_facet_rows = lambda *_args, **_kwargs: {}
+    scene_previous = paths_scene._load_facet_rows
+    paths_scene._load_facet_rows = lambda *_args, **_kwargs: {}
+    try:
+        yield previous  # (the real neighbour lookup, the real facet reader)
+    finally:
+        radio_engine._facet_neighbour_keys, radio_engine._load_facet_rows = previous
+        (
+            paths_path_builder._facet_neighbour_keys,
+            paths_path_builder._load_facet_rows,
+        ) = builder_previous
+        paths_scene._load_facet_rows = scene_previous
+
+
+@pytest.fixture(autouse=True)
 def isolated_provider_cooldowns():
     """A 429 in one test must not leave a provider in cooldown for the next.
 

@@ -257,6 +257,7 @@ def test_real_event_history_drives_seeded_retrieval_and_rotation(pg_db, monkeypa
         finally:
             event.remove(connection, "before_cursor_execute", record)
     assert result[0]["title"] == "Fresh"
-    assert (
-        len(statements) <= 3
-    )  # One more query resolves the active buffer on indexed requests.
+    # Events and the pool, plus one query each for the facet neighbours and the
+    # facet profiles of the candidates, plus one that resolves the active buffer
+    # on indexed requests.
+    assert len(statements) <= 5

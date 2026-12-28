@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import nullcontext
 
+from crate.artist_coherence import CoherenceContext, PathCoherence
 from crate.db.paths_candidates import _find_anchor_track, _find_best_candidate
 from crate.db.paths_similarity import (
     _artist_affinity,
+    _expand_genre_weights,
     _load_artist_genres,
     _load_artist_similarity_graph,
     _load_shared_members_graph,
@@ -14,10 +17,38 @@ from crate.db.paths_similarity import (
 )
 from crate.db.paths_vectors import _lerp
 from crate.config import transition_fit_enabled
+from crate.db.queries.artist_coherence import find_facet_neighbour_artists
+from crate.db.queries.artist_facets import get_artist_facets_by_names
 from crate.db.queries.recommendation_context import load_endpoint_contexts
 from crate.db.tx import read_scope
+from crate.recommendation_policy import path_artist_key
 from crate.smart_mix.transition_fit import RowTransitionScorer
 from crate.track_versions import track_song_identity
+
+
+_NEIGHBOUR_LIMIT = 16
+_NEIGHBOUR_SIDE_ANCHORS = 3
+
+
+def _load_facet_rows(names: list[str], *, session=None) -> dict[str, list[dict]]:
+    """Facet assignments of many artists, keyed by lowercase name, in one query."""
+    return get_artist_facets_by_names(names, session=session) if names else {}
+
+
+def _facet_neighbour_keys(
+    anchors: list[str],
+    exclude: list[str],
+    *,
+    limit: int = _NEIGHBOUR_LIMIT,
+    session=None,
+) -> list[str]:
+    """Lowercase names of artists sharing scene, era, label or origin with the anchors."""
+    if not anchors:
+        return []
+    found = find_facet_neighbour_artists(
+        anchors, exclude_names=exclude, limit=limit, session=session
+    )
+    return [item["artist"].lower().strip() for item in found if item.get("artist")]
 
 
 def _resolve_path_anchors(
@@ -119,6 +150,8 @@ def compute_path(
         used_ids: set[int] = set()
         used_titles: set[str] = set()
         recent_artists: list[str] = []
+        # Artists already on the path: later steps prefer someone new.
+        used_artist_keys: set[str] = set()
         recent_tracks: list[dict] = []
         used_song_keys: set[tuple[str, str]] = set()
 
@@ -138,6 +171,28 @@ def compute_path(
         transition_scorer = (
             RowTransitionScorer(genre_map) if transition_fit_enabled() else None
         )
+        coherence_context = CoherenceContext(
+            genre_map=genre_map,
+            facet_rows={},
+            expand=_expand_genre_weights,
+            facet_loader=lambda names: _load_facet_rows(names, session=current),
+        )
+        segment_coherence = [
+            PathCoherence(
+                coherence_context,
+                origin=tuple(
+                    artist
+                    for artist in (values[0].get("artists") if values else None) or []
+                    if artist
+                ),
+                destination=tuple(
+                    artist
+                    for artist in (values[-1].get("artists") if values else None) or []
+                    if artist
+                ),
+            )
+            for values in segment_contexts
+        ]
 
         def make_entry(track: dict, step: int, progress: float) -> dict:
             title_key = f"{track['artist']}::{track['title']}"
@@ -149,6 +204,7 @@ def compute_path(
             recent_tracks.append(track)
             del recent_tracks[:-5]
             recent_artists.append(track["artist"])
+            used_artist_keys.add(path_artist_key(track))
             if len(recent_artists) > 3:
                 recent_artists.pop(0)
             entity_uid = str(track["entity_uid"]) if track.get("entity_uid") else None
@@ -212,11 +268,35 @@ def compute_path(
             last_actual_vec = origin_vec
 
         if last:
+            used_artist_keys.add(path_artist_key(last))
             used_ids.add(last["id"])
             used_titles.add(f"{last['artist']}::{last['title']}".lower())
             song_key = track_song_identity(last)
             if song_key is not None:
                 used_song_keys.add(song_key)
+
+        neighbour_cache: dict[tuple[str, ...], list[str]] = {}
+
+        def neighbours_of(anchors: Sequence[str]) -> list[str]:
+            """Facet neighbours of some anchors, looked up once per anchor set."""
+            key = tuple(dict.fromkeys(a.lower().strip() for a in anchors if a))
+            if key and key not in neighbour_cache:
+                # Room for the artists already on the path, which are dropped below.
+                neighbour_cache[key] = _facet_neighbour_keys(
+                    list(key),
+                    [],
+                    limit=_NEIGHBOUR_LIMIT + len(used_artist_keys),
+                    session=current,
+                )
+            return neighbour_cache.get(key, [])
+
+        def coherent_keys(side: Sequence[str]) -> list[str]:
+            """Artists of the previous artist's context and the segment's far end."""
+            merged = [
+                *neighbours_of(recent_artists[-1:]),
+                *neighbours_of(side[:_NEIGHBOUR_SIDE_ANCHORS]),
+            ]
+            return [key for key in dict.fromkeys(merged) if key not in used_artist_keys]
 
         for global_step in range(1, inner_steps + 1):
             global_progress = global_step / max(1, step_count - 1)
@@ -234,6 +314,9 @@ def compute_path(
                     for artist in context["artists"]
                 )
             )
+            coherence = segment_coherence[segment_index]
+            coherence.progress = local_progress
+            side = coherence.destination if local_progress >= 0.5 else coherence.origin
             track = _find_best_candidate(
                 search_target,
                 used_ids,
@@ -254,6 +337,9 @@ def compute_path(
                 if selection_seed is not None
                 else None,
                 transition_scorer=transition_scorer,
+                coherence=coherence,
+                exclude_artist_keys=used_artist_keys,
+                coherent_artist_keys=lambda side=side: coherent_keys(side),
                 session=current,
             )
             if track:
