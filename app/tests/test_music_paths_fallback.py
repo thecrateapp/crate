@@ -560,3 +560,299 @@ def test_generic_candidates_keep_legacy_owner_identity_until_paths_opt_in(
     assert legacy[0]["artist"] == "Compilation Artist"
     assert acoustic[0]["artist"] == "Track Performer"
     assert acoustic[0]["artist_entity_uid"] == performer_uid
+
+
+def test_best_candidate_skips_artists_already_on_the_path():
+    closest = _row(1, artist="Heard Before", vector=[0.2] * 20)
+    farther = _row(2, artist="New Voice", vector=[0.9] * 20)
+    kwargs = {"max_consecutive": None}
+
+    unfiltered = candidates._select_best_candidate_from_rows(
+        [deepcopy(closest), deepcopy(farther)],
+        [0.2] * 20,
+        set(),
+        set(),
+        [],
+        {},
+        {},
+        {},
+        [],
+        **kwargs,
+    )
+    filtered = candidates._select_best_candidate_from_rows(
+        [deepcopy(closest), deepcopy(farther)],
+        [0.2] * 20,
+        set(),
+        set(),
+        [],
+        {},
+        {},
+        {},
+        [],
+        exclude_artist_keys={"heard before"},
+        **kwargs,
+    )
+
+    assert unfiltered["artist"] == "Heard Before"
+    assert filtered["artist"] == "New Voice"
+
+
+def test_best_candidate_brings_an_artist_back_only_when_nothing_else_is_left(
+    monkeypatch,
+):
+    only = _row(1, artist="Heard Before")
+    monkeypatch.setattr(
+        candidates, "find_candidate_rows", lambda *_args, **_kwargs: [deepcopy(only)]
+    )
+
+    selected = candidates._find_best_candidate(
+        [0.2] * 20,
+        set(),
+        set(),
+        [],
+        {},
+        {},
+        {},
+        [],
+        exclude_artist_keys={"heard before"},
+    )
+
+    assert selected is not None
+    assert selected["id"] == only["id"]
+
+
+def test_acoustic_path_uses_each_artist_once_while_others_are_available(
+    monkeypatch,
+):
+    origin, destination = _row(1, artist="Origin Act"), _row(2, artist="Dest Act")
+    # Two tracks per artist, the repeated ones sitting closest to the target, so
+    # a path without the exclusion would take the same artist again.
+    rows = []
+    for index in range(10, 16):
+        rows.append(_row(index, artist=f"Act {index % 3}"))
+    for index in range(20, 30):
+        rows.append(_row(index, artist=f"Other {index}", vector=[0.6] * 20))
+    _install_builder(monkeypatch, origin, destination, rows)
+
+    path = _path(origin, destination, count=7)
+    artists = [row["artist"] for row in path]
+
+    assert len(artists) == 7
+    assert len(set(artists)) == len(artists)
+    assert artists[0] == "Origin Act"
+    assert artists[-1] == "Dest Act"
+
+
+class _RecordingCoherence:
+    """A coherence stand-in that records what it is asked and scores by name."""
+
+    def __init__(self, scores, default=0.3):
+        self.scores = scores
+        self.default = default
+        self.prefetched = []
+        self.asked = []
+
+    def prefetch(self, artists):
+        self.prefetched.extend(artists)
+
+    def score(self, artist, recent_artists):
+        self.asked.append((artist, list(recent_artists)))
+        return self.scores.get(artist, self.default)
+
+
+def _select(rows, coherence, recent_artists=(), **kwargs):
+    return candidates._select_best_candidate_from_rows(
+        [deepcopy(row) for row in rows],
+        [0.2] * 20,
+        set(),
+        set(),
+        list(recent_artists),
+        {},
+        {},
+        {},
+        [],
+        coherence=coherence,
+        **kwargs,
+    )
+
+
+def test_coherence_is_scored_on_the_principal_artist_not_the_credited_name():
+    guest = _row(1, artist="Gorilla Biscuits feat. A Guest")
+    guest["principal_artist"] = "Gorilla Biscuits"
+    coherence = _RecordingCoherence({"gorilla biscuits": 0.9})
+
+    selected = _select(
+        [guest], coherence, recent_artists=["Agnostic Front feat. Someone"]
+    )
+
+    assert selected is not None
+    assert coherence.asked == [("gorilla biscuits", ["agnostic front"])]
+    assert "gorilla biscuits" in coherence.prefetched
+    # The previous artist is prefetched too, or its facets would be missing when
+    # the first pair is scored and cached.
+    assert "agnostic front" in coherence.prefetched
+
+
+def test_without_a_coherence_context_the_original_audio_led_weights_apply(
+    monkeypatch,
+):
+    closest = _row(1, artist="Audio Match")
+    on_genre = _row(2, artist="Genre Match")
+    distances = {1: 0.0, 2: 1.0, 3: 2.0}
+    monkeypatch.setattr(
+        candidates, "_vector_distance", lambda row, _target, **_k: distances[row["id"]]
+    )
+    farthest = _row(3, artist="Far Away")
+    overlap = {"Audio Match": 0.0, "Genre Match": 1.0, "Far Away": 0.0}
+    rows = [deepcopy(closest), deepcopy(on_genre), deepcopy(farthest)]
+
+    def pick(coherence):
+        return candidates._select_best_candidate_from_rows(
+            deepcopy(rows),
+            [0.2] * 20,
+            set(),
+            set(),
+            [],
+            {},
+            {},
+            {},
+            [],
+            genre_overlap=lambda artist, *_a: overlap[artist],
+            coherence=coherence,
+        )
+
+    # Bliss 0.34 against genre 0.16 keeps the audio match ahead; with a context
+    # the lighter bliss and heavier coherence let the genre match through.
+    assert pick(None)["artist"] == "Audio Match"
+    assert pick(_RecordingCoherence({}, default=0.5))["artist"] == "Genre Match"
+
+
+def test_neighbours_are_looked_up_only_when_the_audio_pick_is_not_coherent(
+    monkeypatch,
+):
+    stranger = _row(1, artist="Stranger")
+    mate = _row(2, artist="Scene Mate", vector=[0.9] * 20)
+    monkeypatch.setattr(
+        candidates, "find_candidate_rows", lambda *_a, **_k: [deepcopy(stranger)]
+    )
+    merged = []
+
+    def seeded(_target, _exclude, **kwargs):
+        merged.append(kwargs["similar_artist_keys"])
+        return [deepcopy(mate)]
+
+    monkeypatch.setattr(candidates, "find_seeded_radio_candidate_rows", seeded)
+    lookups = []
+
+    def keys():
+        lookups.append(1)
+        return ["scene mate"]
+
+    def search(coherence):
+        return candidates._find_best_candidate(
+            [0.2] * 20,
+            set(),
+            set(),
+            [],
+            {},
+            {},
+            {},
+            [],
+            coherence=coherence,
+            coherent_artist_keys=keys,
+        )
+
+    coherent = search(_RecordingCoherence({"stranger": 0.9}))
+    assert coherent["artist"] == "Stranger"
+    assert lookups == []
+
+    incoherent = search(_RecordingCoherence({"stranger": 0.2, "scene mate": 0.9}))
+    assert incoherent["artist"] == "Scene Mate"
+    assert lookups == [1]
+    assert merged == [["scene mate"]]
+
+
+def test_the_neighbour_pool_excludes_artists_already_on_the_path(monkeypatch):
+    stranger = _row(1, artist="Stranger")
+    monkeypatch.setattr(
+        candidates, "find_candidate_rows", lambda *_a, **_k: [deepcopy(stranger)]
+    )
+    seen = {}
+
+    def seeded(_target, _exclude, **kwargs):
+        seen.update(kwargs)
+        return []
+
+    monkeypatch.setattr(candidates, "find_seeded_radio_candidate_rows", seeded)
+
+    candidates._find_best_candidate(
+        [0.2] * 20,
+        set(),
+        set(),
+        [],
+        {},
+        {},
+        {},
+        [],
+        coherence=_RecordingCoherence({"stranger": 0.1}),
+        coherent_artist_keys=lambda: ["scene mate"],
+        exclude_artist_keys={"heard before"},
+    )
+
+    assert seen["excluded_artist_keys"] == ["heard before"]
+
+
+def test_a_path_prefers_the_scene_mate_over_a_closer_stranger(monkeypatch):
+    origin, destination = _row(1, artist="Origin Act"), _row(2, artist="Dest Act")
+    stranger = _row(10, artist="Stranger", vector=[0.2] * 20)
+    mate = _row(11, artist="Scene Mate", vector=[0.2] * 10 + [0.3] * 10)
+    _install_builder(monkeypatch, origin, destination, [stranger, mate])
+    scene = [
+        {"dimension": "scene", "slug": "nyhc"},
+        {"dimension": "era", "slug": "1980s"},
+    ]
+    other = [
+        {"dimension": "scene", "slug": "post-rock"},
+        {"dimension": "era", "slug": "2000s"},
+    ]
+    facets = {
+        "origin act": scene,
+        "dest act": scene,
+        "scene mate": scene,
+        "stranger": other,
+    }
+    genres = {
+        name: {"hardcore": 1.0}
+        for name in ("origin act", "dest act", "scene mate", "stranger")
+    }
+    monkeypatch.setattr(builder, "_load_artist_genres", lambda **_k: genres)
+    monkeypatch.setattr(
+        builder,
+        "_load_facet_rows",
+        lambda names, **_k: {n: facets.get(n, []) for n in names},
+    )
+
+    path = _path(origin, destination, count=3)
+
+    assert [row["artist"] for row in path] == ["Origin Act", "Scene Mate", "Dest Act"]
+
+
+def test_neighbour_lookups_are_cached_per_anchor_set(monkeypatch):
+    origin, destination = _row(1, artist="Origin Act"), _row(2, artist="Dest Act")
+    rows = [_row(index, artist=f"Act {index}") for index in range(10, 22)]
+    _install_builder(monkeypatch, origin, destination, rows)
+    monkeypatch.setattr(
+        builder, "_load_facet_rows", lambda names, **_k: {n: [] for n in names}
+    )
+    calls = []
+
+    def neighbours(anchors, exclude, **kwargs):
+        calls.append(tuple(anchors))
+        return []
+
+    monkeypatch.setattr(builder, "_facet_neighbour_keys", neighbours)
+
+    _path(origin, destination, count=9)
+
+    assert calls
+    assert len(calls) == len(set(calls))

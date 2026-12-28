@@ -8,10 +8,11 @@ import math
 import re
 import uuid
 from collections import defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypedDict
 
+from crate.artist_coherence import CoherenceContext, PathCoherence
 from crate.db.home_taste_guardrails import track_version_penalty
 from crate.db.queries.paths import load_artist_radio_graphs
 from crate.genre_taxonomy import get_genre_catalog, resolve_genre_slug, slugify_genre
@@ -24,9 +25,15 @@ _MIN_MEMBERSHIP_SCORE = 0.60
 _ANCHOR_MEMBERSHIP_FLOOR = 0.70
 _MAX_REPEAT_PER_ARTIST = 2
 _ARTIST_PATH_REPEAT_PER_ARTIST = 1
+# Steps an artist must stay off the path before it may come back. A repeat is a
+# last resort, taken only when no unused artist fits the slot or its neighbours.
+_REPEAT_COOLDOWN_STEPS = 6
 _MAX_TRACKS_PER_ALBUM = 2
 _ARTIST_PROFILE_GENRE_LIMIT = 5
 _LONG_ARTIST_ROUTE_STEP_COUNT = 32
+# Weight of artist-to-artist coherence in a scene step, in the units of the
+# artist score it is added to.
+_SCENE_W_COHERENCE = 0.80
 _TRACK_VARIETY_POOL_SIZE = 10
 _TRACK_VARIETY_SCORE_FLOOR_RATIO = 0.72
 _TRACK_VARIETY_SCORE_FLOOR_DROP = 0.18
@@ -602,6 +609,7 @@ def build_scene_path_from_candidates(
     recent_song_keys: set[tuple[str, str]] | None = None,
     previous_song_keys: set[tuple[str, str]] | None = None,
     previous_track_ids: set[int] | None = None,
+    coherence_context: CoherenceContext | None = None,
 ) -> list[dict]:
     """Build a culturally coherent path from genre-scoped track candidates."""
     if not route:
@@ -616,46 +624,76 @@ def build_scene_path_from_candidates(
     scorer = _SceneScorer()
     similarity_graph = artist_similarity_graph or {}
     member_graph = shared_members_graph or {}
+    # The ends are genres, so only the previous artist steers; the genre route
+    # supplies the bridge genres.
+    coherence = (
+        PathCoherence(coherence_context, origin=(), destination=())
+        if coherence_context is not None
+        else None
+    )
 
     for index, genre_slug in enumerate(slot_genres):
         previous_track = path[-1] if path else None
-        track = _select_track_for_genre(
-            genre_slug,
-            candidates_by_genre.get(genre_slug, []),
-            used_ids=used_ids,
-            used_song_keys=used_song_keys,
-            used_artists=used_artists,
-            used_albums=used_albums,
-            is_anchor=index == 0 or index == len(slot_genres) - 1,
-            previous_track=previous_track,
-            artist_similarity_graph=similarity_graph,
-            shared_members_graph=member_graph,
-            max_repeat_per_artist=max_repeat_per_artist,
-            selection_seed=_slot_seed(selection_seed, index, genre_slug),
-            recent_song_keys=recent_song_keys,
-            previous_song_keys=previous_song_keys,
-            previous_track_ids=previous_track_ids,
-            scorer=scorer,
-        )
-        if track is None:
-            track = _select_track_for_genre(
-                genre_slug,
-                candidates_by_genre.get(genre_slug, []),
+        recent_names = [str(item.get("artist") or "") for item in path[-2:]]
+        is_anchor = index == 0 or index == len(slot_genres) - 1
+
+        def attempt(
+            genre: str,
+            max_repeat: int,
+            albums: dict[str, int] | None,
+            excluded: set[str],
+            *,
+            index: int = index,
+            is_anchor: bool = is_anchor,
+            previous_track: dict | None = previous_track,
+            recent_names: list[str] = recent_names,
+        ) -> dict | None:
+            return _select_track_for_genre(
+                genre,
+                candidates_by_genre.get(genre, []),
                 used_ids=used_ids,
                 used_song_keys=used_song_keys,
                 used_artists=used_artists,
-                used_albums=None,
-                is_anchor=index == 0 or index == len(slot_genres) - 1,
+                used_albums=albums,
+                is_anchor=is_anchor,
                 previous_track=previous_track,
                 artist_similarity_graph=similarity_graph,
                 shared_members_graph=member_graph,
-                max_repeat_per_artist=max_repeat_per_artist,
-                selection_seed=_slot_seed(selection_seed, index, genre_slug),
+                max_repeat_per_artist=max_repeat,
+                excluded_artist_keys=excluded,
+                selection_seed=_slot_seed(selection_seed, index, genre),
                 recent_song_keys=recent_song_keys,
                 previous_song_keys=previous_song_keys,
                 previous_track_ids=previous_track_ids,
                 scorer=scorer,
+                coherence=coherence,
+                recent_artists=recent_names,
             )
+
+        strict = min(_ARTIST_PATH_REPEAT_PER_ARTIST, max_repeat_per_artist)
+        neighbours = [] if is_anchor else _adjacent_route_genres(route, genre_slug)
+        track = attempt(genre_slug, strict, used_albums, set())
+        if track is None:
+            track = attempt(genre_slug, strict, None, set())
+        for genre in neighbours:
+            if track is not None:
+                break
+            track = attempt(genre, strict, None, set())
+        if track is None and max_repeat_per_artist > strict:
+            # No unused artist fits: prefer one that has been off the path for a
+            # while, then any.
+            for excluded in (_recent_artist_keys(path), set()):
+                track = attempt(
+                    genre_slug, max_repeat_per_artist, used_albums, excluded
+                )
+                if track is None:
+                    track = attempt(genre_slug, max_repeat_per_artist, None, excluded)
+                for genre in neighbours:
+                    if track is not None:
+                        break
+                    track = attempt(genre, max_repeat_per_artist, None, excluded)
+                if track is not None:
+                    break
         if track is None:
             continue
         _mark_used(track, used_ids, used_artists, used_song_keys, used_albums)
@@ -677,6 +715,7 @@ def build_artist_scene_path_from_candidates(
     recent_song_keys: set[tuple[str, str]] | None = None,
     previous_song_keys: set[tuple[str, str]] | None = None,
     previous_track_ids: set[int] | None = None,
+    coherence_context: CoherenceContext | None = None,
 ) -> list[dict]:
     """Build an artist-to-artist scene path with fixed endpoint anchors."""
     if len(route) < 2:
@@ -734,87 +773,96 @@ def build_artist_scene_path_from_candidates(
     middle_tracks: list[dict] = []
     previous_track = origin_track
     endpoint_artist_keys = {_artist_key(origin_track), _artist_key(destination_track)}
+    coherence = (
+        PathCoherence(
+            coherence_context,
+            origin=(str(origin_track.get("artist") or ""),),
+            destination=(str(destination_track.get("artist") or ""),),
+        )
+        if coherence_context is not None
+        else None
+    )
     selection_route = _route_with_selectable_genres(route, candidates_by_genre)
     middle_slots = _expand_route_slots(selection_route, step_count)[1:-1]
     for slot_index, genre_slug in enumerate(middle_slots):
         path_progress = (slot_index + 1) / max(1, len(middle_slots) + 1)
-        track = _select_track_for_genre(
+        if coherence is not None:
+            coherence.progress = path_progress
+        so_far = [origin_track, *middle_tracks]
+        recent_names = [str(item.get("artist") or "") for item in so_far[-2:]]
+        room = len(middle_tracks) + 2 < step_count
+        neighbours = _adjacent_route_genres(selection_route, genre_slug)
+
+        def attempt(
+            genre: str,
+            max_repeat: int,
+            albums: dict[str, int] | None,
+            excluded: set[str],
+            *,
+            slot_index: int = slot_index,
+            path_progress: float = path_progress,
+            previous_track: dict = previous_track,
+            recent_names: list[str] = recent_names,
+        ) -> dict | None:
+            return _select_track_for_genre(
+                genre,
+                candidates_by_genre.get(genre, []),
+                used_ids=used_ids,
+                used_song_keys=used_song_keys,
+                used_artists=used_artists,
+                used_albums=albums,
+                is_anchor=False,
+                previous_track=previous_track,
+                artist_similarity_graph=similarity_graph,
+                shared_members_graph=member_graph,
+                max_repeat_per_artist=max_repeat,
+                excluded_artist_keys=excluded,
+                destination_track=destination_track,
+                destination_profile=destination_profile,
+                path_progress=path_progress,
+                selection_seed=_slot_seed(selection_seed, slot_index + 1, genre),
+                recent_song_keys=recent_song_keys,
+                previous_song_keys=previous_song_keys,
+                previous_track_ids=previous_track_ids,
+                scorer=scorer,
+                coherence=coherence,
+                recent_artists=recent_names,
+            )
+
+        track = attempt(
             genre_slug,
-            candidates_by_genre.get(genre_slug, []),
-            used_ids=used_ids,
-            used_song_keys=used_song_keys,
-            used_artists=used_artists,
-            used_albums=used_albums,
-            is_anchor=False,
-            previous_track=previous_track,
-            artist_similarity_graph=similarity_graph,
-            shared_members_graph=member_graph,
-            max_repeat_per_artist=_ARTIST_PATH_REPEAT_PER_ARTIST,
-            excluded_artist_keys=endpoint_artist_keys,
-            destination_track=destination_track,
-            destination_profile=destination_profile,
-            path_progress=path_progress,
-            selection_seed=_slot_seed(selection_seed, slot_index + 1, genre_slug),
-            recent_song_keys=recent_song_keys,
-            previous_song_keys=previous_song_keys,
-            previous_track_ids=previous_track_ids,
-            scorer=scorer,
+            _ARTIST_PATH_REPEAT_PER_ARTIST,
+            used_albums,
+            endpoint_artist_keys,
         )
-        if track is None and len(middle_tracks) + 2 < step_count:
-            track = _select_track_for_genre(
-                genre_slug,
-                candidates_by_genre.get(genre_slug, []),
-                used_ids=used_ids,
-                used_song_keys=used_song_keys,
-                used_artists=used_artists,
-                used_albums=used_albums,
-                is_anchor=False,
-                previous_track=previous_track,
-                artist_similarity_graph=similarity_graph,
-                shared_members_graph=member_graph,
-                max_repeat_per_artist=_MAX_REPEAT_PER_ARTIST,
-                excluded_artist_keys=endpoint_artist_keys,
-                destination_track=destination_track,
-                destination_profile=destination_profile,
-                path_progress=path_progress,
-                selection_seed=_slot_seed(selection_seed, slot_index + 1, genre_slug),
-                recent_song_keys=recent_song_keys,
-                previous_song_keys=previous_song_keys,
-                previous_track_ids=previous_track_ids,
-                scorer=scorer,
+        if track is None and room:
+            # The slot genre may hold only artists whose albums are already at the
+            # limit; an unused artist on a full album still beats a repeat.
+            track = attempt(
+                genre_slug, _ARTIST_PATH_REPEAT_PER_ARTIST, None, endpoint_artist_keys
             )
-        for fallback_genre in (
-            genre_slug,
-            _previous_route_genre(selection_route, genre_slug),
-        ):
-            if track is not None or not fallback_genre:
-                break
-            if len(middle_tracks) + 2 >= step_count:
-                break
-            track = _select_track_for_genre(
-                fallback_genre,
-                candidates_by_genre.get(fallback_genre, []),
-                used_ids=used_ids,
-                used_song_keys=used_song_keys,
-                used_artists=used_artists,
-                used_albums=None,
-                is_anchor=False,
-                previous_track=previous_track,
-                artist_similarity_graph=similarity_graph,
-                shared_members_graph=member_graph,
-                max_repeat_per_artist=_MAX_REPEAT_PER_ARTIST,
-                excluded_artist_keys=endpoint_artist_keys,
-                destination_track=destination_track,
-                destination_profile=destination_profile,
-                path_progress=path_progress,
-                selection_seed=_slot_seed(
-                    selection_seed, slot_index + 1, fallback_genre
-                ),
-                recent_song_keys=recent_song_keys,
-                previous_song_keys=previous_song_keys,
-                previous_track_ids=previous_track_ids,
-                scorer=scorer,
-            )
+        if track is None and room:
+            # An artist the path has not used, from a neighbouring genre of the
+            # route, beats bringing one back.
+            for genre in neighbours:
+                track = attempt(
+                    genre, _ARTIST_PATH_REPEAT_PER_ARTIST, None, endpoint_artist_keys
+                )
+                if track is not None:
+                    break
+        if track is None and room:
+            # No unused artist fits: bring one back, preferring an artist that
+            # has been off the path for a while, then any but the endpoints.
+            for excluded in (
+                endpoint_artist_keys | _recent_artist_keys(so_far),
+                endpoint_artist_keys,
+            ):
+                for genre in (genre_slug, *neighbours):
+                    track = attempt(genre, _MAX_REPEAT_PER_ARTIST, None, excluded)
+                    if track is not None:
+                        break
+                if track is not None:
+                    break
         if track is None:
             continue
         _mark_used(track, used_ids, used_artists, used_song_keys, used_albums)
@@ -921,7 +969,7 @@ def prepare_scene_path(
         user_id=user_id,
         limit_per_genre=max(80, step_count * 8),
     )
-    artist_similarity_graph, _artist_genres, shared_members_graph = (
+    artist_similarity_graph, artist_genres, shared_members_graph = (
         load_artist_radio_graphs()
     )
     tracks = build_scene_path_from_candidates(
@@ -936,6 +984,7 @@ def prepare_scene_path(
         recent_song_keys=recent_song_keys,
         previous_song_keys=previous_song_keys,
         previous_track_ids=previous_track_ids,
+        coherence_context=_coherence_context(artist_genres),
     )
     if len(tracks) < 2:
         return None
@@ -953,6 +1002,26 @@ def prepare_scene_path(
             "destination_genre_slug": route[-1],
             "max_repeat_per_artist": _MAX_REPEAT_PER_ARTIST,
         },
+    )
+
+
+def _load_facet_rows(names: list[str]) -> dict[str, list[dict]]:
+    """Facet assignments of many artists, keyed by lowercase name, in one query."""
+    from crate.db.queries.artist_facets import get_artist_facets_by_names
+
+    return get_artist_facets_by_names(names) if names else {}
+
+
+def _coherence_context(
+    artist_genres: Mapping[str, Mapping[str, float]],
+) -> CoherenceContext:
+    from crate.db.paths_similarity import _expand_genre_weights
+
+    return CoherenceContext(
+        genre_map=artist_genres,
+        facet_rows={},
+        expand=_expand_genre_weights,
+        facet_loader=_load_facet_rows,
     )
 
 
@@ -1006,7 +1075,7 @@ def _prepare_artist_scene_path(
         user_id=user_id,
         limit_per_genre=max(120, step_count * 10),
     )
-    artist_similarity_graph, _artist_genres, shared_members_graph = (
+    artist_similarity_graph, artist_genres, shared_members_graph = (
         load_artist_radio_graphs()
     )
     tracks = build_artist_scene_path_from_candidates(
@@ -1023,6 +1092,7 @@ def _prepare_artist_scene_path(
         recent_song_keys=recent_song_keys,
         previous_song_keys=previous_song_keys,
         previous_track_ids=previous_track_ids,
+        coherence_context=_coherence_context(artist_genres),
     )
     if len(tracks) < 2:
         return None
@@ -1334,6 +1404,8 @@ def _select_track_for_genre(
     previous_song_keys: set[tuple[str, str]] | None = None,
     previous_track_ids: set[int] | None = None,
     scorer: _SceneScorer | None = None,
+    coherence: PathCoherence | None = None,
+    recent_artists: Sequence[str] = (),
 ) -> dict | None:
     scorer = scorer or _SceneScorer()
     similarity_graph = (
@@ -1383,6 +1455,10 @@ def _select_track_for_genre(
 
     best: tuple[float, dict] | None = None
     ranked: list[tuple[dict, float, float]] = []
+    if coherence is not None:
+        coherence.prefetch(
+            str(group[0].get("artist") or "") for group in artist_groups.values()
+        )
     for artist_key, artist_rows in artist_groups.items():
         track = _select_artist_track(
             artist_rows,
@@ -1415,6 +1491,13 @@ def _select_track_for_genre(
             artist_similarity_graph=similarity_graph,
             shared_members_graph=member_graph,
         )
+        if coherence is not None:
+            # Staying in the previous artist's genre, scene, era and label, and
+            # heading for the destination's, outranks popularity: a famous artist
+            # from another world is not a step along this path.
+            score += _SCENE_W_COHERENCE * coherence.score(
+                str(track.get("artist") or ""), recent_artists
+            )
         affinity = scorer.user_affinity(track)
         quality = score - (0.05 + 0.18 * 0.30) * affinity
         if repeat_count:
@@ -1572,9 +1655,22 @@ def _mark_used(
         used_albums[album_key] = used_albums.get(album_key, 0) + 1
 
 
-def _previous_route_genre(route: list[str], genre_slug: str) -> str | None:
-    index = route.index(genre_slug) if genre_slug in route else 0
-    return route[index - 1] if index > 0 else None
+def _adjacent_route_genres(route: list[str], genre_slug: str) -> list[str]:
+    """The route genres on either side of ``genre_slug``, nearest first."""
+    if genre_slug not in route:
+        return []
+    index = route.index(genre_slug)
+    found = [route[index - 1]] if index > 0 else []
+    if index + 1 < len(route):
+        found.append(route[index + 1])
+    return [genre for genre in dict.fromkeys(found) if genre != genre_slug]
+
+
+def _recent_artist_keys(
+    path: Sequence[dict], window: int = _REPEAT_COOLDOWN_STEPS
+) -> set[str]:
+    """Artists heard in the last ``window`` steps of ``path``."""
+    return {_artist_key(item) for item in path[-window:]}
 
 
 def _album_blocked(

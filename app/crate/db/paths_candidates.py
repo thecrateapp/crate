@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import re
 import random
+from collections.abc import Callable
 
-from crate.db.queries.paths import find_anchor_track_row, find_candidate_rows
+from crate.artist_coherence import PathCoherence
+from crate.db.queries.paths import (
+    find_anchor_track_row,
+    find_candidate_rows,
+    find_seeded_radio_candidate_rows,
+)
 from crate.smart_mix.transition_fit import RowTransitionScorer
 from crate.track_versions import track_song_identity
 from crate.recommendation_policy import (
@@ -18,9 +24,21 @@ from crate.recommendation_policy import (
 _ARTIST_REPEAT_PENALTY = 2.0
 _CANDIDATE_POOL_SIZE = 15
 
-_W_BLISS = 0.34
+# With a coherence context the audio and genre terms are tiebreaks among artists
+# that already fit; without one (a caller that passes none) the original audio-led
+# weights apply, so the selector behaves as it did before coherence existed.
+_W_BLISS = 0.14
 _W_ARTIST_AFFINITY = 0.22
-_W_GENRE_OVERLAP = 0.16
+_W_GENRE_OVERLAP = 0.08
+_W_BLISS_UNCONTEXTUALISED = 0.34
+_W_GENRE_OVERLAP_UNCONTEXTUALISED = 0.16
+# A pick this coherent needs no help from the facet-neighbour pool.
+_COHERENT_ENOUGH = 0.60
+# A step must stay in the context of the previous artist and head for the
+# destination (genre, scene, era, origin, label; see crate.artist_coherence). It
+# outweighs the audio terms so a closer bliss match cannot carry an unrelated
+# artist.
+_W_COHERENCE = 0.55
 _W_BPM = 0.09
 _W_KEY = 0.05
 _W_ENERGY = 0.08
@@ -212,23 +230,30 @@ def _find_best_candidate(
     previous_track_ids: set[int] | None = None,
     selection_seed: str | None = None,
     transition_scorer: RowTransitionScorer | None = None,
+    coherence: PathCoherence | None = None,
+    coherent_artist_keys: Callable[[], list[str]] | None = None,
+    exclude_artist_keys: set[str] | None = None,
     session=None,
 ) -> dict | None:
-    """Find the best track near ``target`` using hybrid bliss/affinity scoring."""
+    """Find the best track near ``target`` using hybrid bliss/affinity scoring.
+
+    ``coherent_artist_keys`` lazily returns artists of the same genre, scene, era or
+    label as the previous artist and the destination. Audio distance alone never
+    reaches them, so their tracks join the pool next to the nearest ones.
+
+    ``exclude_artist_keys`` holds the artists already on the path. They are skipped
+    while any other artist can fill the step, and allowed back only when nothing
+    else is left, so a path repeats an artist before it ends short.
+    """
     query_exclude = set(exclude_ids)
     pool_size = min(240, max(1, candidate_pool_size))
     all_rows = []
+    coherent_loaded = False
     fatigued = (recent_song_keys or set()) | (previous_song_keys or set())
-    for _ in range(3):
-        rows = find_candidate_rows(
-            target,
-            query_exclude,
-            limit=pool_size,
-            use_track_artist=True,
-            session=session,
-        )
-        all_rows.extend(rows)
-        selected = _select_best_candidate_from_rows(
+    avoid = exclude_artist_keys or None
+
+    def pick(avoid: set[str] | None) -> dict | None:
+        return _select_best_candidate_from_rows(
             all_rows,
             target,
             exclude_ids,
@@ -247,7 +272,50 @@ def _find_best_candidate(
             previous_track_ids=previous_track_ids,
             selection_seed=selection_seed,
             transition_scorer=transition_scorer,
+            coherence=coherence,
+            exclude_artist_keys=avoid,
         )
+
+    for _ in range(3):
+        rows = find_candidate_rows(
+            target,
+            query_exclude,
+            limit=pool_size,
+            use_track_artist=True,
+            session=session,
+        )
+        all_rows.extend(rows)
+        selected = pick(avoid)
+        if (
+            coherent_artist_keys is not None
+            and not coherent_loaded
+            and (
+                selected is None
+                or coherence is None
+                or coherence.score(
+                    path_artist_key(selected) or selected["artist"],
+                    [path_artist_key({"artist": name}) for name in recent_artists],
+                )
+                < _COHERENT_ENOUGH
+            )
+        ):
+            # Audio distance alone did not reach a coherent artist: look for the
+            # previous artist's scene, era and label mates, once per step.
+            coherent_loaded = True
+            keys = coherent_artist_keys()
+            if keys:
+                known = {row.get("id") for row in all_rows}
+                for row in find_seeded_radio_candidate_rows(
+                    target,
+                    query_exclude,
+                    similar_artist_keys=keys,
+                    excluded_artist_keys=sorted(avoid) if avoid else None,
+                    limit=pool_size,
+                    session=session,
+                ):
+                    if row.get("id") not in known:
+                        all_rows.append(row)
+                selected = pick(avoid)
         if (
             selected
             and track_song_identity(selected) not in fatigued
@@ -258,26 +326,7 @@ def _find_best_candidate(
             break
         query_exclude.update(row["id"] for row in rows)
         pool_size = min(240, pool_size * 4)
-    return _select_best_candidate_from_rows(
-        all_rows,
-        target,
-        exclude_ids,
-        exclude_titles,
-        recent_artists,
-        sim_graph,
-        genre_map,
-        member_graph,
-        target_artists,
-        artist_affinity=artist_affinity,
-        genre_overlap=genre_overlap,
-        recent_tracks=recent_tracks,
-        exclude_song_keys=exclude_song_keys,
-        recent_song_keys=recent_song_keys,
-        previous_song_keys=previous_song_keys,
-        previous_track_ids=previous_track_ids,
-        selection_seed=selection_seed,
-        transition_scorer=transition_scorer,
-    )
+    return pick(avoid) or (pick(None) if avoid else None)
 
 
 def _select_best_candidate_from_rows(
@@ -301,6 +350,8 @@ def _select_best_candidate_from_rows(
     previous_track_ids: set[int] | None = None,
     selection_seed: str | None = None,
     transition_scorer: RowTransitionScorer | None = None,
+    coherence: PathCoherence | None = None,
+    exclude_artist_keys: set[str] | None = None,
 ) -> dict | None:
     """Rank a prefetched candidate pool without going back to Postgres."""
     if not rows:
@@ -315,6 +366,19 @@ def _select_best_candidate_from_rows(
     track_context = _latest_track_context(recent_tracks)
     recent_artist_keys = [path_artist_key({"artist": name}) for name in recent_artists]
     ranked: list[tuple[dict, float]] = []
+    # Coherence compares the same keys the path dedupes on (the principal artist,
+    # without "feat." credits), which are also the keys of the facet and genre maps.
+    coherence_names = {
+        id(candidate): path_artist_key(candidate) or str(candidate["artist"])
+        for candidate, _ in scored_rows
+    }
+    if coherence is not None:
+        coherence.prefetch([*coherence_names.values(), *recent_artist_keys])
+    bliss_weight, genre_weight = (
+        (_W_BLISS, _W_GENRE_OVERLAP)
+        if coherence is not None
+        else (_W_BLISS_UNCONTEXTUALISED, _W_GENRE_OVERLAP_UNCONTEXTUALISED)
+    )
 
     for candidate, distance in scored_rows:
         if candidate.get("id") in exclude_ids:
@@ -327,6 +391,8 @@ def _select_best_candidate_from_rows(
         if title_key in exclude_titles:
             continue
         if track_song_identity(candidate) in (exclude_song_keys or set()):
+            continue
+        if artist_key and artist_key in (exclude_artist_keys or ()):
             continue
 
         if artist_key and max_consecutive is not None:
@@ -343,11 +409,21 @@ def _select_best_candidate_from_rows(
             artist, recent_artists + target_artists, sim_graph, member_graph
         )
         overlap = genre_overlap(artist, target_artists, genre_map)
+        coherence_penalty = (
+            _W_COHERENCE
+            * (
+                1.0
+                - coherence.score(coherence_names[id(candidate)], recent_artist_keys)
+            )
+            if coherence is not None
+            else 0.0
+        )
 
         score = (
-            _W_BLISS * bliss_norm
+            bliss_weight * bliss_norm
             + _W_ARTIST_AFFINITY * (1.0 - affinity)
-            + _W_GENRE_OVERLAP * (1.0 - overlap)
+            + genre_weight * (1.0 - overlap)
+            + coherence_penalty
             + _audio_transition_penalty(candidate, track_context, transition_scorer)
             + _W_ERA * _era_penalty(candidate, track_context)
             + _curation_penalty(candidate)

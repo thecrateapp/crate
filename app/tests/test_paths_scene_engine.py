@@ -1197,8 +1197,10 @@ def test_artist_scene_path_relaxes_repeats_after_unique_pool_is_exhausted():
     assert "The Clash" not in artists[1:-1]
     assert "Fugazi" not in artists[1:-1]
     assert all(left != right for left, right in zip(artists, artists[1:]))
-    assert counts["Punk One"] == 2
-    assert counts["Post One"] == 2
+    # Four unique artists for six slots: every one is used before any returns,
+    # including the ones from the neighbouring genre, and none more than twice.
+    assert set(artists[1:-1]) == {"Punk One", "Punk Two", "Post One", "Post Two"}
+    assert len(artists) - len(set(artists)) == 2
     assert max(counts.values()) == 2
 
 
@@ -1325,32 +1327,15 @@ def test_artist_scene_path_does_not_repeat_song_variants_when_relaxing():
                     artist="Post One",
                     genre_slug="post-hardcore",
                 ),
-                _track(
-                    7,
-                    title="Post Two A",
-                    artist="Post Two",
-                    genre_slug="post-hardcore",
-                ),
-                _track(
-                    8,
-                    title="Post Three A",
-                    artist="Post Three",
-                    genre_slug="post-hardcore",
-                ),
-                _track(
-                    9,
-                    title="Post Four A",
-                    artist="Post Four",
-                    genre_slug="post-hardcore",
-                ),
             ],
         },
-        step_count=8,
+        step_count=6,
     )
 
     punk_one_titles = [
         track["title"] for track in path if track["artist"] == "Punk One"
     ]
+    # Only Punk One has a second track, so it is the one that comes back.
     assert "Anthem" in punk_one_titles
     assert "Second Song" in punk_one_titles
     assert "Anthem (Remastered 2009)" not in punk_one_titles
