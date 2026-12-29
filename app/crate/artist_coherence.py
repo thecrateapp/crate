@@ -30,6 +30,12 @@ DIMENSION_WEIGHTS: Mapping[str, float] = {
 # rank above a known mismatch and below a known match.
 UNKNOWN_MATCH = 0.30
 
+# The most an artist with no genres and no facets at all can score against any
+# other artist. Per-dimension gaps are normal (scene and label are sparse), but an
+# artist with nothing known is a stranger, not a wildcard: left at UNKNOWN_MATCH
+# in every dimension it would outrank a known mismatch and get chosen as a bridge.
+EMPTY_PROFILE_COHERENCE = 0.15
+
 # A weighted genre Jaccard of this value or more counts as a full genre match.
 # Two artists of one scene rarely reach 1.0 because each carries extra tags.
 GENRE_SATURATION = 0.55
@@ -142,13 +148,23 @@ def dimension_similarities(
 
 
 def coherence(left: ArtistProfile, right: ArtistProfile) -> float:
-    """How coherent a move between two artists is, in [0, 1]."""
+    """How coherent a move between two artists is, in [0, 1].
+
+    An artist with no genres and no facets is capped at `EMPTY_PROFILE_COHERENCE`:
+    nothing links it to anyone, so it cannot be a bridge.
+    """
+    if _is_empty(left) or _is_empty(right):
+        return EMPTY_PROFILE_COHERENCE
     similarities = dimension_similarities(left, right)
     total = 0.0
     for dimension, weight in DIMENSION_WEIGHTS.items():
         value = similarities[dimension]
         total += weight * (UNKNOWN_MATCH if value is None else value)
     return total
+
+
+def _is_empty(profile: ArtistProfile) -> bool:
+    return not profile.genres and not any(profile.facets.values())
 
 
 def spread(items: Sequence[str], limit: int) -> list[str]:
@@ -377,6 +393,7 @@ __all__ = [
     "PathCoherence",
     "DIMENSION_WEIGHTS",
     "EMPTY_PROFILE",
+    "EMPTY_PROFILE_COHERENCE",
     "GENRE_SATURATION",
     "MAX_ANCHORS",
     "UNKNOWN_MATCH",

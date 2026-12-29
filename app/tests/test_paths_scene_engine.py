@@ -869,13 +869,14 @@ def test_compute_scene_path_expands_long_genre_routes_with_adjacent_scenes(
     )
 
     assert tracks is not None
+    # The neighbours lengthen the approach and the destination genre comes once, at
+    # the end, with its closest neighbour just before it.
     assert captured_routes[0] == [
         "punk",
         "hardcore-punk",
-        "post-hardcore",
-        "melodic-hardcore",
-        "screamo",
         "emo",
+        "screamo",
+        "melodic-hardcore",
         "post-hardcore",
     ]
 

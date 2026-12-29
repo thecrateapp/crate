@@ -5,6 +5,7 @@ import pytest
 from crate.artist_coherence import (
     DIMENSION_WEIGHTS,
     EMPTY_PROFILE,
+    EMPTY_PROFILE_COHERENCE,
     UNKNOWN_MATCH,
     ArtistProfile,
     build_profile,
@@ -82,8 +83,26 @@ def test_missing_facets_rank_between_a_match_and_a_mismatch():
     )
 
 
-def test_an_artist_with_no_data_is_neutral_not_incoherent():
-    assert coherence(AGNOSTIC_FRONT, EMPTY_PROFILE) == pytest.approx(UNKNOWN_MATCH)
+def test_an_artist_with_no_data_is_capped_below_a_neutral_gap():
+    assert coherence(AGNOSTIC_FRONT, EMPTY_PROFILE) == EMPTY_PROFILE_COHERENCE
+    assert coherence(EMPTY_PROFILE, AGNOSTIC_FRONT) == EMPTY_PROFILE_COHERENCE
+    assert coherence(EMPTY_PROFILE, EMPTY_PROFILE) == EMPTY_PROFILE_COHERENCE
+    assert EMPTY_PROFILE_COHERENCE < UNKNOWN_MATCH
+
+
+def test_an_artist_with_genres_but_no_facets_is_still_a_partial_match():
+    genres_only = build_profile({"hardcore": 1.0, "nyhc": 0.9}, [])
+
+    assert coherence(AGNOSTIC_FRONT, genres_only) > EMPTY_PROFILE_COHERENCE
+    assert coherence(AGNOSTIC_FRONT, genres_only) > coherence(
+        AGNOSTIC_FRONT, EMPTY_PROFILE
+    )
+
+
+def test_an_artist_with_facets_but_no_genres_is_not_empty():
+    facets_only = build_profile({}, _rows(scene=["new-york-hardcore"]))
+
+    assert coherence(AGNOSTIC_FRONT, facets_only) > EMPTY_PROFILE_COHERENCE
 
 
 def test_adjacent_decades_count_partially():
@@ -176,10 +195,10 @@ def test_context_follows_the_previous_artist_as_well_as_the_seed():
     assert heading_to_hardcore > cold
 
 
-def test_context_treats_unknown_artists_as_neutral_and_caches_scores():
+def test_context_caps_unknown_artists_and_caches_scores():
     context = _context()
     assert context.score("Nobody At All") == pytest.approx(
-        UNKNOWN_MATCH * 1.0, abs=0.01
+        EMPTY_PROFILE_COHERENCE, abs=0.01
     )
     assert context.score("Nobody At All") == context.score("nobody at all")
 
