@@ -255,10 +255,11 @@ def test_long_expansion_filters_deep_optional_scenes_before_applying_its_cap(
     expanded = paths_scene._expand_genre_scene_route(base, step_count=step_count)
 
     assert "deep-related" not in expanded
-    assert expanded[: len(base)] == base
+    assert expanded[: len(base) - 1] == base[:-1]
     assert expanded[-1] == base[-1]
+    assert expanded.count(base[-1]) == 1
     if expected_extras:
-        extras = expanded[len(base) : -1]
+        extras = expanded[len(base) - 1 : -1]
         assert len(extras) == expected_extras
         assert len(extras) == len(set(extras))
         assert set(extras) <= {*safe_scenes, "middle"}
@@ -274,8 +275,34 @@ def test_long_expansion_keeps_a_requested_specialized_destination(
 
     expanded = paths_scene._expand_genre_scene_route(base, step_count=100)
 
-    assert expanded[: len(base)] == base
+    assert expanded[: len(base) - 1] == base[:-1]
     assert expanded[-1] == "japanoise"
+    assert expanded.count("japanoise") == 1
+
+
+def test_long_expansion_lands_on_the_destination_once_with_the_closest_neighbour_last(
+    monkeypatch,
+):
+    base = ["source", "bridge", "electronic"]
+    catalog = {
+        "source": _genre(),
+        "bridge": _genre(parents=["source"]),
+        "electronic": _genre(related=["house", "techno"]),
+        "house": _genre(parents=["electronic"], related=["electronic"]),
+        "techno": _genre(parents=["electronic"]),
+        "trip-hop": _genre(parents=["electronic"]),
+    }
+    monkeypatch.setattr(paths_scene, "get_genre_catalog", lambda: catalog)
+
+    expanded = paths_scene._expand_genre_scene_route(base, step_count=48)
+    ranked = paths_scene._destination_adjacent_genres(
+        "electronic", previous_slug="bridge"
+    )
+
+    assert expanded.count("electronic") == 1
+    assert expanded[-1] == "electronic"
+    assert expanded[-2] == ranked[0]
+    assert expanded[:2] == ["source", "bridge"]
 
 
 def _scene_candidate(track_id, genre_slug):

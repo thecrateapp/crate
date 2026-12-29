@@ -254,3 +254,116 @@ def test_the_artist_path_keeps_its_length_when_only_an_album_limit_blocks_the_sl
 
     assert len(artists) == 5
     assert len(set(artists)) == 5
+
+
+class _SpyContext(CoherenceContext):
+    """Records the names a path builder scores, to check they are principal artists."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.scored: list[str] = []
+        self.recent: list[tuple[str, ...]] = []
+        self.origins: set[tuple[str, ...]] = set()
+        self.destinations: set[tuple[str, ...]] = set()
+        self.prefetched: set[str] = set()
+
+    def prefetch(self, artists):
+        names = list(artists)
+        self.prefetched.update(names)
+        super().prefetch(names)
+
+    def score_toward(self, artist, recent_artists, *, origin, destination, progress):
+        self.scored.append(artist)
+        self.recent.append(tuple(recent_artists))
+        self.origins.add(tuple(origin))
+        self.destinations.add(tuple(destination))
+        return super().score_toward(
+            artist,
+            recent_artists,
+            origin=origin,
+            destination=destination,
+            progress=progress,
+        )
+
+
+def _credited(track_id, *, principal, guests, genre, **extra):
+    """A track credited to its owner and some guests, as collaborations are."""
+    return _track(
+        track_id,
+        title=f"Collab {track_id}",
+        artist=", ".join([principal, *guests]),
+        genre=genre,
+        principal_artist=principal,
+        **extra,
+    )
+
+
+def test_a_collaboration_credit_is_scored_as_its_principal_artist():
+    mate = _credited(
+        2,
+        principal="Gorilla Biscuits",
+        guests=["Some Guest"],
+        genre="hardcore",
+        popularity=0.3,
+    )
+    famous = _track(
+        3, title="Famous", artist="Mogwai", genre="hardcore", popularity=0.95
+    )
+    coherence = PathCoherence(_context(), origin=("Agnostic Front",), destination=())
+
+    chosen = _select([mate, famous], coherence)
+
+    assert chosen["artist"] == "Gorilla Biscuits, Some Guest"
+
+
+def test_the_artist_path_scores_endpoints_and_recent_steps_as_principal_artists():
+    origin = _credited(1, principal="Origin Act", guests=["Guest"], genre="punk")
+    destination = _credited(
+        10, principal="Dest Act", guests=["Other Guest"], genre="post-hardcore"
+    )
+    pools = {
+        "punk": [
+            _credited(2, principal="Punk One", guests=["G1"], genre="punk"),
+            _credited(3, principal="Punk Two", guests=["G2"], genre="punk"),
+        ],
+        "post-hardcore": [
+            _credited(6, principal="Post One", guests=["G3"], genre="post-hardcore"),
+            _credited(7, principal="Post Two", guests=["G4"], genre="post-hardcore"),
+        ],
+    }
+    spy = _SpyContext(genre_map={}, facet_rows={})
+
+    build_artist_scene_path_from_candidates(
+        ["punk", "post-hardcore"],
+        {"origin": [origin], "destination": [destination]},
+        pools,
+        step_count=6,
+        coherence_context=spy,
+    )
+
+    assert spy.origins == {("origin act",)}
+    assert spy.destinations == {("dest act",)}
+    assert spy.scored
+    assert not any("," in name for name in spy.scored)
+    assert not any("," in name for names in spy.recent for name in names)
+    assert not any("," in name for name in spy.prefetched)
+
+
+def test_the_genre_path_scores_candidates_and_recent_steps_as_principal_artists():
+    pool = [
+        _credited(index, principal=f"Band {index}", guests=["Guest"], genre="punk")
+        for index in range(2, 8)
+    ]
+    spy = _SpyContext(genre_map={}, facet_rows={})
+
+    build_scene_path_from_candidates(
+        ["punk"],
+        {"punk": pool},
+        step_count=4,
+        coherence_context=spy,
+    )
+
+    assert spy.scored
+    assert not any("," in name for name in spy.scored)
+    assert not any("," in name for names in spy.recent for name in names)
+    assert not any("," in name for name in spy.prefetched)

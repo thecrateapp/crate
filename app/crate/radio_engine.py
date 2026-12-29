@@ -19,7 +19,11 @@ from crate.artist_coherence import CoherenceContext, spread
 from crate.config import radio_rotation_enabled, transition_fit_enabled
 from crate.genre_facets import ARTIST_FACET_DIMENSIONS
 from crate.observability.recommendations import note_radio_relaxation
-from crate.recommendation_policy import RECENT_PLAY_WINDOW, canonical_key
+from crate.recommendation_policy import (
+    RECENT_PLAY_WINDOW,
+    canonical_key,
+    path_artist_key,
+)
 from crate.db.queries.recommendation_history import history_for_candidates
 
 from crate.db.paths import (
@@ -1416,6 +1420,15 @@ def _load_facet_rows(names: list[str], *, db_session=None) -> dict[str, list[dic
     return get_artist_facets_by_names(names, session=db_session)
 
 
+def _coherence_name(row: dict) -> str:
+    """The artist a row is scored as: its principal artist, not the credit string.
+
+    A collaboration credit ("Owner, Guest") has no genres or facets of its own, so
+    scoring it as written would make a known artist look like a stranger.
+    """
+    return path_artist_key(row) or str(row.get("artist") or "")
+
+
 def _radio_coherence_context(
     rows: list[dict],
     anchors: list[str],
@@ -1433,9 +1446,9 @@ def _radio_coherence_context(
     names = {
         str(name).strip().lower()
         for name in (
-            *(row.get("artist") for row in rows),
+            *(_coherence_name(row) for row in rows),
             *anchors,
-            *recent_artists,
+            *(_coherence_name({"artist": name}) for name in recent_artists),
         )
         if name
     }
@@ -1824,6 +1837,7 @@ def _select_radio_candidate_from_rows(
     ranked: list[tuple[dict, float, float]] = []
     bliss_weight, affinity_weight, genre_weight = _seeded_radio_weights(radio_profile)
     recent_artist_keys = {recent.strip().casefold() for recent in recent_artists[-2:]}
+    recent_names = [_coherence_name({"artist": name}) for name in recent_artists]
 
     for candidate, distance in scored_rows:
         artist = candidate["artist"]
@@ -1873,7 +1887,7 @@ def _select_radio_candidate_from_rows(
         if coherence is not None:
             coherence_penalty = _RADIO_W_COHERENCE[
                 radio_profile if radio_profile in _RADIO_W_COHERENCE else "discovery"
-            ] * (1.0 - coherence.score(artist, recent_artists))
+            ] * (1.0 - coherence.score(_coherence_name(candidate), recent_names))
 
         score = (
             bliss_weight * (distance / max_dist)

@@ -239,7 +239,13 @@ def test_facet_neighbours_are_looked_up_from_the_seed_artists(
     assert real_neighbour_keys([]) == []
 
 
-def _pick_by_context(monkeypatch, *, profile: str) -> str:
+def _pick_by_context(
+    monkeypatch,
+    *,
+    profile: str,
+    mate_credit: str = "Gorilla Biscuits",
+    mate_album_artist: str | None = None,
+) -> str:
     """Pick between a scene-mate with worse audio and a stranger with better audio."""
     from crate import radio_engine
     from crate.artist_coherence import CoherenceContext
@@ -254,7 +260,8 @@ def _pick_by_context(monkeypatch, *, profile: str) -> str:
         {
             "id": 2,
             "title": "Same scene",
-            "artist": "Gorilla Biscuits",
+            "artist": mate_credit,
+            "album_artist": mate_album_artist,
             "bliss_vector": [0.2] * 20,
         },
     ]
@@ -313,6 +320,47 @@ def test_a_scene_mate_beats_a_better_audio_match_from_another_world(
     monkeypatch, profile
 ):
     assert _pick_by_context(monkeypatch, profile=profile) == "Gorilla Biscuits"
+
+
+@pytest.mark.parametrize("profile", ["contextual", "track", "discovery"])
+def test_a_collaboration_credit_is_scored_as_the_album_artist(monkeypatch, profile):
+    picked = _pick_by_context(
+        monkeypatch,
+        profile=profile,
+        mate_credit="Gorilla Biscuits, Some Guest",
+        mate_album_artist="Gorilla Biscuits",
+    )
+
+    assert picked == "Gorilla Biscuits, Some Guest"
+
+
+def test_the_radio_context_loads_facets_for_principal_artists(monkeypatch):
+    from crate import radio_engine
+
+    loads = []
+
+    def load(names, **_kwargs):
+        loads.append(list(names))
+        return {}
+
+    monkeypatch.setattr(radio_engine, "_load_facet_rows", load)
+
+    radio_engine._radio_coherence_context(
+        [
+            {
+                "artist": "Gorilla Biscuits, Some Guest",
+                "album_artist": "Gorilla Biscuits",
+            }
+        ],
+        ["Agnostic Front"],
+        ["Madball feat. Someone"],
+        {},
+    )
+
+    (names,) = loads
+    assert "gorilla biscuits" in names
+    assert "madball" in names
+    assert not any("," in name or "feat" in name for name in names)
 
 
 def test_without_a_coherence_context_audio_still_decides(monkeypatch):

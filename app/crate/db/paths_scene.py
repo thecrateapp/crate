@@ -634,7 +634,7 @@ def build_scene_path_from_candidates(
 
     for index, genre_slug in enumerate(slot_genres):
         previous_track = path[-1] if path else None
-        recent_names = [str(item.get("artist") or "") for item in path[-2:]]
+        recent_names = [_coherence_name(item) for item in path[-2:]]
         is_anchor = index == 0 or index == len(slot_genres) - 1
 
         def attempt(
@@ -776,8 +776,8 @@ def build_artist_scene_path_from_candidates(
     coherence = (
         PathCoherence(
             coherence_context,
-            origin=(str(origin_track.get("artist") or ""),),
-            destination=(str(destination_track.get("artist") or ""),),
+            origin=(_coherence_name(origin_track),),
+            destination=(_coherence_name(destination_track),),
         )
         if coherence_context is not None
         else None
@@ -789,7 +789,7 @@ def build_artist_scene_path_from_candidates(
         if coherence is not None:
             coherence.progress = path_progress
         so_far = [origin_track, *middle_tracks]
-        recent_names = [str(item.get("artist") or "") for item in so_far[-2:]]
+        recent_names = [_coherence_name(item) for item in so_far[-2:]]
         room = len(middle_tracks) + 2 < step_count
         neighbours = _adjacent_route_genres(selection_route, genre_slug)
 
@@ -1188,8 +1188,12 @@ def _expand_genre_scene_route(route: list[str], *, step_count: int) -> list[str]
         return base_route
 
     extra_count = min(3, max(1, step_count // 16))
-    extras = adjacent[:extra_count]
-    return [*base_route, *extras, destination]
+    # The neighbours lengthen the approach, so they sit before the destination and
+    # the closest one comes last. Appending them after it sent the path out of the
+    # destination genre and back, spending the second half of a long path on
+    # genres the user never asked for.
+    extras = adjacent[:extra_count][::-1]
+    return [*base_route[:-1], *extras, destination]
 
 
 def _destination_adjacent_genres(destination: str, *, previous_slug: str) -> list[str]:
@@ -1457,7 +1461,7 @@ def _select_track_for_genre(
     ranked: list[tuple[dict, float, float]] = []
     if coherence is not None:
         coherence.prefetch(
-            str(group[0].get("artist") or "") for group in artist_groups.values()
+            _coherence_name(group[0]) for group in artist_groups.values()
         )
     for artist_key, artist_rows in artist_groups.items():
         track = _select_artist_track(
@@ -1496,7 +1500,7 @@ def _select_track_for_genre(
             # heading for the destination's, outranks popularity: a famous artist
             # from another world is not a step along this path.
             score += _SCENE_W_COHERENCE * coherence.score(
-                str(track.get("artist") or ""), recent_artists
+                _coherence_name(track), recent_artists
             )
         affinity = scorer.user_affinity(track)
         quality = score - (0.05 + 0.18 * 0.30) * affinity
@@ -1719,6 +1723,15 @@ def _track_score(row: dict, previous_track: dict | None = None) -> float:
 
 def _artist_key(row: dict) -> str:
     return path_artist_key(row)
+
+
+def _coherence_name(row: dict) -> str:
+    """The artist a row is scored as: the principal artist, not the credit string.
+
+    A collaboration credit ("Owner, Guest, Guest") has no genres or facets of its
+    own, so scoring it as written would make it look like an artist nobody knows.
+    """
+    return _artist_key(row) or str(row.get("artist") or "")
 
 
 def _membership_score(row: dict) -> float:
