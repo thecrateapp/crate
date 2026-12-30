@@ -154,11 +154,7 @@ def match_release_groups_to_local(
 
     _assign(lambda mbid, title, c: c["mbid"] == mbid)
     _assign(lambda mbid, title, c: bool(title) and title == c["name"])
-    _assign(
-        lambda mbid, title, c: (
-            bool(title) and any(albums_similar(title, name) for name in c["names"])
-        )
-    )
+    _assign(lambda mbid, title, c: bool(title) and albums_similar(title, c["name"]))
     return matches
 
 

@@ -150,3 +150,31 @@ def test_match_release_groups_to_local_uses_each_album_once():
         "rg-mbid": 1,
         "rg-1": 2,
     }
+
+
+def test_match_release_groups_to_local_returns_empty_when_nothing_matches():
+    from crate.missing import match_release_groups_to_local
+
+    assert (
+        match_release_groups_to_local(
+            [{"release_group_mbid": "x", "title": "Zed"}],
+            [{"album_id": 1, "name": "Other", "album_tag": "", "mbid": None}],
+        )
+        == {}
+    )
+
+
+def test_match_release_groups_to_local_matches_fuzzy_titles_only():
+    from crate.missing import match_release_groups_to_local
+
+    assert match_release_groups_to_local(
+        [{"release_group_mbid": "x", "title": "Second Record"}],
+        [
+            {
+                "album_id": 7,
+                "name": "Second Record Deluxe Remaster",
+                "album_tag": "",
+                "mbid": None,
+            }
+        ],
+    ) == {"x": 7}
