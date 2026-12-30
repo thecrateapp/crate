@@ -235,7 +235,9 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     "track_error_fixes": TaskPoolConfig("maintenance", 2, 120, 0),
     "merge_error_fix": TaskPoolConfig("fast", 0, 60, 0),
     "discard_error_fix": TaskPoolConfig("fast", 0, 60, 0),
-    "check_new_releases": TaskPoolConfig("maintenance", 2, 7200, 1),
+    # Works in batches of at most NEW_RELEASE_BATCH_SECONDS (worker_handlers/
+    # acquisition.py) and gives the worker back between them.
+    "check_new_releases": TaskPoolConfig("maintenance", 2, 1800, 1),
     "promote_due_releases": TaskPoolConfig("maintenance", 2, 900, 0),
     "scan": TaskPoolConfig("maintenance", 2, 1800, 0),
     "fix_issues": TaskPoolConfig("maintenance", 2, 3600, 0),
