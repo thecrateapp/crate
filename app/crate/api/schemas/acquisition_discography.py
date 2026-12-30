@@ -81,7 +81,7 @@ class DiscographySelection(BaseModel):
 
 
 class DiscographyDownloadRequest(BaseModel):
-    selections: list[DiscographySelection]
+    selections: list[DiscographySelection] = Field(min_length=1)
 
 
 class DiscographyItemResponse(BaseModel):

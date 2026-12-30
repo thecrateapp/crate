@@ -44,6 +44,8 @@ from crate.db.repositories.soulseek_discography import (
     resume_discography_batch,
     start_discography_downloads,
 )
+import musicbrainzngs
+
 from crate.musicbrainz_client import MusicBrainzUnavailable
 from crate.musicbrainz_ext import search_artists
 from crate.soulseek_discography_view import build_discography_view
@@ -98,7 +100,7 @@ def api_search_musicbrainz_artists(
     _require_acquisition_manager(request)
     try:
         return {"items": search_artists(q.strip(), limit=limit)}
-    except MusicBrainzUnavailable:
+    except (MusicBrainzUnavailable, musicbrainzngs.NetworkError):
         raise _musicbrainz_unavailable() from None
 
 

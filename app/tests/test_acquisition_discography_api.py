@@ -136,6 +136,30 @@ def test_search_musicbrainz_artists_returns_503_when_unavailable(test_app, monke
     assert resp.json()["detail"] == "MusicBrainz is not responding"
 
 
+def test_search_musicbrainz_artists_returns_503_on_network_error(test_app, monkeypatch):
+    import musicbrainzngs
+
+    def _boom(name, *, limit=10):
+        raise musicbrainzngs.NetworkError("timeout")
+
+    monkeypatch.setattr(f"{API}.search_artists", _boom)
+    resp = test_app.get("/api/acquisition/musicbrainz/artists?q=Artist")
+
+    assert resp.status_code == 503
+
+
+def test_artist_mbid_route_invalidates_library_and_artist_caches():
+    from crate.api.cache_events import _match_invalidation_scopes
+
+    assert _match_invalidation_scopes(
+        "/api/acquisition/discography/artists/42/mbid"
+    ) == [
+        "library",
+        "artist:42",
+    ]
+    assert _match_invalidation_scopes("/api/acquisition/discography/abc") == []
+
+
 def test_discography_returns_503_when_musicbrainz_unavailable(test_app, monkeypatch):
     def _boom(mbid, *, artist_name):
         raise MusicBrainzUnavailable("down")
@@ -382,8 +406,25 @@ def test_download_requires_batch_in_review(test_app, batch_state, create_stubs):
     assert create_stubs["task"] == []
 
 
+@pytest.fixture
+def review_lock(monkeypatch):
+    """Patch the batch row lock and the dedup-key release used by start-download."""
+    released = []
+
+    class _Row:
+        status = "review"
+        task_id = "review-driver"
+
+    monkeypatch.setattr(f"{REPO}._lock_batch", lambda session, batch_id: _Row())
+    monkeypatch.setattr(
+        f"{REPO}.release_task_dedup_key",
+        lambda task_id, *, session=None: released.append((task_id, session)),
+    )
+    return released
+
+
 def test_download_attaches_new_task_to_batch(
-    test_app, batch_state, create_stubs, fake_tx, monkeypatch
+    test_app, batch_state, create_stubs, fake_tx, review_lock, monkeypatch
 ):
     queued = {}
 
@@ -401,6 +442,7 @@ def test_download_attaches_new_task_to_batch(
     assert resp.json()["task_id"] == "task-new"
     assert queued["selections"] == [(4, 1)]
     assert queued["session"] is fake_tx
+    assert review_lock == [("review-driver", fake_tx)]
     assert create_stubs["task"][0]["type"] == "soulseek_discography"
     assert create_stubs["task"][0]["session"] is fake_tx
     assert create_stubs["attach"] == [
@@ -408,8 +450,33 @@ def test_download_attaches_new_task_to_batch(
     ]
 
 
+def test_download_never_attaches_a_deduplicated_task(
+    test_app, batch_state, create_stubs, fake_tx, review_lock, monkeypatch
+):
+    monkeypatch.setattr(f"{REPO}.queue_discography_downloads", lambda *a, **k: 1)
+    monkeypatch.setattr(f"{REPO}.create_task_dedup", lambda *a, **k: None)
+    monkeypatch.setattr(
+        f"{REPO}.find_active_task_by_type_params", lambda *a, **k: "live-task"
+    )
+    resp = test_app.post(
+        f"/api/acquisition/discography/{BATCH_ID}/download",
+        json={"selections": [{"item_id": 4, "candidate_index": 0}]},
+    )
+
+    assert resp.status_code == 409
+    assert create_stubs["attach"] == []
+    assert fake_tx.rolled_back and not fake_tx.committed
+
+
+def test_download_rejects_empty_selections(test_app, batch_state):
+    resp = test_app.post(
+        f"/api/acquisition/discography/{BATCH_ID}/download", json={"selections": []}
+    )
+    assert resp.status_code == 422
+
+
 def test_download_returns_422_for_invalid_selection(
-    test_app, batch_state, create_stubs, monkeypatch
+    test_app, batch_state, create_stubs, review_lock, monkeypatch
 ):
     def _queue(batch_id, selections, *, session=None):
         raise ValueError("item 4 has no candidate 9")
@@ -465,7 +532,7 @@ def test_resume_returns_live_task_id_when_deduplicated(
     monkeypatch.setattr(f"{REPO}.create_task_dedup", lambda *a, **k: None)
     monkeypatch.setattr(
         f"{REPO}.find_active_task_by_type_params",
-        lambda task_type, params=None, *, dedup_key="": "live-task",
+        lambda task_type, params=None, *, dedup_key="", session=None: "live-task",
     )
     resp = test_app.post(f"/api/acquisition/discography/{BATCH_ID}/resume")
 
@@ -528,7 +595,11 @@ def test_discography_routes_require_acquisition_capability(test_app, monkeypatch
         ),
         ("get", f"{base}/discography", None),
         ("get", f"{base}/discography/{BATCH_ID}", None),
-        ("post", f"{base}/discography/{BATCH_ID}/download", {"selections": []}),
+        (
+            "post",
+            f"{base}/discography/{BATCH_ID}/download",
+            {"selections": [{"item_id": 1, "candidate_index": 0}]},
+        ),
         ("post", f"{base}/discography/{BATCH_ID}/resume", None),
         ("post", f"{base}/discography/{BATCH_ID}/cancel", None),
     ]

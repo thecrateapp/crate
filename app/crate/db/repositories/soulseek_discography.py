@@ -14,6 +14,7 @@ from crate.db.repositories.task_control import request_cancellation
 from crate.db.repositories.tasks import (
     create_task_dedup,
     find_active_task_by_type_params,
+    release_task_dedup_key,
 )
 from crate.db.tx import optional_scope, transaction_scope
 
@@ -322,9 +323,16 @@ def _lock_batch(session: Session, batch_id: str):
 
 
 def _enqueue_driver(
-    session: Session, batch_id: str, *, actor_user_id: int | None
+    session: Session,
+    batch_id: str,
+    *,
+    actor_user_id: int | None,
+    reuse_live: bool = True,
 ) -> tuple[str, bool]:
     """Create the driver task and attach it, or reuse the live one.
+
+    With ``reuse_live=False`` a deduplicated task is never attached: the caller
+    needs a fresh run and a live task would not give it one.
 
     Returns ``(task_id, deduplicated)``. Runs in the caller's transaction so a
     batch never points at a task that was not committed with it.
@@ -339,9 +347,9 @@ def _enqueue_driver(
         session=session,
     )
     deduplicated = task_id is None
-    if task_id is None:
+    if task_id is None and reuse_live:
         task_id = find_active_task_by_type_params(
-            DRIVER_TASK_TYPE, params, dedup_key=dedup_key
+            DRIVER_TASK_TYPE, params, dedup_key=dedup_key, session=session
         )
     if task_id is None:
         raise DiscographyBatchConflict(
@@ -385,8 +393,17 @@ def start_discography_downloads(
 ) -> tuple[str, bool]:
     """Queue the chosen items and re-enqueue the driver in one transaction."""
     with transaction_scope() as session:
+        row = _lock_batch(session, batch_id)
+        if row.status != "review":
+            raise BatchNotInReview(f"batch {batch_id} is not in review")
         queue_discography_downloads(batch_id, selections, session=session)
-        return _enqueue_driver(session, batch_id, actor_user_id=actor_user_id)
+        # The review-phase driver may still be running or completing and would
+        # swallow the new task through its dedup key: release the key first.
+        if row.task_id:
+            release_task_dedup_key(row.task_id, session=session)
+        return _enqueue_driver(
+            session, batch_id, actor_user_id=actor_user_id, reuse_live=False
+        )
 
 
 def resume_discography_batch(

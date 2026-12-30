@@ -69,12 +69,21 @@ def get_next_search_item(batch_id: str) -> dict | None:
     return dict(row) if row else None
 
 
-def update_discography_item(item_id: int, **fields) -> None:
+_FROZEN_BATCH_STATUSES = ("cancelled", "interrupted")
+
+
+def update_discography_item(item_id: int, **fields) -> bool:
+    """Update an item unless its batch was cancelled or interrupted.
+
+    Returns ``False`` when nothing was written because the batch is frozen. The
+    batch row is share-locked first so a concurrent cancel is waited for and its
+    committed status is seen.
+    """
     unknown = set(fields) - _ITEM_FIELDS
     if unknown:
         raise ValueError(f"unknown discography item fields: {sorted(unknown)}")
     if not fields:
-        return
+        return True
     assignments = []
     params: dict = {"item_id": item_id}
     for name, value in fields.items():
@@ -85,6 +94,16 @@ def update_discography_item(item_id: int, **fields) -> None:
             assignments.append(f"{name} = :{name}")
             params[name] = value
     with transaction_scope() as session:
+        batch_status = session.execute(
+            text(
+                "SELECT b.status FROM soulseek_discography_batches b "
+                "JOIN soulseek_discography_items i ON i.batch_id = b.id "
+                "WHERE i.id = :item_id FOR SHARE OF b"
+            ),
+            {"item_id": item_id},
+        ).scalar_one_or_none()
+        if batch_status is None or batch_status in _FROZEN_BATCH_STATUSES:
+            return False
         session.execute(
             text(
                 "UPDATE soulseek_discography_items "
@@ -92,6 +111,7 @@ def update_discography_item(item_id: int, **fields) -> None:
             ),
             params,
         )
+    return True
 
 
 def set_discography_batch_state(
@@ -100,8 +120,12 @@ def set_discography_batch_state(
     status: str | None = None,
     next_search_at: datetime | None | Literal["keep"] = "keep",
     error: str | None = None,
-) -> None:
-    """Update a batch; ``status`` and ``error`` left as ``None`` keep their value."""
+) -> bool:
+    """Update a batch; ``status`` and ``error`` left as ``None`` keep their value.
+
+    Never touches a ``cancelled`` or ``interrupted`` batch: returns ``False`` when
+    nothing was written.
+    """
     assignments = ["updated_at = now()"]
     params: dict = {"batch_id": batch_id}
     if status is not None:
@@ -114,13 +138,15 @@ def set_discography_batch_state(
         assignments.append("error = :error")
         params["error"] = error
     with transaction_scope() as session:
-        session.execute(
+        result = session.execute(
             text(
                 f"UPDATE soulseek_discography_batches SET {', '.join(assignments)} "
-                "WHERE id = CAST(:batch_id AS uuid)"
+                "WHERE id = CAST(:batch_id AS uuid) "
+                "AND status NOT IN ('cancelled', 'interrupted')"
             ),
             params,
         )
+    return bool(result.rowcount)
 
 
 def reconcile_discography_downloads(batch_id: str) -> int:

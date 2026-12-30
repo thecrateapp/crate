@@ -14,7 +14,7 @@ from crate.db.repositories.task_control import (
     request_cancellation,
 )
 from crate.db.repositories.tasks_shared import _register_task_transition_signal
-from crate.db.tx import optional_scope, register_after_commit, transaction_scope
+from crate.db.tx import optional_scope, register_after_commit
 
 
 def create_task(
@@ -335,14 +335,15 @@ def find_active_task_by_type_params(
     params: dict | None = None,
     *,
     dedup_key: str = "",
+    session=None,
     dumps_fn: Callable[..., str],
 ) -> str | None:
     payload = params or {}
     params_json = dumps_fn(payload, sort_keys=True)
     explicit_dedup_key = dedup_key.strip()
-    with transaction_scope() as session:
+    with optional_scope(session) as current:
         row = (
-            session.execute(
+            current.execute(
                 text(
                     """
                 SELECT id

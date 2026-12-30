@@ -69,12 +69,27 @@ def _search_progress(
     )
 
 
+class _BatchCancelled(Exception):
+    """A write was refused because the batch was cancelled or interrupted."""
+
+
+def _set_batch_state(*args, **kwargs) -> None:
+    if set_discography_batch_state(*args, **kwargs) is False:
+        raise _BatchCancelled
+
+
+def _update_item(*args, **kwargs) -> None:
+    if update_discography_item(*args, **kwargs) is False:
+        raise _BatchCancelled
+
+
 def _wait(task_id: str, seconds: float, progress: TaskProgress) -> dict:
     emit_progress(task_id, progress, force=True)
     return run_again_later(seconds, progress=progress.to_json())
 
 
 def _cancel_batch(batch_id: str) -> dict:
+    # Returns False when the batch is already cancelled or interrupted: fine.
     set_discography_batch_state(batch_id, status="cancelled")
     # Items whose download task already ended must not stay "downloading";
     # items whose task is still alive keep going.
@@ -97,8 +112,8 @@ def _finish_search(batch: dict) -> dict:
         ]
     )
     for item_id, index in chosen.items():
-        update_discography_item(item_id, selected_candidate=index)
-    set_discography_batch_state(batch_id, status="review")
+        _update_item(item_id, selected_candidate=index)
+    _set_batch_state(batch_id, status="review")
     counts = {"found": 0, "doubtful": 0, "not_found": 0}
     for item in items:
         if item["status"] in counts:
@@ -117,7 +132,7 @@ def _ensure_edition_track_counts(task_id: str, batch: dict, item: dict) -> dict 
     except MusicBrainzUnavailable:
         progress = _search_progress(batch["items"], "Waiting for MusicBrainz")
         return _wait(task_id, MUSICBRAINZ_RETRY_SECONDS, progress)
-    update_discography_item(item["id"], edition_track_counts=counts)
+    _update_item(item["id"], edition_track_counts=counts)
     item["edition_track_counts"] = counts
     return None
 
@@ -133,9 +148,7 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
         interval = float(get_setting("soulseek_discography_search_interval", "10"))
         wait = reserve_provider_slot(SEARCH_PROVIDER, interval)
         if wait > 0:
-            set_discography_batch_state(
-                batch_id, next_search_at=now + timedelta(seconds=wait)
-            )
+            _set_batch_state(batch_id, next_search_at=now + timedelta(seconds=wait))
             return _wait(task_id, wait, progress)
     else:
         remaining = (_as_utc(next_search_at) - now).total_seconds()
@@ -146,14 +159,12 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     queries = build_search_queries(batch["artist_name"], title)
     index = min(int(item.get("search_query_index") or 0), max(len(queries) - 1, 0))
     search_id = soulseek.start_search(queries[index]) if queries else None
-    set_discography_batch_state(batch_id, next_search_at=None)
+    _set_batch_state(batch_id, next_search_at=None)
     if search_id is None:
-        update_discography_item(
-            item["id"], status="not_found", error="soulseek unavailable"
-        )
+        _update_item(item["id"], status="not_found", error="soulseek unavailable")
         progress = _search_progress(batch["items"], title, extra_done=1)
         return _wait(task_id, CONTINUE_SECONDS, progress)
-    update_discography_item(
+    _update_item(
         item["id"],
         status="searching",
         search_id=search_id,
@@ -197,11 +208,9 @@ def _collect_search_results(task_id: str, batch: dict, item: dict) -> dict:
     )
     query_index = int(item.get("search_query_index") or 0)
     if not result["candidates"] and query_index == 0:
-        update_discography_item(item["id"], search_query_index=1, search_id=None)
+        _update_item(item["id"], search_query_index=1, search_id=None)
         return _wait(task_id, CONTINUE_SECONDS, progress)
-    update_discography_item(
-        item["id"], status=result["status"], candidates=result["candidates"]
-    )
+    _update_item(item["id"], status=result["status"], candidates=result["candidates"])
     progress = _search_progress(batch["items"], title, extra_done=1)
     return _wait(task_id, CONTINUE_SECONDS, progress)
 
@@ -246,7 +255,7 @@ def _download_phase(task_id: str, batch: dict) -> dict:
             phase="downloading", done=completed + failed, total=len(dispatched)
         )
         return _wait(task_id, DISPATCH_POLL_SECONDS, progress)
-    set_discography_batch_state(batch_id, status="done")
+    _set_batch_state(batch_id, status="done")
     return {"status": "done", "completed": completed, "failed": failed}
 
 
@@ -260,9 +269,13 @@ def _handle_soulseek_discography(task_id: str, params: dict, config: dict) -> di
         return {"status": "skipped"}
     if is_cancelled(task_id):
         return _cancel_batch(batch_id)
-    if status == "searching":
-        return _search_phase(task_id, batch)
-    return _download_phase(task_id, batch)
+    try:
+        if status == "searching":
+            return _search_phase(task_id, batch)
+        return _download_phase(task_id, batch)
+    except _BatchCancelled:
+        # The batch was cancelled while this run was working: stop without writes.
+        return {"status": "cancelled"}
 
 
 SOULSEEK_DISCOGRAPHY_TASK_HANDLERS: dict[str, TaskHandler] = {

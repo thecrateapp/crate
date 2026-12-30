@@ -835,12 +835,11 @@ def test_create_batch_with_task_leaves_no_batch_when_task_creation_fails(
     assert count == 0
 
 
-def test_resume_and_start_downloads_attach_the_new_task(pg_db):
+def test_resume_requeues_and_returns_the_live_driver(pg_db):
     from crate.db.queries.soulseek_discography import get_discography_batch
     from crate.db.repositories.soulseek_discography import (
         DiscographyBatchNotFound,
         resume_discography_batch,
-        start_discography_downloads,
     )
 
     batch_id = _create(pg_db, count=1, task_id="old-driver")
@@ -852,24 +851,118 @@ def test_resume_and_start_downloads_attach_the_new_task(pg_db):
 
     again, deduplicated = resume_discography_batch(batch_id)
     assert (again, deduplicated) == (task_id, True)
-
-    _set_batch(batch_id, status="review")
-    item_id = _item_ids(batch_id)[0]
-    _set_item(item_id, status="found", candidates=json.dumps([{"username": "u"}]))
-    _set_task_ended(task_id)
-    new_task, _ = start_discography_downloads(batch_id, [(item_id, 0)])
-
-    batch = get_discography_batch(batch_id)
-    assert batch["status"] == "downloading"
-    assert batch["task_id"] == new_task != task_id
-    assert _statuses(batch_id) == ["queued"]
     with pytest.raises(DiscographyBatchNotFound):
         resume_discography_batch("33333333-3333-3333-3333-333333333333")
 
 
-def _set_task_ended(task_id: str) -> None:
+def _review_batch_with_running_driver(pg_db, driver_status: str = "running"):
+    from crate.acquisition_tasks import discography_batch_dedup_key
+
+    batch_id = _create(pg_db, count=1, task_id="review-driver")
+    _insert_task("review-driver", driver_status, task_type="soulseek_discography")
     with transaction_scope() as session:
         session.execute(
-            text("UPDATE tasks SET status = 'completed' WHERE id = :id"),
-            {"id": task_id},
+            text("UPDATE tasks SET dedup_key = :key WHERE id = 'review-driver'"),
+            {"key": discography_batch_dedup_key(batch_id)},
         )
+    _set_batch(batch_id, status="review")
+    item_id = _item_ids(batch_id)[0]
+    _set_item(item_id, status="found", candidates=json.dumps([{"username": "u"}]))
+    return batch_id, item_id
+
+
+@pytest.mark.parametrize("driver_status", ["running", "completing"])
+def test_start_downloads_creates_a_new_task_while_review_driver_is_alive(
+    pg_db, driver_status
+):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import start_discography_downloads
+
+    batch_id, item_id = _review_batch_with_running_driver(pg_db, driver_status)
+
+    task_id, deduplicated = start_discography_downloads(batch_id, [(item_id, 0)])
+
+    batch = get_discography_batch(batch_id)
+    assert deduplicated is False
+    assert task_id != "review-driver"
+    assert batch["status"] == "downloading"
+    assert batch["task_id"] == task_id
+    assert _task_status(task_id) == "pending"
+    assert _statuses(batch_id) == ["queued"]
+
+
+def test_start_downloads_requires_review(pg_db):
+    from crate.db.repositories.soulseek_discography import (
+        BatchNotInReview,
+        start_discography_downloads,
+    )
+
+    batch_id, item_id = _review_batch_with_running_driver(pg_db)
+    _set_batch(batch_id, status="downloading")
+
+    with pytest.raises(BatchNotInReview):
+        start_discography_downloads(batch_id, [(item_id, 0)])
+
+
+def test_cancelled_batch_ignores_late_driver_state_writes(pg_db):
+    from crate.db.jobs.soulseek_discography import set_discography_batch_state
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import cancel_discography_batch
+
+    batch_id = _create(pg_db, count=1, task_id="driver")
+    _insert_task("driver", "running", task_type="soulseek_discography")
+    cancel_discography_batch(batch_id)
+
+    assert set_discography_batch_state(batch_id, status="review") is False
+    assert set_discography_batch_state(batch_id, status="done") is False
+    assert get_discography_batch(batch_id)["status"] == "cancelled"
+
+
+def test_live_batch_still_accepts_driver_state_writes(pg_db):
+    from crate.db.jobs.soulseek_discography import set_discography_batch_state
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db, count=1)
+
+    assert set_discography_batch_state(batch_id, status="review") is True
+    assert get_discography_batch(batch_id)["status"] == "review"
+
+
+def test_cancelled_batch_ignores_late_driver_item_writes(pg_db):
+    from crate.db.jobs.soulseek_discography import update_discography_item
+    from crate.db.repositories.soulseek_discography import cancel_discography_batch
+
+    batch_id = _create(pg_db, count=1, task_id="driver")
+    _insert_task("driver", "running", task_type="soulseek_discography")
+    item_id = _item_ids(batch_id)[0]
+    cancel_discography_batch(batch_id)
+
+    assert update_discography_item(item_id, status="found") is False
+    assert _statuses(batch_id) == ["skipped"]
+
+
+def test_live_batch_still_accepts_driver_item_writes(pg_db):
+    from crate.db.jobs.soulseek_discography import update_discography_item
+
+    batch_id = _create(pg_db, count=1)
+    item_id = _item_ids(batch_id)[0]
+
+    assert update_discography_item(item_id, status="found") is True
+    assert _statuses(batch_id) == ["found"]
+
+
+def test_finish_item_still_completes_downloads_of_a_cancelled_batch(pg_db):
+    from crate.db.jobs.soulseek_discography import finish_discography_item
+    from crate.db.repositories.soulseek_discography import cancel_discography_batch
+
+    batch_id = _create(pg_db, count=1, task_id="driver")
+    _insert_task("driver", "running", task_type="soulseek_discography")
+    _insert_task("dl-alive", "running")
+    item_id = _item_ids(batch_id)[0]
+    _set_item(item_id, status="downloading", download_task_id="dl-alive")
+    cancel_discography_batch(batch_id)
+    assert _statuses(batch_id) == ["downloading"]
+
+    finish_discography_item(item_id, status="completed", result={"ok": True})
+
+    assert _statuses(batch_id) == ["completed"]

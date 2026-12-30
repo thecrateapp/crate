@@ -417,3 +417,49 @@ def test_handler_is_registered():
     assert SOULSEEK_DISCOGRAPHY_TASK_HANDLERS == {
         "soulseek_discography": _handle_soulseek_discography
     }
+
+
+def test_search_phase_stops_without_further_writes_when_batch_is_cancelled(
+    world, monkeypatch
+):
+    world.batch["items"] = [_item(status="found", candidates=[_candidate("a")])]
+    world.batch["items"][0]["status"] = "found"
+    monkeypatch.setattr(f"{MODULE}.get_next_search_item", lambda _id: None)
+    writes = []
+
+    def refuse(batch_id, **fields):
+        writes.append(fields)
+        return False
+
+    monkeypatch.setattr(f"{MODULE}.set_discography_batch_state", refuse)
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert result == {"status": "cancelled"}
+    assert writes == [{"status": "review"}]
+    assert RUN_AGAIN_AFTER_KEY not in result
+
+
+def test_item_write_refused_by_cancelled_batch_ends_the_run(world, monkeypatch):
+    monkeypatch.setattr(
+        f"{MODULE}.update_discography_item", lambda item_id, **fields: False
+    )
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert result == {"status": "cancelled"}
+    assert RUN_AGAIN_AFTER_KEY not in result
+
+
+def test_download_phase_does_not_overwrite_cancelled_with_done(world, monkeypatch):
+    world.batch["status"] = "downloading"
+    monkeypatch.setattr(f"{MODULE}.reconcile_discography_downloads", lambda _id: 0)
+    monkeypatch.setattr(
+        f"{MODULE}.claim_and_enqueue_discography_download", lambda *a, **k: None
+    )
+    monkeypatch.setattr(f"{MODULE}.count_active_manual_download_tasks", lambda _t: 0)
+    monkeypatch.setattr(f"{MODULE}.set_discography_batch_state", lambda *a, **k: False)
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert result == {"status": "cancelled"}

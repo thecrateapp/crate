@@ -102,10 +102,14 @@ def create_task_dedup(
 
 
 def find_active_task_by_type_params(
-    task_type: str, params: dict | None = None, *, dedup_key: str = ""
+    task_type: str,
+    params: dict | None = None,
+    *,
+    dedup_key: str = "",
+    session=None,
 ) -> str | None:
     return _find_active_task_by_type_params(
-        task_type, params, dedup_key=dedup_key, dumps_fn=dumps
+        task_type, params, dedup_key=dedup_key, session=session, dumps_fn=dumps
     )
 
 
