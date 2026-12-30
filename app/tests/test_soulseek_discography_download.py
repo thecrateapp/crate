@@ -1,5 +1,6 @@
 """Batch mode of ``soulseek_download`` (discography items)."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -557,9 +558,7 @@ def test_complete_transfer_where_move_finds_no_files_is_set_aside(env):
     )
 
     assert result["status"] == "failed"
-    assert env.finished[0]["error"] == (
-        "incomplete upgrade: 0/2; replaced files could not be restored"
-    )
+    assert env.finished[0]["error"] == ("incomplete upgrade: 0/2")
     _assert_set_aside_and_failed(env, ["01.flac", "02.flac"])
 
 
@@ -574,9 +573,7 @@ def test_complete_transfer_where_move_finds_fewer_files_is_set_aside(env):
 
     assert result["status"] == "failed"
     assert result["partial"] is True
-    assert env.finished[0]["error"] == (
-        "incomplete upgrade: 1/2; replaced files could not be restored"
-    )
+    assert env.finished[0]["error"] == ("incomplete upgrade: 1/2")
     # the installed track is rolled back out of the library, the other one never left
     _assert_set_aside_and_failed(env, ["02.flac", "@@u1_Album_01.flac"])
 
@@ -803,4 +800,122 @@ def test_exception_exit_cancels_the_current_candidate_transfers(env, monkeypatch
         "u1-Album-01.flac",
         "u1-Album-02.flac",
     ]
+    assert env.finished[0]["status"] == "failed"
+
+
+# --- displaced library tracks are restored by the rollback --------------------
+
+
+def _real_move_with_failing_second_install(env, monkeypatch, *, lose_trash=False):
+    """Real move helper against a tmp library; installing 02.flac fails."""
+    from crate.worker_handlers import acquisition
+
+    real_install = acquisition.install_managed_track
+
+    def install(found, placement, library_root):
+        if found.name == "02.flac":
+            raise OSError("disk error")
+        displaced = real_install(found, placement, library_root=library_root)
+        if lose_trash:
+            for _original, trashed in displaced:
+                trashed.unlink()
+        return displaced
+
+    monkeypatch.setattr(acquisition, "install_managed_track", install)
+    monkeypatch.setattr(acquisition, "read_tags", lambda path: {})
+    monkeypatch.setattr(
+        acquisition,
+        "resolve_import_album_target",
+        lambda lib, artist, album: (None, Path(lib) / artist / album, False),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_move_soulseek_completed_files",
+        acquisition._move_soulseek_completed_files,
+    )
+
+
+def _setup_existing_track(env):
+    library_album = Path(env.config["library_path"]) / "Artist" / "Album"
+    library_album.mkdir(parents=True)
+    existing = library_album / "01.flac"
+    existing.write_bytes(b"ORIGINAL")
+    return existing
+
+
+def test_rollback_restores_library_track_replaced_by_the_import(env, monkeypatch):
+    existing = _setup_existing_track(env)
+    _real_move_with_failing_second_install(env, monkeypatch)
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    assert existing.read_bytes() == b"ORIGINAL"  # back at its path
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    names = sorted(p.name for p in target.iterdir())
+    assert names == ["01.flac", "02.flac"]  # the new files, set aside
+    assert (target / "01.flac").read_bytes() != b"ORIGINAL"
+    assert env.synced == []
+
+
+def test_rollback_reports_when_a_replaced_track_cannot_be_restored(env, monkeypatch):
+    existing = _setup_existing_track(env)
+    _real_move_with_failing_second_install(env, monkeypatch, lose_trash=True)
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == (
+        "incomplete: 1/2; replaced files could not be restored"
+    )
+    assert not existing.exists()
+
+
+def test_upgrade_rollback_restores_replaced_files_without_the_warning(env, monkeypatch):
+    existing = _setup_existing_track(env)
+    _real_move_with_failing_second_install(env, monkeypatch)
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+
+    mod.handle_discography_soulseek_download(
+        "t1", _params([cand], upgrade_album_id=5), env.config
+    )
+
+    assert env.finished[0]["error"] == "incomplete upgrade: 1/2"
+    assert existing.read_bytes() == b"ORIGINAL"
+    assert env.unquarantined == [5]
+
+
+def test_exception_after_alternate_search_cancels_alternate_transfers(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac", "02.flac", "03.flac"])
+    calls = {"n": 0}
+
+    def listing():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [
+                _download("01.flac", DONE),
+                _download("02.flac", DONE),
+                _download("03.flac", ERR),
+            ]
+        if calls["n"] == 2:
+            raise RuntimeError("slskd hiccup")
+        return [_download("03.flac", QUEUED, "u9")]
+
+    env.listing = listing
+    monkeypatch.setattr(
+        mod,
+        "_search_alternate_peers",
+        lambda *a, **k: [{"username": "u9", "filename": "@@u9\\Album\\03.flac"}],
+    )
+
+    with pytest.raises(RuntimeError, match="hiccup"):
+        mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert [r["id"] for r in env.cancelled_transfers] == ["u9-Album-03.flac"]
     assert env.finished[0]["status"] == "failed"

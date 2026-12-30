@@ -252,6 +252,26 @@ def set_aside_incomplete_download(
     return str(target)
 
 
+def restore_replaced_files(replaced: list[dict]) -> int:
+    """Put displaced originals back at their paths; returns how many failed.
+
+    Call after the new files were moved aside, so the paths are free.
+    """
+    failures = 0
+    for entry in replaced:
+        try:
+            os.replace(entry["trashed"], entry["original"])
+        except Exception:
+            failures += 1
+            log.warning(
+                "Could not restore %s from %s",
+                entry.get("original"),
+                entry.get("trashed"),
+                exc_info=True,
+            )
+    return failures
+
+
 def _candidates_from_params(params: dict) -> list[dict]:
     candidates = [c for c in (params.get("candidates") or []) if c.get("files")]
     if candidates:
@@ -327,23 +347,27 @@ class _Run:
         self.finished = False
         # (username, remote paths) of the candidate being polled, if any.
         self.current: tuple[str, list[str]] | None = None
+        # Keys of the alternate-peer transfers of the candidate in progress.
+        self.owned: set[tuple[str, str]] | None = None
 
     def finish(self, *, status: Literal["completed", "failed"], **kwargs) -> None:
         finish_discography_item(self.item_id, status=status, **kwargs)
         self.finished = True
 
     def _cancel_current_transfers(self) -> None:
-        if self.current is None:
+        if self.current is None and not self.owned:
             return
-        username, expected = self.current
         try:
-            live = [
-                d
-                for d in _select_soulseek_task_downloads(
-                    soulseek.get_downloads(), username=username, expected_files=expected
+            listing = soulseek.get_downloads()
+            live: list[dict] = []
+            if self.current is not None:
+                username, expected = self.current
+                live += _select_soulseek_task_downloads(
+                    listing, username=username, expected_files=expected
                 )
-                if _soulseek_download_active(d)
-            ]
+            if self.owned:
+                live += [d for d in listing if _transfer_key(d) in self.owned]
+            live = [d for d in live if _soulseek_download_active(d)]
             if live:
                 soulseek.cancel_downloads(live)
         except BaseException:  # best-effort; the original exception propagates
@@ -434,6 +458,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             run.finish(status="failed", error="cancelled")
             return {"status": "cancelled"}
 
+        run.owned = None
         username = str(candidate.get("username") or "")
         files = [
             {"filename": f["filename"], "size": f.get("size", 0)}
@@ -489,6 +514,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
                 )
                 for e in enqueued or []
             }
+            run.owned = owned
             listing = [d for d in soulseek.get_downloads() if _transfer_key(d) in owned]
             recovered = [d for d in listing if _soulseek_download_completed(d)]
             completed = _merge_completed(completed, recovered)
@@ -521,6 +547,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
         if outcome.reason == "partial":
             _abandon(outcome)
 
+    run.owned = None
     if used is None:
         candidate, completed = (
             best if best else (candidates[0] if candidates else {}, [])
@@ -566,6 +593,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             moved=moved,
             installed_paths=installed_audio
             + [str(p) for p in moved_info.get("installed_other") or []],
+            replaced=list(moved_info.get("replaced") or []),
             album_dir=str(moved_info.get("path") or ""),
         )
 
@@ -640,6 +668,7 @@ def _finish_incomplete(
     batch_id: str,
     moved: int,
     installed_paths: list[str] | None = None,
+    replaced: list[dict] | None = None,
     album_dir: str = "",
 ) -> dict:
     set_aside = set_aside_incomplete_download(
@@ -649,6 +678,8 @@ def _finish_incomplete(
         item_id=run.item_id,
         installed_paths=installed_paths,
     )
+    # The new files are out of the way; now put the displaced originals back.
+    restore_failures = restore_replaced_files(replaced or [])
     if album_dir:
         try:
             Path(album_dir).rmdir()  # only succeeds when the rollback emptied it
@@ -662,15 +693,12 @@ def _finish_incomplete(
         },
     )
     _restore_upgrade(run.upgrade_album_id)
-    if installed_paths is not None and run.upgrade_album_id:
-        # The in-place replace may already have overwritten the old copies and
-        # a rollback cannot bring them back.
-        error = (
-            f"incomplete upgrade: {found}/{required}; "
-            "replaced files could not be restored"
-        )
-    else:
-        error = f"incomplete: {found}/{required}"
+    is_upgrade = bool(run.upgrade_album_id) and installed_paths is not None
+    error = (
+        f"{'incomplete upgrade' if is_upgrade else 'incomplete'}: {found}/{required}"
+    )
+    if restore_failures:
+        error += "; replaced files could not be restored"
     run.finish(status="failed", error=error, result={"set_aside": set_aside})
     return {
         "status": "failed",
