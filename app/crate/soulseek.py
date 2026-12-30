@@ -140,6 +140,7 @@ def get_search_results(search_id: str, quality_filter: str = "flac") -> list[dic
                     "freeSlot": free_slot,
                     "album": album_group["album"],
                     "artist": album_group["artist"],
+                    "folder": album_group["folder"],
                     "files": album_group["files"],
                     "quality": _detect_quality(album_group["files"]),
                     "totalSize": sum(f["size"] for f in album_group["files"]),
