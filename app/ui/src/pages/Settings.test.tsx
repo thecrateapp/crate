@@ -636,4 +636,52 @@ describe("Settings", () => {
       screen.getByRole("spinbutton", { name: "Min bitrate" }),
     ).toBeEnabled();
   });
+  it("saves the discography search interval and album cap", async () => {
+    const base = useApiMock.getMockImplementation()!;
+    useApiMock.mockImplementation((path: string) =>
+      path === "/api/settings"
+        ? {
+            data: {
+              ...settingsData,
+              soulseek: {
+                url: "http://slskd:5030",
+                quality: "flac",
+                min_bitrate: 320,
+                username: "",
+                shares_music: true,
+                discography_search_interval: 10,
+                discography_max_albums: 50,
+              },
+            },
+            loading: false,
+            refetch: refetchMock,
+          }
+        : base(path),
+    );
+    apiMock.mockResolvedValue({ ok: true });
+    render(<Settings />, { route: "/?section=downloads" });
+    const interval = screen.getByRole("spinbutton", {
+      name: "Discography search interval (seconds)",
+    });
+    const cap = screen.getByRole("spinbutton", {
+      name: "Albums per discography batch",
+    });
+    expect(interval).toHaveValue(10);
+    expect(cap).toHaveValue(50);
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "30");
+    await userEvent.clear(cap);
+    await userEvent.type(cap, "120");
+    await userEvent.tab();
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenLastCalledWith(
+        "/api/settings/soulseek",
+        "PUT",
+        {
+          discography_search_interval: 30,
+          discography_max_albums: 120,
+        },
+      ),
+    );
+  });
 });

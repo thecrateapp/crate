@@ -88,6 +88,8 @@ interface SettingsData {
     min_bitrate: number;
     username: string;
     shares_music: boolean;
+    discography_search_interval?: number;
+    discography_max_albums?: number;
   };
   about: {
     version: string;
@@ -353,12 +355,7 @@ function PanelCard({
 // ── Sidebar nav ────────────────────────────────────────────────
 
 type SettingsSection =
-  | "general"
-  | "downloads"
-  | "schedules"
-  | "enrichment"
-  | "storage"
-  | "audit";
+  "general" | "downloads" | "schedules" | "enrichment" | "storage" | "audit";
 
 const NAV_ITEMS: {
   id: SettingsSection;
@@ -849,7 +846,18 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
   const [minBitrate, setMinBitrate] = useState(
     String(settings?.min_bitrate ?? 320),
   );
-  const confirmed = useRef({ quality, minBitrate });
+  const [searchInterval, setSearchInterval] = useState(
+    String(settings?.discography_search_interval ?? 10),
+  );
+  const [maxAlbums, setMaxAlbums] = useState(
+    String(settings?.discography_max_albums ?? 50),
+  );
+  const confirmed = useRef({
+    quality,
+    minBitrate,
+    searchInterval,
+    maxAlbums,
+  });
   const write = useSettingsWrite(
     "/api/settings/soulseek",
     "Soulseek settings saved",
@@ -872,6 +880,41 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
       )
     )
       confirmed.current.minBitrate = next;
+  }
+
+  async function saveDiscographyLimits() {
+    const previous = {
+      searchInterval: confirmed.current.searchInterval,
+      maxAlbums: confirmed.current.maxAlbums,
+    };
+    const nextInterval = String(
+      Math.min(120, Math.max(5, Number.parseInt(searchInterval, 10) || 10)),
+    );
+    const nextMax = String(
+      Math.min(200, Math.max(1, Number.parseInt(maxAlbums, 10) || 50)),
+    );
+    setSearchInterval(nextInterval);
+    setMaxAlbums(nextMax);
+    if (
+      nextInterval === previous.searchInterval &&
+      nextMax === previous.maxAlbums
+    )
+      return;
+    if (
+      await write.save(
+        {
+          discography_search_interval: Number(nextInterval),
+          discography_max_albums: Number(nextMax),
+        },
+        () => {
+          setSearchInterval(previous.searchInterval);
+          setMaxAlbums(previous.maxAlbums);
+        },
+      )
+    ) {
+      confirmed.current.searchInterval = nextInterval;
+      confirmed.current.maxAlbums = nextMax;
+    }
   }
 
   return (
@@ -945,6 +988,34 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
             onBlur={() => void saveBitrate()}
           />
           <span className="text-xs text-muted-foreground">kbps</span>
+        </FieldRow>
+        <FieldRow label="Discography search interval (seconds)">
+          <Input
+            type="number"
+            min={5}
+            max={120}
+            className="h-10 w-24"
+            aria-label="Discography search interval (seconds)"
+            value={searchInterval}
+            disabled={write.saving}
+            onChange={(e) => setSearchInterval(e.target.value)}
+            onBlur={() => void saveDiscographyLimits()}
+          />
+          <span className="text-xs text-muted-foreground">5 to 120</span>
+        </FieldRow>
+        <FieldRow label="Albums per discography batch">
+          <Input
+            type="number"
+            min={1}
+            max={200}
+            className="h-10 w-24"
+            aria-label="Albums per discography batch"
+            value={maxAlbums}
+            disabled={write.saving}
+            onChange={(e) => setMaxAlbums(e.target.value)}
+            onBlur={() => void saveDiscographyLimits()}
+          />
+          <span className="text-xs text-muted-foreground">1 to 200</span>
         </FieldRow>
         <SettingsWriteError message={write.error} />
       </PanelCard>

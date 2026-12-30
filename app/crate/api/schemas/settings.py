@@ -84,6 +84,8 @@ class SoulseekSettingsUpdateRequest(BaseModel):
     min_bitrate: int | None = None
     username: str | None = None
     shares_music: bool | None = None
+    discography_search_interval: int | None = Field(default=None, ge=5, le=120)
+    discography_max_albums: int | None = Field(default=None, ge=1, le=200)
 
 
 class WorkerSettingsResponse(BaseModel):
@@ -144,6 +146,8 @@ class SoulseekSettingsResponse(BaseModel):
     min_bitrate: int
     username: str
     shares_music: bool
+    discography_search_interval: int
+    discography_max_albums: int
 
 
 class AboutInfoResponse(BaseModel):
