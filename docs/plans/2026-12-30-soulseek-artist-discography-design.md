@@ -1,6 +1,6 @@
 # Discografía completa de un artista por Soulseek
 
-Fecha: 2026-12-30. Estado: pendiente de aprobación de Diego.
+Fecha: 2026-12-30. Estado: aprobado por Diego el 2026-12-30.
 
 ## Intención
 
