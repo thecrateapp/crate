@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from crate.db.repositories.soulseek_discography import (
     DOWNLOAD_ENDED_ERROR,
+    DOWNLOAD_TASK_TYPE,
     ENDED_TASK_STATUSES,
     batch_task_dead_sql,
     item_download_alive_sql,
@@ -21,7 +22,6 @@ from crate.db.repositories.tasks import (
 )
 from crate.db.tx import transaction_scope
 
-DOWNLOAD_TASK_TYPE = "soulseek_download"
 ORPHAN_DOWNLOAD_GRACE_SECONDS = 300
 
 _ITEM_FIELDS = frozenset(
@@ -194,6 +194,10 @@ def claim_and_enqueue_discography_download(
 
     Returns the claimed item, or ``None`` when the quota is full, another batch
     is due first, or nothing is queued.
+
+    Locks the batch row before any item, the same order as
+    ``cancel_discography_batch``, so a claim and a cancel never deadlock and a
+    claim never dispatches from a batch cancelled meanwhile.
     """
     with transaction_scope() as session:
         session.execute(
@@ -209,6 +213,7 @@ def claim_and_enqueue_discography_download(
                            status, created_by, last_dispatched_at
                     FROM soulseek_discography_batches
                     WHERE id = CAST(:batch_id AS uuid)
+                    FOR UPDATE
                     """
                 ),
                 {"batch_id": batch_id},
@@ -286,7 +291,7 @@ def claim_and_enqueue_discography_download(
         )
         if task_id is None:
             task_id = find_active_task_by_type_params(
-                DOWNLOAD_TASK_TYPE, params, dedup_key=dedup_key
+                DOWNLOAD_TASK_TYPE, params, dedup_key=dedup_key, session=session
             )
         if task_id is None:
             return None

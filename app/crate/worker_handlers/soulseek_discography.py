@@ -270,6 +270,11 @@ def _handle_soulseek_discography(task_id: str, params: dict, config: dict) -> di
     status = batch["status"]
     if status not in ("searching", "downloading"):
         return {"status": "skipped"}
+    owner = batch.get("task_id")
+    if owner and str(owner) != str(task_id):
+        # A superseded driver (the batch now points at another task) must not
+        # write, not even to cancel the batch.
+        return {"status": "skipped"}
     if is_cancelled(task_id):
         return _cancel_batch(batch_id)
     try:

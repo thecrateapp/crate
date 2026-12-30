@@ -476,3 +476,31 @@ def test_search_phase_finishes_done_when_no_item_has_candidates(world):
     assert result == {"status": "done", "found": 0, "doubtful": 0, "not_found": 2}
     assert world.batch["status"] == "done"
     assert RUN_AGAIN_AFTER_KEY not in result
+
+
+def test_stale_driver_that_does_not_own_the_batch_is_skipped(world):
+    world.batch["task_id"] = "t-owner"
+
+    result = _handle_soulseek_discography("t-stale", {"batch_id": "batch-1"}, {})
+
+    assert result == {"status": "skipped"}
+    assert world.calls == []
+
+
+def test_cancelled_stale_driver_never_cancels_the_batch(world):
+    world.batch["task_id"] = "t-owner"
+    world.cancelled = True
+
+    result = _handle_soulseek_discography("t-stale", {"batch_id": "batch-1"}, {})
+
+    assert result == {"status": "skipped"}
+    assert world.batch["status"] == "searching"
+    assert world.calls == []
+
+
+def test_owning_driver_runs_normally(world):
+    world.batch["task_id"] = "t1"
+
+    _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert "start_search" in _names(world)

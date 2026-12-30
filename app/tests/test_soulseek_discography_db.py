@@ -966,3 +966,122 @@ def test_finish_item_still_completes_downloads_of_a_cancelled_batch(pg_db):
     finish_discography_item(item_id, status="completed", result={"ok": True})
 
     assert _statuses(batch_id) == ["completed"]
+
+
+def test_claim_waits_for_the_batch_lock_before_touching_items(pg_db):
+    """Claim and cancel lock batch then items, so they never deadlock."""
+    import threading
+    import time
+
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    batch_id, ids = _queued_batch(
+        pg_db, "44444444-4444-4444-4444-444444444444", queued=1
+    )
+    outcome: dict = {}
+
+    def _claim():
+        try:
+            outcome["result"] = claim_and_enqueue_discography_download(
+                batch_id, quota=5, build_task_params=_params
+            )
+        except Exception as exc:  # surfaced by the assertions below
+            outcome["error"] = exc
+
+    claimer = threading.Thread(target=_claim, daemon=True)
+    with transaction_scope() as cancel_tx:
+        try:
+            # What cancel_discography_batch holds first.
+            cancel_tx.execute(
+                text(
+                    "SELECT 1 FROM soulseek_discography_batches "
+                    "WHERE id = CAST(:id AS uuid) FOR UPDATE"
+                ),
+                {"id": batch_id},
+            )
+            claimer.start()
+            deadline = time.monotonic() + 2.5  # under the 3 s lock_timeout
+            waiting = False
+            while time.monotonic() < deadline and not waiting:
+                # pg_stat_activity is snapshotted per transaction: refresh it.
+                cancel_tx.execute(text("SELECT pg_stat_clear_snapshot()"))
+                waiting = bool(
+                    cancel_tx.execute(
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                            "WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid())"
+                        )
+                    ).scalar_one()
+                )
+                if not waiting:
+                    time.sleep(0.05)
+            assert waiting, f"the claim never waited for the batch lock: {outcome}"
+            # Cancel's second step: the claim must not be holding any item.
+            cancel_tx.execute(
+                text(
+                    "SELECT 1 FROM soulseek_discography_items "
+                    "WHERE batch_id = CAST(:id AS uuid) FOR UPDATE NOWAIT"
+                ),
+                {"id": batch_id},
+            )
+            cancel_tx.execute(
+                text(
+                    "UPDATE soulseek_discography_batches SET status = 'cancelled' "
+                    "WHERE id = CAST(:id AS uuid)"
+                ),
+                {"id": batch_id},
+            )
+        except BaseException:
+            cancel_tx.rollback()
+            raise
+    claimer.join(timeout=10)
+
+    assert not claimer.is_alive()
+    assert "error" not in outcome, outcome.get("error")
+    assert outcome["result"] is None
+    assert _statuses(batch_id) == ["queued"]
+
+
+def test_claim_looks_up_a_deduplicated_task_in_its_own_transaction(pg_db, monkeypatch):
+    import crate.db.jobs.soulseek_discography as jobs
+
+    batch_id, ids = _queued_batch(
+        pg_db, "55555555-5555-5555-5555-555555555555", queued=1
+    )
+    seen: list = []
+    monkeypatch.setattr(jobs, "create_task_dedup", lambda *a, **kw: None)
+
+    def _find(task_type, params, *, dedup_key=None, session=None):
+        seen.append(session)
+        return None
+
+    monkeypatch.setattr(jobs, "find_active_task_by_type_params", _find)
+
+    assert (
+        jobs.claim_and_enqueue_discography_download(
+            batch_id, quota=5, build_task_params=_params
+        )
+        is None
+    )
+    assert len(seen) == 1 and seen[0] is not None
+
+
+def test_cancel_stops_pending_child_downloads_and_lets_running_ones_finish(pg_db):
+    from crate.db.repositories.soulseek_discography import cancel_discography_batch
+
+    batch_id = _create(pg_db, count=2, task_id="driver-dl")
+    _insert_task("driver-dl", "running", task_type="soulseek_discography")
+    _insert_task("dl-pending", "pending")
+    _insert_task("dl-running", "running")
+    ids = _item_ids(batch_id)
+    _set_item(ids[0], status="downloading", download_task_id="dl-pending")
+    _set_item(ids[1], status="downloading", download_task_id="dl-running")
+    _set_batch(batch_id, status="downloading")
+
+    cancel_discography_batch(batch_id)
+
+    assert _task_status("dl-pending") == "cancelled"
+    assert _task_status("dl-running") == "running"
+    assert _statuses(batch_id) == ["skipped", "downloading"]

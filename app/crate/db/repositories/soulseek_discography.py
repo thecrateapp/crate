@@ -24,6 +24,7 @@ ENDED_TASK_STATUSES = ("completed", "failed", "cancelled")
 
 DOWNLOAD_ENDED_ERROR = "download task ended without a result"
 DRIVER_TASK_TYPE = "soulseek_discography"
+DOWNLOAD_TASK_TYPE = "soulseek_download"
 # Items that never started downloading: cancelling a batch skips them.
 CANCEL_SKIPPED_ITEM_STATUSES = (
     "pending",
@@ -417,6 +418,51 @@ def resume_discography_batch(
         return _enqueue_driver(session, batch_id, actor_user_id=actor_user_id)
 
 
+def _cancel_pending_downloads(
+    session: Session, batch_id: str, *, actor_user_id: int | None
+) -> int:
+    """Cancel child downloads that have not started and skip their items.
+
+    Runs before ``release_batch_downloads`` so these items end ``skipped``, not
+    ``failed``. Running children are left alone and finish normally.
+    """
+    rows = session.execute(
+        text(
+            """
+            SELECT i.id AS item_id, t.id AS task_id
+            FROM soulseek_discography_items i
+            JOIN tasks t ON t.id = i.download_task_id
+            WHERE i.batch_id = CAST(:batch_id AS uuid)
+              AND i.status = 'downloading'
+              AND t.type = :task_type
+              AND t.status = 'pending'
+            ORDER BY i.id
+            FOR UPDATE OF i, t
+            """
+        ),
+        {"batch_id": batch_id, "task_type": DOWNLOAD_TASK_TYPE},
+    ).all()
+    stopped: list[int] = []
+    for row in rows:
+        try:
+            request_cancellation(
+                row.task_id, actor_user_id=actor_user_id, session=session
+            )
+        except DiagnosticError:
+            # Raced into a state that cannot be cancelled: let it run.
+            continue
+        stopped.append(row.item_id)
+    if stopped:
+        session.execute(
+            text(
+                "UPDATE soulseek_discography_items "
+                "SET status = 'skipped', updated_at = now() WHERE id = ANY(:ids)"
+            ),
+            {"ids": stopped},
+        )
+    return len(stopped)
+
+
 def cancel_discography_batch(
     batch_id: str, *, actor_user_id: int | None = None
 ) -> dict:
@@ -446,11 +492,14 @@ def cancel_discography_batch(
             ),
             {"batch_id": batch_id},
         )
+        stopped = _cancel_pending_downloads(
+            session, batch_id, actor_user_id=actor_user_id
+        )
         released = release_batch_downloads(
             session, batch_id, error=DOWNLOAD_ENDED_ERROR
         )
         skipped = skip_unstarted_items(session, batch_id)
-    return {"released": released, "skipped": skipped}
+    return {"released": released, "skipped": skipped + stopped}
 
 
 __all__ = [
