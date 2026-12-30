@@ -1,0 +1,308 @@
+"""Worker-side writes for Soulseek discography batches."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from datetime import datetime
+from typing import Literal
+
+from sqlalchemy import text
+
+from crate.db.repositories.tasks import (
+    create_task_dedup,
+    find_active_task_by_type_params,
+)
+from crate.db.tx import transaction_scope
+
+DOWNLOAD_TASK_TYPE = "soulseek_download"
+DOWNLOAD_ENDED_ERROR = "download task ended without a result"
+ORPHAN_DOWNLOAD_GRACE_SECONDS = 300
+
+_ITEM_FIELDS = frozenset(
+    {
+        "status",
+        "edition_track_counts",
+        "search_id",
+        "search_started_at",
+        "search_query_index",
+        "candidates",
+        "selected_candidate",
+        "download_task_id",
+        "result",
+        "error",
+    }
+)
+_ITEM_JSON_FIELDS = frozenset({"edition_track_counts", "candidates", "result"})
+_ITEM_COLUMNS = """
+    id, batch_id::text AS batch_id, position, release_group_mbid, title, primary_type,
+    secondary_types, first_release_date, local_album_id, upgrade, status,
+    edition_track_counts, search_id, search_started_at, search_query_index, candidates,
+    selected_candidate, download_task_id, result, error, updated_at
+"""
+
+
+def get_next_search_item(batch_id: str) -> dict | None:
+    with transaction_scope() as session:
+        row = (
+            session.execute(
+                text(
+                    f"""
+                    SELECT {_ITEM_COLUMNS}
+                    FROM soulseek_discography_items
+                    WHERE batch_id = CAST(:batch_id AS uuid)
+                      AND status IN ('searching', 'pending')
+                    ORDER BY (status = 'searching') DESC, position
+                    LIMIT 1
+                    """
+                ),
+                {"batch_id": batch_id},
+            )
+            .mappings()
+            .first()
+        )
+    return dict(row) if row else None
+
+
+def update_discography_item(item_id: int, **fields) -> None:
+    unknown = set(fields) - _ITEM_FIELDS
+    if unknown:
+        raise ValueError(f"unknown discography item fields: {sorted(unknown)}")
+    if not fields:
+        return
+    assignments = []
+    params: dict = {"item_id": item_id}
+    for name, value in fields.items():
+        if name in _ITEM_JSON_FIELDS:
+            assignments.append(f"{name} = CAST(:{name} AS jsonb)")
+            params[name] = None if value is None else json.dumps(value)
+        else:
+            assignments.append(f"{name} = :{name}")
+            params[name] = value
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "UPDATE soulseek_discography_items "
+                f"SET {', '.join(assignments)}, updated_at = now() WHERE id = :item_id"
+            ),
+            params,
+        )
+
+
+def set_discography_batch_state(
+    batch_id: str,
+    *,
+    status: str | None = None,
+    next_search_at: datetime | None | Literal["keep"] = "keep",
+    error: str | None = None,
+) -> None:
+    """Update a batch; ``status`` and ``error`` left as ``None`` keep their value."""
+    assignments = ["updated_at = now()"]
+    params: dict = {"batch_id": batch_id}
+    if status is not None:
+        assignments.append("status = :status")
+        params["status"] = status
+    if next_search_at != "keep":
+        assignments.append("next_search_at = :next_search_at")
+        params["next_search_at"] = next_search_at
+    if error is not None:
+        assignments.append("error = :error")
+        params["error"] = error
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE soulseek_discography_batches SET {', '.join(assignments)} "
+                "WHERE id = CAST(:batch_id AS uuid)"
+            ),
+            params,
+        )
+
+
+def reconcile_discography_downloads(batch_id: str) -> int:
+    with transaction_scope() as session:
+        failed = session.execute(
+            text(
+                """
+                UPDATE soulseek_discography_items i
+                SET status = 'failed', error = :error, updated_at = now()
+                WHERE i.batch_id = CAST(:batch_id AS uuid)
+                  AND i.status = 'downloading'
+                  AND i.download_task_id IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM tasks t
+                      WHERE t.id = i.download_task_id
+                        AND t.status NOT IN ('completed', 'failed', 'cancelled')
+                  )
+                """
+            ),
+            {"batch_id": batch_id, "error": DOWNLOAD_ENDED_ERROR},
+        ).rowcount
+        requeued = session.execute(
+            text(
+                """
+                UPDATE soulseek_discography_items
+                SET status = 'queued', updated_at = now()
+                WHERE batch_id = CAST(:batch_id AS uuid)
+                  AND status = 'downloading'
+                  AND download_task_id IS NULL
+                  AND updated_at < now() - make_interval(secs => :grace)
+                """
+            ),
+            {"batch_id": batch_id, "grace": ORPHAN_DOWNLOAD_GRACE_SECONDS},
+        ).rowcount
+    return int(failed or 0) + int(requeued or 0)
+
+
+def claim_and_enqueue_discography_download(
+    batch_id: str,
+    *,
+    quota: int,
+    build_task_params: Callable[[dict, dict], tuple[dict, str]],
+) -> dict | None:
+    """Start the next queued item of a batch, honouring quota and batch turns.
+
+    Returns the claimed item, or ``None`` when the quota is full, another batch
+    is due first, or nothing is queued.
+    """
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                "SELECT pg_advisory_xact_lock(hashtext('soulseek_discography_dispatch'))"
+            )
+        )
+        batch = (
+            session.execute(
+                text(
+                    """
+                    SELECT id::text AS id, artist_name, artist_mbid, library_artist_id,
+                           status, created_by, last_dispatched_at
+                    FROM soulseek_discography_batches
+                    WHERE id = CAST(:batch_id AS uuid)
+                    """
+                ),
+                {"batch_id": batch_id},
+            )
+            .mappings()
+            .first()
+        )
+        if batch is None or batch["status"] != "downloading":
+            return None
+
+        in_flight = session.execute(
+            text(
+                "SELECT count(*) FROM soulseek_discography_items WHERE status = 'downloading'"
+            )
+        ).scalar_one()
+        if int(in_flight) >= quota:
+            return None
+
+        other_is_due = session.execute(
+            text(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM soulseek_discography_batches o
+                    JOIN soulseek_discography_batches me ON me.id = CAST(:batch_id AS uuid)
+                    WHERE o.id <> me.id
+                      AND o.status = 'downloading'
+                      AND EXISTS (
+                          SELECT 1 FROM soulseek_discography_items i
+                          WHERE i.batch_id = o.id AND i.status = 'queued'
+                      )
+                      AND (COALESCE(o.last_dispatched_at, '-infinity'::timestamptz), o.id)
+                        < (COALESCE(me.last_dispatched_at, '-infinity'::timestamptz), me.id)
+                )
+                """
+            ),
+            {"batch_id": batch_id},
+        ).scalar_one()
+        if other_is_due:
+            return None
+
+        item = (
+            session.execute(
+                text(
+                    f"""
+                    SELECT {_ITEM_COLUMNS}
+                    FROM soulseek_discography_items
+                    WHERE batch_id = CAST(:batch_id AS uuid) AND status = 'queued'
+                    ORDER BY position
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                    """
+                ),
+                {"batch_id": batch_id},
+            )
+            .mappings()
+            .first()
+        )
+        if item is None:
+            return None
+        item = dict(item)
+
+        params, dedup_key = build_task_params(dict(batch), item)
+        task_id = create_task_dedup(
+            DOWNLOAD_TASK_TYPE, params, dedup_key, session=session
+        )
+        if task_id is None:
+            task_id = find_active_task_by_type_params(
+                DOWNLOAD_TASK_TYPE, params, dedup_key=dedup_key
+            )
+        if task_id is None:
+            return None
+
+        session.execute(
+            text(
+                """
+                UPDATE soulseek_discography_items
+                SET status = 'downloading', download_task_id = :task_id, updated_at = now()
+                WHERE id = :item_id
+                """
+            ),
+            {"item_id": item["id"], "task_id": task_id},
+        )
+        session.execute(
+            text(
+                "UPDATE soulseek_discography_batches "
+                "SET last_dispatched_at = now(), updated_at = now() "
+                "WHERE id = CAST(:batch_id AS uuid)"
+            ),
+            {"batch_id": batch_id},
+        )
+        item.update(status="downloading", download_task_id=task_id)
+        return item
+
+
+def finish_discography_item(
+    item_id: int,
+    *,
+    status: Literal["completed", "failed"],
+    result: dict | None = None,
+    error: str | None = None,
+) -> None:
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                """
+                UPDATE soulseek_discography_items
+                SET status = :status, result = CAST(:result AS jsonb), error = :error,
+                    updated_at = now()
+                WHERE id = :item_id
+                """
+            ),
+            {
+                "item_id": item_id,
+                "status": status,
+                "result": None if result is None else json.dumps(result),
+                "error": error,
+            },
+        )
+
+
+__all__ = [
+    "claim_and_enqueue_discography_download",
+    "finish_discography_item",
+    "get_next_search_item",
+    "reconcile_discography_downloads",
+    "set_discography_batch_state",
+    "update_discography_item",
+]

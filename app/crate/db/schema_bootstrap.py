@@ -295,3 +295,9 @@ def create_schema(cur):
     )
 
     create_ai_action_entity_refine_v191_schema(cur)
+
+    from crate.db.schema_sections.soulseek_discography_v192 import (
+        create_soulseek_discography_v192_schema,
+    )
+
+    create_soulseek_discography_v192_schema(cur)

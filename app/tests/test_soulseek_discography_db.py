@@ -1,0 +1,569 @@
+"""Data layer of Soulseek discography batches (PostgreSQL)."""
+
+import json
+
+import pytest
+from sqlalchemy import text
+
+from crate.db.tx import read_scope, transaction_scope
+from tests.conftest import PG_AVAILABLE
+
+pytestmark = pytest.mark.skipif(not PG_AVAILABLE, reason="PostgreSQL not available")
+
+ARTIST_MBID = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture(autouse=True)
+def no_dispatch(monkeypatch):
+    dispatched: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "crate.db.repositories.tasks_mutations.dispatch_task",
+        lambda task_type, task_id: dispatched.append((task_type, task_id)),
+    )
+    return dispatched
+
+
+def _items(count: int = 3) -> list[dict]:
+    return [
+        {
+            "release_group_mbid": f"rg-{index}",
+            "title": f"Album {index}",
+            "primary_type": "Album",
+            "secondary_types": [],
+            "first_release_date": f"199{index}-01-01",
+            "local_album_id": None,
+            "upgrade": False,
+        }
+        for index in range(count)
+    ]
+
+
+def _create(
+    pg_db, *, mbid: str = ARTIST_MBID, count: int = 3, task_id: str | None = None
+):
+    from crate.db.repositories.soulseek_discography import (
+        attach_discography_batch_task,
+        create_discography_batch,
+    )
+
+    batch_id = create_discography_batch(
+        artist_name="Artist",
+        artist_mbid=mbid,
+        library_artist_id=None,
+        created_by=None,
+        items=_items(count),
+    )
+    if task_id:
+        attach_discography_batch_task(batch_id, task_id)
+    return batch_id
+
+
+def _insert_task(
+    task_id: str,
+    status: str,
+    *,
+    task_type: str = "soulseek_download",
+    params: dict | None = None,
+):
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                """
+                INSERT INTO tasks (id, type, status, params_json, created_at, updated_at)
+                VALUES (:id, :type, :status, CAST(:params AS jsonb), now(), now())
+                """
+            ),
+            {
+                "id": task_id,
+                "type": task_type,
+                "status": status,
+                "params": json.dumps(params or {}),
+            },
+        )
+
+
+def _set_batch(batch_id: str, **fields) -> None:
+    assignments = ", ".join(f"{name} = :{name}" for name in fields)
+    with transaction_scope() as session:
+        session.execute(
+            text(
+                f"UPDATE soulseek_discography_batches SET {assignments} WHERE id = :id"
+            ),
+            {"id": batch_id, **fields},
+        )
+
+
+def _set_item(item_id: int, **fields) -> None:
+    assignments = ", ".join(f"{name} = :{name}" for name in fields)
+    with transaction_scope() as session:
+        session.execute(
+            text(f"UPDATE soulseek_discography_items SET {assignments} WHERE id = :id"),
+            {"id": item_id, **fields},
+        )
+
+
+def _item_ids(batch_id: str) -> list[int]:
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    return [item["id"] for item in get_discography_batch(batch_id)["items"]]
+
+
+def _statuses(batch_id: str) -> list[str]:
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    return [item["status"] for item in get_discography_batch(batch_id)["items"]]
+
+
+def test_create_batch_persists_items_in_order(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db)
+
+    batch = get_discography_batch(batch_id)
+    assert batch["status"] == "searching"
+    assert batch["artist_mbid"] == ARTIST_MBID
+    assert [item["position"] for item in batch["items"]] == [0, 1, 2]
+    assert [item["status"] for item in batch["items"]] == ["pending"] * 3
+    assert [item["title"] for item in batch["items"]] == [
+        "Album 0",
+        "Album 1",
+        "Album 2",
+    ]
+    assert get_discography_batch("00000000-0000-0000-0000-000000000000") is None
+
+
+def test_create_batch_rejects_second_active_batch_for_same_mbid(pg_db):
+    from crate.db.repositories.soulseek_discography import (
+        ActiveDiscographyBatchExists,
+    )
+
+    first = _create(pg_db, task_id="task-alive")
+    _insert_task("task-alive", "running", task_type="soulseek_discography")
+
+    with pytest.raises(ActiveDiscographyBatchExists) as raised:
+        _create(pg_db)
+    assert raised.value.batch_id == first
+
+    _set_batch(first, status="done")
+    second = _create(pg_db)
+    assert second != first
+
+
+def test_create_batch_rejects_batch_in_review(pg_db):
+    from crate.db.repositories.soulseek_discography import ActiveDiscographyBatchExists
+
+    first = _create(pg_db)
+    _set_batch(first, status="review")
+
+    with pytest.raises(ActiveDiscographyBatchExists) as raised:
+        _create(pg_db)
+    assert raised.value.batch_id == first
+
+
+def test_create_batch_supersedes_batch_whose_task_died(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import ActiveDiscographyBatchExists
+
+    first = _create(pg_db, task_id="task-dead")
+    _insert_task("task-dead", "failed", task_type="soulseek_discography")
+
+    second = _create(pg_db)
+
+    assert second != first
+    assert get_discography_batch(first)["status"] == "interrupted"
+    assert get_discography_batch(second)["status"] == "searching"
+
+    _insert_task("task-pending", "pending", task_type="soulseek_discography")
+    from crate.db.repositories.soulseek_discography import attach_discography_batch_task
+
+    attach_discography_batch_task(second, "task-pending")
+    with pytest.raises(ActiveDiscographyBatchExists) as raised:
+        _create(pg_db)
+    assert raised.value.batch_id == second
+    assert get_discography_batch(second)["status"] == "searching"
+
+
+def test_create_batch_supersedes_batch_without_task_row(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    first = _create(pg_db)  # no task attached
+    _create(pg_db)
+    assert get_discography_batch(first)["status"] == "interrupted"
+
+
+def test_attach_batch_task_points_to_the_latest_task(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import attach_discography_batch_task
+
+    batch_id = _create(pg_db, task_id="task-1")
+    attach_discography_batch_task(batch_id, "task-2")
+    assert get_discography_batch(batch_id)["task_id"] == "task-2"
+
+
+def _prepare_review(batch_id: str) -> list[int]:
+    from crate.db.jobs.soulseek_discography import update_discography_item
+
+    ids = _item_ids(batch_id)
+    candidate = {"username": "peer", "folder": "x"}
+    update_discography_item(ids[0], status="found", candidates=[candidate, candidate])
+    update_discography_item(ids[1], status="doubtful", candidates=[candidate])
+    update_discography_item(ids[2], status="not_found")
+    _set_batch(batch_id, status="review")
+    return ids
+
+
+def test_queue_downloads_skips_unselected_and_moves_batch_to_downloading(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import queue_discography_downloads
+
+    batch_id = _create(pg_db)
+    ids = _prepare_review(batch_id)
+
+    queued = queue_discography_downloads(batch_id, [(ids[0], 1)])
+
+    assert queued == 1
+    batch = get_discography_batch(batch_id)
+    assert batch["status"] == "downloading"
+    assert [item["status"] for item in batch["items"]] == [
+        "queued",
+        "skipped",
+        "skipped",
+    ]
+    assert batch["items"][0]["selected_candidate"] == 1
+
+
+def test_queue_downloads_rejects_batch_not_in_review(pg_db):
+    from crate.db.repositories.soulseek_discography import queue_discography_downloads
+
+    batch_id = _create(pg_db)
+    with pytest.raises(ValueError):
+        queue_discography_downloads(batch_id, [])
+
+
+def test_queue_downloads_rejects_unknown_candidate_index(pg_db):
+    from crate.db.repositories.soulseek_discography import queue_discography_downloads
+
+    batch_id = _create(pg_db)
+    ids = _prepare_review(batch_id)
+
+    with pytest.raises(ValueError):
+        queue_discography_downloads(batch_id, [(ids[1], 5)])
+    with pytest.raises(ValueError):
+        queue_discography_downloads(batch_id, [(ids[2], 0)])
+    assert _statuses(batch_id) == ["found", "doubtful", "not_found"]
+
+
+def test_list_batches_counts_items_by_status(pg_db):
+    from crate.db.queries.soulseek_discography import list_discography_batches
+
+    batch_id = _create(pg_db)
+    _prepare_review(batch_id)
+
+    summaries = list_discography_batches()
+
+    assert len(summaries) == 1
+    assert summaries[0]["id"] == batch_id
+    assert summaries[0]["counts"] == {"found": 1, "doubtful": 1, "not_found": 1}
+
+
+def test_update_item_rejects_unknown_field(pg_db):
+    from crate.db.jobs.soulseek_discography import update_discography_item
+
+    batch_id = _create(pg_db)
+    with pytest.raises(ValueError):
+        update_discography_item(_item_ids(batch_id)[0], batch_id="x")
+
+
+def test_update_item_writes_json_fields(pg_db):
+    from crate.db.jobs.soulseek_discography import update_discography_item
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db)
+    item_id = _item_ids(batch_id)[0]
+    update_discography_item(
+        item_id,
+        status="found",
+        edition_track_counts=[10, 12],
+        candidates=[{"username": "peer"}],
+        search_query_index=2,
+    )
+    item = get_discography_batch(batch_id)["items"][0]
+    assert item["status"] == "found"
+    assert item["edition_track_counts"] == [10, 12]
+    assert item["candidates"] == [{"username": "peer"}]
+    assert item["search_query_index"] == 2
+
+
+def test_get_next_search_item_prefers_the_searching_one(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        get_next_search_item,
+        update_discography_item,
+    )
+
+    batch_id = _create(pg_db)
+    ids = _item_ids(batch_id)
+    assert get_next_search_item(batch_id)["id"] == ids[0]
+    update_discography_item(ids[1], status="searching")
+    assert get_next_search_item(batch_id)["id"] == ids[1]
+    for item_id in ids:
+        update_discography_item(item_id, status="found")
+    assert get_next_search_item(batch_id) is None
+
+
+def test_set_batch_state_keeps_next_search_at_unless_given(pg_db):
+    from datetime import datetime, timezone
+
+    from crate.db.jobs.soulseek_discography import set_discography_batch_state
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db)
+    when = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    set_discography_batch_state(batch_id, next_search_at=when)
+    set_discography_batch_state(batch_id, status="review")
+    batch = get_discography_batch(batch_id)
+    assert batch["status"] == "review"
+    assert batch["next_search_at"] == when
+    set_discography_batch_state(batch_id, next_search_at=None, error="boom")
+    batch = get_discography_batch(batch_id)
+    assert batch["next_search_at"] is None
+    assert batch["error"] == "boom"
+    assert batch["status"] == "review"
+
+
+def test_count_active_manual_download_tasks_ignores_batch_tasks(pg_db):
+    from crate.db.queries.soulseek_discography import count_active_manual_download_tasks
+
+    _insert_task("manual", "pending")
+    _insert_task("batch", "pending", params={"discography_item_id": 7})
+    _insert_task("finished", "completed")
+    _insert_task("other", "pending", task_type="scan")
+
+    assert count_active_manual_download_tasks(["soulseek_download"]) == 1
+    assert count_active_manual_download_tasks({"soulseek_download", "scan"}) == 2
+    assert count_active_manual_download_tasks([]) == 0
+
+
+def test_reconcile_marks_items_failed_when_task_ended_without_result(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        reconcile_discography_downloads,
+        update_discography_item,
+    )
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db, count=2)
+    ids = _item_ids(batch_id)
+    _insert_task("dead", "failed")
+    _insert_task("alive", "running")
+    update_discography_item(ids[0], status="downloading", download_task_id="dead")
+    update_discography_item(ids[1], status="downloading", download_task_id="alive")
+
+    assert reconcile_discography_downloads(batch_id) == 1
+
+    items = get_discography_batch(batch_id)["items"]
+    assert items[0]["status"] == "failed"
+    assert items[0]["error"] == "download task ended without a result"
+    assert items[1]["status"] == "downloading"
+    assert reconcile_discography_downloads(batch_id) == 0
+
+
+def test_reconcile_treats_a_missing_task_row_as_ended(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        reconcile_discography_downloads,
+        update_discography_item,
+    )
+
+    batch_id = _create(pg_db, count=1)
+    update_discography_item(
+        _item_ids(batch_id)[0], status="downloading", download_task_id="gone"
+    )
+    assert reconcile_discography_downloads(batch_id) == 1
+    assert _statuses(batch_id) == ["failed"]
+
+
+def test_reconcile_requeues_downloading_items_without_a_task_after_300_seconds(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        reconcile_discography_downloads,
+        update_discography_item,
+    )
+
+    batch_id = _create(pg_db, count=2)
+    ids = _item_ids(batch_id)
+    update_discography_item(ids[0], status="downloading")
+    update_discography_item(ids[1], status="downloading")
+    _set_item(ids[0], updated_at="2000-01-01T00:00:00+00:00")
+
+    assert reconcile_discography_downloads(batch_id) == 1
+    assert _statuses(batch_id) == ["queued", "downloading"]
+
+
+def test_finish_item_records_result_or_error(pg_db):
+    from crate.db.jobs.soulseek_discography import finish_discography_item
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db, count=2)
+    ids = _item_ids(batch_id)
+    finish_discography_item(ids[0], status="completed", result={"tracks": 10})
+    finish_discography_item(ids[1], status="failed", error="incomplete")
+
+    items = get_discography_batch(batch_id)["items"]
+    assert (items[0]["status"], items[0]["result"]) == ("completed", {"tracks": 10})
+    assert (items[1]["status"], items[1]["error"]) == ("failed", "incomplete")
+
+
+def _queued_batch(
+    pg_db, mbid: str, *, downloading: int = 0, queued: int = 2
+) -> tuple[str, list[int]]:
+    from crate.db.jobs.soulseek_discography import update_discography_item
+
+    batch_id = _create(pg_db, mbid=mbid, count=downloading + queued)
+    ids = _item_ids(batch_id)
+    for index, item_id in enumerate(ids):
+        update_discography_item(
+            item_id,
+            status="downloading" if index < downloading else "queued",
+            selected_candidate=0,
+            **(
+                {"download_task_id": f"t-{mbid[-3:]}-{index}"}
+                if index < downloading
+                else {}
+            ),
+        )
+    _set_batch(batch_id, status="downloading")
+    return batch_id, ids
+
+
+def _params(batch: dict, item: dict) -> tuple[dict, str]:
+    return (
+        {"discography_item_id": item["id"], "batch_id": batch["id"]},
+        f"soulseek-discography-item:{item['id']}",
+    )
+
+
+def test_claim_respects_global_quota_across_batches(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    _queued_batch(
+        pg_db, "22222222-2222-2222-2222-222222222222", downloading=1, queued=1
+    )
+    other, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
+
+    assert (
+        claim_and_enqueue_discography_download(
+            other, quota=1, build_task_params=_params
+        )
+        is None
+    )
+    assert _statuses(other) == ["queued", "queued"]
+
+
+def test_claim_takes_turns_between_batches(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    first, _ = _queued_batch(pg_db, "22222222-2222-2222-2222-222222222222")
+    second, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
+
+    assert claim_and_enqueue_discography_download(
+        first, quota=2, build_task_params=_params
+    )
+    assert (
+        claim_and_enqueue_discography_download(
+            first, quota=3, build_task_params=_params
+        )
+        is None
+    )
+    assert claim_and_enqueue_discography_download(
+        second, quota=3, build_task_params=_params
+    )
+    assert claim_and_enqueue_discography_download(
+        first, quota=3, build_task_params=_params
+    )
+
+
+def test_claim_ignores_turn_of_batch_without_queued_items(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    first, _ = _queued_batch(pg_db, "22222222-2222-2222-2222-222222222222", queued=1)
+    second, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
+
+    assert claim_and_enqueue_discography_download(
+        first, quota=5, build_task_params=_params
+    )
+    assert claim_and_enqueue_discography_download(
+        second, quota=5, build_task_params=_params
+    )
+    assert claim_and_enqueue_discography_download(
+        second, quota=5, build_task_params=_params
+    )
+
+
+def test_claim_returns_none_when_batch_has_nothing_queued(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    batch_id = _create(pg_db, count=1)
+    _set_batch(batch_id, status="downloading")
+    assert (
+        claim_and_enqueue_discography_download(
+            batch_id, quota=3, build_task_params=_params
+        )
+        is None
+    )
+
+
+def test_claim_creates_soulseek_download_task_with_item_params(pg_db, no_dispatch):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id, ids = _queued_batch(pg_db, ARTIST_MBID, queued=2)
+
+    item = claim_and_enqueue_discography_download(
+        batch_id, quota=2, build_task_params=_params
+    )
+
+    assert item["id"] == ids[0]
+    batch = get_discography_batch(batch_id)
+    assert batch["items"][0]["status"] == "downloading"
+    assert batch["items"][1]["status"] == "queued"
+    assert batch["last_dispatched_at"] is not None
+    task_id = batch["items"][0]["download_task_id"]
+    assert task_id == item["download_task_id"]
+    with read_scope() as session:
+        row = session.execute(
+            text("SELECT type, params_json, dedup_key FROM tasks WHERE id = :id"),
+            {"id": task_id},
+        ).one()
+    assert row.type == "soulseek_download"
+    assert row.params_json["discography_item_id"] == ids[0]
+    assert row.dedup_key == f"soulseek-discography-item:{ids[0]}"
+    assert no_dispatch == [("soulseek_download", task_id)]
+
+
+def test_claim_reuses_live_task_with_same_dedup_key(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id, ids = _queued_batch(pg_db, ARTIST_MBID, queued=1)
+    _insert_task("existing", "pending")
+    with transaction_scope() as session:
+        session.execute(
+            text("UPDATE tasks SET dedup_key = :key WHERE id = 'existing'"),
+            {"key": f"soulseek-discography-item:{ids[0]}"},
+        )
+
+    item = claim_and_enqueue_discography_download(
+        batch_id, quota=2, build_task_params=_params
+    )
+
+    assert item["download_task_id"] == "existing"
+    assert get_discography_batch(batch_id)["items"][0]["download_task_id"] == "existing"
