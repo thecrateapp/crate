@@ -506,9 +506,6 @@ def test_artist_release_groups_include_all_primary_and_secondary_types(monkeypat
     calls: list[dict] = []
     monkeypatch.setattr(musicbrainz_ext, "get_cache", lambda _key: None)
     monkeypatch.setattr(musicbrainz_ext, "set_cache", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        musicbrainz_ext, "wait_for_provider_slot", lambda *_args, **_kwargs: None
-    )
 
     def browse_release_groups(**kwargs):
         calls.append(kwargs)

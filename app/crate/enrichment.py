@@ -48,7 +48,6 @@ _SOURCE_TTLS_SECONDS = {
 _PROVIDER_MIN_INTERVAL_SECONDS = {
     "lastfm": 0.25,
     "spotify": 0.15,
-    "musicbrainz": 1.1,
     "setlist": 1.0,
     "fanart": 1.0,
     "discogs": 1.0,

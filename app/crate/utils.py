@@ -19,10 +19,10 @@ COVER_NAMES = [
 
 
 def init_musicbrainz():
-    """Set MusicBrainz user agent once."""
-    import musicbrainzngs
+    """Configure the shared MusicBrainz client once."""
+    from crate.musicbrainz_client import configure_musicbrainz
 
-    musicbrainzngs.set_useragent("crate", "1.0", "https://github.com/crate")
+    configure_musicbrainz()
 
 
 def normalize_key(name: str) -> str:

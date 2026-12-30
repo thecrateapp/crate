@@ -32,6 +32,7 @@ from crate.db.repositories.library import (
     get_library_artists,
     get_library_tracks,
 )
+from crate.musicbrainz_client import MusicBrainzUnavailable, is_musicbrainz_unavailable
 from crate.provider_rate_limits import wait_for_provider_slot
 from crate.release_dates import normalize_release_date
 from crate.release_track_matching import match_release_track
@@ -178,7 +179,6 @@ def _find_best_album_release(
 
     from crate.matcher import _get_release_detail, _score_match, _search_musicbrainz
 
-    wait_for_provider_slot("musicbrainz", 1.1)
     expected_group = local_info.get("expected_release_group_id")
     if expected_group:
         try:
@@ -201,7 +201,6 @@ def _find_best_album_release(
     best_release = None
     best_score = 0
     for candidate in candidates[:max_candidates]:
-        wait_for_provider_slot("musicbrainz", 1.1)
         release = _get_release_detail(candidate["mbid"])
         if not release:
             continue
@@ -824,7 +823,6 @@ def _match_album_mbids(
         if existing_mbid and existing_mbid.strip():
             from crate.matcher import _get_release_detail
 
-            wait_for_provider_slot("musicbrainz", 1.1)
             existing_release = _get_release_detail(existing_mbid.strip())
             if not existing_release:
                 failed += 1
@@ -1144,9 +1142,13 @@ def _process_new_content_album_mbids(
     try:
         exts = DEFAULT_AUDIO_EXTENSIONS
         mbid_count = 0
+        deferred = False
         for album in albums:
             if album_folder and album["name"] != album_folder:
                 continue
+            if is_musicbrainz_unavailable():
+                deferred = True
+                break
             existing_mbid = album.get("musicbrainz_albumid")
             if (
                 existing_mbid
@@ -1160,7 +1162,6 @@ def _process_new_content_album_mbids(
             if existing_mbid and existing_mbid.strip():
                 from crate.matcher import _get_release_detail
 
-                wait_for_provider_slot("musicbrainz", 1.1)
                 existing_release = _get_release_detail(existing_mbid.strip())
                 if not existing_release:
                     continue
@@ -1199,7 +1200,18 @@ def _process_new_content_album_mbids(
                 )
                 mbid_count += 1
 
-        result["steps"]["album_mbid"] = mbid_count
+        result["steps"]["album_mbid"] = "deferred" if deferred else mbid_count
+        if deferred:
+            log.info(
+                "Album MBID lookup for %s deferred: MusicBrainz is unavailable",
+                artist_name,
+            )
+    except MusicBrainzUnavailable:
+        log.info(
+            "Album MBID lookup for %s deferred: MusicBrainz is unavailable",
+            artist_name,
+        )
+        result["steps"]["album_mbid"] = "deferred"
     except Exception:
         log.warning("Album MBID lookup failed", exc_info=True)
         result["steps"]["album_mbid"] = "failed"
@@ -1768,8 +1780,9 @@ def _fetch_completeness_musicbrainz(mbid: str, artist_name: str) -> dict | None:
     """Fetch the paginated album release groups for one artist."""
     import musicbrainzngs
 
-    musicbrainzngs.set_useragent("crate", "1.0", "https://github.com/crate")
-    wait_for_provider_slot("musicbrainz", 1.1)
+    from crate.musicbrainz_client import configure_musicbrainz
+
+    configure_musicbrainz()
     mb_artist = musicbrainzngs.get_artist_by_id(mbid)["artist"]
     mb_name = mb_artist.get("name", "")
     from thefuzz import fuzz
@@ -1783,7 +1796,6 @@ def _fetch_completeness_musicbrainz(mbid: str, artist_name: str) -> dict | None:
     offset = 0
     complete = False
     for _page in range(COMPLETENESS_MAX_MUSICBRAINZ_PAGES):
-        wait_for_provider_slot("musicbrainz", 1.1)
         response = musicbrainzngs.browse_release_groups(
             artist=mbid,
             release_type=["album"],

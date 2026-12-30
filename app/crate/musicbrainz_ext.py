@@ -3,11 +3,12 @@ import logging
 import musicbrainzngs
 
 from crate.db.cache_store import get_cache, set_cache
-from crate.provider_rate_limits import wait_for_provider_slot
 
 log = logging.getLogger(__name__)
 
-musicbrainzngs.set_useragent("crate", "1.0", "https://github.com/thecrateapp/crate")
+from crate.musicbrainz_client import configure_musicbrainz  # noqa: E402
+
+configure_musicbrainz()
 
 
 def _search_mbid(name: str) -> str | None:
@@ -109,7 +110,6 @@ def get_artist_releases(mbid: str) -> list[dict]:
         while page < max_pages:
             page += 1
             try:
-                wait_for_provider_slot("musicbrainz", 1.1)
                 result = musicbrainzngs.browse_release_groups(
                     artist=mbid,
                     limit=100,
