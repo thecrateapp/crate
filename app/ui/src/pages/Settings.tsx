@@ -355,12 +355,7 @@ function PanelCard({
 // ── Sidebar nav ────────────────────────────────────────────────
 
 type SettingsSection =
-  | "general"
-  | "downloads"
-  | "schedules"
-  | "enrichment"
-  | "storage"
-  | "audit";
+  "general" | "downloads" | "schedules" | "enrichment" | "storage" | "audit";
 
 const NAV_ITEMS: {
   id: SettingsSection;
