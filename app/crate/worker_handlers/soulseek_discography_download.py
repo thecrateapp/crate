@@ -252,15 +252,28 @@ def set_aside_incomplete_download(
     return str(target)
 
 
-def restore_replaced_files(replaced: list[dict]) -> int:
+def restore_replaced_files(
+    replaced: list[dict], set_aside_dir: str | None = None
+) -> int:
     """Put displaced originals back at their paths; returns how many failed.
 
-    Call after the new files were moved aside, so the paths are free.
+    Call after the new files were moved aside, so the paths are free. Entries
+    are undone in reverse order. Only the first displacement of a path holds the
+    file that was there before the import; later ones hold files this import
+    installed (e.g. ``CD1/01.flac`` overwritten by ``CD2/01.flac``), which go to
+    ``set_aside_dir`` instead of back into the library.
     """
+    first_for_path: dict[str, int] = {}
+    for index, entry in enumerate(replaced):
+        first_for_path.setdefault(str(entry.get("original")), index)
     failures = 0
-    for entry in replaced:
+    for index in reversed(range(len(replaced))):
+        entry = replaced[index]
         try:
-            os.replace(entry["trashed"], entry["original"])
+            if first_for_path[str(entry.get("original"))] == index:
+                os.replace(entry["trashed"], entry["original"])
+            elif set_aside_dir:
+                _move_aside(Path(entry["trashed"]), Path(set_aside_dir))
         except Exception:
             failures += 1
             log.warning(
@@ -577,7 +590,12 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     moved = int(str(moved_info.get("moved") or 0))
     artist = str(moved_info.get("artist") or artist)
     installed_audio = [str(p) for p in moved_info.get("installed_audio") or []]
-    if len(installed_audio) < required:
+    # Two files installed to one path (e.g. CD1/01.flac and CD2/01.flac in an
+    # unmanaged library) overwrite each other: count paths, not installs, and
+    # treat any collision as an incomplete album.
+    unique_audio = list(dict.fromkeys(installed_audio))
+    collided = len(unique_audio) != len(installed_audio)
+    if collided or len(unique_audio) < required:
         # Roll the import back: a partial album must not stay in the library
         # where the watcher could pick it up.
         return _finish_incomplete(
@@ -585,13 +603,13 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             task_id,
             config,
             completed_files,
-            found=len(installed_audio),
+            found=len(unique_audio),
             required=required,
             artist=artist,
             album=album,
             batch_id=batch_id,
             moved=moved,
-            installed_paths=installed_audio
+            installed_paths=unique_audio
             + [str(p) for p in moved_info.get("installed_other") or []],
             replaced=list(moved_info.get("replaced") or []),
             album_dir=str(moved_info.get("path") or ""),
@@ -679,7 +697,7 @@ def _finish_incomplete(
         installed_paths=installed_paths,
     )
     # The new files are out of the way; now put the displaced originals back.
-    restore_failures = restore_replaced_files(replaced or [])
+    restore_failures = restore_replaced_files(replaced or [], set_aside)
     if album_dir:
         try:
             Path(album_dir).rmdir()  # only succeeds when the rollback emptied it

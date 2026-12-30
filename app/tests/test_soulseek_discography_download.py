@@ -919,3 +919,140 @@ def test_exception_after_alternate_search_cancels_alternate_transfers(env, monke
 
     assert [r["id"] for r in env.cancelled_transfers] == ["u9-Album-03.flac"]
     assert env.finished[0]["status"] == "failed"
+
+
+# --- colliding installs and restore order -------------------------------------
+
+
+def test_reverse_restore_keeps_original_after_two_installs_to_one_dest(tmp_path):
+    from crate.storage_import import ManagedTrackPlacement, install_managed_track
+
+    lib = tmp_path / "lib"
+    album = lib / "Artist" / "Album"
+    album.mkdir(parents=True)
+    dest = album / "01.flac"
+    dest.write_bytes(b"ORIGINAL")
+    (tmp_path / "CD1").mkdir()
+    (tmp_path / "CD2").mkdir()
+    cd1 = tmp_path / "CD1" / "01.flac"
+    cd2 = tmp_path / "CD2" / "01.flac"
+    cd1.write_bytes(b"NEW1")
+    cd2.write_bytes(b"NEW2")
+    replaced = []
+    for src in (cd1, cd2):
+        for original, trashed in install_managed_track(
+            src, ManagedTrackPlacement(dest), library_root=lib
+        ):
+            replaced.append(
+                {"dest": str(dest), "original": str(original), "trashed": str(trashed)}
+            )
+    assert len(replaced) == 2
+    aside = tmp_path / "aside"
+    aside.mkdir()
+    dest.replace(aside / "01.flac")  # rollback moves the new file aside first
+
+    assert mod.restore_replaced_files(replaced, str(aside)) == 0
+
+    assert dest.read_bytes() == b"ORIGINAL"
+    kept = sorted(p.read_bytes() for p in aside.iterdir())
+    assert kept == [b"NEW1", b"NEW2"]  # the overwritten new file is set aside
+
+
+def _real_move_unmanaged(env, monkeypatch, fail_name: str | None = None):
+    from crate.worker_handlers import acquisition
+
+    real_install = acquisition.install_managed_track
+
+    def install(found, placement, library_root):
+        if found.name == fail_name:
+            raise OSError("disk error")
+        return real_install(found, placement, library_root=library_root)
+
+    monkeypatch.setattr(acquisition, "install_managed_track", install)
+    monkeypatch.setattr(acquisition, "read_tags", lambda path: {})
+    monkeypatch.setattr(
+        acquisition,
+        "resolve_import_album_target",
+        lambda lib, artist, album: (None, Path(lib) / artist / album, False),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_move_soulseek_completed_files",
+        acquisition._move_soulseek_completed_files,
+    )
+
+
+def test_multidisc_basename_collision_is_never_counted_twice(env, monkeypatch):
+    existing = _setup_existing_track(env)
+    _real_move_unmanaged(env, monkeypatch)
+    names = ["CD1\\01.flac", "CD2\\01.flac"]
+    cand = {
+        "username": "u1",
+        "folder": "u1\\Album",
+        "files": [{"filename": f"@@u1\\Album\\{n}", "size": 1} for n in names],
+        "file_count": 2,
+        "expected_track_count": 2,
+    }
+
+    def row(name):
+        disc, base = name.split("\\")
+        return {
+            "id": f"u1-{name}",
+            "username": "u1",
+            "directory": f"@@u1\\Album\\{disc}",
+            "filename": base,
+            "fullPath": f"@@u1\\Album\\{name}",
+            "size": 1,
+            "state": DONE,
+        }
+
+    env.listing = lambda: [row(n) for n in names]
+    completed = [row(n) for n in names]
+    mod.soulseek.get_downloads()  # materialise files to check the pre-move gate
+    assert mod._count_on_disk_audio(env.downloads_root, completed) == 2
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    assert env.synced == []
+    assert env.completed_events == []
+    assert existing.read_bytes() == b"ORIGINAL"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert len([p for p in target.iterdir() if p.suffix == ".flac"]) == 2
+
+
+def test_rollback_restores_a_replaced_copy_with_another_name(env, monkeypatch):
+    from crate.storage_import import ManagedTrackPlacement
+    from crate.worker_handlers import acquisition
+
+    library_album = Path(env.config["library_path"]) / "Artist" / "Album"
+    library_album.mkdir(parents=True)
+    old_copy = library_album / "01.mp3"
+    old_copy.write_bytes(b"ORIGINAL")
+    _real_move_unmanaged(env, monkeypatch, fail_name="02.flac")
+    monkeypatch.setattr(
+        acquisition,
+        "resolve_import_album_target",
+        lambda lib, artist, album: (None, Path(lib) / artist / album, True),
+    )
+    monkeypatch.setattr(
+        acquisition,
+        "resolve_managed_track_destination",
+        lambda found, target_dir, **kw: ManagedTrackPlacement(
+            dest=target_dir / found.name,
+            replaces=target_dir / "01.mp3" if found.name == "01.flac" else None,
+        ),
+    )
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    assert old_copy.read_bytes() == b"ORIGINAL"
+    assert not (library_album / "01.flac").exists()
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert (target / "01.flac").is_file()
