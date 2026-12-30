@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _MBID_PATTERN = (
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -108,6 +108,19 @@ class DiscographyItemResponse(BaseModel):
     result: dict[str, Any] | None = None
     error: str | None = None
     updated_at: datetime | None = None
+
+    @field_validator("candidates", mode="before")
+    @classmethod
+    def _drop_candidate_files(cls, value: Any) -> Any:
+        # The stored file lists feed the download worker; the admin never reads them.
+        if not isinstance(value, list):
+            return value
+        return [
+            {key: field for key, field in candidate.items() if key != "files"}
+            if isinstance(candidate, dict)
+            else candidate
+            for candidate in value
+        ]
 
 
 class DiscographyBatchSummaryResponse(BaseModel):

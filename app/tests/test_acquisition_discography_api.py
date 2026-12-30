@@ -424,6 +424,42 @@ def test_list_and_get_batches(test_app, monkeypatch):
     assert test_app.get("/api/acquisition/discography/not-a-uuid").status_code == 404
 
 
+def test_get_batch_omits_candidate_files(test_app, monkeypatch):
+    candidate = {
+        "username": "peer-a",
+        "folder": "Music\\Artist\\Album",
+        "files": [{"filename": "01.flac", "size": 1}],
+        "audio_count": 1,
+        "expected_track_count": 1,
+        "quality": "FLAC 16/44",
+        "quality_rank": 2,
+        "track_match": "exact",
+        "name_match": "exact",
+        "free_slot": True,
+        "speed": 10,
+    }
+    item = {
+        "id": 1,
+        "batch_id": BATCH_ID,
+        "position": 0,
+        "release_group_mbid": "rg-1",
+        "title": "Album",
+        "status": "found",
+        "candidates": [candidate],
+    }
+    stored = _batch(items=[item])
+    monkeypatch.setattr(f"{API}.get_discography_batch", lambda batch_id: stored)
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
+
+    assert resp.status_code == 200
+    (sent,) = resp.json()["items"][0]["candidates"]
+    assert "files" not in sent
+    assert sent == {key: value for key, value in candidate.items() if key != "files"}
+    # The stored candidate keeps its files: the download worker needs them.
+    assert stored["items"][0]["candidates"][0]["files"] == candidate["files"]
+
+
 @pytest.fixture
 def batch_state(monkeypatch):
     state = {"status": "review"}
