@@ -12,7 +12,9 @@ from crate.scanners.base import BaseScanner
 
 log = logging.getLogger(__name__)
 
-musicbrainzngs.set_useragent("crate-librarian", "0.1", "https://github.com/crate")
+from crate.musicbrainz_client import configure_musicbrainz  # noqa: E402
+
+configure_musicbrainz()
 
 # Rate-limit semaphore: allows overlapping waits but max 1 req/sec
 _mb_semaphore = threading.Semaphore(1)

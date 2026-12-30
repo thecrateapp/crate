@@ -21,6 +21,7 @@ import dramatiq
 
 # Broker must be imported before actor registration
 import crate.broker  # noqa: F401
+import crate.musicbrainz_client  # noqa: F401  (shared MusicBrainz limiter per process)
 from crate.ai.queues import AI_QUEUES
 from crate.ai.requeue import (
     AI_CALL_DEADLINE_MARGIN_SECONDS,
