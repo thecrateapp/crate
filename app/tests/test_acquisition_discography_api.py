@@ -1,0 +1,538 @@
+"""Admin API for Soulseek discography batches."""
+
+from contextlib import contextmanager
+
+import pytest
+
+from crate.musicbrainz_client import MusicBrainzUnavailable
+
+ARTIST_MBID = "11111111-1111-1111-1111-111111111111"
+BATCH_ID = "22222222-2222-2222-2222-222222222222"
+REPO = "crate.db.repositories.soulseek_discography"
+API = "crate.api.acquisition_discography"
+
+
+def _group(index: int, **overrides) -> dict:
+    return {
+        "release_group_mbid": f"rg-{index}",
+        "title": f"MB Title {index}",
+        "primary_type": "Album",
+        "secondary_types": [],
+        "first_release_date": f"199{index % 10}-01-01",
+        "year": f"199{index % 10}",
+        "in_library": False,
+        "local_album_id": None,
+        "local_quality": None,
+        "default_selected": True,
+        **overrides,
+    }
+
+
+def _view(groups: list[dict]) -> dict:
+    return {
+        "artist_mbid": ARTIST_MBID,
+        "artist_name": "Artist",
+        "local_artist_name": None,
+        "release_groups": groups,
+    }
+
+
+def _batch(status: str = "review", **overrides) -> dict:
+    return {
+        "id": BATCH_ID,
+        "artist_name": "Artist",
+        "artist_mbid": ARTIST_MBID,
+        "library_artist_id": None,
+        "status": status,
+        "task_id": "task-1",
+        "created_by": 1,
+        "next_search_at": None,
+        "last_dispatched_at": None,
+        "error": None,
+        "created_at": None,
+        "updated_at": None,
+        "items": [],
+        **overrides,
+    }
+
+
+class _Session:
+    """Stand-in transaction: records commit/rollback and is handed to every write."""
+
+    def __init__(self) -> None:
+        self.committed = False
+        self.rolled_back = False
+
+
+@pytest.fixture
+def fake_tx(monkeypatch):
+    session = _Session()
+
+    @contextmanager
+    def _scope():
+        try:
+            yield session
+        except BaseException:
+            session.rolled_back = True
+            raise
+        else:
+            session.committed = True
+
+    monkeypatch.setattr(f"{REPO}.transaction_scope", _scope)
+    return session
+
+
+@pytest.fixture
+def create_body():
+    return {
+        "artist_mbid": ARTIST_MBID,
+        "artist_name": "Artist",
+        "library_artist_id": 7,
+        "items": [
+            {"release_group_mbid": "rg-1", "upgrade": False},
+            {"release_group_mbid": "rg-2", "upgrade": True},
+        ],
+    }
+
+
+def test_search_musicbrainz_artists_returns_candidates(test_app, monkeypatch):
+    seen = {}
+
+    def _search(name, *, limit=10):
+        seen.update(name=name, limit=limit)
+        return [
+            {
+                "mbid": ARTIST_MBID,
+                "name": "Artist",
+                "disambiguation": "",
+                "country": "ES",
+                "begin": "1990",
+                "end": "",
+                "score": 100,
+            }
+        ]
+
+    monkeypatch.setattr(f"{API}.search_artists", _search)
+    resp = test_app.get("/api/acquisition/musicbrainz/artists?q=Artist&limit=5")
+
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["mbid"] == ARTIST_MBID
+    assert seen == {"name": "Artist", "limit": 5}
+    assert test_app.get("/api/acquisition/musicbrainz/artists?q=a").status_code == 422
+    assert (
+        test_app.get("/api/acquisition/musicbrainz/artists?q=ab&limit=26").status_code
+        == 422
+    )
+
+
+def test_search_musicbrainz_artists_returns_503_when_unavailable(test_app, monkeypatch):
+    def _boom(name, *, limit=10):
+        raise MusicBrainzUnavailable("down")
+
+    monkeypatch.setattr(f"{API}.search_artists", _boom)
+    resp = test_app.get("/api/acquisition/musicbrainz/artists?q=Artist")
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "MusicBrainz is not responding"
+
+
+def test_discography_returns_503_when_musicbrainz_unavailable(test_app, monkeypatch):
+    def _boom(mbid, *, artist_name):
+        raise MusicBrainzUnavailable("down")
+
+    monkeypatch.setattr(f"{API}.build_discography_view", _boom)
+    resp = test_app.get(
+        f"/api/acquisition/musicbrainz/artists/{ARTIST_MBID}/discography"
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "MusicBrainz is not responding"
+
+
+def test_discography_returns_view_and_never_caches_an_empty_one(test_app, monkeypatch):
+    views = iter([_view([_group(1)]), _view([])])
+    monkeypatch.setattr(
+        f"{API}.build_discography_view", lambda mbid, *, artist_name: next(views)
+    )
+    url = f"/api/acquisition/musicbrainz/artists/{ARTIST_MBID}/discography?artist_name=Artist"
+
+    full = test_app.get(url)
+    empty = test_app.get(url)
+
+    assert full.status_code == 200
+    assert full.json()["release_groups"][0]["title"] == "MB Title 1"
+    assert "no-store" not in full.headers.get("cache-control", "")
+    assert empty.status_code == 200
+    assert empty.json()["release_groups"] == []
+    assert empty.headers["cache-control"] == "no-store"
+
+
+def test_set_artist_mbid_never_overwrites(test_app, monkeypatch):
+    monkeypatch.setattr(
+        f"{API}.get_library_artist_by_id",
+        lambda artist_id: {"id": artist_id, "mbid": "existing-mbid"},
+    )
+    monkeypatch.setattr(
+        f"{API}.set_artist_mbid_if_missing", lambda artist_id, mbid: False
+    )
+    resp = test_app.put(
+        "/api/acquisition/discography/artists/5/mbid", json={"mbid": ARTIST_MBID}
+    )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"saved": False, "mbid": "existing-mbid"}
+
+
+def test_set_artist_mbid_returns_404_for_unknown_artist(test_app, monkeypatch):
+    monkeypatch.setattr(f"{API}.get_library_artist_by_id", lambda artist_id: None)
+    resp = test_app.put(
+        "/api/acquisition/discography/artists/5/mbid", json={"mbid": ARTIST_MBID}
+    )
+    assert resp.status_code == 404
+
+
+@pytest.fixture
+def create_stubs(monkeypatch, fake_tx):
+    """Patch the batch/task writes and record every call with its session."""
+    calls: dict[str, list] = {"batch": [], "task": [], "attach": []}
+
+    def _create_batch(**kwargs):
+        calls["batch"].append(kwargs)
+        return BATCH_ID
+
+    def _create_task(task_type, params=None, dedup_key="", **kwargs):
+        calls["task"].append(
+            {"type": task_type, "params": params, "dedup_key": dedup_key, **kwargs}
+        )
+        return "task-new"
+
+    def _attach(batch_id, task_id, *, session=None):
+        calls["attach"].append(
+            {"batch_id": batch_id, "task_id": task_id, "session": session}
+        )
+
+    monkeypatch.setattr(f"{REPO}.create_discography_batch", _create_batch)
+    monkeypatch.setattr(f"{REPO}.create_task_dedup", _create_task)
+    monkeypatch.setattr(f"{REPO}.attach_discography_batch_task", _attach)
+    monkeypatch.setattr(f"{API}.get_setting", lambda key, default=None: default)
+    monkeypatch.setattr(
+        f"{API}.build_discography_view",
+        lambda mbid, *, artist_name: _view(
+            [_group(1), _group(2, in_library=True, local_album_id=9)]
+        ),
+    )
+    return calls
+
+
+def test_create_batch_enqueues_discography_task(test_app, create_stubs, create_body):
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 200
+    assert resp.json() == {"batch_id": BATCH_ID, "task_id": "task-new"}
+    (task,) = create_stubs["task"]
+    assert task["type"] == "soulseek_discography"
+    assert task["params"] == {"batch_id": BATCH_ID}
+    assert task["dedup_key"] == f"soulseek_discography:{BATCH_ID}"
+    assert create_stubs["attach"][0]["task_id"] == "task-new"
+
+
+def test_create_batch_attaches_task_in_same_transaction(
+    test_app, create_stubs, create_body, fake_tx
+):
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 200
+    assert create_stubs["batch"][0]["session"] is fake_tx
+    assert create_stubs["task"][0]["session"] is fake_tx
+    assert create_stubs["attach"][0]["session"] is fake_tx
+    assert fake_tx.committed and not fake_tx.rolled_back
+
+
+def test_create_batch_rolls_back_when_the_task_cannot_be_created(
+    test_app, create_stubs, create_body, fake_tx, monkeypatch
+):
+    def _boom(*args, **kwargs):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(f"{REPO}.create_task_dedup", _boom)
+    client_error = None
+    try:
+        test_app.post("/api/acquisition/discography", json=create_body)
+    except RuntimeError as exc:
+        client_error = exc
+
+    assert client_error is not None
+    assert fake_tx.rolled_back and not fake_tx.committed
+    assert create_stubs["attach"] == []
+
+
+def test_create_batch_rejects_more_albums_than_setting(
+    test_app, create_stubs, create_body, monkeypatch
+):
+    monkeypatch.setattr(f"{API}.get_setting", lambda key, default=None: default)
+    create_body["items"] = [
+        {"release_group_mbid": f"rg-{n}", "upgrade": False} for n in range(51)
+    ]
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 422
+    assert create_stubs["batch"] == []
+
+
+def test_create_batch_rejects_zero_albums(test_app, create_stubs, create_body):
+    create_body["items"] = []
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 422
+    assert create_stubs["batch"] == []
+
+
+def test_create_batch_rejects_albums_missing_from_musicbrainz(
+    test_app, create_stubs, create_body
+):
+    create_body["items"] = [{"release_group_mbid": "rg-404", "upgrade": False}]
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 422
+    assert create_stubs["batch"] == []
+
+
+def test_create_batch_returns_503_when_musicbrainz_unavailable(
+    test_app, create_stubs, create_body, monkeypatch
+):
+    def _boom(mbid, *, artist_name):
+        raise MusicBrainzUnavailable("down")
+
+    monkeypatch.setattr(f"{API}.build_discography_view", _boom)
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 503
+    assert create_stubs["batch"] == []
+
+
+def test_create_batch_returns_409_for_active_batch_of_same_artist(
+    test_app, create_stubs, create_body, monkeypatch
+):
+    from crate.db.repositories.soulseek_discography import ActiveDiscographyBatchExists
+
+    def _exists(**kwargs):
+        raise ActiveDiscographyBatchExists("existing-batch")
+
+    monkeypatch.setattr(f"{REPO}.create_discography_batch", _exists)
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 409
+    assert resp.json()["batch_id"] == "existing-batch"
+    assert create_stubs["task"] == []
+
+
+def test_create_batch_ignores_client_titles(test_app, create_stubs, create_body):
+    create_body["items"][0]["title"] = "Client supplied title"
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 200
+    items = create_stubs["batch"][0]["items"]
+    assert [item["title"] for item in items] == ["MB Title 1", "MB Title 2"]
+    assert items[1]["local_album_id"] == 9
+    assert items[1]["upgrade"] is True
+    assert create_stubs["batch"][0]["library_artist_id"] == 7
+    assert create_stubs["batch"][0]["created_by"] == 1
+
+
+def test_list_and_get_batches(test_app, monkeypatch):
+    monkeypatch.setattr(
+        f"{API}.list_discography_batches",
+        lambda *, limit=20: [{**_batch(), "counts": {"found": 2}}],
+    )
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch() if batch_id == BATCH_ID else None,
+    )
+
+    listed = test_app.get("/api/acquisition/discography?limit=5")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["counts"] == {"found": 2}
+    assert test_app.get("/api/acquisition/discography?limit=101").status_code == 422
+    assert test_app.get(f"/api/acquisition/discography/{BATCH_ID}").status_code == 200
+    assert (
+        test_app.get(
+            "/api/acquisition/discography/33333333-3333-3333-3333-333333333333"
+        ).status_code
+        == 404
+    )
+    assert test_app.get("/api/acquisition/discography/not-a-uuid").status_code == 404
+
+
+@pytest.fixture
+def batch_state(monkeypatch):
+    state = {"status": "review"}
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch", lambda batch_id: _batch(state["status"])
+    )
+    return state
+
+
+def test_download_requires_batch_in_review(test_app, batch_state, create_stubs):
+    batch_state["status"] = "downloading"
+    resp = test_app.post(
+        f"/api/acquisition/discography/{BATCH_ID}/download",
+        json={"selections": [{"item_id": 1, "candidate_index": 0}]},
+    )
+    assert resp.status_code == 409
+    assert create_stubs["task"] == []
+
+
+def test_download_attaches_new_task_to_batch(
+    test_app, batch_state, create_stubs, fake_tx, monkeypatch
+):
+    queued = {}
+
+    def _queue(batch_id, selections, *, session=None):
+        queued.update(batch_id=batch_id, selections=selections, session=session)
+        return len(selections)
+
+    monkeypatch.setattr(f"{REPO}.queue_discography_downloads", _queue)
+    resp = test_app.post(
+        f"/api/acquisition/discography/{BATCH_ID}/download",
+        json={"selections": [{"item_id": 4, "candidate_index": 1}]},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["task_id"] == "task-new"
+    assert queued["selections"] == [(4, 1)]
+    assert queued["session"] is fake_tx
+    assert create_stubs["task"][0]["type"] == "soulseek_discography"
+    assert create_stubs["task"][0]["session"] is fake_tx
+    assert create_stubs["attach"] == [
+        {"batch_id": BATCH_ID, "task_id": "task-new", "session": fake_tx}
+    ]
+
+
+def test_download_returns_422_for_invalid_selection(
+    test_app, batch_state, create_stubs, monkeypatch
+):
+    def _queue(batch_id, selections, *, session=None):
+        raise ValueError("item 4 has no candidate 9")
+
+    monkeypatch.setattr(f"{REPO}.queue_discography_downloads", _queue)
+    resp = test_app.post(
+        f"/api/acquisition/discography/{BATCH_ID}/download",
+        json={"selections": [{"item_id": 4, "candidate_index": 9}]},
+    )
+    assert resp.status_code == 422
+    assert create_stubs["attach"] == []
+
+
+@pytest.fixture
+def locked_status(monkeypatch):
+    """Patch the batch row lock used by resume."""
+    state = {"status": "downloading"}
+
+    class _Row:
+        task_id = "old-task"
+
+        @property
+        def status(self):
+            return state["status"]
+
+    monkeypatch.setattr(f"{REPO}._lock_batch", lambda session, batch_id: _Row())
+    return state
+
+
+def test_resume_requeues_driver_task(
+    test_app, batch_state, create_stubs, fake_tx, locked_status
+):
+    resp = test_app.post(f"/api/acquisition/discography/{BATCH_ID}/resume")
+
+    assert resp.status_code == 200
+    assert resp.json()["task_id"] == "task-new"
+    assert create_stubs["task"][0]["type"] == "soulseek_discography"
+    assert create_stubs["task"][0]["dedup_key"] == f"soulseek_discography:{BATCH_ID}"
+    assert create_stubs["attach"] == [
+        {"batch_id": BATCH_ID, "task_id": "task-new", "session": fake_tx}
+    ]
+
+    locked_status["status"] = "done"
+    create_stubs["task"].clear()
+    done = test_app.post(f"/api/acquisition/discography/{BATCH_ID}/resume")
+    assert done.status_code == 409
+    assert create_stubs["task"] == []
+
+
+def test_resume_returns_live_task_id_when_deduplicated(
+    test_app, batch_state, create_stubs, locked_status, monkeypatch
+):
+    monkeypatch.setattr(f"{REPO}.create_task_dedup", lambda *a, **k: None)
+    monkeypatch.setattr(
+        f"{REPO}.find_active_task_by_type_params",
+        lambda task_type, params=None, *, dedup_key="": "live-task",
+    )
+    resp = test_app.post(f"/api/acquisition/discography/{BATCH_ID}/resume")
+
+    assert resp.status_code == 200
+    assert resp.json()["task_id"] == "live-task"
+    assert resp.json()["deduplicated"] is True
+    assert create_stubs["attach"][0]["task_id"] == "live-task"
+
+
+def test_cancel_route_returns_the_cancelled_batch(test_app, monkeypatch):
+    state = {"status": "downloading"}
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch", lambda batch_id: _batch(state["status"])
+    )
+
+    def _cancel(batch_id, *, actor_user_id=None):
+        state["status"] = "cancelled"
+        return {"released": 0, "skipped": 0}
+
+    monkeypatch.setattr(f"{API}.cancel_discography_batch", _cancel)
+    resp = test_app.post(f"/api/acquisition/discography/{BATCH_ID}/cancel")
+
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "cancelled"
+
+
+def test_cancel_route_returns_409_for_finished_batch(test_app, monkeypatch):
+    from crate.db.repositories.soulseek_discography import DiscographyBatchConflict
+
+    monkeypatch.setattr(f"{API}.get_discography_batch", lambda batch_id: _batch("done"))
+
+    def _cancel(batch_id, *, actor_user_id=None):
+        raise DiscographyBatchConflict("done")
+
+    monkeypatch.setattr(f"{API}.cancel_discography_batch", _cancel)
+    assert (
+        test_app.post(f"/api/acquisition/discography/{BATCH_ID}/cancel").status_code
+        == 409
+    )
+
+
+def test_discography_routes_require_acquisition_capability(test_app, monkeypatch):
+    async def _resolve(self, request):
+        return {"id": 9, "role": "user", "username": "fan", "email": "fan@x"}
+
+    monkeypatch.setattr("crate.api.auth.AuthMiddleware.resolve_user", _resolve)
+    base = "/api/acquisition"
+    checks = [
+        ("get", f"{base}/musicbrainz/artists?q=ab", None),
+        ("get", f"{base}/musicbrainz/artists/{ARTIST_MBID}/discography", None),
+        ("put", f"{base}/discography/artists/5/mbid", {"mbid": ARTIST_MBID}),
+        (
+            "post",
+            f"{base}/discography",
+            {
+                "artist_mbid": ARTIST_MBID,
+                "artist_name": "A",
+                "items": [{"release_group_mbid": "rg-1"}],
+            },
+        ),
+        ("get", f"{base}/discography", None),
+        ("get", f"{base}/discography/{BATCH_ID}", None),
+        ("post", f"{base}/discography/{BATCH_ID}/download", {"selections": []}),
+        ("post", f"{base}/discography/{BATCH_ID}/resume", None),
+        ("post", f"{base}/discography/{BATCH_ID}/cancel", None),
+    ]
+    for method, url, body in checks:
+        kwargs = {"json": body} if body is not None else {}
+        resp = getattr(test_app, method)(url, **kwargs)
+        assert resp.status_code == 403, (method, url)

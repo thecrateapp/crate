@@ -509,6 +509,9 @@ def create_app() -> FastAPI:
     from crate.api.tidal import router as tidal_router
     from crate.api.bandcamp import router as bandcamp_router
     from crate.api.acquisition import router as acquisition_router
+    from crate.api.acquisition_discography import (
+        router as acquisition_discography_router,
+    )
     from crate.api.me import router as me_router
     from crate.api.me_account import router as me_account_router
     from crate.api.me_facets import router as me_facets_router
@@ -594,6 +597,7 @@ def create_app() -> FastAPI:
     app.include_router(tidal_router)
     app.include_router(bandcamp_router)
     app.include_router(acquisition_router)
+    app.include_router(acquisition_discography_router)
     app.include_router(enrichment_router)
     app.include_router(analytics_router)
     app.include_router(artwork_router)

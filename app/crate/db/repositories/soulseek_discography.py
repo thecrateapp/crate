@@ -8,13 +8,42 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from crate.db.tx import optional_scope
+from crate.acquisition_tasks import discography_batch_dedup_key
+from crate.agent_diagnostics import DiagnosticError
+from crate.db.repositories.task_control import request_cancellation
+from crate.db.repositories.tasks import (
+    create_task_dedup,
+    find_active_task_by_type_params,
+)
+from crate.db.tx import optional_scope, transaction_scope
 
 _LIVE_BATCH_STATUSES = ("searching", "review", "downloading")
 ENDED_TASK_STATUSES = ("completed", "failed", "cancelled")
 
 
 DOWNLOAD_ENDED_ERROR = "download task ended without a result"
+DRIVER_TASK_TYPE = "soulseek_discography"
+# Items that never started downloading: cancelling a batch skips them.
+CANCEL_SKIPPED_ITEM_STATUSES = (
+    "pending",
+    "searching",
+    "found",
+    "doubtful",
+    "not_found",
+    "queued",
+)
+
+
+class DiscographyBatchNotFound(Exception):
+    """The batch does not exist."""
+
+
+class DiscographyBatchConflict(Exception):
+    """The batch is not in a state that allows the requested action."""
+
+
+class BatchNotInReview(DiscographyBatchConflict, ValueError):
+    """Downloads can only be queued from a batch in ``review``."""
 
 
 class ActiveDiscographyBatchExists(Exception):
@@ -206,7 +235,7 @@ def queue_discography_downloads(
             {"batch_id": batch_id},
         ).scalar_one_or_none()
         if status != "review":
-            raise ValueError(f"batch {batch_id} is not in review")
+            raise BatchNotInReview(f"batch {batch_id} is not in review")
 
         rows = current.execute(
             text(
@@ -263,8 +292,161 @@ def queue_discography_downloads(
         return _impl(current)
 
 
+def skip_unstarted_items(session: Session, batch_id: str) -> int:
+    """Mark every item that never started downloading as ``skipped``."""
+    result = session.execute(
+        text(
+            """
+            UPDATE soulseek_discography_items
+            SET status = 'skipped', updated_at = now()
+            WHERE batch_id = CAST(:batch_id AS uuid)
+              AND status = ANY(:statuses)
+            """
+        ),
+        {"batch_id": batch_id, "statuses": list(CANCEL_SKIPPED_ITEM_STATUSES)},
+    )
+    return int(result.rowcount or 0)
+
+
+def _lock_batch(session: Session, batch_id: str):
+    row = session.execute(
+        text(
+            "SELECT status, task_id FROM soulseek_discography_batches "
+            "WHERE id = CAST(:batch_id AS uuid) FOR UPDATE"
+        ),
+        {"batch_id": batch_id},
+    ).first()
+    if row is None:
+        raise DiscographyBatchNotFound(batch_id)
+    return row
+
+
+def _enqueue_driver(
+    session: Session, batch_id: str, *, actor_user_id: int | None
+) -> tuple[str, bool]:
+    """Create the driver task and attach it, or reuse the live one.
+
+    Returns ``(task_id, deduplicated)``. Runs in the caller's transaction so a
+    batch never points at a task that was not committed with it.
+    """
+    dedup_key = discography_batch_dedup_key(batch_id)
+    params = {"batch_id": batch_id}
+    task_id = create_task_dedup(
+        DRIVER_TASK_TYPE,
+        params,
+        dedup_key=dedup_key,
+        actor_user_id=actor_user_id,
+        session=session,
+    )
+    deduplicated = task_id is None
+    if task_id is None:
+        task_id = find_active_task_by_type_params(
+            DRIVER_TASK_TYPE, params, dedup_key=dedup_key
+        )
+    if task_id is None:
+        raise DiscographyBatchConflict(
+            f"batch {batch_id} driver task is finishing; retry shortly"
+        )
+    attach_discography_batch_task(batch_id, task_id, session=session)
+    return task_id, deduplicated
+
+
+def create_discography_batch_with_task(
+    *,
+    artist_name: str,
+    artist_mbid: str,
+    library_artist_id: int | None,
+    created_by: int | None,
+    items: list[dict],
+) -> tuple[str, str]:
+    """Create a batch and its driver task in one transaction.
+
+    A batch without a task counts as dead and can be superseded, so the batch,
+    the task and the link between them commit together.
+    """
+    with transaction_scope() as session:
+        batch_id = create_discography_batch(
+            artist_name=artist_name,
+            artist_mbid=artist_mbid,
+            library_artist_id=library_artist_id,
+            created_by=created_by,
+            items=items,
+            session=session,
+        )
+        task_id, _ = _enqueue_driver(session, batch_id, actor_user_id=created_by)
+    return batch_id, task_id
+
+
+def start_discography_downloads(
+    batch_id: str,
+    selections: list[tuple[int, int]],
+    *,
+    actor_user_id: int | None = None,
+) -> tuple[str, bool]:
+    """Queue the chosen items and re-enqueue the driver in one transaction."""
+    with transaction_scope() as session:
+        queue_discography_downloads(batch_id, selections, session=session)
+        return _enqueue_driver(session, batch_id, actor_user_id=actor_user_id)
+
+
+def resume_discography_batch(
+    batch_id: str, *, actor_user_id: int | None = None
+) -> tuple[str, bool]:
+    """Re-enqueue the driver of a ``searching`` or ``downloading`` batch."""
+    with transaction_scope() as session:
+        status = _lock_batch(session, batch_id).status
+        if status not in ("searching", "downloading"):
+            raise DiscographyBatchConflict(f"batch {batch_id} is {status}")
+        return _enqueue_driver(session, batch_id, actor_user_id=actor_user_id)
+
+
+def cancel_discography_batch(
+    batch_id: str, *, actor_user_id: int | None = None
+) -> dict:
+    """Cancel a batch without relying on the worker, in one transaction.
+
+    Requests cancellation of the driver task (a pending one never runs again),
+    marks the batch ``cancelled``, fails ``downloading`` items whose task ended and
+    skips every item that never started. Downloads still alive finish normally.
+    """
+    with transaction_scope() as session:
+        row = _lock_batch(session, batch_id)
+        if row.status in ("done", "cancelled"):
+            raise DiscographyBatchConflict(f"batch {batch_id} is {row.status}")
+        if row.task_id:
+            try:
+                request_cancellation(
+                    row.task_id, actor_user_id=actor_user_id, session=session
+                )
+            except DiagnosticError as exc:
+                if exc.code != "NOT_FOUND":
+                    raise DiscographyBatchConflict(str(exc)) from exc
+        session.execute(
+            text(
+                "UPDATE soulseek_discography_batches "
+                "SET status = 'cancelled', updated_at = now() "
+                "WHERE id = CAST(:batch_id AS uuid)"
+            ),
+            {"batch_id": batch_id},
+        )
+        released = release_batch_downloads(
+            session, batch_id, error=DOWNLOAD_ENDED_ERROR
+        )
+        skipped = skip_unstarted_items(session, batch_id)
+    return {"released": released, "skipped": skipped}
+
+
 __all__ = [
+    "CANCEL_SKIPPED_ITEM_STATUSES",
     "DOWNLOAD_ENDED_ERROR",
+    "BatchNotInReview",
+    "DiscographyBatchConflict",
+    "DiscographyBatchNotFound",
+    "cancel_discography_batch",
+    "create_discography_batch_with_task",
+    "resume_discography_batch",
+    "skip_unstarted_items",
+    "start_discography_downloads",
     "ENDED_TASK_STATUSES",
     "ActiveDiscographyBatchExists",
     "attach_discography_batch_task",

@@ -697,3 +697,179 @@ def test_claim_does_not_yield_to_batch_with_dead_driver(pg_db):
     assert claim_and_enqueue_discography_download(
         second, quota=5, build_task_params=_params
     )
+
+
+def _task_status(task_id: str) -> str:
+    with read_scope() as session:
+        return session.execute(
+            text("SELECT status FROM tasks WHERE id = :id"), {"id": task_id}
+        ).scalar_one()
+
+
+def test_cancel_releases_items_and_marks_batch_cancelled(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import cancel_discography_batch
+
+    batch_id = _create(pg_db, count=8, task_id="driver-pending")
+    _insert_task("driver-pending", "pending", task_type="soulseek_discography")
+    _insert_task("dl-alive", "running")
+    _insert_task("dl-ended", "failed")
+    ids = _item_ids(batch_id)
+    plan = [
+        "pending",
+        "found",
+        "doubtful",
+        "not_found",
+        "queued",
+        "downloading",
+        "downloading",
+        "done",
+    ]
+    for item_id, status in zip(ids, plan, strict=True):
+        _set_item(item_id, status=status)
+    _set_item(ids[5], download_task_id="dl-alive")
+    _set_item(ids[6], download_task_id="dl-ended")
+    _set_batch(batch_id, status="downloading")
+
+    summary = cancel_discography_batch(batch_id)
+
+    batch = get_discography_batch(batch_id)
+    assert batch["status"] == "cancelled"
+    assert _task_status("driver-pending") == "cancelled"
+    assert _statuses(batch_id) == [
+        "skipped",
+        "skipped",
+        "skipped",
+        "skipped",
+        "skipped",
+        "downloading",
+        "failed",
+        "done",
+    ]
+    assert summary == {"released": 1, "skipped": 5}
+    assert _task_status("dl-alive") == "running"
+
+
+def test_cancel_requests_cancellation_of_a_running_driver(pg_db):
+    from crate.db.repositories.soulseek_discography import cancel_discography_batch
+
+    batch_id = _create(pg_db, count=1, task_id="driver-running")
+    _insert_task("driver-running", "running", task_type="soulseek_discography")
+
+    cancel_discography_batch(batch_id)
+
+    with read_scope() as session:
+        requested = session.execute(
+            text(
+                "SELECT cancellation_requested_at FROM tasks WHERE id = 'driver-running'"
+            )
+        ).scalar_one()
+    assert requested is not None
+
+
+def test_cancel_rejects_finished_and_unknown_batches(pg_db):
+    from crate.db.repositories.soulseek_discography import (
+        DiscographyBatchConflict,
+        DiscographyBatchNotFound,
+        cancel_discography_batch,
+    )
+
+    batch_id = _create(pg_db, count=1)
+    _set_batch(batch_id, status="done")
+
+    with pytest.raises(DiscographyBatchConflict):
+        cancel_discography_batch(batch_id)
+    with pytest.raises(DiscographyBatchNotFound):
+        cancel_discography_batch("33333333-3333-3333-3333-333333333333")
+
+
+def test_create_batch_with_task_commits_batch_and_task_together(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import (
+        create_discography_batch_with_task,
+    )
+
+    batch_id, task_id = create_discography_batch_with_task(
+        artist_name="Artist",
+        artist_mbid=ARTIST_MBID,
+        library_artist_id=None,
+        created_by=None,
+        items=_items(2),
+    )
+
+    batch = get_discography_batch(batch_id)
+    assert batch["task_id"] == task_id
+    assert _task_status(task_id) == "pending"
+    with read_scope() as session:
+        row = session.execute(
+            text("SELECT type, dedup_key, params_json FROM tasks WHERE id = :id"),
+            {"id": task_id},
+        ).one()
+    assert row.type == "soulseek_discography"
+    assert row.dedup_key == f"soulseek_discography:{batch_id}"
+    assert row.params_json == {"batch_id": batch_id}
+
+
+def test_create_batch_with_task_leaves_no_batch_when_task_creation_fails(
+    pg_db, monkeypatch
+):
+    from crate.db.repositories import soulseek_discography as repo
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(repo, "create_task_dedup", _boom)
+    with pytest.raises(RuntimeError):
+        repo.create_discography_batch_with_task(
+            artist_name="Artist",
+            artist_mbid=ARTIST_MBID,
+            library_artist_id=None,
+            created_by=None,
+            items=_items(1),
+        )
+
+    with read_scope() as session:
+        count = session.execute(
+            text("SELECT count(*) FROM soulseek_discography_batches")
+        ).scalar_one()
+    assert count == 0
+
+
+def test_resume_and_start_downloads_attach_the_new_task(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+    from crate.db.repositories.soulseek_discography import (
+        DiscographyBatchNotFound,
+        resume_discography_batch,
+        start_discography_downloads,
+    )
+
+    batch_id = _create(pg_db, count=1, task_id="old-driver")
+    _insert_task("old-driver", "failed", task_type="soulseek_discography")
+
+    task_id, deduplicated = resume_discography_batch(batch_id)
+    assert deduplicated is False
+    assert get_discography_batch(batch_id)["task_id"] == task_id
+
+    again, deduplicated = resume_discography_batch(batch_id)
+    assert (again, deduplicated) == (task_id, True)
+
+    _set_batch(batch_id, status="review")
+    item_id = _item_ids(batch_id)[0]
+    _set_item(item_id, status="found", candidates=json.dumps([{"username": "u"}]))
+    _set_task_ended(task_id)
+    new_task, _ = start_discography_downloads(batch_id, [(item_id, 0)])
+
+    batch = get_discography_batch(batch_id)
+    assert batch["status"] == "downloading"
+    assert batch["task_id"] == new_task != task_id
+    assert _statuses(batch_id) == ["queued"]
+    with pytest.raises(DiscographyBatchNotFound):
+        resume_discography_batch("33333333-3333-3333-3333-333333333333")
+
+
+def _set_task_ended(task_id: str) -> None:
+    with transaction_scope() as session:
+        session.execute(
+            text("UPDATE tasks SET status = 'completed' WHERE id = :id"),
+            {"id": task_id},
+        )

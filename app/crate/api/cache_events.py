@@ -504,6 +504,10 @@ _INVALIDATION_RULES: list[tuple[re.Pattern[str], list[str]]] = [
     (re.compile(r"^/api/genres/taxonomy/[^/]+/merge$"), []),
     (re.compile(r"^/api/artists/(\d+)/enrich"), ["library", "artist:{1}"]),
     (
+        re.compile(r"^/api/acquisition/discography/artists/(\d+)/mbid"),
+        ["library", "artist:{1}"],
+    ),
+    (
         re.compile(r"^/api/manage/artists/(\d+)/delete"),
         ["library", "artist:{1}", "home"],
     ),
