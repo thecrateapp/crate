@@ -2394,6 +2394,12 @@ def _handle_soulseek_download(task_id: str, params: dict, config: dict) -> dict:
         from crate.worker_handlers.agent_library import _handle_agent_maintenance
 
         return _handle_agent_maintenance(task_id, params, config)
+    if params.get("discography_item_id"):
+        from crate.worker_handlers.soulseek_discography_download import (
+            handle_discography_soulseek_download,
+        )
+
+        return handle_discography_soulseek_download(task_id, params, config)
     from crate import soulseek
 
     artist = params.get("artist", "")

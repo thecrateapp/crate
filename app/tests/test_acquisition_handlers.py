@@ -9,6 +9,7 @@ from crate.worker_handlers.acquisition import (
     _handle_check_new_releases,
     _handle_tidal_download,
     _handle_library_upload,
+    _handle_soulseek_download,
     _handle_promote_due_releases,
     _locate_soulseek_download_file,
     _move_soulseek_completed_files,
@@ -1488,3 +1489,58 @@ def test_find_tidal_release_match_ignores_untitled_or_urlless_results(monkeypatc
 
     assert match["tidal_id"] == "3"
     assert match["tidal_url"].endswith("/album/3")
+
+
+def test_manual_soulseek_download_does_not_use_batch_mode(monkeypatch):
+    import crate.worker_handlers.acquisition as acquisition
+    import crate.worker_handlers.soulseek_discography_download as batch_mode
+
+    batch_calls = []
+    monkeypatch.setattr(
+        batch_mode,
+        "handle_discography_soulseek_download",
+        lambda *a, **k: batch_calls.append(a) or {"status": "batch"},
+    )
+    monkeypatch.setattr(acquisition, "emit_task_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        acquisition, "_emit_acquisition_domain_event", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        acquisition,
+        "_poll_soulseek_download_completion",
+        lambda *a, **k: [{"filename": "01.flac"}],
+    )
+
+    result = _handle_soulseek_download(
+        "task-1",
+        {"artist": "Artist", "album": "Album", "username": "u1", "file_count": 2},
+        {},
+    )
+
+    assert batch_calls == []
+    assert result == {
+        "artist": "Artist",
+        "album": "Album",
+        "source": "soulseek",
+        "moved": 0,
+        "completed": 1,
+        "incomplete": True,
+        "partial": False,
+    }
+
+
+def test_discography_soulseek_download_diverts_to_batch_mode(monkeypatch):
+    import crate.worker_handlers.soulseek_discography_download as batch_mode
+
+    calls = []
+    monkeypatch.setattr(
+        batch_mode,
+        "handle_discography_soulseek_download",
+        lambda *a, **k: calls.append(a) or {"status": "batch"},
+    )
+
+    params = {"discography_item_id": 7, "artist": "Artist"}
+    result = _handle_soulseek_download("task-1", params, {"k": 1})
+
+    assert result == {"status": "batch"}
+    assert calls == [("task-1", params, {"k": 1})]
