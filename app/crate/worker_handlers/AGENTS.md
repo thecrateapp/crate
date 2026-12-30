@@ -9,19 +9,20 @@ Long-form background: `docs/technical/03-worker-tasks-and-background-services.md
 
 ## Runtime map (production, `docker-compose.yaml`)
 
-| Container                   | Command                                                               | Queues / loops                                                                                                                                                           | `/music` |
-| --------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
-| `crate-worker`              | `worker --queues default,fast,ai,ai_bulk --no-daemons --no-projector` | default + fast; `ai` and `ai_bulk` in their own pools; service loop (scheduler, watcher, zombie cleanup, stale-pending redispatch, media-worker bridge, health snapshot) | rw       |
-| `crate-fast-worker`         | `worker --queues fast --no-service-loop ...`                          | fast only (extends `crate-worker`)                                                                                                                                       | rw       |
-| `crate-maintenance-worker`  | `worker --queues maintenance --no-service-loop ...`                   | maintenance                                                                                                                                                              | rw       |
-| `crate-analysis-worker`     | `worker --queues heavy --no-service-loop --no-projector`              | heavy + analysis/bliss daemons                                                                                                                                           | **ro**   |
-| `crate-playback-worker`     | `worker --queues playback ...`                                        | playback (ffmpeg transcodes into `/cache`)                                                                                                                               | **ro**   |
-| `crate-projector`           | `projector`                                                           | outbox relay + domain-event projection + snapshot warming                                                                                                                | ro       |
-| `crate-media-worker` (Rust) | HTTP on :8687                                                         | album/track ZIP packages, Redis progress/cancel                                                                                                                          | ro       |
+| Container                   | Command                                                                       | Queues / loops                                                                                                                                                                      | `/music` |
+| --------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `crate-worker`              | `worker --queues default,fast,content,ai,ai_bulk --no-daemons --no-projector` | default + fast; `content`, `ai` and `ai_bulk` in their own pools; service loop (scheduler, watcher, zombie cleanup, stale-pending redispatch, media-worker bridge, health snapshot) | rw       |
+| `crate-fast-worker`         | `worker --queues fast --no-service-loop ...`                                  | fast only (extends `crate-worker`)                                                                                                                                                  | rw       |
+| `crate-maintenance-worker`  | `worker --queues maintenance --no-service-loop ...`                           | maintenance                                                                                                                                                                         | rw       |
+| `crate-analysis-worker`     | `worker --queues heavy --no-service-loop --no-projector`                      | heavy + analysis/bliss daemons                                                                                                                                                      | **ro**   |
+| `crate-playback-worker`     | `worker --queues playback ...`                                                | playback (ffmpeg transcodes into `/cache`)                                                                                                                                          | **ro**   |
+| `crate-projector`           | `projector`                                                                   | outbox relay + domain-event projection + snapshot warming                                                                                                                           | ro       |
+| `crate-media-worker` (Rust) | HTTP on :8687                                                                 | album/track ZIP packages, Redis progress/cancel                                                                                                                                     | ro       |
 
 `run_worker()` in `worker.py` starts optional threads per CLI flag, then runs
 N pools of `python -m dramatiq crate.actors --processes 1 --threads 1 --queues ...` for the
-general queues plus one `--processes 1 --threads T` pool per AI lane it consumes
+general queues, `CRATE_CONTENT_WORKER_PROCESSES` (default 1) single-thread pools for the
+`content` lane, plus one `--processes 1 --threads T` pool per AI lane it consumes
 (`CRATE_AI_WORKER_THREADS`, default 2; `CRATE_AI_BULK_WORKER_THREADS`, default 1). Each process
 has a pool of its own because Dramatiq stops a whole pool when one of its processes exits. A pool
 that exits with 0 recycled its process and is started again alone; when any pool exits otherwise,
@@ -57,9 +58,13 @@ is legacy (`worker --legacy` only); do not extend it or `claim_next_task`.
    garbage, trims glibc's heap and reads again. A process still over the limit takes no further
    message and SIGTERMs itself: the task is acked, the process exits 0 and `run_worker()` starts
    a new pool in its place.
-7. A pool that consumes `heavy` runs with `dramatiq_queue_prefetch=1` (`_pool_environment()` in
-   `crate/worker.py`): one thread and analyses of tens of seconds, so it takes a message only
-   when that thread is free instead of holding one behind the running analysis.
+7. A pool that consumes `heavy` or `content` runs with `dramatiq_queue_prefetch=1`
+   (`_pool_environment()` in `crate/worker.py`): one thread and tasks of tens of seconds (heavy)
+   or an hour (content), so it takes a message only when that thread is free instead of holding
+   one behind the running task while a sibling sits idle.
+8. Moving a task type to another queue is deploy-safe: Dramatiq resolves the actor by name, so a
+   message already on the old queue still runs on any consumer of that queue, and every new send
+   (`create_task`, requeues, stale-pending redispatch) goes to the new one.
 
 Healing: service loop marks zombies (no heartbeat 5 min) and redispatches `pending` rows older
 than 300s. The `tasks` row is the source of truth; Redis messages can be lost or duplicated.
@@ -89,10 +94,12 @@ than 300s. The `tasks` row is the source of truth; Redis messages can be lost or
 - Idempotent handlers. Retries, stale-pending redispatch and Dramatiq redelivery re-run the
   whole handler. Write to temp paths and `os.replace`; upsert instead of insert; re-check state
   before destructive steps.
-- Filesystem writes to `/music` only from tasks on `default`, `fast` or `maintenance`.
+- Filesystem writes to `/music` only from tasks on `default`, `fast`, `content` or `maintenance`.
   `heavy` and `playback` containers mount `/music:ro` in both dev and production compose.
 - Pick the queue by behaviour: `fast` = short interactive I/O (enforced by
   `tests/test_task_queue_routing.py`); `default` = user-initiated mutations, imports, downloads;
+  `content` = `process_new_content` only, hour-long and MusicBrainz-bound, in pools of its own so
+  it never starves `default`;
   `maintenance` = deferrable scheduled/batch; `heavy` = CPU/DSP; `playback` = stream variants;
   `ai` = any task that calls an AI provider, at most 300s; `ai_bulk` = long AI batches. AI work
   goes only to `ai`/`ai_bulk` (`tests/test_actor_config.py`), keeps `max_retries=0`, and runs

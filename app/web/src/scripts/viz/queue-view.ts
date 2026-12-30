@@ -7,6 +7,8 @@ import { observeSize, visibleLoop } from "./loop";
 const LANES: Record<string, { spawn: number; run: number; slots: number }> = {
   maintenance: { spawn: 1.3, run: 2.8, slots: 2 },
   default: { spawn: 1.7, run: 2.2, slots: 2 },
+  // CRATE_CONTENT_WORKER_PROCESSES defaults to 1.
+  content: { spawn: 4.8, run: 5.6, slots: 1 },
   fast: { spawn: 0.9, run: 1.1, slots: 3 },
   heavy: { spawn: 3.6, run: 4.2, slots: 1 },
   playback: { spawn: 2.6, run: 1.4, slots: 1 },

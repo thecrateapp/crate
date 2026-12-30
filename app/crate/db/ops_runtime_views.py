@@ -6,7 +6,16 @@ from crate.db.cache_settings import get_setting
 from crate.db.ops_runtime import get_ops_runtime_state
 
 DEFAULT_MAX_WORKERS = 3
-_QUEUE_POOLS = ("fast", "default", "heavy", "maintenance", "playback", "ai", "ai_bulk")
+_QUEUE_POOLS = (
+    "fast",
+    "default",
+    "content",
+    "heavy",
+    "maintenance",
+    "playback",
+    "ai",
+    "ai_bulk",
+)
 DEFAULT_QUEUE_BREAKDOWN = {
     "running": dict.fromkeys(_QUEUE_POOLS, 0),
     "pending": dict.fromkeys(_QUEUE_POOLS, 0),

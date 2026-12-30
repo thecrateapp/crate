@@ -64,6 +64,8 @@ DOWNLOAD_SEM_MAX = _env_int("CRATE_DOWNLOAD_SEM_MAX", 2)
 #   fast    — I/O-bound: HTTP APIs, light DB
 #   heavy   — CPU-bound: audio analysis, bliss vectors
 #   default — mixed: sync, pipeline, downloads, management
+#   content — long new-content processing (process_new_content), in pools of
+#             its own so it never starves downloads and artwork on default
 #   maintenance — deferrable repair/sync/export work
 #   playback — interactive playback delivery and stream variant preparation
 #   ai      — every interactive AI-provider call (≤ 300s; crate.ai.queues)
@@ -196,7 +198,11 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     "refresh_show_probable_setlists": TaskPoolConfig("fast", 1, 300, 1),
     "generate_cast_spectrum": TaskPoolConfig("heavy", 1, 1200, 2),
     # New content processing (priority 1)
-    "process_new_content": TaskPoolConfig("default", 1, 14400, 0),
+    # Organise, enrich and MusicBrainz lookups for one artist: can run for an hour
+    # or more, so it has its own lane (crate.content_queue). Messages sent to
+    # default before this lane existed still run there: Dramatiq resolves the
+    # actor by name, not by queue.
+    "process_new_content": TaskPoolConfig("content", 1, 14400, 0),
     "enrich_artist": TaskPoolConfig("fast", 1, 180, 2),
     "sync_lyrics": TaskPoolConfig("maintenance", 2, 7200, 1),
     "analyze_album_full": TaskPoolConfig(
@@ -229,7 +235,9 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     "track_error_fixes": TaskPoolConfig("maintenance", 2, 120, 0),
     "merge_error_fix": TaskPoolConfig("fast", 0, 60, 0),
     "discard_error_fix": TaskPoolConfig("fast", 0, 60, 0),
-    "check_new_releases": TaskPoolConfig("maintenance", 2, 7200, 1),
+    # Works in batches of at most NEW_RELEASE_BATCH_SECONDS (worker_handlers/
+    # acquisition.py) and gives the worker back between them.
+    "check_new_releases": TaskPoolConfig("maintenance", 2, 1800, 1),
     "promote_due_releases": TaskPoolConfig("maintenance", 2, 900, 0),
     "scan": TaskPoolConfig("maintenance", 2, 1800, 0),
     "fix_issues": TaskPoolConfig("maintenance", 2, 3600, 0),

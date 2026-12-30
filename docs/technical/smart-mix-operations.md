@@ -1520,8 +1520,9 @@ Size the lanes in this order:
    process). Per running call, the transport child takes 44 MB (49 MB on the legacy path), an
    `ai` worker with its handler modules loaded 136 MB, and Tesseract on a 2400×3400 poster
    162 MB. At peak, with the default threads, the AI pools add about 0.7 GB (two show
-   extractions with OCR and image decoding, plus a bulk batch). `crate-worker` therefore has `mem_limit: 2304m` in `docker-compose.yaml` and
-   the dev and home files, and `2816m` in `docker-compose.project.yaml`. Each additional thread
+   extractions with OCR and image decoding, plus a bulk batch). `crate-worker` therefore has `mem_limit: 2816m` in `docker-compose.yaml` and
+   the dev and home files, and `3328m` in `docker-compose.project.yaml`; both include 512m for
+   the `content` pool (`process_new_content`). Each additional thread
    can add one more call with its transport child and its handler's working set, so raise the
    limit together with the threads.
 5. **Database connections.** Every running task holds a handler session and a heartbeat

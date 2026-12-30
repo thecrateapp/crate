@@ -2127,12 +2127,20 @@ def test_preflight_requires_ai_consumers() -> None:
     assert missing.returncode == 1
     assert "ai" in missing.stderr and "ai_bulk" in missing.stderr
 
-    partial = _queue_contract({"crate-worker": _worker("default,fast,ai")})
+    partial = _queue_contract({"crate-worker": _worker("default,fast,ai,content")})
     assert partial.returncode == 1
     assert "ai_bulk" in partial.stderr
 
-    complete = _queue_contract({"crate-worker": _worker("default,fast,ai,ai_bulk")})
+    complete = _queue_contract(
+        {"crate-worker": _worker("default,fast,content,ai,ai_bulk")}
+    )
     assert complete.returncode == 0, complete.stderr
+
+
+def test_preflight_requires_a_content_consumer() -> None:
+    missing = _queue_contract({"crate-worker": _worker("default,fast,ai,ai_bulk")})
+    assert missing.returncode == 1
+    assert "content" in missing.stderr
 
     unreadable = subprocess.run(
         ["python3", "-I", str(ROOT / "scripts/worker_queue_contract.py"), "-"],
@@ -2179,30 +2187,40 @@ def test_production_compose_satisfies_the_worker_queue_contract() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_worker_queue_contract_matches_the_ai_lanes() -> None:
+def test_worker_queue_contract_matches_the_ai_and_content_lanes() -> None:
     from crate.ai.queues import AI_QUEUES
+    from crate.content_queue import CONTENT_QUEUE
 
     import runpy
 
     contract = runpy.run_path(str(ROOT / "scripts/worker_queue_contract.py"))
-    assert contract["REQUIRED_QUEUES"] == AI_QUEUES
+    assert contract["REQUIRED_QUEUES"] == (*AI_QUEUES, CONTENT_QUEUE)
 
 
 @pytest.mark.parametrize(
     "service,consumes",
     [
-        ({"command": ["worker", "--queues=default,ai,ai_bulk"]}, True),
-        ({"command": "worker --queues=default,ai,ai_bulk --processes 2"}, True),
-        ({"command": ["worker", "--queues", "ai,ai_bulk"], "scale": 0}, False),
+        ({"command": ["worker", "--queues=default,content,ai,ai_bulk"]}, True),
+        (
+            {"command": "worker --queues=default,content,ai,ai_bulk --processes 2"},
+            True,
+        ),
+        (
+            {"command": ["worker", "--queues", "content,ai,ai_bulk"], "scale": 0},
+            False,
+        ),
         (
             {
-                "command": ["worker", "--queues", "ai,ai_bulk"],
+                "command": ["worker", "--queues", "content,ai,ai_bulk"],
                 "deploy": {"replicas": 0},
             },
             False,
         ),
         (
-            {"command": ["worker", "--queues", "ai,ai_bulk"], "profiles": ["agent"]},
+            {
+                "command": ["worker", "--queues", "content,ai,ai_bulk"],
+                "profiles": ["agent"],
+            },
             False,
         ),
     ],

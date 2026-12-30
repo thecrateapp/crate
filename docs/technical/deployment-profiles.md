@@ -279,10 +279,11 @@ Every call to an AI provider runs as a task on the `ai` or `ai_bulk` queue (see
 [Where model calls run](ai-agents.md#where-model-calls-run)). A task sent to a
 queue that no worker consumes stays pending for good, which would silently stop
 every proposal, draft and extraction. Only `crate-worker` consumes these queues:
-its command is `worker --queues default,fast,ai,ai_bulk` in
-`docker-compose.yaml` (`default,ai,ai_bulk` in the home profile), and it starts
-one Dramatiq pool for the general queues and one per AI lane. An overlay that
-replaces that command must keep both lanes.
+its command is `worker --queues default,fast,content,ai,ai_bulk` in
+`docker-compose.yaml` (`default,content,ai,ai_bulk` in the home profile), and it
+starts one Dramatiq pool per general process, `CRATE_CONTENT_WORKER_PROCESSES`
+pools for the `content` lane (`process_new_content`, default 1) and one per AI
+lane. An overlay that replaces that command must keep the three lanes.
 
 `make deploy-preflight VERSION=<sha>` and `make deploy` check this twice. The
 local preflight renders the candidate Compose files
@@ -293,14 +294,14 @@ preflight renders the candidate with the production environment and runs the
 same script, staged next to the candidate files. The script reads
 `--queues X` and `--queues=X` in list or string commands, ignores services that
 start no container by default (`scale: 0`, `deploy.replicas: 0` or an opt-in
-profile), and exits non-zero when `ai` or `ai_bulk` has no consumer. On success
+profile), and exits non-zero when `ai`, `ai_bulk` or `content` has no consumer. On success
 it prints the consumer of each lane, for example
 `Queue ai consumed by crate-worker`.
 
 After the deploy, the Admin Tasks page lists `ai` and `ai_bulk` with their
 running and pending tasks and the age of their oldest pending task. The
 operator overlay's worker readiness requires the same queues
-(`CRATE_READINESS_QUEUES=default,fast,ai,ai_bulk`). `crate-worker` has
+(`CRATE_READINESS_QUEUES=default,fast,content,ai,ai_bulk`). `crate-worker` has
 `stop_grace_period: 2m`, so recreating it during a deploy waits up to two
 minutes for in-flight AI calls to finish. Thread counts and memory are sized in
 [Smart Mix operations](smart-mix-operations.md#ai-worker-lanes-and-sizing).

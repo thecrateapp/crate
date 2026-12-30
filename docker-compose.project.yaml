@@ -38,7 +38,8 @@ services:
 
   crate-worker:
     # Measured: the ai/ai_bulk pools add ~0.7 GB at peak (docs: smart-mix-operations).
-    mem_limit: 2816m
+    # The content pool (process_new_content) adds one more process: +512m.
+    mem_limit: 3328m
     mem_reservation: 768m
     cpus: "1.5"
 

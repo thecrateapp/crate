@@ -53,8 +53,8 @@ run every concern inside a single container anymore.
 
 Current production split:
 
-- `crate-worker`: `fast,default` queues, the `ai` and `ai_bulk` lanes in their
-  own pools, service loop, scheduler, watcher, imports, cleanup, health
+- `crate-worker`: `fast,default` queues, the `content` lane and the `ai` and
+  `ai_bulk` lanes in their own pools, service loop, scheduler, watcher, imports, cleanup, health
   snapshot, and write-capable general work. Telegram
   control is Crate Agent or Crate Operator (see `crate-agent.md`); the worker
   no longer runs a bot.
@@ -161,6 +161,11 @@ Queues:
 
 - `fast` — lightweight HTTP/DB-heavy but short jobs
 - `default` — mixed work, library pipeline, downloads, management
+- `content` — `process_new_content` (organise, enrich, MusicBrainz lookups per
+  album), which can hold a process for an hour or more. crate-worker runs it in
+  `CRATE_CONTENT_WORKER_PROCESSES` single-thread pools of its own (default 1),
+  so `default` keeps its processes for downloads and artwork variants. Tasks on
+  this lane write to `/music`, so only rw workers may consume it.
 - `maintenance` — repair, sync, enrichment and other deferrable maintenance
 - `heavy` — reserved for heavier CPU paths
 - `playback` — playback preparation and transcode jobs
@@ -388,8 +393,8 @@ publication outcomes and the diagnostic sequence.
 
 Verified against implementation and tests on 2026-10-21. Queue assignment is defined by
 `actors.py` task policy and the deployed Compose commands, not by a task's display label.
-`crate-fast-worker` adds `fast` capacity; `crate-worker` consumes `fast,default`, `ai` and
-`ai_bulk`, the maintenance/analysis/playback workers consume their named queue, and projector
+`crate-fast-worker` adds `fast` capacity; `crate-worker` consumes `fast,default`, `content`,
+`ai` and `ai_bulk`, the maintenance/analysis/playback workers consume their named queue, and projector
 and Rust media worker have separate loops. A running container alone does not prove that the
 required queue is consumed or that a particular handler is progressing.
 

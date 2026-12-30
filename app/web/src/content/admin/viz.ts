@@ -631,6 +631,7 @@ export const GOVERNED_TASKS = [
 export const QUEUE_ORDER = [
   "maintenance",
   "default",
+  "content",
   "fast",
   "heavy",
   "playback",
@@ -650,11 +651,11 @@ export const QUEUE_PICKS: Record<(typeof QUEUE_ORDER)[number], string[]> = {
   ],
   default: [
     "import_queue_item",
-    "process_new_content",
     "update_album_tags",
     "library_album_merge",
     "tidal_download",
   ],
+  content: ["process_new_content"],
   fast: [
     "enrich_artist",
     "fetch_album_cover",

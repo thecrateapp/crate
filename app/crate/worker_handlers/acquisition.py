@@ -75,7 +75,12 @@ from crate.storage_layout import (
     ensure_within_roots,
     upload_staging_root,
 )
-from crate.worker_handlers import TaskHandler, is_cancelled, start_scan
+from crate.worker_handlers import (
+    TaskHandler,
+    is_cancelled,
+    run_again_later,
+    start_scan,
+)
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +101,17 @@ def _coerce_moved_count(value: object) -> int:
 
 
 NEW_RELEASE_SCAN_TTL = timedelta(hours=12)
+# check_new_releases asks MusicBrainz about every artist. It works through
+# them in batches of at most this long and then gives its worker back with
+# run_again_later, so queued maintenance work runs between batches. Artists
+# already checked in the current run are skipped through their
+# new_releases_checked_at, which is the cursor.
+NEW_RELEASE_BATCH_SECONDS = 600
+NEW_RELEASE_CONTINUE_SECONDS = 1.0
+# While MusicBrainz is in its shared cooldown the run waits this long without
+# marking any artist as checked, instead of spending the cycle on failures.
+NEW_RELEASE_MUSICBRAINZ_RETRY_SECONDS = 300
+NEW_RELEASE_RUN_TTL_SECONDS = 3 * 86400
 PRERELEASE_PROMOTION_LOOKBACK_DAYS = 60
 PRERELEASE_PROMOTION_MAX_DOWNLOADS = 10
 PRERELEASE_PROMOTION_MAX_LOOKUPS = 10
@@ -1677,19 +1693,150 @@ def _register_new_release(
     return 1, False
 
 
+def _musicbrainz_unavailable() -> bool:
+    """True while the shared MusicBrainz cooldown says not to ask it.
+
+    ``crate.musicbrainz_client`` ships with the shared back-off; until it is
+    present every request is allowed, as before.
+    """
+    try:
+        from crate.musicbrainz_client import is_musicbrainz_unavailable
+    except ImportError:
+        return False
+    try:
+        return bool(is_musicbrainz_unavailable())
+    except Exception:
+        log.debug("MusicBrainz availability check failed", exc_info=True)
+        return False
+
+
+def _new_release_run_key(task_id: str) -> str:
+    return f"new_releases:run:{task_id}"
+
+
+def _load_new_release_run(task_id: str, now: datetime) -> dict:
+    """State of this run across its batches: start time and running totals.
+
+    Artists skipped as recent are not carried over: every batch walks the
+    whole list again, so the last batch counts all of them.
+    """
+    state = None
+    try:
+        state = get_cache(_new_release_run_key(task_id))
+    except Exception:
+        log.debug("Could not read the new-release run state", exc_info=True)
+    if isinstance(state, dict) and _coerce_datetime(state.get("started_at")):
+        return {
+            "started_at": state["started_at"],
+            "checked": int(state.get("checked") or 0),
+            "new_releases": int(state.get("new_releases") or 0),
+        }
+    return {"started_at": now.isoformat(), "checked": 0, "new_releases": 0}
+
+
+def _save_new_release_run(task_id: str, state: dict) -> None:
+    try:
+        set_cache(_new_release_run_key(task_id), state, ttl=NEW_RELEASE_RUN_TTL_SECONDS)
+    except Exception:
+        log.debug("Could not save the new-release run state", exc_info=True)
+
+
+def _clear_new_release_run(task_id: str) -> None:
+    try:
+        delete_cache(_new_release_run_key(task_id))
+    except Exception:
+        log.debug("Could not clear the new-release run state", exc_info=True)
+
+
+def _checked_in_this_run(artist: Mapping[str, object], started_at: datetime) -> bool:
+    checked_at = _coerce_datetime(artist.get("new_releases_checked_at"))
+    return bool(checked_at and checked_at >= started_at)
+
+
+def _new_release_totals(state: dict, skipped_recent: int) -> dict:
+    return {
+        "checked": state["checked"],
+        "skipped_recent": skipped_recent,
+        "new_releases": state["new_releases"],
+    }
+
+
+def _check_artist_new_releases(
+    task_id: str,
+    artist: Mapping,
+    *,
+    mb_get_releases,
+    auto_download: bool,
+    now: datetime,
+) -> tuple[bool, int] | None:
+    """Check one artist; return (checked, new releases), None when MusicBrainz
+    became unavailable and the artist was left for a later batch."""
+    name = str(artist["name"])
+    mbid = artist.get("mbid")
+    try:
+        mb_releases = mb_get_releases(mbid)
+        if not mb_releases:
+            if _musicbrainz_unavailable():
+                return None
+            mark_artist_new_releases_checked(name, now)
+            return True, 0
+
+        latest_mb = mb_releases[0]
+        latest_mb_date = latest_mb.get("first_release_date", "")
+        if not latest_mb_date:
+            mark_artist_new_releases_checked(name, now)
+            return True, 0
+
+        known_date = artist.get("latest_release_date") or ""
+        today = time.strftime("%Y-%m-%d")
+
+        if not known_date:
+            update_artist_latest_release_date(name, latest_mb_date)
+            known_date = today
+
+        new_count = 0
+        for release in mb_releases:
+            added_count, should_stop = _register_new_release(
+                task_id,
+                name,
+                release,
+                today,
+                known_date,
+                auto_download,
+            )
+            if should_stop:
+                break
+            new_count += added_count
+
+        if new_count or latest_mb_date > known_date:
+            update_artist_latest_release_date(name, latest_mb_date)
+
+        mark_artist_new_releases_checked(name, now)
+        time.sleep(1)
+        return True, new_count
+    except Exception:
+        if _musicbrainz_unavailable():
+            return None
+        log.debug("New release check failed for %s", name, exc_info=True)
+        mark_artist_new_releases_checked(name, now)
+        return False, 0
+
+
 def _handle_check_new_releases(task_id: str, params: dict, config: dict) -> dict:
     from crate.musicbrainz_ext import get_artist_releases as mb_get_releases
 
     auto_download = get_setting("auto_download_new_releases", "false").lower() == "true"
     force = bool(params.get("force"))
     now = datetime.now(timezone.utc)
+    batch_deadline = time.monotonic() + NEW_RELEASE_BATCH_SECONDS
 
     all_artists, total = get_library_artists(per_page=10000)
     if not all_artists:
+        _clear_new_release_run(task_id)
         return {"checked": 0, "skipped_recent": 0, "new_releases": 0}
 
-    new_count = 0
-    checked = 0
+    state = _load_new_release_run(task_id, now)
+    started_at = _coerce_datetime(state["started_at"]) or now
     skipped_recent = 0
 
     p = TaskProgress(phase="checking", phase_count=1, total=total)
@@ -1699,69 +1846,56 @@ def _handle_check_new_releases(task_id: str, params: dict, config: dict) -> dict
             break
 
         name = artist["name"]
-        mbid = artist.get("mbid")
 
         if i % 5 == 0:
-            _update_new_releases_progress(task_id, p, name, i, new_count)
+            _update_new_releases_progress(task_id, p, name, i, state["new_releases"])
 
-        if not mbid:
+        if not artist.get("mbid"):
+            continue
+        # Checked by an earlier batch of this run (forced or not).
+        if _checked_in_this_run(artist, started_at):
             continue
         if not force and _recently_checked_for_new_releases(artist, now=now):
             skipped_recent += 1
             continue
 
-        try:
-            mb_releases = mb_get_releases(mbid)
-            if not mb_releases:
-                checked += 1
-                mark_artist_new_releases_checked(name, now)
-                continue
+        if _musicbrainz_unavailable():
+            _save_new_release_run(task_id, state)
+            p.done = i
+            p.item = "Waiting for MusicBrainz"
+            emit_progress(task_id, p, force=True)
+            return run_again_later(
+                NEW_RELEASE_MUSICBRAINZ_RETRY_SECONDS, progress=p.to_json()
+            )
 
-            latest_mb = mb_releases[0]
-            latest_mb_date = latest_mb.get("first_release_date", "")
-            if not latest_mb_date:
-                checked += 1
-                mark_artist_new_releases_checked(name, now)
-                continue
+        outcome = _check_artist_new_releases(
+            task_id,
+            artist,
+            mb_get_releases=mb_get_releases,
+            auto_download=auto_download,
+            now=now,
+        )
+        if outcome is None:
+            _save_new_release_run(task_id, state)
+            p.done = i
+            p.item = "Waiting for MusicBrainz"
+            emit_progress(task_id, p, force=True)
+            return run_again_later(
+                NEW_RELEASE_MUSICBRAINZ_RETRY_SECONDS, progress=p.to_json()
+            )
+        checked, added = outcome
+        state["checked"] += int(checked)
+        state["new_releases"] += added
 
-            known_date = artist.get("latest_release_date") or ""
-            today = time.strftime("%Y-%m-%d")
+        if time.monotonic() >= batch_deadline and i + 1 < len(all_artists):
+            # Give the worker back; the next batch skips everyone checked so far.
+            _save_new_release_run(task_id, state)
+            p.done = i + 1
+            emit_progress(task_id, p, force=True)
+            return run_again_later(NEW_RELEASE_CONTINUE_SECONDS, progress=p.to_json())
 
-            if not known_date:
-                update_artist_latest_release_date(name, latest_mb_date)
-                known_date = today
-
-            has_new = False
-            for release in mb_releases:
-                added_count, should_stop = _register_new_release(
-                    task_id,
-                    name,
-                    release,
-                    today,
-                    known_date,
-                    auto_download,
-                )
-                if should_stop:
-                    break
-                if added_count:
-                    new_count += added_count
-                    has_new = True
-
-            if has_new or latest_mb_date > known_date:
-                update_artist_latest_release_date(name, latest_mb_date)
-
-            checked += 1
-            mark_artist_new_releases_checked(name, now)
-            time.sleep(1)
-        except Exception:
-            log.debug("New release check failed for %s", name, exc_info=True)
-            mark_artist_new_releases_checked(name, now)
-
-    return {
-        "checked": checked,
-        "skipped_recent": skipped_recent,
-        "new_releases": new_count,
-    }
+    _clear_new_release_run(task_id)
+    return _new_release_totals(state, skipped_recent)
 
 
 def _handle_promote_due_releases(task_id: str, params: dict, config: dict) -> dict:
