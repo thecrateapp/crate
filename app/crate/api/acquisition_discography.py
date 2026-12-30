@@ -175,6 +175,15 @@ def api_create_discography_batch(request: Request, body: DiscographyBatchCreateR
             detail=f"Release groups not found for this artist: {', '.join(unknown)}",
         )
 
+    if any(
+        groups[mbid].get("local_album_id") and not upgrade
+        for mbid, upgrade in requested.items()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Albums already in the library can only be added with Search better quality.",
+        )
+
     items = [
         {
             "release_group_mbid": mbid,

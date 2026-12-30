@@ -370,6 +370,23 @@ def test_create_batch_returns_409_for_active_batch_of_same_artist(
     assert create_stubs["task"] == []
 
 
+def test_create_batch_rejects_owned_album_without_upgrade(
+    test_app, create_stubs, create_body
+):
+    create_body["items"] = [
+        {"release_group_mbid": "rg-1", "upgrade": False},
+        {"release_group_mbid": "rg-2", "upgrade": False},
+    ]
+    resp = test_app.post("/api/acquisition/discography", json=create_body)
+
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "Albums already in the library can only be added with Search better quality."
+    )
+    assert create_stubs["batch"] == []
+    assert create_stubs["task"] == []
+
+
 def test_create_batch_ignores_client_titles(test_app, create_stubs, create_body):
     create_body["items"][0]["title"] = "Client supplied title"
     resp = test_app.post("/api/acquisition/discography", json=create_body)
