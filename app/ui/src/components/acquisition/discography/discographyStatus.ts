@@ -64,6 +64,9 @@ export const BATCH_STATUS_LABEL: Record<BatchStatus, string> = {
   interrupted: "Interrupted",
 };
 
+export const MB_OUTAGE_COPY =
+  "MusicBrainz is not responding. Try again in a minute.";
+
 export interface ParsedApiError {
   status: number | null;
   detail: string;

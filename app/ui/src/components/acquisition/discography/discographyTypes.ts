@@ -126,3 +126,22 @@ export interface DiscographyBatch {
   updated_at: string | null;
   items: DiscographyItem[];
 }
+
+export interface MusicBrainzArtistCandidate {
+  mbid: string;
+  name: string;
+  disambiguation: string;
+  country: string;
+  begin: string;
+  end: string;
+  score: number;
+}
+
+export interface MusicBrainzArtistSearchResponse {
+  items: MusicBrainzArtistCandidate[];
+}
+
+export interface ArtistMbidUpdateResponse {
+  saved: boolean;
+  mbid: string | null;
+}

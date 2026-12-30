@@ -5,8 +5,8 @@ section: architecture
 audience: [developer]
 status: canonical
 order: 90
-verified: 2026-12-08
-sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain]
+verified: 2026-12-30
+sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain, app/crate/api/acquisition_discography.py, app/crate/soulseek_discography_matching.py]
 ---
 
 # Enrichment, Acquisition, and External Integrations
@@ -304,6 +304,79 @@ Crate uses `slskd` for the network client and adds:
 - quality filtering
 - alternate peer retry
 - import normalization
+
+### Discografía por Soulseek
+
+Permite descargar la discografía completa de un artista de MusicBrainz desde el
+admin, en lote y sin bloquear las descargas manuales.
+
+**Flujo**
+
+1. El punto de entrada es la sección «MusicBrainz artists» de Acquisition o la
+   acción «Search discography on Soulseek» de la página del artista. Si el
+   artista local no tiene MBID, el admin confirma antes el candidato de
+   MusicBrainz y el MBID se guarda solo si no había uno (nunca se sobrescribe).
+2. La pantalla de selección cruza la discografía de MusicBrainz con la
+   biblioteca. Por defecto se marcan álbumes y EPs sin tipos secundarios; los
+   discos que ya están en la biblioteca no se buscan salvo con «Search better
+   quality», y entonces solo se acepta un candidato estrictamente mejor.
+3. Al crear el lote se escriben las filas y se encola la tarea
+   `soulseek_discography`. El lote revisa los candidatos (hasta 5 por disco) y
+   el admin elige cuáles descargar.
+
+**Tablas.** `soulseek_discography_batches` (un lote por artista y ejecución,
+con su tarea motor) y `soulseek_discography_items` (un disco por fila, con
+estado, candidatos, edición elegida y tarea de descarga). Solo hay un lote
+activo por artista; un segundo intento responde 409 con el lote existente.
+
+**Tarea `soulseek_discography`.** Es el motor del lote y se reprograma con
+`run_again_later` en dos fases:
+
+- *Búsqueda*: una búsqueda de Soulseek por ejecución, con pausa global
+  compartida en Redis (proveedor `soulseek_search`). Si MusicBrainz no responde
+  espera 300 s en lugar de dar el lote por vacío.
+- *Descarga*: reconcilia el estado de las descargas hijas y encola
+  `soulseek_download` de una en una mientras haya cupo. Ningún handler duerme
+  esperando capacidad: lo que no cabe espera en el lote, no en Dramatiq.
+
+**Ajustes** (Settings, Soulseek): pausa entre búsquedas, por defecto 10 s
+(`soulseek_discography_search_interval`), y máximo de discos por lote, por
+defecto 50 (`soulseek_discography_max_albums`).
+
+**Cupo frente a descargas manuales.** Se reutiliza el semáforo de descargas
+(`DOWNLOAD_SEM_MAX`). Con 2 o más huecos, todos los lotes juntos usan como
+mucho `DOWNLOAD_SEM_MAX - 1`. Con 1 hueco, un lote solo encola si no hay
+ninguna descarga manual pendiente o en curso. El cupo cuenta únicamente las
+descargas vivas, sea cual sea el estado de su lote: una descarga de un lote
+cancelado que sigue corriendo ocupa hueco, y una cuya tarea terminó o no existe
+no ocupa ninguno.
+
+**Cancelar.** Cancela la tarea motor, marca el lote como cancelado, descarta
+los discos que no habían empezado y libera al instante (como fallidos) los
+discos «downloading» cuya tarea hija ya terminó o no existe, para que no
+bloqueen el cupo ni el artista. Las descargas aún vivas terminan con normalidad.
+
+**Descargas hijas.** `soulseek_download` tiene un modo «lote»: arranca sus
+propias transferencias, prueba los candidatos en orden y se encola sin
+reintentos (`max_retries=0`); si falla, el disco queda «failed» y el lote sigue.
+
+**Regla de disco incompleto.** Un disco de un lote que termina sin todas sus
+pistas no se importa. Lo mismo ocurre si, tras mover los ficheros a la
+biblioteca, faltan pistas o dos ficheros caen en la misma ruta. En ambos casos
+se revierte: los ficheros descargados e instalados se apartan en
+`<downloads_path>/_discography_failed/<lote>/<disco>/` y los originales de la
+biblioteca que la importación había reemplazado (mejora de calidad) se
+restauran. Si alguna restauración falla, el error del disco lo indica.
+
+**Limitaciones conocidas**
+
+- Un álbum multidisco cuyos discos comparten nombres de fichero
+  (`CD1/01.flac`, `CD2/01.flac`) en una biblioteca no gestionada siempre se
+  aparta como incompleto: los destinos coinciden.
+- Un álbum que ya está en parte en la biblioteca puede fallar en cada
+  ejecución, aunque de forma segura (se revierte y se aparta).
+- La localización estricta de ficheros descargados asume el diseño por defecto
+  de slskd, `<carpeta remota>/<fichero>`.
 
 ## Unified acquisition philosophy
 

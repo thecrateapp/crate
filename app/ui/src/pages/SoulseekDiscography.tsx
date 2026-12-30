@@ -10,6 +10,7 @@ import {
   isActiveBatchStatus,
   isDownloadSettled,
   isSearchSettled,
+  MB_OUTAGE_COPY,
   parseApiError,
 } from "@/components/acquisition/discography/discographyStatus";
 import type {
@@ -33,7 +34,6 @@ import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
 import { Button } from "@crate/ui/shadcn/button";
 
 const DISCOGRAPHY_API = "/api/acquisition/discography";
-const MB_OUTAGE_COPY = "MusicBrainz is not responding. Try again in a minute.";
 const TERMINAL_TASK_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 function BackLink() {
