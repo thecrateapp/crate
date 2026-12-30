@@ -2487,8 +2487,11 @@ class TestHomeCaching:
         ai_oldest_id = pg_db.create_task("research_artist_bio", pool="ai")
         ai_newer_id = pg_db.create_task("draft_i18n_translation", pool="ai")
         bulk_pending_id = pg_db.create_task("infer_genre_taxonomy", pool="ai_bulk")
+        content_running_id = pg_db.create_task("process_new_content", pool="content")
+        content_pending_id = pg_db.create_task("process_new_content", pool="content")
 
         pg_db.update_task(running_id, status="running")
+        pg_db.update_task(content_running_id, status="running")
         pg_db.update_task(delegated_id, status="delegated")
         pg_db.update_task(completed_id, status="completed")
         pg_db.update_task(ai_running_id, status="running")
@@ -2502,15 +2505,16 @@ class TestHomeCaching:
             )
 
         snapshot = get_task_activity_snapshot(
-            running_limit=10, pending_limit=10, recent_limit=10
+            running_limit=12, pending_limit=12, recent_limit=12
         )
 
-        assert snapshot["running_count"] == 3
-        assert snapshot["pending_count"] == 5
+        assert snapshot["running_count"] == 4
+        assert snapshot["pending_count"] == 6
         assert {task["id"] for task in snapshot["running_tasks"]} == {
             running_id,
             delegated_id,
             ai_running_id,
+            content_running_id,
         }
         assert {task["id"] for task in snapshot["pending_tasks"]} == {
             pending_id,
@@ -2518,12 +2522,14 @@ class TestHomeCaching:
             ai_oldest_id,
             ai_newer_id,
             bulk_pending_id,
+            content_pending_id,
         }
         breakdown = snapshot["queue_breakdown"]
         assert {key: breakdown[key] for key in ("running", "pending")} == {
             "running": {
                 "fast": 1,
                 "default": 0,
+                "content": 1,
                 "heavy": 1,
                 "maintenance": 0,
                 "playback": 0,
@@ -2533,6 +2539,7 @@ class TestHomeCaching:
             "pending": {
                 "fast": 0,
                 "default": 1,
+                "content": 1,
                 "heavy": 1,
                 "maintenance": 0,
                 "playback": 0,
@@ -2541,7 +2548,7 @@ class TestHomeCaching:
             },
         }
         oldest = breakdown["oldest_pending"]
-        assert set(oldest) == {"default", "heavy", "ai", "ai_bulk"}
+        assert set(oldest) == {"default", "content", "heavy", "ai", "ai_bulk"}
         assert oldest["ai"]["id"] == ai_oldest_id
         assert oldest["ai"]["type"] == "research_artist_bio"
         assert oldest["ai"]["created_at"]

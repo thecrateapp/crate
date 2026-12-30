@@ -10,6 +10,7 @@ from importlib import import_module
 from typing import Any
 
 from crate.ai.queues import AI_QUEUES, lane_threads
+from crate.content_queue import CONTENT_QUEUE, content_processes
 from crate.db.cache_store import set_cache
 from crate.db.init_db import init_db
 from crate.db.ops_runtime_views import DEFAULT_QUEUE_BREAKDOWN
@@ -31,7 +32,14 @@ def _normalise_queues(value) -> list[str]:
     else:
         parts = []
     queues = [str(part).strip() for part in parts if str(part).strip()]
-    return queues or ["fast", "heavy", "default", "maintenance", *AI_QUEUES]
+    return queues or [
+        "fast",
+        "heavy",
+        "default",
+        "maintenance",
+        CONTENT_QUEUE,
+        *AI_QUEUES,
+    ]
 
 
 # Dramatiq --worker-shutdown-timeout for every pool: on SIGTERM each pool stops
@@ -44,13 +52,16 @@ POOL_STOP_GRACE_SECONDS = POOL_SHUTDOWN_TIMEOUT_SECONDS + 15
 
 
 def _dramatiq_commands(queues: Sequence[str], processes: int) -> list[list[str]]:
-    """One single-process Dramatiq pool per general process, and one per AI lane.
+    """One single-process Dramatiq pool per general process, per content process
+    and per AI lane.
 
     Dramatiq stops every process of a pool when one of them exits, so a process
     that recycles itself (``crate.process_recycle``) must be alone in its pool for
     the others to keep working. AI lanes wait on provider latency, so each gets a
     single process with its own thread count instead of sharing the general
-    single-threaded processes.
+    single-threaded processes. The content lane runs hour-long new-content
+    processing, so it gets ``CRATE_CONTENT_WORKER_PROCESSES`` pools of its own and
+    never takes the general processes that serve downloads and artwork.
     """
     base = [
         sys.executable,
@@ -60,12 +71,19 @@ def _dramatiq_commands(queues: Sequence[str], processes: int) -> list[list[str]]
         "--worker-shutdown-timeout",
         str(POOL_SHUTDOWN_TIMEOUT_SECONDS * 1000),
     ]
-    general = [queue for queue in queues if queue not in AI_QUEUES]
+    general = [
+        queue for queue in queues if queue not in AI_QUEUES and queue != CONTENT_QUEUE
+    ]
     commands = []
     if general:
         for _ in range(max(1, processes)):
             commands.append(
                 [*base, "--processes", "1", "--threads", "1", "--queues", *general]
+            )
+    if CONTENT_QUEUE in queues:
+        for _ in range(content_processes()):
+            commands.append(
+                [*base, "--processes", "1", "--threads", "1", "--queues", CONTENT_QUEUE]
             )
     for lane in AI_QUEUES:
         if lane in queues:
@@ -84,7 +102,8 @@ def _dramatiq_commands(queues: Sequence[str], processes: int) -> list[list[str]]
 
 
 def _pool_environment(command: Sequence[str]) -> dict[str, str] | None:
-    """Environment for an AI or heavy pool process; None keeps the inherited one.
+    """Environment for an AI, heavy or content pool process; None keeps the
+    inherited one.
 
     Every running task holds a handler session and a heartbeat session, so an
     AI pool with T threads needs at least 2T pooled connections.
@@ -92,10 +111,11 @@ def _pool_environment(command: Sequence[str]) -> dict[str, str] | None:
     Dramatiq prefetches twice the thread count. A heavy pool has one thread and
     runs analyses of tens of seconds, so a prefetched message waits behind the
     running one while other processes sit idle; a heavy pool takes a message
-    only when its thread is free.
+    only when its thread is free. A content pool runs tasks of an hour or more,
+    so it does the same.
     """
     queues = list(command[command.index("--queues") + 1 :])
-    if "heavy" in queues:
+    if "heavy" in queues or CONTENT_QUEUE in queues:
         return {**os.environ, "dramatiq_queue_prefetch": "1"}
     if not queues or any(queue not in AI_QUEUES for queue in queues):
         return None
@@ -238,6 +258,9 @@ def _env_int(name: str, default: int = 0) -> int:
 def _configured_worker_slots(config: dict) -> int:
     """Return real Dramatiq process capacity across split worker containers."""
     primary = int(config.get("worker_processes") or 0)
+    configured_queues = config.get("worker_queues")
+    if configured_queues and CONTENT_QUEUE in _normalise_queues(configured_queues):
+        primary += content_processes()
     split_workers = sum(
         _env_int(name)
         for name in (

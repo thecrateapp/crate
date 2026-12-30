@@ -3,7 +3,8 @@
 
 Reads the rendered Compose model (``docker compose config --format json``) from
 a file or from standard input. Tasks sent to a queue nobody consumes stay
-pending forever, so the AI lanes (SM3-D8) must be consumed by some worker.
+pending forever, so the AI lanes (SM3-D8) and the content lane
+(process_new_content) must be consumed by some worker.
 
 Usage: docker compose ... config --format json | worker_queue_contract.py -
 """
@@ -14,8 +15,9 @@ import json
 import shlex
 import sys
 
-# Keep in sync with crate.ai.queues.AI_QUEUES (checked by the deploy tests).
-REQUIRED_QUEUES = ("ai", "ai_bulk")
+# Keep in sync with crate.ai.queues.AI_QUEUES and crate.content_queue.CONTENT_QUEUE
+# (checked by the deploy tests).
+REQUIRED_QUEUES = ("ai", "ai_bulk", "content")
 
 
 def worker_queues(command) -> set[str]:

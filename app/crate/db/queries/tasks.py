@@ -41,7 +41,16 @@ def _coerce_json_list(value) -> list[dict]:
     return []
 
 
-QUEUE_POOLS = ("fast", "default", "heavy", "maintenance", "playback", "ai", "ai_bulk")
+QUEUE_POOLS = (
+    "fast",
+    "default",
+    "content",
+    "heavy",
+    "maintenance",
+    "playback",
+    "ai",
+    "ai_bulk",
+)
 
 
 def _pool_counts_template() -> dict[str, int]:
@@ -210,6 +219,9 @@ def get_task_activity_snapshot(
                                 WHERE status IN ('running', 'delegated', 'completing')
                                   AND COALESCE(pool, 'default') = 'default'
                             ),
+                            'content', COUNT(*) FILTER (
+                                WHERE status IN ('running', 'delegated', 'completing') AND pool = 'content'
+                            ),
                             'heavy', COUNT(*) FILTER (
                                 WHERE status IN ('running', 'delegated', 'completing') AND pool = 'heavy'
                             ),
@@ -231,6 +243,7 @@ def get_task_activity_snapshot(
                             'default', COUNT(*) FILTER (
                                 WHERE status = 'pending' AND COALESCE(pool, 'default') = 'default'
                             ),
+                            'content', COUNT(*) FILTER (WHERE status = 'pending' AND pool = 'content'),
                             'heavy', COUNT(*) FILTER (WHERE status = 'pending' AND pool = 'heavy'),
                             'maintenance', COUNT(*) FILTER (WHERE status = 'pending' AND pool = 'maintenance'),
                             'playback', COUNT(*) FILTER (WHERE status = 'pending' AND pool = 'playback'),
