@@ -1995,6 +1995,52 @@ class TestTaskCRUD:
         assert task["status"] == "pending"
         assert task["progress"] == "Redispatched after stale pending queue"
 
+    def test_redispatch_skips_tasks_still_in_the_broker(self, pg_db):
+        from crate.db.tx import transaction_scope
+
+        queued = pg_db.create_task("scan", dispatch=False)
+        lost = pg_db.create_task("scan", dispatch=False)
+        old = datetime.now(timezone.utc) - timedelta(minutes=10)
+        with transaction_scope() as session:
+            session.execute(
+                text("UPDATE tasks SET updated_at = :old WHERE id = ANY(:ids)"),
+                {"old": old.isoformat(), "ids": [queued, lost]},
+            )
+
+        seen: list[set[str]] = []
+
+        def already_enqueued(tasks):
+            seen.append({task["id"] for task in tasks})
+            return {queued}
+
+        with patch("crate.db.repositories.tasks_maintenance.dispatch_task") as dispatch:
+            count = pg_db.redispatch_stale_pending_tasks(
+                age_seconds=300, already_enqueued=already_enqueued
+            )
+
+        assert seen == [{queued, lost}]
+        assert count == 1
+        dispatch.assert_called_once_with("scan", lost)
+
+    def test_redispatch_sends_everything_when_the_broker_is_unreadable(self, pg_db):
+        from crate.db.tx import transaction_scope
+
+        task_id = pg_db.create_task("scan", dispatch=False)
+        old = datetime.now(timezone.utc) - timedelta(minutes=10)
+        with transaction_scope() as session:
+            session.execute(
+                text("UPDATE tasks SET updated_at = :old WHERE id = :id"),
+                {"old": old.isoformat(), "id": task_id},
+            )
+
+        with patch("crate.db.repositories.tasks_maintenance.dispatch_task") as dispatch:
+            count = pg_db.redispatch_stale_pending_tasks(
+                age_seconds=300, already_enqueued=lambda _tasks: None
+            )
+
+        assert count == 1
+        dispatch.assert_called_once_with("scan", task_id)
+
 
 class TestManagementQueries:
     def test_upsert_metric_rollup_inserts_and_accumulates_jsonb_tags(self, pg_db):
