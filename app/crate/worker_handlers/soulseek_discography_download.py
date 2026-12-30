@@ -727,4 +727,7 @@ def _finish_incomplete(
         "incomplete": True,
         "partial": moved > 0,
         "set_aside": set_aside,
+        # Incomplete albums are an expected outcome (the batch shows them), so the
+        # actor skips Sentry; failing to restore replaced files is not.
+        "expected": not restore_failures,
     }

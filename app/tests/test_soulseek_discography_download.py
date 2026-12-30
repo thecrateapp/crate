@@ -336,6 +336,8 @@ def test_incomplete_after_all_candidates_is_set_aside_not_imported(env):
     assert env.finished[0]["result"] == {"set_aside": str(target)}
     assert result["status"] == "failed"
     assert result["error"] == "incomplete"
+    # An incomplete album is an expected outcome: the actor skips Sentry.
+    assert result["expected"] is True
 
 
 def test_incomplete_upgrade_restores_quarantined_album(env):
@@ -874,6 +876,8 @@ def test_rollback_reports_when_a_replaced_track_cannot_be_restored(env, monkeypa
         "incomplete: 1/2; replaced files could not be restored"
     )
     assert not existing.exists()
+    # Losing the replaced files is not expected: it must still reach Sentry.
+    assert result["expected"] is False
 
 
 def test_upgrade_rollback_restores_replaced_files_without_the_warning(env, monkeypatch):
