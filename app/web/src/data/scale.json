@@ -1,8 +1,8 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 11129,
-  "vitest": 8422,
+  "pytest": 11287,
+  "vitest": 8426,
   "goTests": 464,
   "rustTests": 465,
   "taskTypes": 186,
@@ -62,7 +62,6 @@
       "import_queue_all",
       "import_queue_remove",
       "federation_import_album",
-      "process_new_content",
       "agent_tidal_download",
       "wipe_library",
       "rebuild_library",
@@ -204,6 +203,9 @@
       "backfill_smart_mix_profiles",
       "analyze_playlist_stems",
       "backfill_track_audio_fingerprints"
+    ],
+    "content": [
+      "process_new_content"
     ],
     "playback": [
       "prepare_stream_variant"

@@ -29,7 +29,6 @@ from crate.ai.requeue import (
     concurrency_window,
     requeue_delay_ms,
 )
-from crate.content_queue import CONTENT_QUEUE
 from crate.db.repositories.tasks_shared import DB_HEAVY_TASKS
 from crate.process_recycle import recycle_if_over
 from crate.worker_handlers import RUN_AGAIN_AFTER_KEY
@@ -202,7 +201,7 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     # or more, so it has its own lane (crate.content_queue). Messages sent to
     # default before this lane existed still run there: Dramatiq resolves the
     # actor by name, not by queue.
-    "process_new_content": TaskPoolConfig(CONTENT_QUEUE, 1, 14400, 0),
+    "process_new_content": TaskPoolConfig("content", 1, 14400, 0),
     "enrich_artist": TaskPoolConfig("fast", 1, 180, 2),
     "sync_lyrics": TaskPoolConfig("maintenance", 2, 7200, 1),
     "analyze_album_full": TaskPoolConfig(
