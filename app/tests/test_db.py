@@ -1995,6 +1995,15 @@ class TestTaskCRUD:
         assert task["status"] == "pending"
         assert task["progress"] == "Redispatched after stale pending queue"
 
+    def test_content_lane_tasks_pass_runtime_admission(self, pg_db):
+        task_id = pg_db.create_task("process_new_content", dispatch=False)
+        assert pg_db.get_task(task_id)["pool"] == "content"
+
+        started = pg_db.start_task(task_id, worker_id="test-worker")
+
+        assert started is not None
+        assert started["status"] == "running"
+
     def test_redispatch_skips_tasks_still_in_the_broker(self, pg_db):
         from crate.db.tx import transaction_scope
 

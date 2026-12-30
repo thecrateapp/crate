@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 
 from crate.ai.queues import AI_QUEUES
+from crate.content_queue import CONTENT_QUEUE
 from crate.db.queries.agent_runtime_policy import (
     read_runtime_policy_state,
     read_schedules_state,
@@ -193,7 +194,7 @@ def admit_task_start(
     if row is None or row["status"] != "pending":
         return False
     pool = row["pool"] or "default"
-    if pool not in POOLS and pool not in AI_QUEUES:
+    if pool not in POOLS and pool not in AI_QUEUES and pool != CONTENT_QUEUE:
         return False
     # The policy lock prevents a concurrent reduction from passing old admission.
     current.execute(
@@ -234,17 +235,20 @@ def admit_task_start(
         .mappings()
         .one()
     )
-    allowed = (
-        counts["total"] < state["policy"]["max_running"]
-        and counts["in_pool"] < state["policy"]["pools"][pool]
+    # The content lane has no runtime-policy slot of its own: its dedicated
+    # pools (CRATE_CONTENT_WORKER_PROCESSES) bound it, and it still counts
+    # towards max_running.
+    allowed = counts["total"] < state["policy"]["max_running"] and (
+        pool == CONTENT_QUEUE or counts["in_pool"] < state["policy"]["pools"][pool]
     )
-    record_runtime_adoption(
-        f"pool:{pool}",
-        state["configured_revision"],
-        state["policy_hash"],
-        consumer_id=worker_id or None,
-        session=current,
-    )
+    if pool != CONTENT_QUEUE:
+        record_runtime_adoption(
+            f"pool:{pool}",
+            state["configured_revision"],
+            state["policy_hash"],
+            consumer_id=worker_id or None,
+            session=current,
+        )
     return allowed
 
 
