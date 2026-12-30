@@ -355,7 +355,12 @@ function PanelCard({
 // ── Sidebar nav ────────────────────────────────────────────────
 
 type SettingsSection =
-  "general" | "downloads" | "schedules" | "enrichment" | "storage" | "audit";
+  | "general"
+  | "downloads"
+  | "schedules"
+  | "enrichment"
+  | "storage"
+  | "audit";
 
 const NAV_ITEMS: {
   id: SettingsSection;
@@ -862,6 +867,16 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
     "/api/settings/soulseek",
     "Soulseek settings saved",
   );
+  // Own write state per discography field: a pending save must not lock or
+  // drop the edit of the neighbouring field.
+  const intervalWrite = useSettingsWrite(
+    "/api/settings/soulseek",
+    "Soulseek settings saved",
+  );
+  const maxAlbumsWrite = useSettingsWrite(
+    "/api/settings/soulseek",
+    "Soulseek settings saved",
+  );
 
   async function saveQuality(next: string) {
     const previous = confirmed.current.quality;
@@ -882,39 +897,35 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
       confirmed.current.minBitrate = next;
   }
 
-  async function saveDiscographyLimits() {
-    const previous = {
-      searchInterval: confirmed.current.searchInterval,
-      maxAlbums: confirmed.current.maxAlbums,
-    };
-    const nextInterval = String(
+  async function saveSearchInterval() {
+    const previous = confirmed.current.searchInterval;
+    const next = String(
       Math.min(120, Math.max(5, Number.parseInt(searchInterval, 10) || 10)),
     );
-    const nextMax = String(
+    setSearchInterval(next);
+    if (next === previous) return;
+    if (
+      await intervalWrite.save(
+        { discography_search_interval: Number(next) },
+        () => setSearchInterval(previous),
+      )
+    )
+      confirmed.current.searchInterval = next;
+  }
+
+  async function saveMaxAlbums() {
+    const previous = confirmed.current.maxAlbums;
+    const next = String(
       Math.min(200, Math.max(1, Number.parseInt(maxAlbums, 10) || 50)),
     );
-    setSearchInterval(nextInterval);
-    setMaxAlbums(nextMax);
+    setMaxAlbums(next);
+    if (next === previous) return;
     if (
-      nextInterval === previous.searchInterval &&
-      nextMax === previous.maxAlbums
-    )
-      return;
-    if (
-      await write.save(
-        {
-          discography_search_interval: Number(nextInterval),
-          discography_max_albums: Number(nextMax),
-        },
-        () => {
-          setSearchInterval(previous.searchInterval);
-          setMaxAlbums(previous.maxAlbums);
-        },
+      await maxAlbumsWrite.save({ discography_max_albums: Number(next) }, () =>
+        setMaxAlbums(previous),
       )
-    ) {
-      confirmed.current.searchInterval = nextInterval;
-      confirmed.current.maxAlbums = nextMax;
-    }
+    )
+      confirmed.current.maxAlbums = next;
   }
 
   return (
@@ -995,11 +1006,9 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
             min={5}
             max={120}
             className="h-10 w-24"
-            aria-label="Discography search interval (seconds)"
             value={searchInterval}
-            disabled={write.saving}
             onChange={(e) => setSearchInterval(e.target.value)}
-            onBlur={() => void saveDiscographyLimits()}
+            onBlur={() => void saveSearchInterval()}
           />
           <span className="text-xs text-muted-foreground">5 to 120</span>
         </FieldRow>
@@ -1009,15 +1018,15 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
             min={1}
             max={200}
             className="h-10 w-24"
-            aria-label="Albums per discography batch"
             value={maxAlbums}
-            disabled={write.saving}
             onChange={(e) => setMaxAlbums(e.target.value)}
-            onBlur={() => void saveDiscographyLimits()}
+            onBlur={() => void saveMaxAlbums()}
           />
           <span className="text-xs text-muted-foreground">1 to 200</span>
         </FieldRow>
-        <SettingsWriteError message={write.error} />
+        <SettingsWriteError
+          message={write.error ?? intervalWrite.error ?? maxAlbumsWrite.error}
+        />
       </PanelCard>
     </Section>
   );

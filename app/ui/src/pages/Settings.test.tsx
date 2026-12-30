@@ -658,7 +658,13 @@ describe("Settings", () => {
           }
         : base(path),
     );
-    apiMock.mockResolvedValue({ ok: true });
+    const pendingWrites: ((value: { ok: boolean }) => void)[] = [];
+    apiMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pendingWrites.push(resolve);
+        }),
+    );
     render(<Settings />, { route: "/?section=downloads" });
     const interval = screen.getByRole("spinbutton", {
       name: "Discography search interval (seconds)",
@@ -668,20 +674,38 @@ describe("Settings", () => {
     });
     expect(interval).toHaveValue(10);
     expect(cap).toHaveValue(50);
+
     await userEvent.clear(interval);
     await userEvent.type(interval, "30");
+    await userEvent.tab();
+    expect(apiMock).toHaveBeenLastCalledWith("/api/settings/soulseek", "PUT", {
+      discography_search_interval: 30,
+    });
+    // The save is still pending: the neighbouring field stays usable.
+    expect(cap).toBeEnabled();
+    expect(interval).toBeEnabled();
     await userEvent.clear(cap);
     await userEvent.type(cap, "120");
+    expect(cap).toHaveValue(120);
     await userEvent.tab();
-    await waitFor(() =>
-      expect(apiMock).toHaveBeenLastCalledWith(
-        "/api/settings/soulseek",
-        "PUT",
-        {
-          discography_search_interval: 30,
-          discography_max_albums: 120,
-        },
-      ),
+    expect(apiMock).toHaveBeenCalledTimes(2);
+    expect(apiMock).toHaveBeenLastCalledWith("/api/settings/soulseek", "PUT", {
+      discography_max_albums: 120,
+    });
+    await act(async () =>
+      pendingWrites.splice(0).forEach((r) => r({ ok: true })),
+    );
+
+    // Out-of-range input is clamped before it is sent.
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "1");
+    await userEvent.tab();
+    expect(interval).toHaveValue(5);
+    expect(apiMock).toHaveBeenLastCalledWith("/api/settings/soulseek", "PUT", {
+      discography_search_interval: 5,
+    });
+    await act(async () =>
+      pendingWrites.splice(0).forEach((r) => r({ ok: true })),
     );
   });
 });
