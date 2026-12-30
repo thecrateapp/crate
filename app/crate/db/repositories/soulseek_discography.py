@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 from crate.db.tx import optional_scope
 
 _LIVE_BATCH_STATUSES = ("searching", "review", "downloading")
-_ENDED_TASK_STATUSES = ("completed", "failed", "cancelled")
+ENDED_TASK_STATUSES = ("completed", "failed", "cancelled")
+
+
+DOWNLOAD_ENDED_ERROR = "download task ended without a result"
 
 
 class ActiveDiscographyBatchExists(Exception):
@@ -22,19 +25,44 @@ class ActiveDiscographyBatchExists(Exception):
         self.batch_id = batch_id
 
 
+def batch_task_dead_sql(alias: str) -> str:
+    """SQL predicate: the batch's driver task is unset, missing or ended.
+
+    Binds ``:ended`` (see ``ENDED_TASK_STATUSES``).
+    """
+    return (
+        f"({alias}.task_id IS NULL OR NOT EXISTS ("
+        f"SELECT 1 FROM tasks t WHERE t.id = {alias}.task_id AND t.status <> ALL(:ended)))"
+    )
+
+
+def release_batch_downloads(session: Session, batch_id: str, *, error: str) -> int:
+    """Fail every ``downloading`` item whose download task ended or never existed."""
+    result = session.execute(
+        text(
+            """
+            UPDATE soulseek_discography_items i
+            SET status = 'failed', error = :error, updated_at = now()
+            WHERE i.batch_id = CAST(:batch_id AS uuid)
+              AND i.status = 'downloading'
+              AND NOT EXISTS (
+                  SELECT 1 FROM tasks t
+                  WHERE t.id = i.download_task_id
+                    AND t.status <> ALL(:ended)
+              )
+            """
+        ),
+        {"batch_id": batch_id, "error": error, "ended": list(ENDED_TASK_STATUSES)},
+    )
+    return int(result.rowcount or 0)
+
+
 def _find_live_batch(session: Session, artist_mbid: str, *, lock: bool = False):
     return session.execute(
         text(
             f"""
             SELECT b.id::text AS id, b.status, b.task_id,
-                   (
-                       b.task_id IS NULL
-                       OR NOT EXISTS (
-                           SELECT 1 FROM tasks t
-                           WHERE t.id = b.task_id
-                             AND t.status <> ALL(:ended)
-                       )
-                   ) AS task_dead
+                   {batch_task_dead_sql("b")} AS task_dead
             FROM soulseek_discography_batches b
             WHERE b.artist_mbid = :artist_mbid
               AND b.status = ANY(:live)
@@ -44,7 +72,7 @@ def _find_live_batch(session: Session, artist_mbid: str, *, lock: bool = False):
         {
             "artist_mbid": artist_mbid,
             "live": list(_LIVE_BATCH_STATUSES),
-            "ended": list(_ENDED_TASK_STATUSES),
+            "ended": list(ENDED_TASK_STATUSES),
         },
     ).first()
 
@@ -70,6 +98,7 @@ def create_discography_batch(
                     ),
                     {"id": live.id},
                 )
+                release_batch_downloads(current, live.id, error=DOWNLOAD_ENDED_ERROR)
             else:
                 raise ActiveDiscographyBatchExists(live.id)
 
@@ -224,8 +253,12 @@ def queue_discography_downloads(
 
 
 __all__ = [
+    "DOWNLOAD_ENDED_ERROR",
+    "ENDED_TASK_STATUSES",
     "ActiveDiscographyBatchExists",
     "attach_discography_batch_task",
+    "batch_task_dead_sql",
     "create_discography_batch",
     "queue_discography_downloads",
+    "release_batch_downloads",
 ]

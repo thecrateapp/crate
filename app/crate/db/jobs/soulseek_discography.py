@@ -9,6 +9,11 @@ from typing import Literal
 
 from sqlalchemy import text
 
+from crate.db.repositories.soulseek_discography import (
+    DOWNLOAD_ENDED_ERROR,
+    ENDED_TASK_STATUSES,
+    batch_task_dead_sql,
+)
 from crate.db.repositories.tasks import (
     create_task_dedup,
     find_active_task_by_type_params,
@@ -16,7 +21,6 @@ from crate.db.repositories.tasks import (
 from crate.db.tx import transaction_scope
 
 DOWNLOAD_TASK_TYPE = "soulseek_download"
-DOWNLOAD_ENDED_ERROR = "download task ended without a result"
 ORPHAN_DOWNLOAD_GRACE_SECONDS = 300
 
 _ITEM_FIELDS = frozenset(
@@ -190,7 +194,12 @@ def claim_and_enqueue_discography_download(
 
         in_flight = session.execute(
             text(
-                "SELECT count(*) FROM soulseek_discography_items WHERE status = 'downloading'"
+                """
+                SELECT count(*)
+                FROM soulseek_discography_items i
+                JOIN soulseek_discography_batches b ON b.id = i.batch_id
+                WHERE i.status = 'downloading' AND b.status = 'downloading'
+                """
             )
         ).scalar_one()
         if int(in_flight) >= quota:
@@ -198,22 +207,23 @@ def claim_and_enqueue_discography_download(
 
         other_is_due = session.execute(
             text(
-                """
+                f"""
                 SELECT EXISTS (
                     SELECT 1 FROM soulseek_discography_batches o
                     JOIN soulseek_discography_batches me ON me.id = CAST(:batch_id AS uuid)
                     WHERE o.id <> me.id
                       AND o.status = 'downloading'
+                      AND NOT {batch_task_dead_sql("o")}
                       AND EXISTS (
                           SELECT 1 FROM soulseek_discography_items i
                           WHERE i.batch_id = o.id AND i.status = 'queued'
                       )
-                      AND (COALESCE(o.last_dispatched_at, '-infinity'::timestamptz), o.id)
-                        < (COALESCE(me.last_dispatched_at, '-infinity'::timestamptz), me.id)
+                      AND (COALESCE(o.last_dispatched_at, '-infinity'::timestamptz), o.created_at, o.id)
+                        < (COALESCE(me.last_dispatched_at, '-infinity'::timestamptz), me.created_at, me.id)
                 )
                 """
             ),
-            {"batch_id": batch_id},
+            {"batch_id": batch_id, "ended": list(ENDED_TASK_STATUSES)},
         ).scalar_one()
         if other_is_due:
             return None
