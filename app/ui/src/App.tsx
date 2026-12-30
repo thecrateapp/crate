@@ -91,6 +91,11 @@ const LegacyPlanRedirect = lazy(() =>
 const DownloadPage = lazy(() =>
   import("@/pages/Download").then((m) => ({ default: m.DownloadPage })),
 );
+const SoulseekDiscography = lazy(() =>
+  import("@/pages/SoulseekDiscography").then((m) => ({
+    default: m.SoulseekDiscography,
+  })),
+);
 const AiModels = lazy(() =>
   import("@/pages/AiModels").then((m) => ({ default: m.AiModels })),
 );
@@ -357,6 +362,22 @@ export default function App() {
                   element={
                     <RequireCapabilities anyOf={ACQUISITION_MANAGE}>
                       <DownloadPage />
+                    </RequireCapabilities>
+                  }
+                />
+                <Route
+                  path="download/discography/new"
+                  element={
+                    <RequireCapabilities anyOf={ACQUISITION_MANAGE}>
+                      <SoulseekDiscography />
+                    </RequireCapabilities>
+                  }
+                />
+                <Route
+                  path="download/discography/:batchId"
+                  element={
+                    <RequireCapabilities anyOf={ACQUISITION_MANAGE}>
+                      <SoulseekDiscography />
                     </RequireCapabilities>
                   }
                 />
