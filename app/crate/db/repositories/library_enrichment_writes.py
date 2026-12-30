@@ -160,6 +160,40 @@ def update_artist_metadata(
         return _impl(s)
 
 
+def set_artist_mbid_if_missing(
+    artist_id: int, mbid: str, *, session: Session | None = None
+) -> bool:
+    """Write an artist MBID only when it is empty and not locked.
+
+    Never overwrites an existing MBID and leaves ``enriched_at`` untouched.
+    Returns True when a value was written.
+    """
+    cleaned = (mbid or "").strip()
+    if not cleaned:
+        return False
+
+    def _impl(s: Session) -> bool:
+        locked = list_locked_fields(
+            entity_type="artist", entity_id=int(artist_id), session=s
+        )
+        if "mbid" in locked:
+            return False
+        result = s.execute(
+            text(
+                """
+                UPDATE library_artists
+                SET mbid = :mbid
+                WHERE id = :id AND (mbid IS NULL OR mbid = '')
+                """
+            ),
+            {"mbid": cleaned, "id": int(artist_id)},
+        )
+        return bool(result.rowcount)
+
+    with optional_scope(session) as s:
+        return _impl(s)
+
+
 def _is_blank(value: Any) -> bool:
     """True for an empty string, list or dict; numbers and booleans are never blank."""
     return isinstance(value, (str, list, dict)) and not value
@@ -347,6 +381,7 @@ __all__ = [
     "delete_album",
     "delete_artist",
     "delete_track",
+    "set_artist_mbid_if_missing",
     "set_track_rating",
     "update_artist_metadata",
     "update_artist_enrichment",
