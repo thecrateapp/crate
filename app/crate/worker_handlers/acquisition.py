@@ -2384,7 +2384,8 @@ def _move_soulseek_completed_files(
     moved = 0
     installed_audio: list[str] = []
     installed_other: list[str] = []
-    replaced: list[dict[str, str]] = []
+    replaced: list[dict[str, object]] = []
+    installed_dests: set[str] = set()
 
     clean_album = re.sub(r"^\d{4}\s*[-–]\s*", "", album).strip()
     clean_album = re.sub(
@@ -2437,8 +2438,12 @@ def _move_soulseek_completed_files(
                         "dest": str(placement.dest),
                         "original": str(original),
                         "trashed": str(trashed),
+                        # True when the displaced file was installed earlier by
+                        # this same import (e.g. CD1/01.flac then CD2/01.flac).
+                        "installed_by_import": str(original) in installed_dests,
                     }
                 )
+            installed_dests.add(str(placement.dest))
             moved += 1
             if placement.dest.suffix.lower() in SOULSEEK_AUDIO_EXTENSIONS:
                 installed_audio.append(str(placement.dest))
@@ -2456,8 +2461,9 @@ def _move_soulseek_completed_files(
         # Used by discography batch mode to verify and roll back an import.
         "installed_audio": installed_audio,
         "installed_other": installed_other,
-        # Existing files this import displaced into .crate-trash; ``original``
-        # is where each one lived and where a rollback puts it back.
+        # Files this import displaced into .crate-trash; ``original`` is where
+        # each one lived and where a rollback puts it back, unless
+        # ``installed_by_import`` marks it as a file of this same import.
         "replaced": replaced,
     }
 

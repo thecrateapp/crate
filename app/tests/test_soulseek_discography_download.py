@@ -944,7 +944,12 @@ def test_reverse_restore_keeps_original_after_two_installs_to_one_dest(tmp_path)
             src, ManagedTrackPlacement(dest), library_root=lib
         ):
             replaced.append(
-                {"dest": str(dest), "original": str(original), "trashed": str(trashed)}
+                {
+                    "dest": str(dest),
+                    "original": str(original),
+                    "trashed": str(trashed),
+                    "installed_by_import": src is cd2,
+                }
             )
     assert len(replaced) == 2
     aside = tmp_path / "aside"
@@ -1015,7 +1020,7 @@ def test_multidisc_basename_collision_is_never_counted_twice(env, monkeypatch):
 
     assert result["status"] == "failed"
     assert env.finished[0]["status"] == "failed"
-    assert env.finished[0]["error"] == "incomplete: 1/2"
+    assert env.finished[0]["error"] == "incomplete: 1/2 (duplicate destinations)"
     assert env.synced == []
     assert env.completed_events == []
     assert existing.read_bytes() == b"ORIGINAL"
@@ -1056,3 +1061,84 @@ def test_rollback_restores_a_replaced_copy_with_another_name(env, monkeypatch):
     assert not (library_album / "01.flac").exists()
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
     assert (target / "01.flac").is_file()
+
+
+def _multidisc_collision(env):
+    names = ["CD1\\01.flac", "CD2\\01.flac"]
+    cand = {
+        "username": "u1",
+        "folder": "u1\\Album",
+        "files": [{"filename": f"@@u1\\Album\\{n}", "size": 1} for n in names],
+        "file_count": 2,
+        "expected_track_count": 2,
+    }
+
+    def row(name):
+        disc, base = name.split("\\")
+        return {
+            "id": f"u1-{name}",
+            "username": "u1",
+            "directory": f"@@u1\\Album\\{disc}",
+            "filename": base,
+            "fullPath": f"@@u1\\Album\\{name}",
+            "size": 1,
+            "state": DONE,
+        }
+
+    env.listing = lambda: [row(n) for n in names]
+    return cand
+
+
+def test_collision_without_a_prior_original_leaves_nothing_in_the_library(
+    env, monkeypatch
+):
+    _real_move_unmanaged(env, monkeypatch)
+    cand = _multidisc_collision(env)
+    album_dir = Path(env.config["library_path"]) / "Artist" / "Album"
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2 (duplicate destinations)"
+    assert not (album_dir / "01.flac").exists()
+    assert not album_dir.exists()  # emptied and removed
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert len([p for p in target.iterdir() if p.suffix == ".flac"]) == 2
+
+
+def test_replaces_pointing_at_a_batch_file_keeps_nothing_in_the_library(
+    env, monkeypatch
+):
+    from crate.storage_import import ManagedTrackPlacement
+    from crate.worker_handlers import acquisition
+
+    _real_move_unmanaged(env, monkeypatch, fail_name="03.flac")
+    monkeypatch.setattr(
+        acquisition,
+        "resolve_import_album_target",
+        lambda lib, artist, album: (None, Path(lib) / artist / album, True),
+    )
+    # 02.flac replaces the 01.flac this same import installed just before.
+    monkeypatch.setattr(
+        acquisition,
+        "resolve_managed_track_destination",
+        lambda found, target_dir, **kw: ManagedTrackPlacement(
+            dest=target_dir / found.name,
+            replaces=target_dir / "01.flac" if found.name == "02.flac" else None,
+        ),
+    )
+    cand = _candidate("u1", ["01.flac", "02.flac", "03.flac"])
+    env.listing = lambda: [
+        _download("01.flac", DONE),
+        _download("02.flac", DONE),
+        _download("03.flac", DONE),
+    ]
+    album_dir = Path(env.config["library_path"]) / "Artist" / "Album"
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert not album_dir.exists()
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    names = sorted(p.name for p in target.iterdir())
+    assert names == ["01.flac", "02.flac", "03.flac"]

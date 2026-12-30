@@ -252,28 +252,22 @@ def set_aside_incomplete_download(
     return str(target)
 
 
-def restore_replaced_files(
-    replaced: list[dict], set_aside_dir: str | None = None
-) -> int:
-    """Put displaced originals back at their paths; returns how many failed.
+def restore_replaced_files(replaced: list[dict], set_aside_dir: str) -> int:
+    """Undo the displacements of a rolled-back import; returns how many failed.
 
     Call after the new files were moved aside, so the paths are free. Entries
-    are undone in reverse order. Only the first displacement of a path holds the
-    file that was there before the import; later ones hold files this import
-    installed (e.g. ``CD1/01.flac`` overwritten by ``CD2/01.flac``), which go to
-    ``set_aside_dir`` instead of back into the library.
+    are undone in reverse order. A displaced file that this same import had
+    installed (``installed_by_import``, e.g. ``CD1/01.flac`` overwritten by
+    ``CD2/01.flac``) goes to ``set_aside_dir``; only files that were in the
+    library before the import are put back.
     """
-    first_for_path: dict[str, int] = {}
-    for index, entry in enumerate(replaced):
-        first_for_path.setdefault(str(entry.get("original")), index)
     failures = 0
-    for index in reversed(range(len(replaced))):
-        entry = replaced[index]
+    for entry in reversed(replaced):
         try:
-            if first_for_path[str(entry.get("original"))] == index:
-                os.replace(entry["trashed"], entry["original"])
-            elif set_aside_dir:
+            if entry.get("installed_by_import"):
                 _move_aside(Path(entry["trashed"]), Path(set_aside_dir))
+            else:
+                os.replace(entry["trashed"], entry["original"])
         except Exception:
             failures += 1
             log.warning(
@@ -613,6 +607,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             + [str(p) for p in moved_info.get("installed_other") or []],
             replaced=list(moved_info.get("replaced") or []),
             album_dir=str(moved_info.get("path") or ""),
+            duplicate_destinations=collided,
         )
 
     if artist and moved > 0:
@@ -688,6 +683,7 @@ def _finish_incomplete(
     installed_paths: list[str] | None = None,
     replaced: list[dict] | None = None,
     album_dir: str = "",
+    duplicate_destinations: bool = False,
 ) -> dict:
     set_aside = set_aside_incomplete_download(
         config,
@@ -715,6 +711,8 @@ def _finish_incomplete(
     error = (
         f"{'incomplete upgrade' if is_upgrade else 'incomplete'}: {found}/{required}"
     )
+    if duplicate_destinations:
+        error += " (duplicate destinations)"
     if restore_failures:
         error += "; replaced files could not be restored"
     run.finish(status="failed", error=error, result={"set_aside": set_aside})
