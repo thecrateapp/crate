@@ -14,7 +14,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from crate import soulseek
 from crate.db.events import emit_task_event
@@ -583,7 +583,9 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     )
     moved = int(str(moved_info.get("moved") or 0))
     artist = str(moved_info.get("artist") or artist)
-    installed_audio = [str(p) for p in moved_info.get("installed_audio") or []]
+    installed_audio = [
+        str(p) for p in cast("list[object]", moved_info.get("installed_audio") or [])
+    ]
     # Two files installed to one path (e.g. CD1/01.flac and CD2/01.flac in an
     # unmanaged library) overwrite each other: count paths, not installs, and
     # treat any collision as an incomplete album.
@@ -604,8 +606,11 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             batch_id=batch_id,
             moved=moved,
             installed_paths=unique_audio
-            + [str(p) for p in moved_info.get("installed_other") or []],
-            replaced=list(moved_info.get("replaced") or []),
+            + [
+                str(p)
+                for p in cast("list[object]", moved_info.get("installed_other") or [])
+            ],
+            replaced=list(cast("list[dict]", moved_info.get("replaced") or [])),
             album_dir=str(moved_info.get("path") or ""),
             duplicate_destinations=collided,
         )

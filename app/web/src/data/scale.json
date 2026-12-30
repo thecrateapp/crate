@@ -1,8 +1,8 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 11397,
-  "vitest": 8427,
+  "pytest": 11510,
+  "vitest": 8454,
   "goTests": 464,
   "rustTests": 465,
   "taskTypes": 187,

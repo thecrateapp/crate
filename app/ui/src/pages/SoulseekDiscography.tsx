@@ -425,10 +425,7 @@ function BatchScreen({ batchId }: { batchId: string }) {
               Download {selections.length} albums
             </Button>
           ) : null}
-          <Button
-            variant="danger-soft"
-            onClick={() => setConfirmingCancel(true)}
-          >
+          <Button variant="outline" onClick={() => setConfirmingCancel(true)}>
             Cancel batch
           </Button>
         </ActionGroup>
