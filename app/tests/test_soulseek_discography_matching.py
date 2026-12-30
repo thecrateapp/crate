@@ -24,9 +24,11 @@ def _row(
     free: bool = True,
     speed: int = 100,
     ext: str = "flac",
+    album: str | None = None,
 ) -> dict:
-    parts = folder.split("\\")
-    album = parts[-1].split(" - ", 1)[-1] if " - " in parts[-1] else parts[-1]
+    parts = folder.replace("/", "\\").split("\\")
+    if album is None:
+        album = parts[-1].split(" - ", 1)[-1] if " - " in parts[-1] else parts[-1]
     return {
         "username": username,
         "speed": speed,
@@ -201,3 +203,100 @@ def test_spread_candidates_across_peers_prefers_unused_peer():
 )
 def test_batch_download_quota(sem_max, manual, expected):
     assert m.batch_download_quota(sem_max, manual) == expected
+
+
+@pytest.mark.parametrize(
+    ("artist", "folder"),
+    [
+        ("AC/DC", "Music\\AC-DC\\Album"),
+        ("AC/DC", "Music\\AC_DC\\Album"),
+        ("Björk", "Music\\Bjork\\Album"),
+        ("Bjork", "Music\\Björk\\Album"),
+        ("Sigur Rós", "Music\\Sigur Ros\\Album"),
+        ("Motörhead", "Music\\Motorhead\\Album"),
+        ("Blink-182", "Music\\Blink 182\\Album"),
+        ("P!nk", "Music\\P nk\\Album"),
+        ("The Strokes", "Music\\Strokes\\Album"),
+        ("The Strokes", "Music\\Strokes, The\\Album"),
+        ("Strokes", "Music\\The Strokes\\Album"),
+        ("Low", "Music\\Low\\2001 - Album"),
+        ("Low", "Music\\2001 - Low - Album"),
+        ("Low", "Music\\[2001] Low - Album [FLAC]"),
+    ],
+)
+def test_match_accepts_artist_spelling_variants(artist, folder):
+    result = _match([_row(folder, 10)], artist=artist)
+    assert result["status"] == "found", folder
+
+
+@pytest.mark.parametrize(
+    ("artist", "folder"),
+    [
+        ("Low", "Music\\Low Roar\\Album"),
+        ("Black", "Music\\Black Keys\\Album"),
+        ("Low", "Music\\Lowdown\\Album"),
+    ],
+)
+def test_match_rejects_artist_that_only_shares_a_prefix(artist, folder):
+    assert _match([_row(folder, 10)], artist=artist)["status"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "Music/Various Artists/Low/Things We Lost in the Fire",
+        "Music/VA/Low/Things We Lost in the Fire",
+        "Music/Low/Things We Lost in the Fire (Compilation)",
+        "Music/Low - Things We Lost in the Fire (Sampler)",
+    ],
+)
+def test_match_rejects_compilation_marker_in_matching_artist_path(folder):
+    result = _match(
+        [_row(folder, 10, album="Things We Lost in the Fire")],
+        artist="Low",
+        title="Things We Lost in the Fire",
+    )
+    assert result == {"status": "not_found", "candidates": []}
+
+
+@pytest.mark.parametrize(
+    ("folder", "album"),
+    [
+        (
+            "Music\\Low - Things We Lost in the Fire (2001)",
+            "Low - Things We Lost in the Fire (2001)",
+        ),
+        (
+            "Music\\2001 - Low - Things We Lost in the Fire",
+            "Low - Things We Lost in the Fire",
+        ),
+        (
+            "Music\\[2001] Low - Things We Lost in the Fire [FLAC]",
+            "[2001] Low - Things We Lost in the Fire [FLAC]",
+        ),
+    ],
+)
+def test_flat_artist_album_folder_is_found(folder, album):
+    result = _match(
+        [_row(folder, 10, album=album)],
+        artist="Low",
+        title="Things We Lost in the Fire",
+    )
+    assert result["status"] == "found"
+    assert result["candidates"][0]["name_match"] == "exact"
+
+
+def test_merge_multidisc_rows_handles_forward_slash_separators():
+    rows = [
+        _row("Music/Artist/Album/CD1", 6),
+        _row("Music/Artist/Album/CD2", 7),
+    ]
+    rows[0]["files"] = [
+        {**f, "filename": f["filename"].replace("\\", "/")} for f in rows[0]["files"]
+    ]
+    merged = m.merge_multidisc_rows(rows)
+    assert len(merged) == 1
+    assert merged[0]["folder"] == "Music/Artist/Album"
+    assert len(merged[0]["files"]) == 13
+    assert merged[0]["artist"] == "Artist"
+    assert merged[0]["album"] == "Album"

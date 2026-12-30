@@ -7,6 +7,7 @@ unit tested and tuned from the module constants.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from crate.missing import albums_similar, normalize_album_title
 from crate.native_scan import DEFAULT_AUDIO_EXTENSIONS
@@ -124,8 +125,48 @@ def _is_audio(file: dict) -> bool:
     return ext in AUDIO_EXTENSIONS
 
 
-def _path_words(value: str) -> str:
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", value.lower()).split())
+_SEPARATOR_CHARS = "-\u2013_"
+_YEAR_PREFIX_RE = re.compile(
+    r"^\s*(?:\[\s*\d{4}\s*\]|\(\s*\d{4}\s*\)|\d{4})\s*(?:[-\u2013_.]\s*)?"
+)
+_TAG_PREFIX_RE = re.compile(r"^\s*\[[^\]]*\]\s*")
+_BRACKET_GROUP_RE = re.compile(r"\s*(?:\([^)]*\)|\[[^\]]*\])")
+
+
+def _words(value: str) -> str:
+    """Lowercase, strip diacritics, turn non-alphanumerics into single spaces."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", stripped.lower()).split())
+
+
+def _name_key(value: str) -> str:
+    """Normalise an artist name: ``_words`` plus a leading or trailing ``the``."""
+    text = re.sub(r",\s*the\s*$", "", value.strip(), flags=re.IGNORECASE)
+    words = _words(text)
+    if words.startswith("the "):
+        words = words[4:]
+    return words
+
+
+def _name_matches(candidate: str, norm_artist: str) -> bool:
+    key = _name_key(candidate)
+    if not key or not norm_artist:
+        return False
+    return key == norm_artist or key.replace(" ", "") == norm_artist.replace(" ", "")
+
+
+def _strip_prefixes(value: str) -> str:
+    value = _YEAR_PREFIX_RE.sub("", value, count=1)
+    return _TAG_PREFIX_RE.sub("", value, count=1)
+
+
+def _starts_with_artist(value: str, norm_artist: str) -> str | None:
+    """Return the text after ``<artist> <separator>``, or None when it is absent."""
+    for pos, char in enumerate(value):
+        if char in _SEPARATOR_CHARS and _name_matches(value[:pos], norm_artist):
+            return value[pos + 1 :].lstrip(f" {_SEPARATOR_CHARS}")
+    return None
 
 
 def _has_marker(words: str, marker: str) -> bool:
@@ -133,18 +174,30 @@ def _has_marker(words: str, marker: str) -> bool:
 
 
 def _artist_in_path(folder: str, norm_artist: str) -> bool:
-    """True when a folder component is the artist (or starts with ``<artist> -``).
+    """True when a folder component is the artist or starts with ``<artist> -``.
 
-    ``albums_similar`` is deliberately not used here: its substring rule would
-    accept ``Other Artist`` for ``Artist``.
+    A bare space after the artist is not enough (``Low Roar`` is not ``Low``);
+    ``albums_similar`` is not used for the same reason.
     """
     if not norm_artist:
         return False
     for component in re.split(r"[\\/]+", folder):
-        words = _path_words(component)
-        if words == norm_artist or words.startswith(f"{norm_artist} "):
-            return True
+        bare = _BRACKET_GROUP_RE.sub("", component)
+        for text in (bare, _strip_prefixes(bare)):
+            if _name_matches(text, norm_artist):
+                return True
+            if _starts_with_artist(text, norm_artist) is not None:
+                return True
     return False
+
+
+def _album_key(raw_album: str, norm_artist: str) -> str:
+    """Normalise a folder's album name, dropping year, tags and an ``<artist> -`` prefix."""
+    text = _strip_prefixes(raw_album)
+    rest = _starts_with_artist(text, norm_artist)
+    if rest is not None:
+        text = _strip_prefixes(rest)
+    return _words(_BRACKET_GROUP_RE.sub("", text))
 
 
 def _expected_track_count(audio_count: int, editions: list[int]) -> int:
@@ -173,8 +226,8 @@ def match_candidates(
     min_quality_rank: int = 0,
 ) -> dict:
     """Pick up to ``MAX_CANDIDATES`` folders for an album and classify the outcome."""
-    norm_artist = normalize_album_title(artist)
-    norm_title = normalize_album_title(title)
+    norm_artist = _name_key(artist)
+    norm_title = _words(_BRACKET_GROUP_RE.sub("", title))
     editions = sorted({int(n) for n in edition_track_counts if n and int(n) > 0})
     candidates: list[dict] = []
 
@@ -185,19 +238,19 @@ def match_candidates(
             continue
 
         folder = _row_folder(row)
-        path_words = _path_words(folder)
+        path_words = _words(folder)
         if not _artist_in_path(folder, norm_artist):
             continue
 
         if any(
             _has_marker(path_words, marker)
-            and not _has_marker(_path_words(norm_artist), marker)
-            and not _has_marker(_path_words(norm_title), marker)
+            and not _has_marker(_words(artist), marker)
+            and not _has_marker(_words(title), marker)
             for marker in COMPILATION_MARKERS
         ):
             continue
 
-        norm_album = normalize_album_title(str(row.get("album", "")))
+        norm_album = _album_key(str(row.get("album", "")), norm_artist)
         if not albums_similar(norm_title, norm_album):
             continue
 
