@@ -173,6 +173,26 @@ def test_discography_returns_503_when_musicbrainz_unavailable(test_app, monkeypa
     assert resp.json()["detail"] == "MusicBrainz is not responding"
 
 
+def test_discography_returns_503_on_musicbrainz_network_error(test_app, monkeypatch):
+    import musicbrainzngs
+
+    def _network_down(mbid, **kwargs):
+        raise musicbrainzngs.NetworkError("connection reset")
+
+    monkeypatch.setattr(
+        "crate.soulseek_discography_view.get_artist_releases", _network_down
+    )
+    monkeypatch.setattr(
+        "crate.soulseek_discography_view.is_musicbrainz_unavailable", lambda: False
+    )
+    resp = test_app.get(
+        f"/api/acquisition/musicbrainz/artists/{ARTIST_MBID}/discography"
+    )
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "MusicBrainz is not responding"
+
+
 def test_discography_returns_view_and_never_caches_an_empty_one(test_app, monkeypatch):
     views = iter([_view([_group(1)]), _view([])])
     monkeypatch.setattr(

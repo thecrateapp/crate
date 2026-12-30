@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import musicbrainzngs
 import pytest
 
 from crate import musicbrainz_ext
@@ -124,3 +125,40 @@ def test_track_counts_use_cache_and_propagate_unavailable(monkeypatch):
 
 def test_track_counts_blank_mbid_returns_empty():
     assert musicbrainz_ext.get_release_group_track_counts("  ") == []
+
+
+def _failing_browse(monkeypatch, error):
+    def fake_browse(**kwargs):
+        raise error
+
+    monkeypatch.setattr(musicbrainz_ext, "get_cache", lambda key, **kw: None)
+    cached: list = []
+    monkeypatch.setattr(
+        musicbrainz_ext, "set_cache", lambda key, value, **kw: cached.append(value)
+    )
+    monkeypatch.setattr(
+        musicbrainz_ext.musicbrainzngs, "browse_release_groups", fake_browse
+    )
+    return cached
+
+
+def test_artist_releases_swallow_network_errors_by_default(monkeypatch):
+    _failing_browse(monkeypatch, musicbrainzngs.NetworkError("connection reset"))
+
+    assert musicbrainz_ext.get_artist_releases("artist-1") == []
+
+
+def test_artist_releases_raise_network_errors_when_asked(monkeypatch):
+    cached = _failing_browse(
+        monkeypatch, musicbrainzngs.NetworkError("connection reset")
+    )
+
+    with pytest.raises(musicbrainzngs.NetworkError):
+        musicbrainz_ext.get_artist_releases("artist-1", raise_on_error=True)
+    assert cached == []
+
+
+def test_artist_releases_keep_unknown_artist_empty_when_asked(monkeypatch):
+    _failing_browse(monkeypatch, musicbrainzngs.ResponseError("404 Not Found"))
+
+    assert musicbrainz_ext.get_artist_releases("artist-1", raise_on_error=True) == []

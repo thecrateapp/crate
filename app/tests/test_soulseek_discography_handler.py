@@ -1,7 +1,9 @@
 """soulseek_discography drives a batch: one search per run, then dispatches downloads."""
 
+import json
 from datetime import datetime, timedelta, timezone
 
+import musicbrainzngs
 import pytest
 
 from crate.musicbrainz_client import MusicBrainzUnavailable
@@ -73,6 +75,7 @@ class World:
         self.search_id_to_return: str | None = "s-1"
         self.counts_error: Exception | None = None
         self.cancelled = False
+        self.slskd_status = {"connected": True, "loggedIn": True}
 
     def item(self, item_id=1):
         return next(i for i in self.batch["items"] if i["id"] == item_id)
@@ -139,6 +142,7 @@ def world(monkeypatch):
         }.get(key, default),
     )
     monkeypatch.setattr(f"{MODULE}.soulseek.start_search", start_search)
+    monkeypatch.setattr(f"{MODULE}.soulseek.get_status", lambda: w.slskd_status)
     monkeypatch.setattr(
         f"{MODULE}.soulseek.get_search_status", lambda _id: w.search_status
     )
@@ -504,3 +508,43 @@ def test_owning_driver_runs_normally(world):
     _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
 
     assert "start_search" in _names(world)
+
+
+def test_search_phase_waits_when_musicbrainz_network_fails(world):
+    world.batch["items"] = [_item(edition_track_counts=None)]
+    world.counts_error = musicbrainzngs.NetworkError("connection reset")
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert result[RUN_AGAIN_AFTER_KEY] == 300
+    assert json.loads(result["progress"])["item"] == "Waiting for MusicBrainz"
+    assert world.item()["status"] == "pending"
+    assert world.item()["edition_track_counts"] is None
+    assert "update_item" not in _names(world)
+    assert "start_search" not in _names(world)
+
+
+def test_search_phase_searches_without_counts_when_release_group_is_gone(world):
+    world.batch["items"] = [_item(edition_track_counts=None)]
+    world.counts_error = musicbrainzngs.ResponseError("404 Not Found")
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert world.item()["edition_track_counts"] == []
+    assert "start_search" in _names(world)
+    assert world.item()["status"] == "searching"
+    assert result[RUN_AGAIN_AFTER_KEY] == 5
+
+
+def test_search_phase_waits_for_soulseek_when_slskd_is_disconnected(world):
+    world.search_id_to_return = None
+    world.slskd_status = {"connected": False, "loggedIn": False}
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    item = world.item()
+    assert item["status"] == "pending"
+    assert item.get("error") is None
+    assert "update_item" not in _names(world)
+    assert result[RUN_AGAIN_AFTER_KEY] == 300
+    assert json.loads(result["progress"])["item"] == "Waiting for Soulseek"

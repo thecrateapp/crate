@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import musicbrainzngs
+
 from crate.db.queries.missing_albums import (
     find_local_artist_name_by_mbid,
     get_artist_album_inventory,
@@ -17,10 +19,14 @@ DEFAULT_SELECTED_TYPES = ("Album", "EP")
 def build_discography_view(mbid: str, *, artist_name: str) -> dict:
     """Return the release groups of a MusicBrainz artist with library status.
 
-    Raises ``MusicBrainzUnavailable`` when MusicBrainz returned nothing because it
-    is in cooldown, so callers never cache or act on a false empty discography.
+    Raises ``MusicBrainzUnavailable`` when MusicBrainz could not be reached or
+    returned nothing because it is in cooldown, so callers never cache or act on
+    a false empty discography.
     """
-    releases = get_artist_releases(mbid)
+    try:
+        releases = get_artist_releases(mbid, raise_on_error=True)
+    except musicbrainzngs.NetworkError as exc:
+        raise MusicBrainzUnavailable("MusicBrainz is unavailable") from exc
     if not releases and is_musicbrainz_unavailable():
         raise MusicBrainzUnavailable("MusicBrainz is unavailable")
 

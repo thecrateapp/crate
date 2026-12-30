@@ -121,9 +121,14 @@ def get_artist_details(name: str) -> dict | None:
     return result
 
 
-def get_artist_releases(mbid: str) -> list[dict]:
+def get_artist_releases(mbid: str, *, raise_on_error: bool = False) -> list[dict]:
     """Get all release groups (albums, EPs, singles) for an artist by MBID.
-    Returns list sorted by date descending."""
+    Returns list sorted by date descending.
+
+    Failures return an empty list. With ``raise_on_error`` a network failure
+    (including ``MusicBrainzUnavailable``) propagates instead, so a caller can
+    tell an outage from an artist without releases.
+    """
     cache_key = f"mb:releases:v2:{mbid}"
     cached = get_cache(cache_key)
     if cached:
@@ -171,6 +176,11 @@ def get_artist_releases(mbid: str) -> list[dict]:
         all_releases.sort(key=lambda r: r.get("first_release_date", ""), reverse=True)
         set_cache(cache_key, all_releases, ttl=86400)  # 24h
         return all_releases
+    except musicbrainzngs.NetworkError:
+        if raise_on_error:
+            raise
+        log.debug("MB releases failed for %s", mbid, exc_info=True)
+        return []
     except Exception:
         log.debug("MB releases failed for %s", mbid, exc_info=True)
         return []

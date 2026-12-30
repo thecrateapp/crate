@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+import musicbrainzngs
+
 from crate import soulseek_discography_view as view
 from crate.musicbrainz_client import MusicBrainzUnavailable
 
@@ -22,7 +24,7 @@ def _rg(
 
 
 def _patch(monkeypatch, *, releases, by_mbid=None, inventory=None, quality=None):
-    monkeypatch.setattr(view, "get_artist_releases", lambda mbid: releases)
+    monkeypatch.setattr(view, "get_artist_releases", lambda mbid, **kw: releases)
     monkeypatch.setattr(view, "find_local_artist_name_by_mbid", lambda mbid: by_mbid)
     seen: list[str] = []
 
@@ -130,6 +132,35 @@ def test_view_returns_empty_list_when_musicbrainz_is_up(monkeypatch):
     result = view.build_discography_view("artist-mbid", artist_name="Example Band")
 
     assert result["release_groups"] == []
+
+
+def test_view_asks_musicbrainz_to_raise_network_errors(monkeypatch):
+    _patch(monkeypatch, releases=[])
+    seen: list[dict] = []
+
+    def fake_releases(mbid, **kwargs):
+        seen.append(kwargs)
+        return []
+
+    monkeypatch.setattr(view, "get_artist_releases", fake_releases)
+    monkeypatch.setattr(view, "is_musicbrainz_unavailable", lambda: False)
+
+    view.build_discography_view("artist-mbid", artist_name="Example Band")
+
+    assert seen == [{"raise_on_error": True}]
+
+
+def test_view_raises_unavailable_on_musicbrainz_network_error(monkeypatch):
+    _patch(monkeypatch, releases=[])
+
+    def fake_releases(mbid, **kwargs):
+        raise musicbrainzngs.NetworkError("connection reset")
+
+    monkeypatch.setattr(view, "get_artist_releases", fake_releases)
+    monkeypatch.setattr(view, "is_musicbrainz_unavailable", lambda: False)
+
+    with pytest.raises(MusicBrainzUnavailable):
+        view.build_discography_view("artist-mbid", artist_name="Example Band")
 
 
 def test_match_release_groups_to_local_uses_each_album_once():

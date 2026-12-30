@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
+import musicbrainzngs
+
 from crate import soulseek
 from crate.acquisition_tasks import build_soulseek_discography_download_params
 from crate.db.cache_settings import get_setting
@@ -26,7 +28,6 @@ from crate.db.queries.soulseek_discography import (
     get_discography_batch,
 )
 from crate.db.repositories.library import get_album_quality_map
-from crate.musicbrainz_client import MusicBrainzUnavailable
 from crate.provider_rate_limits import reserve_provider_slot
 from crate.soulseek_discography_matching import (
     batch_download_quota,
@@ -44,6 +45,7 @@ SEARCH_PROVIDER = "soulseek_search"
 SEARCH_POLL_SECONDS = 5
 SEARCH_TIMEOUT_SECONDS = 45
 MUSICBRAINZ_RETRY_SECONDS = 300
+SOULSEEK_RETRY_SECONDS = 300
 DISPATCH_POLL_SECONDS = 15
 CONTINUE_SECONDS = 1
 
@@ -125,16 +127,27 @@ def _finish_search(batch: dict) -> dict:
 
 
 def _ensure_edition_track_counts(task_id: str, batch: dict, item: dict) -> dict | None:
-    """Fetch the edition track counts; return a wait result when MusicBrainz is down."""
+    """Fetch the edition track counts; return a wait result when MusicBrainz is down.
+
+    A network failure (including the shared cooldown) waits and retries; a
+    response error (e.g. a merged or deleted release group) searches without
+    edition counts.
+    """
     if item.get("edition_track_counts") is not None:
         return None
     from crate.musicbrainz_ext import get_release_group_track_counts
 
     try:
         counts = get_release_group_track_counts(item["release_group_mbid"])
-    except MusicBrainzUnavailable:
+    except musicbrainzngs.NetworkError:
         progress = _search_progress(batch["items"], "Waiting for MusicBrainz")
         return _wait(task_id, MUSICBRAINZ_RETRY_SECONDS, progress)
+    except musicbrainzngs.ResponseError:
+        log.info(
+            "MusicBrainz has no editions for release group %s",
+            item["release_group_mbid"],
+        )
+        counts = []
     _update_item(item["id"], edition_track_counts=counts)
     item["edition_track_counts"] = counts
     return None
@@ -164,6 +177,13 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     search_id = soulseek.start_search(queries[index]) if queries else None
     _set_batch_state(batch_id, next_search_at=None)
     if search_id is None:
+        if not soulseek.get_status().get("connected"):
+            # slskd is down or offline: wait instead of failing every album.
+            return _wait(
+                task_id,
+                SOULSEEK_RETRY_SECONDS,
+                _search_progress(batch["items"], "Waiting for Soulseek"),
+            )
         _update_item(item["id"], status="not_found", error="soulseek unavailable")
         progress = _search_progress(batch["items"], title, extra_done=1)
         return _wait(task_id, CONTINUE_SECONDS, progress)
