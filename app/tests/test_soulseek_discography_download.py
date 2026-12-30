@@ -79,6 +79,7 @@ class Env:
         self.moved_count: int | None = None  # None: every file is moved
         self.on_download = None
         self.materialize = True
+        self.no_files_for: set[str] = set()
         self.cancelled_transfers: list[dict] = []
         self.finalized: list[dict] = []
 
@@ -100,7 +101,7 @@ def env(monkeypatch, tmp_path):
         if e.materialize:
             # A completed transfer leaves its file in the downloads dir.
             for row in rows:
-                if row.get("state") == DONE:
+                if row.get("state") == DONE and row["username"] not in e.no_files_for:
                     directory = row["directory"].replace("\\", "/")
                     target = e.downloads_root / directory / row["filename"]
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -136,12 +137,27 @@ def env(monkeypatch, tmp_path):
 
     def move(config, artist, album, completed, **kw):
         e.moves.append((config, artist, album, completed, kw))
-        (tmp_path / "lib" / "Album").mkdir(parents=True, exist_ok=True)
+        lib_dir = tmp_path / "lib" / "Album"
+        lib_dir.mkdir(parents=True, exist_ok=True)
+        installed_audio, installed_other = [], []
+        wanted = completed if e.moved_count is None else completed[: e.moved_count]
+        for row in wanted:
+            directory = row["directory"].replace("\\", "/")
+            src = e.downloads_root / directory / row["filename"]
+            dest = lib_dir / f"{directory.replace('/', '_')}_{row['filename']}"
+            if src.exists():
+                src.replace(dest)
+            else:
+                dest.write_bytes(b"x")
+            audio = dest.suffix.lower() in {".flac", ".mp3"}
+            (installed_audio if audio else installed_other).append(str(dest))
         return {
             "artist": artist,
             "album": album,
-            "path": str(tmp_path / "lib" / "Album"),
-            "moved": len(completed) if e.moved_count is None else e.moved_count,
+            "path": str(lib_dir),
+            "moved": len(installed_audio) + len(installed_other),
+            "installed_audio": installed_audio,
+            "installed_other": installed_other,
         }
 
     monkeypatch.setattr(mod, "_move_soulseek_completed_files", move)
@@ -525,7 +541,7 @@ def test_failing_item_update_does_not_mask_original_exception(env, monkeypatch):
 def _assert_set_aside_and_failed(env, expected_names):
     assert env.finalized == []
     assert env.finished[0]["status"] == "failed"
-    assert env.finished[0]["error"].startswith("incomplete:")
+    assert env.finished[0]["error"].startswith("incomplete")
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
     assert sorted(p.name for p in target.iterdir()) == expected_names
     assert env.unquarantined == [5]
@@ -541,7 +557,9 @@ def test_complete_transfer_where_move_finds_no_files_is_set_aside(env):
     )
 
     assert result["status"] == "failed"
-    assert env.finished[0]["error"] == "incomplete: 0/2"
+    assert env.finished[0]["error"] == (
+        "incomplete upgrade: 0/2; replaced files could not be restored"
+    )
     _assert_set_aside_and_failed(env, ["01.flac", "02.flac"])
 
 
@@ -556,8 +574,11 @@ def test_complete_transfer_where_move_finds_fewer_files_is_set_aside(env):
 
     assert result["status"] == "failed"
     assert result["partial"] is True
-    assert env.finished[0]["error"] == "incomplete: 1/2"
-    _assert_set_aside_and_failed(env, ["01.flac", "02.flac"])
+    assert env.finished[0]["error"] == (
+        "incomplete upgrade: 1/2; replaced files could not be restored"
+    )
+    # the installed track is rolled back out of the library, the other one never left
+    _assert_set_aside_and_failed(env, ["02.flac", "@@u1_Album_01.flac"])
 
 
 def test_complete_transfer_with_files_missing_on_disk_is_not_imported(env):
@@ -685,3 +706,101 @@ def test_multidisc_files_with_same_basename_are_both_counted(env, monkeypatch):
 
     assert result["completed"] == 3
     assert env.finished[0]["status"] == "completed"
+
+
+# --- rollback of partial imports ---------------------------------------------
+
+
+def test_installs_short_of_required_audio_are_rolled_back(env):
+    # 10 audio files plus cover, cue and log: 3 audio installs fail but the
+    # install count still reaches 10 because of the non-audio files.
+    other = ["00 cover.jpg", "00 album.cue", "00 rip.log"]
+    audio = [f"{i:02d}.flac" for i in range(1, 11)]
+    cand = _candidate("u1", other + audio, expected=10)
+    env.listing = lambda: [_download(n, DONE) for n in other + audio]
+    env.moved_count = 10  # cover, cue, log + 7 audio
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert result["moved"] == 10
+    assert env.finished[0]["error"] == "incomplete: 7/10"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert len(list(target.iterdir())) == 13  # 10 installed + 3 never installed
+    assert list((env.downloads_root.parent / "lib").rglob("*.*")) == []
+    assert env.synced == []
+    assert env.finalized == []
+    assert env.completed_events == []
+
+
+def test_same_basename_file_of_another_album_is_never_moved_aside(env, tmp_path):
+    other_dl = env.downloads_root / "OtherAlbum"
+    other_dl.mkdir()
+    (other_dl / "01 Intro.flac").write_bytes(b"other")
+    other_lib = tmp_path / "lib" / "Other Album"
+    other_lib.mkdir(parents=True)
+    (other_lib / "01 Intro.flac").write_bytes(b"other")
+    cand = _candidate("u1", ["01 Intro.flac", "02.flac"])
+    env.listing = lambda: [_download("01 Intro.flac", ERR), _download("02.flac", DONE)]
+
+    mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert (other_dl / "01 Intro.flac").read_bytes() == b"other"
+    assert (other_lib / "01 Intro.flac").read_bytes() == b"other"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert [p.name for p in target.iterdir()] == ["02.flac"]
+
+
+def test_pre_move_gate_failure_tries_next_candidate(env):
+    env.no_files_for = {"u1"}  # slskd says Completed but nothing is on disk
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    env.listing = lambda: [
+        _download("01.flac", DONE, "u1", "AlbumA"),
+        _download("02.flac", DONE, "u1", "AlbumA"),
+        _download("01.flac", DONE, "u2", "AlbumB"),
+        _download("02.flac", DONE, "u2", "AlbumB"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert [c[0] for c in env.download_calls] == ["u1", "u2"]
+    assert len(env.moves) == 1
+    assert {d["username"] for d in env.moves[0][3]} == {"u2"}
+    assert env.finished[0]["status"] == "completed"
+
+
+def test_poll_keeps_last_non_empty_active_list_for_timeout(env):
+    polls = iter([[_download("01.flac", QUEUED)], [], []])
+    env.listing = lambda: next(polls)
+
+    outcome = mod.poll_candidate_transfer(
+        "t1",
+        username="u1",
+        files=[_file("01.flac")],
+        max_wait_seconds=10,
+        queued_timeout_seconds=600,
+        download_root=env.downloads_root,
+    )
+
+    assert outcome.reason == "timeout"
+    assert [d["id"] for d in outcome.active] == ["u1-Album-01.flac"]
+
+
+def test_exception_exit_cancels_the_current_candidate_transfers(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", QUEUED), _download("02.flac", QUEUED)]
+
+    def boom(*a, **k):
+        raise RuntimeError("progress failed")
+
+    monkeypatch.setattr(mod, "emit_progress", boom)
+
+    with pytest.raises(RuntimeError):
+        mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert sorted(r["id"] for r in env.cancelled_transfers) == [
+        "u1-Album-01.flac",
+        "u1-Album-02.flac",
+    ]
+    assert env.finished[0]["status"] == "failed"

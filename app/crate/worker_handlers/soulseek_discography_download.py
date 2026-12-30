@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,7 @@ from crate.db.repositories.library import (
 from crate.task_progress import TaskProgress, emit_progress, entity_label
 from crate.worker_handlers import is_cancelled
 from crate.worker_handlers.acquisition import (
+    SOULSEEK_AUDIO_EXTENSIONS,
     _emit_acquisition_completed_for_albums,
     _emit_acquisition_domain_event,
     _finalize_upgrade_quarantine,
@@ -53,19 +55,6 @@ VANISHED_POLLS = 3
 
 _POLL_INTERVAL_SECONDS = 5
 _DEFAULT_DOWNLOADS_PATH = "/downloads/soulseek"
-_AUDIO_EXTENSIONS = {
-    ".flac",
-    ".mp3",
-    ".m4a",
-    ".ogg",
-    ".opus",
-    ".wav",
-    ".aac",
-    ".alac",
-    ".aiff",
-    ".ape",
-    ".wma",
-}
 
 Reason = Literal[
     "complete",
@@ -100,7 +89,7 @@ def _is_audio(download: dict) -> bool:
     name = str(download.get("filename") or "") or _basename(
         str(download.get("fullPath") or "")
     )
-    return Path(name).suffix.lower() in _AUDIO_EXTENSIONS
+    return Path(name).suffix.lower() in SOULSEEK_AUDIO_EXTENSIONS
 
 
 def _synthetic_download(username: str, file: dict, state: str) -> dict:
@@ -141,14 +130,14 @@ def poll_candidate_transfer(
     )
     elapsed = 0
     completed: list[dict] = []
-    active: list[dict] = []
+    last_active: list[dict] = []  # last non-empty list, kept across empty polls
     missing_polls = 0
 
     while True:
         if is_cancelled(task_id):
-            return CandidateOutcome("cancelled", completed, [], active)
+            return CandidateOutcome("cancelled", completed, [], last_active)
         if elapsed >= max_wait_seconds:
-            return CandidateOutcome("timeout", completed, [], active)
+            return CandidateOutcome("timeout", completed, [], last_active)
 
         time.sleep(_POLL_INTERVAL_SECONDS)
         elapsed += _POLL_INTERVAL_SECONDS
@@ -159,6 +148,8 @@ def poll_candidate_transfer(
         completed = [d for d in selected if _soulseek_download_completed(d)]
         failed = [d for d in selected if _soulseek_download_failed(d)]
         active = [d for d in selected if _soulseek_download_active(d)]
+        if active:
+            last_active = active
 
         progress.done = len(completed)
         progress.errors = len(failed)
@@ -204,7 +195,7 @@ def poll_candidate_transfer(
             and len(selected) >= total
             and all("Queued" in str(d.get("state") or "") for d in selected)
         ):
-            return CandidateOutcome("queued_timeout", completed, [], active)
+            return CandidateOutcome("queued_timeout", completed, [], last_active)
 
 
 def _find_on_disk(
@@ -220,25 +211,44 @@ def _find_on_disk(
     return found
 
 
+def _move_aside(source: Path, target: Path) -> None:
+    dest = target / source.name
+    counter = 1
+    while dest.exists():
+        dest = target / f"{source.stem} ({counter}){source.suffix}"
+        counter += 1
+    try:
+        os.replace(source, dest)
+    except OSError:  # e.g. the library is on another filesystem
+        shutil.move(str(source), str(dest))
+
+
 def set_aside_incomplete_download(
-    config: dict, completed_files: list[dict], *, batch_id: str, item_id: int
+    config: dict,
+    completed_files: list[dict],
+    *,
+    batch_id: str,
+    item_id: int,
+    installed_paths: list[str] | None = None,
 ) -> str:
-    """Move the downloaded files of an incomplete album out of the way."""
+    """Move the files of an incomplete album out of the way.
+
+    Downloaded files are located strictly (by remote path, never by bare name),
+    so another album's file is never taken. ``installed_paths`` are files
+    already installed in the library by an import that is being rolled back.
+    """
     root = Path(config.get("downloads_path", _DEFAULT_DOWNLOADS_PATH))
     target = root / "_discography_failed" / Path(str(batch_id)).name / str(int(item_id))
     target.mkdir(parents=True, exist_ok=True)
-    if not root.is_dir():
-        return str(target)
-    for download in completed_files:
-        found = _locate_soulseek_download_file(root, download)
-        if found is None:
-            continue
-        dest = target / found.name
-        counter = 1
-        while dest.exists():
-            dest = target / f"{found.stem} ({counter}){found.suffix}"
-            counter += 1
-        os.replace(found, dest)
+    if root.is_dir():
+        for download in completed_files:
+            found = _locate_soulseek_download_file(root, download, strict=True)
+            if found is not None:
+                _move_aside(found, target)
+    for installed in installed_paths or []:
+        path = Path(installed)
+        if path.is_file():
+            _move_aside(path, target)
     return str(target)
 
 
@@ -315,10 +325,29 @@ class _Run:
         self.upgrade_album_id = upgrade_album_id
         self.quarantine_attempted = False
         self.finished = False
+        # (username, remote paths) of the candidate being polled, if any.
+        self.current: tuple[str, list[str]] | None = None
 
     def finish(self, *, status: Literal["completed", "failed"], **kwargs) -> None:
         finish_discography_item(self.item_id, status=status, **kwargs)
         self.finished = True
+
+    def _cancel_current_transfers(self) -> None:
+        if self.current is None:
+            return
+        username, expected = self.current
+        try:
+            live = [
+                d
+                for d in _select_soulseek_task_downloads(
+                    soulseek.get_downloads(), username=username, expected_files=expected
+                )
+                if _soulseek_download_active(d)
+            ]
+            if live:
+                soulseek.cancel_downloads(live)
+        except BaseException:  # best-effort; the original exception propagates
+            log.warning("Failed to cancel transfers on abort", exc_info=True)
 
     def abort(self, exc: BaseException) -> None:
         """Best-effort close after an unexpected exit; never masks ``exc``."""
@@ -336,16 +365,18 @@ class _Run:
                 self.item_id,
                 exc_info=True,
             )
+        self._cancel_current_transfers()
 
 
 def handle_discography_soulseek_download(
     task_id: str, params: dict, config: dict
 ) -> dict:
-    run = _Run(int(params["discography_item_id"]), _upgrade_album_id(params))
+    run: _Run | None = None
     try:
+        run = _Run(int(params["discography_item_id"]), _upgrade_album_id(params))
         return _run_batch_download(task_id, params, config, run)
     except BaseException as exc:  # includes TimeLimitExceeded
-        if not run.finished:
+        if run is not None and not run.finished:
             run.abort(exc)
         raise
 
@@ -419,6 +450,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             )
             continue
 
+        run.current = (username, [f["filename"] for f in files])
         outcome = poll_candidate_transfer(
             task_id,
             username=username,
@@ -427,6 +459,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             queued_timeout_seconds=CANDIDATE_QUEUED_TIMEOUT_SECONDS,
             download_root=download_root,
         )
+        run.current = None
         if outcome.reason == "cancelled":
             _abandon(outcome)
             _restore_upgrade(upgrade_album_id)
@@ -456,12 +489,10 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
                 )
                 for e in enqueued or []
             }
-            recovered = [
-                d
-                for d in soulseek.get_downloads()
-                if _soulseek_download_completed(d) and _transfer_key(d) in owned
-            ]
+            listing = [d for d in soulseek.get_downloads() if _transfer_key(d) in owned]
+            recovered = [d for d in listing if _soulseek_download_completed(d)]
             completed = _merge_completed(completed, recovered)
+            outcome.active = [d for d in listing if _soulseek_download_active(d)]
         else:
             emit_task_event(
                 task_id,
@@ -475,20 +506,31 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
         if best is None or audio_done > sum(1 for d in best[1] if _is_audio(d)):
             best = (candidate, completed)
         if audio_done >= _required_tracks(candidate):
-            used = (candidate, completed)
-            break
+            # Pre-move gate: every required file must be located strictly
+            # before anything is moved.
+            if _count_on_disk_audio(download_root, completed) >= _required_tracks(
+                candidate
+            ):
+                used = (candidate, completed)
+                break
+            emit_task_event(
+                task_id,
+                "info",
+                {"message": f"Files from {username} not found on disk; next candidate"},
+            )
+        if outcome.reason == "partial":
+            _abandon(outcome)
 
     if used is None:
         candidate, completed = (
             best if best else (candidates[0] if candidates else {}, [])
         )
-        found = _count_on_disk_audio(download_root, completed)
         return _finish_incomplete(
             run,
             task_id,
             config,
             completed,
-            found=found,
+            found=_count_on_disk_audio(download_root, completed),
             required=_required_tracks(candidate) if candidate else 0,
             artist=artist,
             album=album,
@@ -498,22 +540,6 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
 
     candidate, completed_files = used
     required = _required_tracks(candidate)
-    # Never import a partial album: the files must really be on disk.
-    present = _count_on_disk_audio(download_root, completed_files)
-    if present < required:
-        return _finish_incomplete(
-            run,
-            task_id,
-            config,
-            completed_files,
-            found=present,
-            required=required,
-            artist=artist,
-            album=album,
-            batch_id=batch_id,
-            moved=0,
-        )
-
     moved_info = _move_soulseek_completed_files(
         config,
         artist,
@@ -523,18 +549,24 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     )
     moved = int(str(moved_info.get("moved") or 0))
     artist = str(moved_info.get("artist") or artist)
-    if min(moved, present) < required:
+    installed_audio = [str(p) for p in moved_info.get("installed_audio") or []]
+    if len(installed_audio) < required:
+        # Roll the import back: a partial album must not stay in the library
+        # where the watcher could pick it up.
         return _finish_incomplete(
             run,
             task_id,
             config,
             completed_files,
-            found=min(moved, present),
+            found=len(installed_audio),
             required=required,
             artist=artist,
             album=album,
             batch_id=batch_id,
             moved=moved,
+            installed_paths=installed_audio
+            + [str(p) for p in moved_info.get("installed_other") or []],
+            album_dir=str(moved_info.get("path") or ""),
         )
 
     if artist and moved > 0:
@@ -583,13 +615,16 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
 
 
 def _count_on_disk_audio(download_root: Path, downloads: list[dict]) -> int:
+    """Distinct audio files located strictly (by remote path) under the root."""
     if not download_root.is_dir():
         return 0
-    return sum(
-        1
+    found = {
+        _locate_soulseek_download_file(download_root, d, strict=True)
         for d in downloads
-        if _is_audio(d) and _locate_soulseek_download_file(download_root, d)
-    )
+        if _is_audio(d)
+    }
+    found.discard(None)
+    return len(found)
 
 
 def _finish_incomplete(
@@ -604,10 +639,21 @@ def _finish_incomplete(
     album: str,
     batch_id: str,
     moved: int,
+    installed_paths: list[str] | None = None,
+    album_dir: str = "",
 ) -> dict:
     set_aside = set_aside_incomplete_download(
-        config, completed, batch_id=batch_id, item_id=run.item_id
+        config,
+        completed,
+        batch_id=batch_id,
+        item_id=run.item_id,
+        installed_paths=installed_paths,
     )
+    if album_dir:
+        try:
+            Path(album_dir).rmdir()  # only succeeds when the rollback emptied it
+        except OSError:
+            pass
     emit_task_event(
         task_id,
         "info",
@@ -616,11 +662,16 @@ def _finish_incomplete(
         },
     )
     _restore_upgrade(run.upgrade_album_id)
-    run.finish(
-        status="failed",
-        error=f"incomplete: {found}/{required}",
-        result={"set_aside": set_aside},
-    )
+    if installed_paths is not None and run.upgrade_album_id:
+        # The in-place replace may already have overwritten the old copies and
+        # a rollback cannot bring them back.
+        error = (
+            f"incomplete upgrade: {found}/{required}; "
+            "replaced files could not be restored"
+        )
+    else:
+        error = f"incomplete: {found}/{required}"
+    run.finish(status="failed", error=error, result={"set_aside": set_aside})
     return {
         "status": "failed",
         "error": "incomplete",

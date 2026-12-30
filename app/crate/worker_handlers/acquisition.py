@@ -88,6 +88,22 @@ log = logging.getLogger(__name__)
 # Incomplete batch downloads are set aside here, under the downloads root.
 _DISCOGRAPHY_FAILED_DIR = "_discography_failed"
 
+SOULSEEK_AUDIO_EXTENSIONS = frozenset(
+    {
+        ".flac",
+        ".mp3",
+        ".m4a",
+        ".ogg",
+        ".opus",
+        ".wav",
+        ".aac",
+        ".alac",
+        ".aiff",
+        ".ape",
+        ".wma",
+    }
+)
+
 
 def _coerce_moved_count(value: object) -> int:
     if isinstance(value, bool):
@@ -2366,6 +2382,8 @@ def _move_soulseek_completed_files(
     lib = Path(config["library_path"])
     slsk_download_dir = Path(config.get("downloads_path", "/downloads/soulseek"))
     moved = 0
+    installed_audio: list[str] = []
+    installed_other: list[str] = []
 
     clean_album = re.sub(r"^\d{4}\s*[-–]\s*", "", album).strip()
     clean_album = re.sub(
@@ -2413,6 +2431,10 @@ def _move_soulseek_completed_files(
         try:
             install_managed_track(found, placement, library_root=lib)
             moved += 1
+            if placement.dest.suffix.lower() in SOULSEEK_AUDIO_EXTENSIONS:
+                installed_audio.append(str(placement.dest))
+            else:
+                installed_other.append(str(placement.dest))
             log.info("Moved %s -> %s", found.name, placement.dest)
         except Exception as exc:
             log.warning("Failed to move %s: %s", found.name, exc)
@@ -2422,6 +2444,9 @@ def _move_soulseek_completed_files(
         "album": clean_album,
         "path": str(target_dir),
         "moved": moved,
+        # Used by discography batch mode to verify and roll back an import.
+        "installed_audio": installed_audio,
+        "installed_other": installed_other,
     }
 
 

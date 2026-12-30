@@ -799,6 +799,8 @@ def test_move_soulseek_files_places_album_under_tagged_album_artist(
     assert result["artist"] == "Lisabö"
     assert result["moved"] == 1
     assert len(installed) == 1
+    assert result["installed_audio"] == [str(installed[0])]
+    assert result["installed_other"] == []
 
 
 def test_move_soulseek_files_keeps_requested_artist_without_artist_tags(
