@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import json
 
 from sqlalchemy import text
@@ -211,8 +213,20 @@ def cleanup_zombie_tasks(
 
 
 def redispatch_stale_pending_tasks(
-    age_seconds: int = 300, limit: int = 100, *, session=None
+    age_seconds: int = 300,
+    limit: int = 100,
+    *,
+    already_enqueued: Callable[[list[dict[str, str]]], set[str] | None] | None = None,
+    session=None,
 ) -> int:
+    """Re-send pending tasks whose Dramatiq message was lost.
+
+    ``already_enqueued`` returns the ids of the given tasks that still have a
+    message in the broker (queued, delayed or fetched but not acked). Those are
+    only waiting behind a backlog; sending them again would add a duplicate on
+    every pass and make the backlog grow. ``None`` means the broker could not
+    be read, and every stale task is sent as before.
+    """
     tasks: list[dict[str, str]] = []
     with optional_scope(session) as s:
         register_tasks_surface_signal(s)
@@ -247,6 +261,11 @@ def redispatch_stale_pending_tasks(
             .all()
         )
         tasks = [{"id": str(row["id"]), "type": str(row["type"])} for row in rows]
+
+    if tasks and already_enqueued is not None:
+        enqueued = already_enqueued(tasks)
+        if enqueued:
+            tasks = [task for task in tasks if task["id"] not in enqueued]
 
     for task in tasks:
         dispatch_task(task["type"], task["id"])

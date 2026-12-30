@@ -11,6 +11,7 @@ Each actor:
 Actors are registered dynamically from TASK_POOL_CONFIG to avoid 44 copy-paste blocks.
 """
 
+import json
 import logging
 import os
 import threading
@@ -1334,6 +1335,38 @@ def dispatch_to_dramatiq(task_type: str, task_id: str):
         actor.send(task_id)
     else:
         log.warning("No dramatiq actor for task type: %s (task %s)", task_type, task_id)
+
+
+def enqueued_task_ids(tasks: list[dict[str, str]]) -> set[str] | None:
+    """Ids of ``tasks`` that still have a message in the Redis broker.
+
+    Looks at each task's queue and its delay queue (``<queue>.DQ``). A message
+    stays in the ``.msgs`` hash from enqueue until ack, so this covers queued,
+    delayed and fetched-but-unacked messages. Returns ``None`` when the broker
+    cannot be read.
+    """
+    wanted = {str(task["id"]) for task in tasks}
+    if not wanted:
+        return set()
+    try:
+        broker = dramatiq.get_broker()
+        client = broker.client  # type: ignore[attr-defined]
+        namespace = getattr(broker, "namespace", "dramatiq")
+        queues = {get_queue_for_task(str(task["type"])) for task in tasks}
+        found: set[str] = set()
+        for queue in queues:
+            for name in (queue, f"{queue}.DQ"):
+                for raw in client.hvals(f"{namespace}:{name}.msgs"):
+                    try:
+                        args = json.loads(raw).get("args") or []
+                    except (TypeError, ValueError):
+                        continue
+                    if args and str(args[0]) in wanted:
+                        found.add(str(args[0]))
+        return found
+    except Exception:
+        log.debug("Could not read enqueued task ids from the broker", exc_info=True)
+        return None
 
 
 def get_queue_for_task(task_type: str) -> str:

@@ -584,7 +584,11 @@ def _run_service_loop(config: dict, stop_event: threading.Event):
         if now - last_pending_redispatch > 60:
             last_pending_redispatch = now
             try:
-                redispatch_stale_pending_tasks(age_seconds=300, limit=100)
+                from crate.actors import enqueued_task_ids
+
+                redispatch_stale_pending_tasks(
+                    age_seconds=300, limit=100, already_enqueued=enqueued_task_ids
+                )
             except Exception:
                 log.debug("Pending task redispatch failed", exc_info=True)
 
