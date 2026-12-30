@@ -113,12 +113,15 @@ def _finish_search(batch: dict) -> dict:
     )
     for item_id, index in chosen.items():
         _update_item(item_id, selected_candidate=index)
-    _set_batch_state(batch_id, status="review")
+    # Nothing to review: a batch left in review would block the artist forever.
+    has_candidates = any(item.get("candidates") for item in items)
+    status = "review" if has_candidates else "done"
+    _set_batch_state(batch_id, status=status)
     counts = {"found": 0, "doubtful": 0, "not_found": 0}
     for item in items:
         if item["status"] in counts:
             counts[item["status"]] += 1
-    return {"status": "review", **counts}
+    return {"status": status, **counts}
 
 
 def _ensure_edition_track_counts(task_id: str, batch: dict, item: dict) -> dict | None:

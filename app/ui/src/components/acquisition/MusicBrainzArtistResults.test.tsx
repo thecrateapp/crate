@@ -36,14 +36,11 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
-function renderResults() {
+function renderResults(query = "Nirvana") {
   return render(
     <MemoryRouter>
       <Routes>
-        <Route
-          path="/"
-          element={<MusicBrainzArtistResults query="Nirvana" />}
-        />
+        <Route path="/" element={<MusicBrainzArtistResults query={query} />} />
         <Route path="*" element={<Where />} />
       </Routes>
     </MemoryRouter>,
@@ -85,6 +82,31 @@ it("opens the discography of the chosen artist", async () => {
   );
   expect(screen.getByTestId("where")).toHaveTextContent(
     `/download/discography/new?mbid=${SECOND_MBID}&artist=Nirvana`,
+  );
+});
+
+it("names the batch after the chosen candidate, not the typed query", async () => {
+  mockApi.mockResolvedValue({
+    items: [
+      {
+        mbid: "33333333-3333-4333-8333-333333333333",
+        name: "David Bowie",
+        disambiguation: "",
+        country: "GB",
+        begin: "1947",
+        end: "2016",
+        score: 100,
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  renderResults("bowie");
+  await screen.findByText("David Bowie");
+  await user.click(
+    screen.getByRole("button", { name: /Download full artist \(Soulseek\)/ }),
+  );
+  expect(screen.getByTestId("where")).toHaveTextContent(
+    "/download/discography/new?mbid=33333333-3333-4333-8333-333333333333&artist=David%20Bowie",
   );
 });
 

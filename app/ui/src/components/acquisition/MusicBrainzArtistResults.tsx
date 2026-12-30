@@ -18,7 +18,6 @@ import { Button } from "@crate/ui/shadcn/button";
 export function MusicBrainzArtistResults({ query }: { query: string }) {
   const navigate = useNavigate();
   const { state, retry } = useMusicBrainzArtistSearch(query);
-  const artist = query.trim();
 
   if (state.kind === "idle") return null;
 
@@ -59,7 +58,7 @@ export function MusicBrainzArtistResults({ query }: { query: string }) {
                   size="sm"
                   onClick={() =>
                     navigate(
-                      `/download/discography/new?mbid=${encodeURIComponent(candidate.mbid)}&artist=${encodeURIComponent(artist)}`,
+                      `/download/discography/new?mbid=${encodeURIComponent(candidate.mbid)}&artist=${encodeURIComponent(candidate.name)}`,
                     )
                   }
                 >

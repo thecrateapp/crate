@@ -41,10 +41,11 @@ export function DiscographySelectionList({
           <HairlineRow key={group.release_group_mbid} truncate={false}>
             <div className="space-y-2">
               <div className={ROW_GRID}>
+                {/* An owned album is driven only by "Search better quality". */}
                 <Checkbox
                   aria-label={group.title}
                   checked={isSelected(group)}
-                  disabled={group.in_library && !isUpgrade(group)}
+                  disabled={group.in_library}
                   onCheckedChange={(checked) =>
                     onToggle(group, checked === true)
                   }

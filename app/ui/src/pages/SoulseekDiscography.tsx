@@ -26,6 +26,7 @@ import type {
 import { useApi } from "@/hooks/use-api";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { api } from "@/lib/api";
+import { ConfirmDialog } from "@crate/ui/composites/ConfirmDialog";
 import { LoadingState } from "@crate/ui/domain/states/LoadingState";
 import { ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { ErrorState } from "@crate/ui/primitives/ErrorState";
@@ -165,6 +166,7 @@ function NewBatchScreen() {
         <ErrorState
           kind="notFound"
           message="MusicBrainz lists no albums for this artist."
+          onRetry={() => setAttempt((n) => n + 1)}
         />
       ) : (
         <>
@@ -230,6 +232,7 @@ function BatchScreen({ batchId }: { batchId: string }) {
   const [picked, setPicked] = useState<Record<number, number>>({});
   const [downloading, setDownloading] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const isChecked = useCallback(
     (item: DiscographyItem) => checked[item.id] ?? item.status === "found",
@@ -325,6 +328,19 @@ function BatchScreen({ batchId }: { batchId: string }) {
     }
   }
 
+  async function cancelBatch() {
+    try {
+      await api<DiscographyBatch>(
+        `${DISCOGRAPHY_API}/${batchId}/cancel`,
+        "POST",
+      );
+      toast.success("Batch cancelled");
+    } finally {
+      // A conflict means the batch moved on: show its real state either way.
+      refetchBatch();
+    }
+  }
+
   const downloads = items.filter((item) =>
     ["queued", "downloading", "completed", "failed"].includes(item.status),
   );
@@ -398,17 +414,40 @@ function BatchScreen({ batchId }: { batchId: string }) {
           setPicked((prev) => ({ ...prev, [item.id]: index }))
         }
       />
-      {batch.status === "review" ? (
+      {active || batch.status === "review" ? (
         <ActionGroup label="Batch actions">
+          {batch.status === "review" ? (
+            <Button
+              disabled={selections.length === 0}
+              loading={downloading}
+              onClick={() => void startDownloads()}
+            >
+              Download {selections.length} albums
+            </Button>
+          ) : null}
           <Button
-            disabled={selections.length === 0}
-            loading={downloading}
-            onClick={() => void startDownloads()}
+            variant="danger-soft"
+            onClick={() => setConfirmingCancel(true)}
           >
-            Download {selections.length} albums
+            Cancel batch
           </Button>
         </ActionGroup>
       ) : null}
+      <ConfirmDialog
+        open={confirmingCancel}
+        onOpenChange={setConfirmingCancel}
+        title="Cancel this batch?"
+        description="Albums already downloading will finish; the rest are skipped."
+        confirmLabel="Cancel batch"
+        cancelLabel="Keep batch"
+        tone="danger"
+        onConfirm={cancelBatch}
+        onError={(error) =>
+          toast.error(
+            parseApiError(error).detail || "Could not cancel the batch",
+          )
+        }
+      />
     </div>
   );
 }

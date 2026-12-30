@@ -291,7 +291,7 @@ describe("SoulseekDiscography selection", () => {
     ).toHaveLength(1);
   });
 
-  it("disables the checkbox of an owned album while better quality is off", async () => {
+  it("keeps the owned album checkbox disabled and driven by better quality", async () => {
     const user = userEvent.setup();
     renderPage(NEW_ROUTE);
     await screen.findByText("Daydream Nation");
@@ -302,11 +302,29 @@ describe("SoulseekDiscography selection", () => {
       name: /Search better quality.*Goo/,
     });
     await user.click(toggle);
-    expect(goo).toBeEnabled();
+    expect(goo).toBeDisabled();
     expect(goo).toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Search 3 albums on Soulseek" }),
+    ).toBeEnabled();
     await user.click(toggle);
     expect(goo).toBeDisabled();
     expect(goo).not.toBeChecked();
+  });
+
+  it("offers a retry when MusicBrainz lists no albums", async () => {
+    const user = userEvent.setup();
+    let empty = true;
+    routeApi({
+      discography: () => (empty ? { ...VIEW, release_groups: [] } : VIEW),
+    });
+    renderPage(NEW_ROUTE);
+    expect(
+      await screen.findByText("MusicBrainz lists no albums for this artist."),
+    ).toBeInTheDocument();
+    empty = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Daydream Nation")).toBeInTheDocument();
   });
 
   it("shows the MusicBrainz outage message with a retry action", async () => {
@@ -619,5 +637,115 @@ describe("SoulseekDiscography batch", () => {
         screen.queryByText("This batch stopped before finishing."),
       ).not.toBeInTheDocument(),
     );
+  });
+
+  it.each(["searching", "review", "downloading"] as const)(
+    "cancels a %s batch after confirmation",
+    async (status) => {
+      const user = userEvent.setup();
+      let current: DiscographyBatch["status"] = status;
+      const cancel = vi.fn(() => {
+        current = "cancelled";
+        return batch("cancelled", REVIEW_BATCH.items);
+      });
+      routeApi({
+        batch: () => batch(current, REVIEW_BATCH.items),
+        post: {
+          [`POST /api/acquisition/discography/${BATCH_ID}/cancel`]: cancel,
+        },
+      });
+      renderPage(BATCH_ROUTE);
+      await screen.findByText("Daydream Nation");
+
+      await user.click(screen.getByRole("button", { name: "Cancel batch" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(
+        within(dialog).getByText("Cancel this batch?"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          "Albums already downloading will finish; the rest are skipped.",
+        ),
+      ).toBeInTheDocument();
+      expect(cancel).not.toHaveBeenCalled();
+      await user.click(
+        within(dialog).getByRole("button", { name: "Cancel batch" }),
+      );
+
+      await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(toastMock.success).toHaveBeenCalledWith("Batch cancelled"),
+      );
+      expect(
+        await screen.findByText("This batch was cancelled."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Cancel batch" }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the batch when the cancel dialog is dismissed", async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    routeApi({
+      post: {
+        [`POST /api/acquisition/discography/${BATCH_ID}/cancel`]: cancel,
+      },
+    });
+    renderPage(BATCH_ROUTE);
+    await screen.findByText("Daydream Nation");
+    await user.click(screen.getByRole("button", { name: "Cancel batch" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep batch" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+    );
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("toasts the error and refetches when the cancel fails", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      post: {
+        [`POST /api/acquisition/discography/${BATCH_ID}/cancel`]: () => {
+          throw new ApiErrorMock(
+            409,
+            JSON.stringify({ detail: "batch is done" }),
+          );
+        },
+      },
+    });
+    renderPage(BATCH_ROUTE);
+    await screen.findByText("Daydream Nation");
+    const before = apiMock.mock.calls.filter(
+      ([url]) => url === `/api/acquisition/discography/${BATCH_ID}`,
+    ).length;
+    await user.click(screen.getByRole("button", { name: "Cancel batch" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel batch" }),
+    );
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith("batch is done"),
+    );
+    await waitFor(() =>
+      expect(
+        apiMock.mock.calls.filter(
+          ([url]) => url === `/api/acquisition/discography/${BATCH_ID}`,
+        ).length,
+      ).toBeGreaterThan(before),
+    );
+  });
+
+  it("offers no cancel action for a finished batch", async () => {
+    routeApi({ batch: () => batch("done", REVIEW_BATCH.items) });
+    renderPage(BATCH_ROUTE);
+    await screen.findByText("Daydream Nation");
+    expect(
+      screen.queryByRole("button", { name: "Cancel batch" }),
+    ).not.toBeInTheDocument();
   });
 });

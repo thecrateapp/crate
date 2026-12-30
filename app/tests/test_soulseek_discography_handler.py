@@ -463,3 +463,16 @@ def test_download_phase_does_not_overwrite_cancelled_with_done(world, monkeypatc
     result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
 
     assert result == {"status": "cancelled"}
+
+
+def test_search_phase_finishes_done_when_no_item_has_candidates(world):
+    world.batch["items"] = [
+        _item(1, status="not_found", candidates=[]),
+        _item(2, status="not_found", candidates=[]),
+    ]
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert result == {"status": "done", "found": 0, "doubtful": 0, "not_found": 2}
+    assert world.batch["status"] == "done"
+    assert RUN_AGAIN_AFTER_KEY not in result
