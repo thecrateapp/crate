@@ -919,6 +919,11 @@ _HANDLER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "crate.worker_handlers.soulseek_discography",
+        "SOULSEEK_DISCOGRAPHY_TASK_HANDLERS",
+        ("soulseek_discography",),
+    ),
+    (
         "crate.worker_handlers.federation",
         "FEDERATION_TASK_HANDLERS",
         (

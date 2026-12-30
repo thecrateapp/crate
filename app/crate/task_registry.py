@@ -123,6 +123,7 @@ TASK_TYPES: dict[str, TaskTypeInfo] = {
     "verify_storage_v2": TaskTypeInfo("Verify Storage v2", "library"),
     "tidal_download": TaskTypeInfo("Tidal Download", "acquisition"),
     "agent_tidal_download": TaskTypeInfo("Hermes Tidal Import", "acquisition"),
+    "soulseek_discography": TaskTypeInfo("Soulseek discography", "acquisition"),
     "soulseek_download": TaskTypeInfo("Soulseek Download", "acquisition"),
     "check_new_releases": TaskTypeInfo("Check New Releases", "acquisition"),
     "promote_due_releases": TaskTypeInfo(

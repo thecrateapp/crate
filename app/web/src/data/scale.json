@@ -1,12 +1,12 @@
 {
   "tracks": "48,213",
   "albums": "4,400",
-  "pytest": 11287,
-  "vitest": 8426,
+  "pytest": 11397,
+  "vitest": 8427,
   "goTests": 464,
   "rustTests": 465,
-  "taskTypes": 186,
-  "migrations": 191,
+  "taskTypes": 187,
+  "migrations": 192,
   "taskQueues": {
     "ai": [
       "ai_catalog_refresh",
@@ -37,6 +37,7 @@
       "import_entity_seed",
       "tidal_download",
       "soulseek_download",
+      "soulseek_discography",
       "delete_artist",
       "delete_album",
       "library_track_quarantine",

@@ -361,6 +361,7 @@ LABEL_VALUES = {
         "scan",
         "scan_missing_covers",
         "show_extract",
+        "soulseek_discography",
         "soulseek_download",
         "sync_catalog_artist_facets",
         "sweep_entity_artists",

@@ -108,3 +108,70 @@ def test_soulseek_dedup_key_matches_direct_and_alternate_requests_for_same_files
     )
 
     assert direct == alternate
+
+
+def _discography_item(**overrides):
+    candidate = lambda name: {  # noqa: E731
+        "username": name,
+        "folder": f"@@x\\{name}\\Low - Album",
+        "files": [{"filename": f"{name}\\01.flac", "size": 10}],
+        "audio_count": 1,
+        "file_count": 1,
+        "expected_track_count": 12,
+        "quality": "FLAC 16/44",
+    }
+    item = {
+        "id": 42,
+        "batch_id": "batch-1",
+        "title": "Things We Lost in the Fire",
+        "candidates": [candidate("alice"), candidate("bob"), candidate("carol")],
+        "selected_candidate": 1,
+        "upgrade": False,
+        "local_album_id": None,
+    }
+    item.update(overrides)
+    return item
+
+
+def test_build_discography_download_params_starts_at_selected_candidate():
+    from crate.acquisition_tasks import (
+        build_soulseek_discography_download_params,
+        discography_batch_dedup_key,
+        soulseek_discography_item_dedup_key,
+    )
+
+    params, dedup_key = build_soulseek_discography_download_params(
+        {"id": "batch-1", "artist_name": "Low"}, _discography_item()
+    )
+
+    assert [c["username"] for c in params["candidates"]] == ["bob", "alice", "carol"]
+    assert params["username"] == "bob"
+    assert params["files"] == ["bob\\01.flac"]
+    assert params["file_count"] == 1
+    assert params["artist"] == "Low"
+    assert params["album"] == "Things We Lost in the Fire"
+    assert params["entity_type"] == "album"
+    assert params["discography_batch_id"] == "batch-1"
+    assert params["discography_item_id"] == 42
+    assert params["candidates"][0]["expected_track_count"] == 12
+    assert params["candidates"][0]["files"] == [
+        {"filename": "bob\\01.flac", "size": 10}
+    ]
+    assert dedup_key == "soulseek:discography:42"
+    assert soulseek_discography_item_dedup_key(42) == dedup_key
+    assert discography_batch_dedup_key("b-1") == "soulseek_discography:b-1"
+
+
+def test_build_discography_download_params_sets_upgrade_album_id_only_for_upgrades():
+    from crate.acquisition_tasks import build_soulseek_discography_download_params
+
+    batch = {"id": "batch-1", "artist_name": "Low"}
+    plain, _ = build_soulseek_discography_download_params(
+        batch, _discography_item(local_album_id=7, upgrade=False)
+    )
+    upgrade, _ = build_soulseek_discography_download_params(
+        batch, _discography_item(local_album_id=7, upgrade=True)
+    )
+
+    assert "upgrade_album_id" not in plain
+    assert upgrade["upgrade_album_id"] == 7
