@@ -36,6 +36,17 @@ def batch_task_dead_sql(alias: str) -> str:
     )
 
 
+def item_download_alive_sql(alias: str) -> str:
+    """SQL predicate: the item's download task exists and has not ended.
+
+    Binds ``:ended`` (see ``ENDED_TASK_STATUSES``).
+    """
+    return (
+        f"EXISTS (SELECT 1 FROM tasks t WHERE t.id = {alias}.download_task_id "
+        "AND t.status <> ALL(:ended))"
+    )
+
+
 def release_batch_downloads(session: Session, batch_id: str, *, error: str) -> int:
     """Fail every ``downloading`` item whose download task ended or never existed."""
     result = session.execute(

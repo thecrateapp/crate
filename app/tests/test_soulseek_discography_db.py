@@ -435,6 +435,8 @@ def _queued_batch(
                 else {}
             ),
         )
+    for index in range(downloading):
+        _insert_task(f"t-{mbid[-3:]}-{index}", "running")
     _set_batch(batch_id, status="downloading")
     _attach_live_driver(batch_id, f"driver-{mbid[-3:]}")
     return batch_id, ids
@@ -589,15 +591,11 @@ def test_superseded_batch_items_do_not_consume_quota(pg_db):
     update_discography_item(dead_ids[1], download_task_id=None)
     with transaction_scope() as session:
         session.execute(
-            text("UPDATE tasks SET status = 'failed' WHERE id = :id"),
-            {"id": f"driver-{mbid[-3:]}"},
+            text("UPDATE tasks SET status = 'failed' WHERE id = ANY(:ids)"),
+            {"ids": [f"driver-{mbid[-3:]}", f"t-{mbid[-3:]}-0"]},
         )
 
     live, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
-    assert (
-        claim_and_enqueue_discography_download(live, quota=1, build_task_params=_params)
-        is None
-    )
 
     _create(pg_db, mbid=mbid, count=1)
 
@@ -610,7 +608,45 @@ def test_superseded_batch_items_do_not_consume_quota(pg_db):
     )
 
 
-def test_quota_ignores_downloading_items_of_non_downloading_batches(pg_db):
+def test_claim_ignores_downloading_items_whose_task_ended(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    zombie, _ = _queued_batch(
+        pg_db, "22222222-2222-2222-2222-222222222222", downloading=1, queued=0
+    )
+    with transaction_scope() as session:
+        session.execute(text("UPDATE tasks SET status = 'failed' WHERE id = 't-222-0'"))
+    live, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
+
+    assert claim_and_enqueue_discography_download(
+        live, quota=1, build_task_params=_params
+    )
+    assert _statuses(zombie) == ["downloading"]  # not touched by the claim
+
+
+def test_claim_counts_live_downloads_of_cancelled_batches(pg_db):
+    from crate.db.jobs.soulseek_discography import (
+        claim_and_enqueue_discography_download,
+    )
+
+    cancelled, _ = _queued_batch(
+        pg_db, "22222222-2222-2222-2222-222222222222", downloading=1, queued=0
+    )
+    _set_batch(cancelled, status="cancelled")
+    live, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
+
+    assert (
+        claim_and_enqueue_discography_download(live, quota=1, build_task_params=_params)
+        is None
+    )
+    assert claim_and_enqueue_discography_download(
+        live, quota=2, build_task_params=_params
+    )
+
+
+def test_quota_ignores_downloads_of_cancelled_batches_whose_task_ended(pg_db):
     from crate.db.jobs.soulseek_discography import (
         claim_and_enqueue_discography_download,
     )
@@ -619,6 +655,10 @@ def test_quota_ignores_downloading_items_of_non_downloading_batches(pg_db):
         pg_db, "22222222-2222-2222-2222-222222222222", downloading=1, queued=0
     )
     _set_batch(stale, status="cancelled")
+    with transaction_scope() as session:
+        session.execute(
+            text("UPDATE tasks SET status = 'cancelled' WHERE id = 't-222-0'")
+        )
     live, _ = _queued_batch(pg_db, "33333333-3333-3333-3333-333333333333")
 
     assert claim_and_enqueue_discography_download(

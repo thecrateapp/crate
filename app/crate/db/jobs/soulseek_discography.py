@@ -13,6 +13,7 @@ from crate.db.repositories.soulseek_discography import (
     DOWNLOAD_ENDED_ERROR,
     ENDED_TASK_STATUSES,
     batch_task_dead_sql,
+    item_download_alive_sql,
 )
 from crate.db.repositories.tasks import (
     create_task_dedup,
@@ -192,15 +193,18 @@ def claim_and_enqueue_discography_download(
         if batch is None or batch["status"] != "downloading":
             return None
 
+        # Count live downloads whatever their batch's status: a cancelled batch's
+        # running downloads still hold semaphore slots, and an item whose task
+        # ended or is missing holds none.
         in_flight = session.execute(
             text(
-                """
+                f"""
                 SELECT count(*)
                 FROM soulseek_discography_items i
-                JOIN soulseek_discography_batches b ON b.id = i.batch_id
-                WHERE i.status = 'downloading' AND b.status = 'downloading'
+                WHERE i.status = 'downloading' AND {item_download_alive_sql("i")}
                 """
-            )
+            ),
+            {"ended": list(ENDED_TASK_STATUSES)},
         ).scalar_one()
         if int(in_flight) >= quota:
             return None
