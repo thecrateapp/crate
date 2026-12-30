@@ -291,6 +291,24 @@ describe("SoulseekDiscography selection", () => {
     ).toHaveLength(1);
   });
 
+  it("disables the checkbox of an owned album while better quality is off", async () => {
+    const user = userEvent.setup();
+    renderPage(NEW_ROUTE);
+    await screen.findByText("Daydream Nation");
+    const goo = screen.getByRole("checkbox", { name: "Goo" });
+    expect(goo).toBeDisabled();
+    expect(goo).not.toBeChecked();
+    const toggle = screen.getByRole("switch", {
+      name: /Search better quality.*Goo/,
+    });
+    await user.click(toggle);
+    expect(goo).toBeEnabled();
+    expect(goo).toBeChecked();
+    await user.click(toggle);
+    expect(goo).toBeDisabled();
+    expect(goo).not.toBeChecked();
+  });
+
   it("shows the MusicBrainz outage message with a retry action", async () => {
     const user = userEvent.setup();
     let fail = true;
@@ -326,8 +344,6 @@ describe("SoulseekDiscography selection", () => {
     renderPage(NEW_ROUTE);
     await screen.findByText("Daydream Nation");
 
-    const goo = screen.getByRole("checkbox", { name: "Goo" });
-    await user.click(goo);
     await user.click(
       screen.getByRole("switch", { name: /Search better quality.*Goo/ }),
     );
@@ -452,7 +468,7 @@ describe("SoulseekDiscography batch", () => {
     );
   });
 
-  it("refetches the batch when the task reports an error on download conflict", async () => {
+  it("toasts and refetches when the download start conflicts", async () => {
     const user = userEvent.setup();
     routeApi({
       post: {
@@ -538,7 +554,7 @@ describe("SoulseekDiscography batch", () => {
     routeApi({
       batch: () =>
         batch("downloading", [
-          item(1, "Daydream Nation", "downloaded"),
+          item(1, "Daydream Nation", "completed"),
           item(2, "Washing Machine", "downloading"),
           item(3, "Murray Street", "queued"),
           item(4, "Goo", "failed", { error: "peer went offline" }),
@@ -553,6 +569,18 @@ describe("SoulseekDiscography batch", () => {
       "aria-valuenow",
       "50",
     );
+  });
+
+  it("renders an unknown item status without crashing", async () => {
+    routeApi({
+      batch: () =>
+        batch("downloading", [
+          item(1, "Daydream Nation", "mystery" as DiscographyItem["status"]),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Daydream Nation")).closest("li")!;
+    expect(within(row).getByText("mystery")).toBeInTheDocument();
   });
 
   it("offers to resume a batch whose task stopped", async () => {

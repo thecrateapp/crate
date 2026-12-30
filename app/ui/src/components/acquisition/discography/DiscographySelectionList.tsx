@@ -44,6 +44,7 @@ export function DiscographySelectionList({
                 <Checkbox
                   aria-label={group.title}
                   checked={isSelected(group)}
+                  disabled={group.in_library && !isUpgrade(group)}
                   onCheckedChange={(checked) =>
                     onToggle(group, checked === true)
                   }

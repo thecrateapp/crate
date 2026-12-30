@@ -97,10 +97,13 @@ function NewBatchScreen() {
   }, [mbid, artist, attempt]);
 
   const groups = state.kind === "ready" ? state.view.release_groups : [];
-  const isSelected = (group: DiscographyReleaseGroup) =>
-    toggled[group.release_group_mbid] ?? group.default_selected;
   const isUpgrade = (group: DiscographyReleaseGroup) =>
     upgrades[group.release_group_mbid] ?? false;
+  // An owned album is only searched with "Search better quality" on.
+  const isSelected = (group: DiscographyReleaseGroup) =>
+    group.in_library
+      ? isUpgrade(group)
+      : (toggled[group.release_group_mbid] ?? group.default_selected);
   const selected = groups.filter(isSelected);
 
   async function createBatch() {
@@ -180,11 +183,6 @@ function NewBatchScreen() {
                 ...prev,
                 [group.release_group_mbid]: enabled,
               }));
-              if (enabled)
-                setToggled((prev) => ({
-                  ...prev,
-                  [group.release_group_mbid]: true,
-                }));
             }}
           />
           <ActionGroup label="Batch actions">
@@ -328,7 +326,7 @@ function BatchScreen({ batchId }: { batchId: string }) {
   }
 
   const downloads = items.filter((item) =>
-    ["queued", "downloading", "downloaded", "failed"].includes(item.status),
+    ["queued", "downloading", "completed", "failed"].includes(item.status),
   );
   const progress =
     batch.status === "searching"

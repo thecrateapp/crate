@@ -9,7 +9,7 @@ export type ItemStatus =
   | "not_found"
   | "queued"
   | "downloading"
-  | "downloaded"
+  | "completed"
   | "failed"
   | "skipped";
 

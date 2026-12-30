@@ -5,7 +5,7 @@ import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 
 import {
-  DISCOGRAPHY_ITEM_STATUS,
+  itemStatusInfo,
   formatCandidate,
   hasCandidates,
 } from "./discographyStatus";
@@ -30,7 +30,7 @@ export function DiscographyBatchReview({
   return (
     <HairlineList label="Albums">
       {items.map((item) => {
-        const status = DISCOGRAPHY_ITEM_STATUS[item.status];
+        const status = itemStatusInfo(item.status);
         const pickable = interactive && hasCandidates(item.status);
         const shown = item.candidates[candidateIndex(item)];
         return (

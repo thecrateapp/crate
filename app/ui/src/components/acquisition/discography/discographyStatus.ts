@@ -13,7 +13,7 @@ export const DISCOGRAPHY_ITEM_STATUS: Record<
   not_found: { label: "Not found", tone: "neutral" },
   queued: { label: "Queued", tone: "info" },
   downloading: { label: "Downloading", tone: "info" },
-  downloaded: { label: "Downloaded", tone: "success" },
+  completed: { label: "Downloaded", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
   skipped: { label: "Skipped", tone: "neutral" },
 };
@@ -25,17 +25,16 @@ const SETTLED_FOR_SEARCH: ReadonlySet<ItemStatus> = new Set([
   "not_found",
   "queued",
   "downloading",
-  "downloaded",
+  "completed",
   "failed",
   "skipped",
 ]);
 
 /** Items that finished their download phase, successfully or not. */
 const SETTLED_FOR_DOWNLOAD: ReadonlySet<ItemStatus> = new Set([
-  "downloaded",
+  "completed",
   "failed",
   "skipped",
-  "not_found",
 ]);
 
 export function isSearchSettled(status: ItemStatus): boolean {
@@ -100,4 +99,21 @@ export function formatCandidate(candidate: {
   expected_track_count: number;
 }): string {
   return `${candidate.username} · ${candidate.quality} · ${candidate.audio_count}/${candidate.expected_track_count} tracks`;
+}
+
+const UNKNOWN_STATUS_TONE: InfoBadgeTone = "neutral";
+
+/** Never throws: a status the UI does not know renders as a neutral badge. */
+export function itemStatusInfo(status: string): {
+  label: string;
+  tone: InfoBadgeTone;
+} {
+  return (
+    (
+      DISCOGRAPHY_ITEM_STATUS as Record<
+        string,
+        { label: string; tone: InfoBadgeTone }
+      >
+    )[status] ?? { label: status || "Unknown", tone: UNKNOWN_STATUS_TONE }
+  );
 }
