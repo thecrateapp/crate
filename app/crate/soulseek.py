@@ -4,6 +4,7 @@ import os
 import re
 import logging
 import requests
+from urllib.parse import quote
 
 from crate.db.cache_settings import get_setting
 
@@ -258,6 +259,26 @@ def clear_errored_downloads() -> bool:
     return ok1 or ok2
 
 
+def cancel_downloads(downloads: list[dict]) -> int:
+    """Cancel and remove slskd transfers (rows of ``get_downloads``).
+
+    Returns how many slskd accepted. Rows without an id are skipped.
+    """
+    cancelled = 0
+    for download in downloads:
+        transfer_id = str(download.get("id") or "")
+        username = str(download.get("username") or "")
+        if not transfer_id or not username:
+            continue
+        endpoint = (
+            f"transfers/downloads/{quote(username, safe='')}/"
+            f"{quote(transfer_id, safe='')}?remove=true"
+        )
+        if _delete(endpoint):
+            cancelled += 1
+    return cancelled
+
+
 def get_downloads() -> list[dict]:
     """Get all current downloads, deduplicated by filename (keeps latest state)."""
     data = _get("transfers/downloads") or []
@@ -270,6 +291,7 @@ def get_downloads() -> list[dict]:
             for f in directory.get("files", []):
                 full_path = f.get("filename", "")
                 entry = {
+                    "id": f.get("id", ""),
                     "username": username,
                     "directory": dir_name,
                     "filename": full_path.replace("\\", "/").split("/")[-1],

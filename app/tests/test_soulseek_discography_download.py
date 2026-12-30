@@ -7,16 +7,17 @@ import pytest
 from crate.worker_handlers import soulseek_discography_download as mod
 
 
-def _file(name: str, user: str = "u1") -> dict:
-    return {"filename": f"@@{user}\\Album\\{name}", "size": 100}
+def _file(name: str, user: str = "u1", folder: str = "Album") -> dict:
+    return {"filename": f"@@{user}\\{folder}\\{name}", "size": 100}
 
 
-def _download(name: str, state: str, user: str = "u1") -> dict:
+def _download(name: str, state: str, user: str = "u1", folder: str = "Album") -> dict:
     return {
+        "id": f"{user}-{folder}-{name}",
         "username": user,
-        "directory": "Album",
+        "directory": f"@@{user}\\{folder}",
         "filename": name,
-        "fullPath": f"@@{user}\\Album\\{name}",
+        "fullPath": f"@@{user}\\{folder}\\{name}",
         "size": 100,
         "state": state,
     }
@@ -27,11 +28,13 @@ ERR = "Completed, Errored"
 QUEUED = "Queued, Remotely"
 
 
-def _candidate(user: str, names: list[str], expected: int | None = None) -> dict:
+def _candidate(
+    user: str, names: list[str], expected: int | None = None, folder: str = "Album"
+) -> dict:
     return {
         "username": user,
-        "folder": f"{user}\\Album",
-        "files": [_file(n, user) for n in names],
+        "folder": f"{user}\\{folder}",
+        "files": [_file(n, user, folder) for n in names],
         "file_count": len(names),
         "expected_track_count": len(names) if expected is None else expected,
     }
@@ -73,8 +76,11 @@ class Env:
         self.completed_events: list[dict] = []
         self.synced: list[tuple] = []
         self.now = 0.0
-        self.moved_count = 2
+        self.moved_count: int | None = None  # None: every file is moved
         self.on_download = None
+        self.materialize = True
+        self.cancelled_transfers: list[dict] = []
+        self.finalized: list[dict] = []
 
 
 @pytest.fixture
@@ -89,8 +95,22 @@ def env(monkeypatch, tmp_path):
             return {"enqueued": list(files), "failed": []}
         return {"enqueued": [], "failed": list(files)}
 
+    def get_downloads():
+        rows = e.listing()
+        if e.materialize:
+            # A completed transfer leaves its file in the downloads dir.
+            for row in rows:
+                if row.get("state") == DONE:
+                    directory = row["directory"].replace("\\", "/")
+                    target = e.downloads_root / directory / row["filename"]
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"x")
+        return rows
+
     fake = SimpleNamespace(
-        download_files=download_files, get_downloads=lambda: e.listing()
+        download_files=download_files,
+        get_downloads=get_downloads,
+        cancel_downloads=lambda rows: e.cancelled_transfers.extend(rows) or len(rows),
     )
     monkeypatch.setattr(mod, "soulseek", fake)
     monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
@@ -121,7 +141,7 @@ def env(monkeypatch, tmp_path):
             "artist": artist,
             "album": album,
             "path": str(tmp_path / "lib" / "Album"),
-            "moved": e.moved_count,
+            "moved": len(completed) if e.moved_count is None else e.moved_count,
         }
 
     monkeypatch.setattr(mod, "_move_soulseek_completed_files", move)
@@ -133,7 +153,10 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(
         mod,
         "_search_alternate_peers",
-        lambda *a, **k: e.alt_calls.append(a),
+        lambda *a, **k: e.alt_calls.append(a) or [],
+    )
+    monkeypatch.setattr(
+        mod, "_finalize_upgrade_quarantine", lambda **kw: e.finalized.append(kw)
     )
 
     class FakeSync:
@@ -209,11 +232,11 @@ def test_mostly_failed_moves_to_next_candidate(env):
 
 
 def test_vanished_transfers_count_as_failed_candidate(env):
-    c1 = _candidate("u1", ["01.flac", "02.flac"])
-    c2 = _candidate("u2", ["01.flac", "02.flac"])
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
     env.listing = lambda: [
-        _download("01.flac", DONE, "u2"),
-        _download("02.flac", DONE, "u2"),
+        _download("01.flac", DONE, "u2", "AlbumB"),
+        _download("02.flac", DONE, "u2", "AlbumB"),
     ]
 
     mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
@@ -251,9 +274,14 @@ def test_partial_failure_uses_alternate_peers_before_next_candidate(env, monkeyp
 
     def alt(*args):
         env.alt_calls.append(args)
+        # An unrelated peer also has a completed "03.flac": it must not count.
         state["rows"] = [
-            _download(n, DONE, "u9") for n in ("01.flac", "02.flac", "03.flac")
+            _download("01.flac", DONE),
+            _download("02.flac", DONE),
+            _download("03.flac", ERR),
+            _download("03.flac", DONE, "u9"),
         ]
+        return [{"username": "u9", "filename": "@@u9\\Album\\03.flac"}]
 
     monkeypatch.setattr(mod, "_search_alternate_peers", alt)
     result = mod.handle_discography_soulseek_download(
@@ -268,9 +296,7 @@ def test_partial_failure_uses_alternate_peers_before_next_candidate(env, monkeyp
 
 
 def test_incomplete_after_all_candidates_is_set_aside_not_imported(env):
-    album_dir = env.downloads_root / "u1" / "Album"
-    album_dir.mkdir(parents=True)
-    (album_dir / "01.flac").write_bytes(b"a")
+    album_dir = env.downloads_root / "Album"
     c1 = _candidate("u1", ["01.flac", "02.flac"])
     c2 = _candidate("u2", ["01.flac", "02.flac"])
     env.listing = lambda: [
@@ -338,11 +364,8 @@ def test_complete_download_imports_and_marks_item_completed(env):
     }
 
 
-def test_complete_upgrade_finalizes_quarantine(env, monkeypatch):
-    finalized = []
-    monkeypatch.setattr(
-        mod, "_finalize_upgrade_quarantine", lambda **kw: finalized.append(kw)
-    )
+def test_complete_upgrade_finalizes_quarantine(env):
+    finalized = env.finalized
     cand = _candidate("u1", ["01.flac"])
     env.listing = lambda: [_download("01.flac", DONE)]
 
@@ -400,3 +423,265 @@ def test_set_aside_incomplete_download_keeps_colliding_names(tmp_path):
     target = root / "_discography_failed" / "b1" / "7"
     assert path == str(target)
     assert len(list(target.iterdir())) == 2
+
+
+# --- every exit finishes the item -------------------------------------------
+
+
+def _assert_closed_as_failed(env, *, upgrade: bool = True):
+    assert len(env.finished) == 1
+    assert env.finished[0]["status"] == "failed"
+    assert env.finished[0]["error"]
+    if upgrade:
+        assert env.unquarantined == [5]
+
+
+def test_exception_in_candidate_loop_fails_item_and_propagates(env):
+    cand = _candidate("u1", ["01.flac"])
+
+    def boom():
+        raise RuntimeError("slskd exploded")
+
+    env.listing = boom
+
+    with pytest.raises(RuntimeError, match="slskd exploded"):
+        mod.handle_discography_soulseek_download(
+            "t1", _params([cand], upgrade_album_id=5), env.config
+        )
+
+    _assert_closed_as_failed(env)
+    assert "RuntimeError" in env.finished[0]["error"]
+
+
+def test_exception_during_move_fails_item_and_propagates(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac"])
+    env.listing = lambda: [_download("01.flac", DONE)]
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mod, "_move_soulseek_completed_files", boom)
+
+    with pytest.raises(OSError, match="disk full"):
+        mod.handle_discography_soulseek_download(
+            "t1", _params([cand], upgrade_album_id=5), env.config
+        )
+
+    _assert_closed_as_failed(env)
+
+
+def test_set_aside_failure_fails_item_and_propagates(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", ERR), _download("02.flac", ERR)]
+
+    def boom(*a, **k):
+        raise OSError("read-only filesystem")
+
+    monkeypatch.setattr(mod, "set_aside_incomplete_download", boom)
+
+    with pytest.raises(OSError, match="read-only"):
+        mod.handle_discography_soulseek_download(
+            "t1", _params([cand], upgrade_album_id=5), env.config
+        )
+
+    _assert_closed_as_failed(env)
+
+
+def test_base_exception_such_as_time_limit_fails_item(env):
+    cand = _candidate("u1", ["01.flac"])
+
+    class TimeLimit(BaseException):
+        pass
+
+    def boom():
+        raise TimeLimit()
+
+    env.listing = boom
+
+    with pytest.raises(TimeLimit):
+        mod.handle_discography_soulseek_download(
+            "t1", _params([cand], upgrade_album_id=5), env.config
+        )
+
+    _assert_closed_as_failed(env)
+
+
+def test_failing_item_update_does_not_mask_original_exception(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac"])
+    env.listing = lambda: (_ for _ in ()).throw(RuntimeError("original"))
+
+    def broken_finish(*a, **k):
+        raise ConnectionError("db down")
+
+    monkeypatch.setattr(mod, "finish_discography_item", broken_finish)
+
+    with pytest.raises(RuntimeError, match="original"):
+        mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+
+# --- only count what was really imported ------------------------------------
+
+
+def _assert_set_aside_and_failed(env, expected_names):
+    assert env.finalized == []
+    assert env.finished[0]["status"] == "failed"
+    assert env.finished[0]["error"].startswith("incomplete:")
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert sorted(p.name for p in target.iterdir()) == expected_names
+    assert env.unquarantined == [5]
+
+
+def test_complete_transfer_where_move_finds_no_files_is_set_aside(env):
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+    env.moved_count = 0
+
+    result = mod.handle_discography_soulseek_download(
+        "t1", _params([cand], upgrade_album_id=5), env.config
+    )
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 0/2"
+    _assert_set_aside_and_failed(env, ["01.flac", "02.flac"])
+
+
+def test_complete_transfer_where_move_finds_fewer_files_is_set_aside(env):
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+    env.moved_count = 1
+
+    result = mod.handle_discography_soulseek_download(
+        "t1", _params([cand], upgrade_album_id=5), env.config
+    )
+
+    assert result["status"] == "failed"
+    assert result["partial"] is True
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    _assert_set_aside_and_failed(env, ["01.flac", "02.flac"])
+
+
+def test_complete_transfer_with_files_missing_on_disk_is_not_imported(env):
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    env.materialize = False
+    env.listing = lambda: [_download("01.flac", DONE), _download("02.flac", DONE)]
+
+    mod.handle_discography_soulseek_download(
+        "t1", _params([cand], upgrade_album_id=5), env.config
+    )
+
+    assert env.moves == []
+    assert env.finished[0]["error"] == "incomplete: 0/2"
+    assert env.unquarantined == [5]
+
+
+# --- transient slskd errors --------------------------------------------------
+
+
+def test_single_empty_poll_is_not_vanished(env):
+    c1 = _candidate("u1", ["01.flac"])
+    c2 = _candidate("u2", ["01.flac"], folder="Other")
+    polls = iter([[], [_download("01.flac", DONE)]])
+    env.listing = lambda: next(polls)
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert [c[0] for c in env.download_calls] == ["u1"]
+    assert env.finished[0]["status"] == "completed"
+
+
+def test_poll_reports_vanished_only_after_three_empty_polls(env):
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        return []
+
+    env.listing = listing
+
+    outcome = mod.poll_candidate_transfer(
+        "t1",
+        username="u1",
+        files=[_file("01.flac")],
+        max_wait_seconds=1200,
+        queued_timeout_seconds=600,
+        download_root=env.downloads_root,
+    )
+
+    assert outcome.reason == "vanished"
+    assert polls["n"] == mod.VANISHED_POLLS == 3
+
+
+# --- abandoned transfers and contamination ----------------------------------
+
+
+def test_abandoned_queued_candidate_has_its_transfers_cancelled(env):
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    env.listing = lambda: [
+        _download("01.flac", QUEUED, "u1", "AlbumA"),
+        _download("02.flac", QUEUED, "u1", "AlbumA"),
+        _download("01.flac", DONE, "u2", "AlbumB"),
+        _download("02.flac", DONE, "u2", "AlbumB"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert sorted(r["id"] for r in env.cancelled_transfers) == [
+        "u1-AlbumA-01.flac",
+        "u1-AlbumA-02.flac",
+    ]
+
+
+def test_alternate_completion_from_a_stranger_is_not_counted(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac", "02.flac", "03.flac"])
+    env.listing = lambda: [
+        _download("01.flac", DONE),
+        _download("02.flac", DONE),
+        _download("03.flac", ERR),
+        # Not enqueued by this task: same basename, different user.
+        _download("03.flac", DONE, "stranger"),
+    ]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 2/3"
+
+
+def test_multidisc_files_with_same_basename_are_both_counted(env, monkeypatch):
+    names = ["CD1\\01.flac", "CD2\\01.flac", "CD2\\02.flac"]
+    cand = {
+        "username": "u1",
+        "folder": "u1\\Album",
+        "files": [{"filename": f"@@u1\\Album\\{n}", "size": 1} for n in names],
+        "file_count": 3,
+        "expected_track_count": 3,
+    }
+
+    def row(name, state, user="u1"):
+        return {
+            "id": f"{user}-{name}",
+            "username": user,
+            "directory": f"@@{user}\\Album\\{name.split(chr(92))[0]}",
+            "filename": name.split("\\")[-1],
+            "fullPath": f"@@{user}\\Album\\{name}",
+            "size": 1,
+            "state": state,
+        }
+
+    env.listing = lambda: [
+        row(names[0], DONE),
+        row(names[1], DONE),
+        row(names[2], ERR),
+        row(names[2], DONE, "u9"),
+    ]
+    monkeypatch.setattr(
+        mod,
+        "_search_alternate_peers",
+        lambda *a, **k: [{"username": "u9", "filename": "@@u9\\Album\\CD2\\02.flac"}],
+    )
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result["completed"] == 3
+    assert env.finished[0]["status"] == "completed"

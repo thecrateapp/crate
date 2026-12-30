@@ -548,10 +548,14 @@ def test_claim_creates_soulseek_download_task_with_item_params(pg_db, no_dispatc
     assert task_id == item["download_task_id"]
     with read_scope() as session:
         row = session.execute(
-            text("SELECT type, params_json, dedup_key FROM tasks WHERE id = :id"),
+            text(
+                "SELECT type, params_json, dedup_key, max_retries "
+                "FROM tasks WHERE id = :id"
+            ),
             {"id": task_id},
         ).one()
     assert row.type == "soulseek_download"
+    assert row.max_retries == 0  # the batch is the retry mechanism
     assert row.params_json["discography_item_id"] == ids[0]
     assert row.dedup_key == f"soulseek-discography-item:{ids[0]}"
     assert no_dispatch == [("soulseek_download", task_id)]

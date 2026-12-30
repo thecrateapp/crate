@@ -254,8 +254,9 @@ def claim_and_enqueue_discography_download(
         item = dict(item)
 
         params, dedup_key = build_task_params(dict(batch), item)
+        # The batch is the retry mechanism: a failed child is never retried.
         task_id = create_task_dedup(
-            DOWNLOAD_TASK_TYPE, params, dedup_key, session=session
+            DOWNLOAD_TASK_TYPE, params, dedup_key, session=session, max_retries=0
         )
         if task_id is None:
             task_id = find_active_task_by_type_params(

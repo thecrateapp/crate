@@ -1,3 +1,4 @@
+import glob
 import logging
 import re
 import shutil
@@ -83,6 +84,9 @@ from crate.worker_handlers import (
 )
 
 log = logging.getLogger(__name__)
+
+# Incomplete batch downloads are set aside here, under the downloads root.
+_DISCOGRAPHY_FAILED_DIR = "_discography_failed"
 
 
 def _coerce_moved_count(value: object) -> int:
@@ -2001,11 +2005,18 @@ def _search_alternate_peers(
     skip_username: str,
     failed_files: list[dict],
     config: dict,
-):
+) -> list[dict]:
+    """Search other peers for the failed files.
+
+    Returns the transfers it enqueued as ``{"username", "filename"}`` rows
+    (``filename`` is the remote full path), so a caller can tell them apart
+    from unrelated downloads.
+    """
     import re
     from crate import soulseek
 
     quality_filter = get_setting("soulseek_quality", "flac")
+    enqueued: list[dict] = []
 
     for failed in failed_files:
         filename = failed.get("filename", "")
@@ -2046,6 +2057,12 @@ def _search_alternate_peers(
                                     "message": f"Downloading {track_name} from {result['username']}"
                                 },
                             )
+                            enqueued.append(
+                                {
+                                    "username": result["username"],
+                                    "filename": file_info.get("filename", ""),
+                                }
+                            )
                             found = True
                             break
                     except Exception:
@@ -2076,6 +2093,8 @@ def _search_alternate_peers(
         ]
         if not active:
             break
+
+    return enqueued
 
 
 def _soulseek_download_completed(download: dict) -> bool:
@@ -2153,7 +2172,15 @@ def _select_soulseek_alternate_completions(
     ]
 
 
-def _locate_soulseek_download_file(download_root: Path, download: dict) -> Path | None:
+def _locate_soulseek_download_file(
+    download_root: Path, download: dict, *, strict: bool = False
+) -> Path | None:
+    """Find a completed transfer under ``download_root``.
+
+    Matches by remote path first and falls back to the bare file name, unless
+    ``strict`` is set. Files set aside under ``_discography_failed`` are never
+    returned.
+    """
     full_path = str(download.get("fullPath") or "")
     filename = Path(full_path.replace("\\", "/")).name or str(
         download.get("filename") or ""
@@ -2163,20 +2190,29 @@ def _locate_soulseek_download_file(download_root: Path, download: dict) -> Path 
 
     full_suffix = _normalize_soulseek_path(full_path)
     dir_suffix = _normalize_soulseek_path(str(download.get("directory") or ""))
+    last_dir = dir_suffix.rsplit("/", 1)[-1]
     filename_norm = filename.casefold()
 
     best_match: Path | None = None
     best_score: tuple[int, int] | None = None
-    for candidate in download_root.rglob(filename):
+    # ``glob.escape``: names such as "01 [Live].flac" are not glob patterns.
+    for candidate in download_root.rglob(glob.escape(filename)):
         if not candidate.is_file():
             continue
-        rel_norm = _normalize_soulseek_path(str(candidate.relative_to(download_root)))
+        relative = candidate.relative_to(download_root)
+        if _DISCOGRAPHY_FAILED_DIR in relative.parts:
+            continue
+        rel_norm = _normalize_soulseek_path(str(relative))
         score: tuple[int, int] | None = None
         if full_suffix and rel_norm.endswith(full_suffix):
             score = (3, -len(rel_norm))
         elif dir_suffix and rel_norm.endswith(f"{dir_suffix}/{filename_norm}"):
             score = (2, -len(rel_norm))
-        elif candidate.name.casefold() == filename_norm:
+        elif last_dir and rel_norm.endswith(f"/{last_dir}/{filename_norm}"):
+            score = (2, -len(rel_norm))
+        elif last_dir and rel_norm == f"{last_dir}/{filename_norm}":
+            score = (2, -len(rel_norm))
+        elif not strict and candidate.name.casefold() == filename_norm:
             score = (1, -len(rel_norm))
         if score is None:
             continue

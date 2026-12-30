@@ -42,3 +42,26 @@ def test_search_results_include_folder(monkeypatch):
     assert len(row["files"]) == 2
     assert row["quality"] == "FLAC 16/44kHz"
     assert row["totalSize"] == 30
+
+
+def test_cancel_downloads_removes_each_transfer_by_id(monkeypatch):
+    from crate import soulseek
+
+    calls = []
+    monkeypatch.setattr(
+        soulseek, "_delete", lambda endpoint: calls.append(endpoint) or True
+    )
+
+    cancelled = soulseek.cancel_downloads(
+        [
+            {"username": "peer a", "id": "abc-1"},
+            {"username": "peer a", "id": ""},
+            {"username": "peer b", "id": "def-2"},
+        ]
+    )
+
+    assert cancelled == 2
+    assert calls == [
+        "transfers/downloads/peer%20a/abc-1?remove=true",
+        "transfers/downloads/peer%20b/def-2?remove=true",
+    ]

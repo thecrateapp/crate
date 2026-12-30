@@ -198,6 +198,7 @@ def create_task_dedup(
     *,
     priority: int | None = None,
     pool: str | None = None,
+    max_retries: int | None = None,
     dispatch_task_fn: Callable[[str, str], None],
     dumps_fn: Callable[..., str],
     register_tasks_surface_signal_fn: Callable[[object], None],
@@ -211,11 +212,12 @@ def create_task_dedup(
     now = utc_now_iso()
 
     requested_priority = priority
-    default_priority, default_pool, max_duration, max_retries = task_runtime_config(
-        task_type
+    default_priority, default_pool, max_duration, default_max_retries = (
+        task_runtime_config(task_type)
     )
     priority = default_priority if priority is None else priority
     pool = default_pool if pool is None else pool
+    max_retries = default_max_retries if max_retries is None else max_retries
 
     with optional_scope(session) as current:
         register_tasks_surface_signal_fn(current)
