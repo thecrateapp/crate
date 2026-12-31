@@ -140,31 +140,64 @@ interface AuditResponse {
   offset: number;
 }
 
-function useSettingsWrite(path: string, successMessage = "Setting saved") {
+interface QueuedWrite {
+  data: Record<string, unknown>;
+  rollback: () => void;
+  resolve: (saved: boolean) => void;
+}
+
+/**
+ * `latestWins` keeps an edit made while a save is in flight: the newest one
+ * waits and is sent when the running save settles, replacing any older waiting
+ * edit (which resolves `false`). A failing save then leaves its rollback to the
+ * queued one. Without it a second `save` is dropped.
+ */
+function useSettingsWrite(
+  path: string,
+  successMessage = "Setting saved",
+  options: { latestWins?: boolean } = {},
+) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const queued = useRef<QueuedWrite | null>(null);
+  const latestWins = options.latestWins === true;
 
-  async function save(data: Record<string, unknown>, rollback: () => void) {
-    if (inFlight.current) return false;
+  async function save(
+    data: Record<string, unknown>,
+    rollback: () => void,
+  ): Promise<boolean> {
+    if (inFlight.current) {
+      if (!latestWins) return false;
+      queued.current?.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        queued.current = { data, rollback, resolve };
+      });
+    }
     inFlight.current = true;
     setSaving(true);
     setError(null);
+    let saved = false;
     try {
       await api(path, "PUT", data);
       toast.success(successMessage);
-      return true;
+      saved = true;
     } catch {
-      rollback();
-      setError(
-        "Changes could not be saved. The previous setting is kept; try again.",
-      );
+      if (!queued.current) {
+        rollback();
+        setError(
+          "Changes could not be saved. The previous setting is kept; try again.",
+        );
+      }
       toast.error("Failed to save");
-      return false;
     } finally {
       inFlight.current = false;
       setSaving(false);
     }
+    const next = queued.current;
+    queued.current = null;
+    if (next) next.resolve(await save(next.data, next.rollback));
+    return saved;
   }
   return { saving, error, save };
 }
@@ -858,6 +891,9 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
     searchInterval,
     maxAlbums,
   });
+  // Last value sent or queued per discography field: an edit back to it needs
+  // no new save, any other edit must win over a save still in flight.
+  const sent = useRef({ searchInterval, maxAlbums });
   const write = useSettingsWrite(
     "/api/settings/soulseek",
     "Soulseek settings saved",
@@ -867,10 +903,12 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
   const intervalWrite = useSettingsWrite(
     "/api/settings/soulseek",
     "Soulseek settings saved",
+    { latestWins: true },
   );
   const maxAlbumsWrite = useSettingsWrite(
     "/api/settings/soulseek",
     "Soulseek settings saved",
+    { latestWins: true },
   );
 
   async function saveQuality(next: string) {
@@ -893,31 +931,38 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
   }
 
   async function saveSearchInterval() {
-    const previous = confirmed.current.searchInterval;
     const next = String(
       Math.min(120, Math.max(5, Number.parseInt(searchInterval, 10) || 10)),
     );
     setSearchInterval(next);
-    if (next === previous) return;
+    if (next === sent.current.searchInterval) return;
+    sent.current.searchInterval = next;
     if (
       await intervalWrite.save(
         { discography_search_interval: Number(next) },
-        () => setSearchInterval(previous),
+        () => {
+          sent.current.searchInterval = confirmed.current.searchInterval;
+          setSearchInterval(confirmed.current.searchInterval);
+        },
       )
     )
       confirmed.current.searchInterval = next;
   }
 
   async function saveMaxAlbums() {
-    const previous = confirmed.current.maxAlbums;
     const next = String(
       Math.min(200, Math.max(1, Number.parseInt(maxAlbums, 10) || 50)),
     );
     setMaxAlbums(next);
-    if (next === previous) return;
+    if (next === sent.current.maxAlbums) return;
+    sent.current.maxAlbums = next;
     if (
-      await maxAlbumsWrite.save({ discography_max_albums: Number(next) }, () =>
-        setMaxAlbums(previous),
+      await maxAlbumsWrite.save(
+        { discography_max_albums: Number(next) },
+        () => {
+          sent.current.maxAlbums = confirmed.current.maxAlbums;
+          setMaxAlbums(confirmed.current.maxAlbums);
+        },
       )
     )
       confirmed.current.maxAlbums = next;

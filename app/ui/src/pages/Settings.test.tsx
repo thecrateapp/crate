@@ -708,4 +708,121 @@ describe("Settings", () => {
       pendingWrites.splice(0).forEach((r) => r({ ok: true })),
     );
   });
+  describe("discography fields edited while a save is in flight", () => {
+    function renderCard() {
+      const base = useApiMock.getMockImplementation()!;
+      useApiMock.mockImplementation((path: string) =>
+        path === "/api/settings"
+          ? {
+              data: {
+                ...settingsData,
+                soulseek: {
+                  url: "http://slskd:5030",
+                  quality: "flac",
+                  min_bitrate: 320,
+                  username: "",
+                  shares_music: true,
+                  discography_search_interval: 10,
+                  discography_max_albums: 50,
+                },
+              },
+              loading: false,
+              refetch: refetchMock,
+            }
+          : base(path),
+      );
+      const writes: {
+        body: unknown;
+        resolve: (value: { ok: boolean }) => void;
+        reject: (error: Error) => void;
+      }[] = [];
+      apiMock.mockImplementation(
+        (_path: string, _method: string, body: unknown) =>
+          new Promise((resolve, reject) => {
+            writes.push({ body, resolve, reject });
+          }),
+      );
+      render(<Settings />, { route: "/?section=downloads" });
+      return {
+        writes,
+        cap: screen.getByRole("spinbutton", {
+          name: "Albums per discography batch",
+        }),
+      };
+    }
+
+    it("sends the latest value once the running save settles", async () => {
+      const { writes, cap } = renderCard();
+
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "70");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "80");
+      await userEvent.tab();
+      expect(writes.map((w) => w.body)).toEqual([
+        { discography_max_albums: 60 },
+      ]);
+
+      await act(async () => writes[0]!.resolve({ ok: true }));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      expect(writes[1]!.body).toEqual({ discography_max_albums: 80 });
+      await act(async () => writes[1]!.resolve({ ok: true }));
+      expect(cap).toHaveValue(80);
+      expect(writes).toHaveLength(2);
+    });
+
+    it("still saves an edit back to the confirmed value after a pending one", async () => {
+      const { writes, cap } = renderCard();
+
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "50");
+      await userEvent.tab();
+
+      await act(async () => writes[0]!.resolve({ ok: true }));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      expect(writes[1]!.body).toEqual({ discography_max_albums: 50 });
+      await act(async () => writes[1]!.resolve({ ok: true }));
+      expect(cap).toHaveValue(50);
+    });
+
+    it("keeps the queued value when the running save fails", async () => {
+      const { writes, cap } = renderCard();
+
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "80");
+      await userEvent.tab();
+
+      await act(async () => writes[0]!.reject(new Error("offline")));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      expect(cap).toHaveValue(80);
+      await act(async () => writes[1]!.resolve({ ok: true }));
+      expect(cap).toHaveValue(80);
+    });
+
+    it("restores the confirmed value when the queued save fails too", async () => {
+      const { writes, cap } = renderCard();
+
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "80");
+      await userEvent.tab();
+
+      await act(async () => writes[0]!.reject(new Error("offline")));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      await act(async () => writes[1]!.reject(new Error("offline")));
+      expect(cap).toHaveValue(50);
+    });
+  });
 });
