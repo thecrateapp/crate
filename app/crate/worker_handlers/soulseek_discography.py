@@ -92,11 +92,11 @@ def _wait(task_id: str, seconds: float, progress: TaskProgress) -> dict:
     return run_again_later(seconds, progress=progress.to_json())
 
 
-def _cancel_batch(batch_id: str) -> dict:
+def _cancel_batch(batch_id: str, task_id: str) -> dict:
     # Same release as the cancel endpoint: pending children are cancelled, dead
     # downloads fail, unstarted items are skipped, live downloads keep going. A
     # batch already cancelled or interrupted is left as it is.
-    cancel_discography_batch_by_driver(batch_id)
+    cancel_discography_batch_by_driver(batch_id, task_id)
     return {"status": "cancelled"}
 
 
@@ -311,7 +311,7 @@ def _handle_soulseek_discography(task_id: str, params: dict, config: dict) -> di
         # write, not even to cancel the batch.
         return {"status": "skipped"}
     if is_cancelled(task_id):
-        return _cancel_batch(batch_id)
+        return _cancel_batch(batch_id, task_id)
     try:
         if status == "searching":
             return _search_phase(task_id, batch)

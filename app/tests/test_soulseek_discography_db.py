@@ -1109,7 +1109,7 @@ def test_driver_cancel_in_download_phase_releases_items_like_the_cancel_endpoint
     _set_item(ids[5], status="completed")
     _set_batch(batch_id, status="downloading")
 
-    assert cancel_discography_batch_by_driver(batch_id) is True
+    assert cancel_discography_batch_by_driver(batch_id, "driver-dl") is True
 
     assert get_discography_batch(batch_id)["status"] == "cancelled"
     assert _statuses(batch_id) == [
@@ -1133,9 +1133,24 @@ def test_driver_cancel_leaves_a_finished_or_frozen_batch_alone(pg_db, status):
     _set_item(_item_ids(batch_id)[0], status="queued")
     _set_batch(batch_id, status=status)
 
-    assert cancel_discography_batch_by_driver(batch_id) is False
+    assert cancel_discography_batch_by_driver(batch_id, "driver-dl") is False
 
     assert get_discography_batch(batch_id)["status"] == status
+    assert _statuses(batch_id) == ["queued"]
+
+
+def test_driver_cancel_skips_a_batch_now_owned_by_another_driver(pg_db):
+    from crate.db.jobs.soulseek_discography import cancel_discography_batch_by_driver
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db, count=1, task_id="driver-new")
+    _insert_task("driver-new", "running", task_type="soulseek_discography")
+    _set_item(_item_ids(batch_id)[0], status="queued")
+    _set_batch(batch_id, status="downloading")
+
+    assert cancel_discography_batch_by_driver(batch_id, "driver-old") is False
+
+    assert get_discography_batch(batch_id)["status"] == "downloading"
     assert _statuses(batch_id) == ["queued"]
 
 

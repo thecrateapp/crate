@@ -150,24 +150,30 @@ def set_discography_batch_state(
     return bool(result.rowcount)
 
 
-def cancel_discography_batch_by_driver(batch_id: str) -> bool:
+def cancel_discography_batch_by_driver(batch_id: str, task_id: str) -> bool:
     """Cancel a batch whose driver task was cancelled, as the cancel endpoint does.
 
     Locks the batch row first (the order of ``cancel_discography_batch``), then
     marks it ``cancelled`` and releases its items with
     ``release_frozen_batch_items``. Returns ``False`` without writing when the
-    batch is missing, done, or already cancelled or interrupted (whoever froze
-    it released its items).
+    batch is missing, done, already cancelled or interrupted (whoever froze
+    it released its items), or no longer owned by ``task_id`` (another driver
+    was attached after the caller read the batch).
     """
     with transaction_scope() as session:
-        status = session.execute(
+        row = session.execute(
             text(
-                "SELECT status FROM soulseek_discography_batches "
+                "SELECT status, task_id FROM soulseek_discography_batches "
                 "WHERE id = CAST(:batch_id AS uuid) FOR UPDATE"
             ),
             {"batch_id": batch_id},
-        ).scalar_one_or_none()
-        if status is None or status == "done" or status in _FROZEN_BATCH_STATUSES:
+        ).one_or_none()
+        if row is None:
+            return False
+        status, owner = row
+        if status == "done" or status in _FROZEN_BATCH_STATUSES:
+            return False
+        if owner is not None and str(owner) != str(task_id):
             return False
         session.execute(
             text(

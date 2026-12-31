@@ -162,8 +162,8 @@ def world(monkeypatch):
         f"{MODULE}.reconcile_discography_downloads", record("reconcile")
     )
 
-    def cancel_batch(batch_id):
-        w.calls.append(("cancel_batch", (batch_id,), {}))
+    def cancel_batch(batch_id, task_id):
+        w.calls.append(("cancel_batch", (batch_id, task_id), {}))
         w.batch["status"] = "cancelled"
         return True
 
