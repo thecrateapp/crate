@@ -1085,3 +1085,114 @@ def test_cancel_stops_pending_child_downloads_and_lets_running_ones_finish(pg_db
     assert _task_status("dl-pending") == "cancelled"
     assert _task_status("dl-running") == "running"
     assert _statuses(batch_id) == ["skipped", "downloading"]
+
+
+def test_driver_cancel_in_download_phase_releases_items_like_the_cancel_endpoint(
+    pg_db,
+):
+    from crate.db.jobs.soulseek_discography import cancel_discography_batch_by_driver
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db, count=6, task_id="driver-dl")
+    _insert_task("driver-dl", "cancelled", task_type="soulseek_discography")
+    _insert_task("dl-pending", "pending")
+    _insert_task("dl-running", "running")
+    _insert_task("dl-ended", "failed")
+    ids = _item_ids(batch_id)
+    _set_item(ids[0], status="queued")
+    _set_item(ids[1], status="downloading", download_task_id="dl-pending")
+    _set_item(ids[2], status="downloading", download_task_id="dl-running")
+    _set_item(ids[3], status="downloading", download_task_id="dl-ended")
+    _set_item(ids[4], status="downloading")  # no task: nothing will finish it
+    _set_item(ids[5], status="completed")
+    _set_batch(batch_id, status="downloading")
+
+    assert cancel_discography_batch_by_driver(batch_id) is True
+
+    assert get_discography_batch(batch_id)["status"] == "cancelled"
+    assert _statuses(batch_id) == [
+        "skipped",
+        "skipped",
+        "downloading",
+        "failed",
+        "failed",
+        "completed",
+    ]
+    assert _task_status("dl-pending") == "cancelled"
+    assert _task_status("dl-running") == "running"
+
+
+@pytest.mark.parametrize("status", ["cancelled", "interrupted", "done"])
+def test_driver_cancel_leaves_a_finished_or_frozen_batch_alone(pg_db, status):
+    from crate.db.jobs.soulseek_discography import cancel_discography_batch_by_driver
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    batch_id = _create(pg_db, count=1)
+    _set_item(_item_ids(batch_id)[0], status="queued")
+    _set_batch(batch_id, status=status)
+
+    assert cancel_discography_batch_by_driver(batch_id) is False
+
+    assert get_discography_batch(batch_id)["status"] == status
+    assert _statuses(batch_id) == ["queued"]
+
+
+def test_superseded_batch_releases_items_like_the_cancel_endpoint(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    first = _create(pg_db, count=3, task_id="driver-dead")
+    _insert_task("driver-dead", "failed", task_type="soulseek_discography")
+    _insert_task("dl-ended", "failed")
+    ids = _item_ids(first)
+    _set_item(ids[0], status="queued")
+    _set_item(ids[1], status="downloading", download_task_id="dl-ended")
+    _set_item(ids[2], status="completed")
+    _set_batch(first, status="downloading")
+
+    _create(pg_db)
+
+    assert get_discography_batch(first)["status"] == "interrupted"
+    assert _statuses(first) == ["skipped", "failed", "completed"]
+
+
+@pytest.mark.parametrize("status", ["cancelled", "interrupted"])
+def test_get_batch_reports_dead_downloads_of_a_frozen_batch_as_failed(pg_db, status):
+    from crate.db.queries.soulseek_discography import (
+        get_discography_batch,
+        list_discography_batches,
+    )
+    from crate.db.repositories.soulseek_discography import DOWNLOAD_ENDED_ERROR
+
+    batch_id = _create(pg_db, count=3)
+    _insert_task("dl-ended", "failed")
+    _insert_task("dl-running", "running")
+    ids = _item_ids(batch_id)
+    _set_item(ids[0], status="downloading", download_task_id="dl-ended")
+    _set_item(ids[1], status="downloading", download_task_id="dl-running")
+    _set_item(ids[2], status="downloading")
+    # Frozen by a path that did not release the items.
+    _set_batch(batch_id, status=status)
+
+    items = get_discography_batch(batch_id)["items"]
+
+    assert [item["status"] for item in items] == ["failed", "downloading", "failed"]
+    assert items[0]["error"] == DOWNLOAD_ENDED_ERROR
+    assert items[1]["error"] is None
+    (listed,) = list_discography_batches()
+    assert listed["counts"] == {"failed": 2, "downloading": 1}
+
+
+def test_get_batch_leaves_dead_downloads_of_a_live_batch_to_the_driver(pg_db):
+    from crate.db.queries.soulseek_discography import (
+        get_discography_batch,
+        list_discography_batches,
+    )
+
+    batch_id = _create(pg_db, count=1)
+    _insert_task("dl-ended", "failed")
+    _set_item(_item_ids(batch_id)[0], status="downloading", download_task_id="dl-ended")
+    _set_batch(batch_id, status="downloading")
+
+    assert _statuses(batch_id) == ["downloading"]
+    assert get_discography_batch(batch_id)["items"][0]["error"] is None
+    assert list_discography_batches()[0]["counts"] == {"downloading": 1}

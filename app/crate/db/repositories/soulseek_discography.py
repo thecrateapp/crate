@@ -140,7 +140,7 @@ def create_discography_batch(
                     ),
                     {"id": live.id},
                 )
-                release_batch_downloads(current, live.id, error=DOWNLOAD_ENDED_ERROR)
+                release_frozen_batch_items(current, live.id, actor_user_id=created_by)
             else:
                 raise ActiveDiscographyBatchExists(live.id)
 
@@ -463,6 +463,23 @@ def _cancel_pending_downloads(
     return len(stopped)
 
 
+def release_frozen_batch_items(
+    session: Session, batch_id: str, *, actor_user_id: int | None
+) -> dict:
+    """Release the items of a batch that was just cancelled or interrupted.
+
+    Every path that freezes a batch calls this in the same transaction, after
+    locking the batch row: child downloads that have not started are cancelled
+    and their items skipped, ``downloading`` items whose task ended or never
+    existed fail, and items that never started are skipped. Downloads still
+    alive finish normally.
+    """
+    stopped = _cancel_pending_downloads(session, batch_id, actor_user_id=actor_user_id)
+    released = release_batch_downloads(session, batch_id, error=DOWNLOAD_ENDED_ERROR)
+    skipped = skip_unstarted_items(session, batch_id)
+    return {"released": released, "skipped": skipped + stopped}
+
+
 def cancel_discography_batch(
     batch_id: str, *, actor_user_id: int | None = None
 ) -> dict:
@@ -492,14 +509,9 @@ def cancel_discography_batch(
             ),
             {"batch_id": batch_id},
         )
-        stopped = _cancel_pending_downloads(
+        return release_frozen_batch_items(
             session, batch_id, actor_user_id=actor_user_id
         )
-        released = release_batch_downloads(
-            session, batch_id, error=DOWNLOAD_ENDED_ERROR
-        )
-        skipped = skip_unstarted_items(session, batch_id)
-    return {"released": released, "skipped": skipped + stopped}
 
 
 __all__ = [
@@ -520,4 +532,5 @@ __all__ = [
     "create_discography_batch",
     "queue_discography_downloads",
     "release_batch_downloads",
+    "release_frozen_batch_items",
 ]

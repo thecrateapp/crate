@@ -161,6 +161,13 @@ def world(monkeypatch):
     monkeypatch.setattr(
         f"{MODULE}.reconcile_discography_downloads", record("reconcile")
     )
+
+    def cancel_batch(batch_id):
+        w.calls.append(("cancel_batch", (batch_id,), {}))
+        w.batch["status"] = "cancelled"
+        return True
+
+    monkeypatch.setattr(f"{MODULE}.cancel_discography_batch_by_driver", cancel_batch)
     monkeypatch.setattr(
         f"{MODULE}.count_active_manual_download_tasks",
         lambda types: w.manual_active,
@@ -425,16 +432,17 @@ def test_download_phase_finishes_when_all_items_terminal(world, monkeypatch):
     assert world.batch["status"] == "done"
 
 
-def test_cancelled_task_marks_batch_cancelled(world):
+@pytest.mark.parametrize("phase", ["searching", "downloading"])
+def test_cancelled_task_marks_batch_cancelled(world, phase):
+    world.batch["status"] = phase
     world.cancelled = True
 
     result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
 
     assert result == {"status": "cancelled"}
     assert world.batch["status"] == "cancelled"
-    # Dead downloads are released so none stays "downloading" in the UI.
-    assert "reconcile" in _names(world)
-    assert "start_search" not in _names(world)
+    # Items are released the way the cancel endpoint does, in one call.
+    assert _names(world) == ["cancel_batch"]
 
 
 def test_second_run_after_review_is_skipped(world):

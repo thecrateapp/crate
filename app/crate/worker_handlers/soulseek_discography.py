@@ -17,6 +17,7 @@ from crate import soulseek
 from crate.acquisition_tasks import build_soulseek_discography_download_params
 from crate.db.cache_settings import get_int_setting, get_setting
 from crate.db.jobs.soulseek_discography import (
+    cancel_discography_batch_by_driver,
     claim_and_enqueue_discography_download,
     get_next_search_item,
     reconcile_discography_downloads,
@@ -91,11 +92,10 @@ def _wait(task_id: str, seconds: float, progress: TaskProgress) -> dict:
 
 
 def _cancel_batch(batch_id: str) -> dict:
-    # Returns False when the batch is already cancelled or interrupted: fine.
-    set_discography_batch_state(batch_id, status="cancelled")
-    # Items whose download task already ended must not stay "downloading";
-    # items whose task is still alive keep going.
-    reconcile_discography_downloads(batch_id)
+    # Same release as the cancel endpoint: pending children are cancelled, dead
+    # downloads fail, unstarted items are skipped, live downloads keep going. A
+    # batch already cancelled or interrupted is left as it is.
+    cancel_discography_batch_by_driver(batch_id)
     return {"status": "cancelled"}
 
 

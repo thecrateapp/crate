@@ -15,6 +15,7 @@ from crate.db.repositories.soulseek_discography import (
     ENDED_TASK_STATUSES,
     batch_task_dead_sql,
     item_download_alive_sql,
+    release_frozen_batch_items,
 )
 from crate.db.repositories.tasks import (
     create_task_dedup,
@@ -147,6 +148,37 @@ def set_discography_batch_state(
             params,
         )
     return bool(result.rowcount)
+
+
+def cancel_discography_batch_by_driver(batch_id: str) -> bool:
+    """Cancel a batch whose driver task was cancelled, as the cancel endpoint does.
+
+    Locks the batch row first (the order of ``cancel_discography_batch``), then
+    marks it ``cancelled`` and releases its items with
+    ``release_frozen_batch_items``. Returns ``False`` without writing when the
+    batch is missing, done, or already cancelled or interrupted (whoever froze
+    it released its items).
+    """
+    with transaction_scope() as session:
+        status = session.execute(
+            text(
+                "SELECT status FROM soulseek_discography_batches "
+                "WHERE id = CAST(:batch_id AS uuid) FOR UPDATE"
+            ),
+            {"batch_id": batch_id},
+        ).scalar_one_or_none()
+        if status is None or status == "done" or status in _FROZEN_BATCH_STATUSES:
+            return False
+        session.execute(
+            text(
+                "UPDATE soulseek_discography_batches "
+                "SET status = 'cancelled', updated_at = now() "
+                "WHERE id = CAST(:batch_id AS uuid)"
+            ),
+            {"batch_id": batch_id},
+        )
+        release_frozen_batch_items(session, batch_id, actor_user_id=None)
+    return True
 
 
 def reconcile_discography_downloads(batch_id: str) -> int:
@@ -345,6 +377,7 @@ def finish_discography_item(
 
 
 __all__ = [
+    "cancel_discography_batch_by_driver",
     "claim_and_enqueue_discography_download",
     "finish_discography_item",
     "get_next_search_item",
