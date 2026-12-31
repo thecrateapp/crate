@@ -104,6 +104,9 @@ export function formatCandidate(candidate: {
   return `${candidate.username} · ${candidate.quality} · ${candidate.audio_count}/${candidate.expected_track_count} tracks`;
 }
 
+export const INCOMPLETE_CANDIDATE_COPY =
+  "This folder has fewer audio files than the album needs. It would download in full and then fail as incomplete.";
+
 const UNKNOWN_STATUS_TONE: InfoBadgeTone = "neutral";
 
 /** Never throws: a status the UI does not know renders as a neutral badge. */

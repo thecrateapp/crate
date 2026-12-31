@@ -98,17 +98,31 @@ function NewBatchScreen() {
   }, [mbid, artist, attempt]);
 
   const groups = state.kind === "ready" ? state.view.release_groups : [];
+  const maxAlbums = state.kind === "ready" ? state.view.max_albums : null;
+  // The default selection never exceeds the batch limit: the first groups win.
+  const defaultSelected = useMemo(() => {
+    const defaults = groups.filter(
+      (group) => !group.in_library && group.default_selected,
+    );
+    return new Set(
+      (maxAlbums == null ? defaults : defaults.slice(0, maxAlbums)).map(
+        (group) => group.release_group_mbid,
+      ),
+    );
+  }, [groups, maxAlbums]);
   const isUpgrade = (group: DiscographyReleaseGroup) =>
     upgrades[group.release_group_mbid] ?? false;
   // An owned album is only searched with "Search better quality" on.
   const isSelected = (group: DiscographyReleaseGroup) =>
     group.in_library
       ? isUpgrade(group)
-      : (toggled[group.release_group_mbid] ?? group.default_selected);
+      : (toggled[group.release_group_mbid] ??
+        defaultSelected.has(group.release_group_mbid));
   const selected = groups.filter(isSelected);
+  const overLimit = maxAlbums != null && selected.length > maxAlbums;
 
   async function createBatch() {
-    if (creating || selected.length === 0) return;
+    if (creating || selected.length === 0 || overLimit) return;
     setCreating(true);
     const body: DiscographyBatchCreateRequest = {
       artist_mbid: mbid,
@@ -187,9 +201,19 @@ function NewBatchScreen() {
               }));
             }}
           />
+          {maxAlbums != null ? (
+            <div className="space-y-1">
+              <MonoLabel as="p">{`${selected.length} / ${maxAlbums} selected`}</MonoLabel>
+              {overLimit ? (
+                <p role="alert" className="m-0 text-sm text-state-warning-text">
+                  {`A batch holds at most ${maxAlbums} albums. Deselect ${selected.length - maxAlbums} to continue.`}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <ActionGroup label="Batch actions">
             <Button
-              disabled={selected.length === 0}
+              disabled={selected.length === 0 || overLimit}
               loading={creating}
               onClick={() => void createBatch()}
             >
@@ -235,8 +259,13 @@ function BatchScreen({ batchId }: { batchId: string }) {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const isChecked = useCallback(
-    (item: DiscographyItem) => checked[item.id] ?? item.status === "found",
-    [checked],
+    (item: DiscographyItem) =>
+      checked[item.id] ??
+      // An incomplete candidate is never preselected; the admin may still pick it.
+      (item.status === "found" &&
+        !item.candidates[picked[item.id] ?? item.selected_candidate ?? 0]
+          ?.cannot_complete),
+    [checked, picked],
   );
   const candidateIndex = useCallback(
     (item: DiscographyItem) => picked[item.id] ?? item.selected_candidate ?? 0,
@@ -338,6 +367,7 @@ function BatchScreen({ batchId }: { batchId: string }) {
     } finally {
       // A conflict means the batch moved on: show its real state either way.
       refetchBatch();
+      refetchTask();
     }
   }
 

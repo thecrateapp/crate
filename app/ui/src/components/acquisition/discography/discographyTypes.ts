@@ -39,6 +39,8 @@ export interface DiscographyView {
   artist_name: string;
   local_artist_name: string | null;
   release_groups: DiscographyReleaseGroup[];
+  /** Largest batch the create endpoint accepts (setting soulseek_discography_max_albums). */
+  max_albums: number;
 }
 
 export interface DiscographyBatchItemRequest {
@@ -85,6 +87,8 @@ export interface DiscographyCandidate {
   name_match?: string;
   free_slot?: boolean;
   speed?: number;
+  /** The folder has fewer audio files than the album needs: it would download and then fail. */
+  cannot_complete?: boolean;
 }
 
 export interface DiscographyItem {

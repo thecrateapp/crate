@@ -5,6 +5,7 @@ import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 
 import {
+  INCOMPLETE_CANDIDATE_COPY,
   itemStatusInfo,
   formatCandidate,
   hasCandidates,
@@ -58,7 +59,9 @@ export function DiscographyBatchReview({
                     onChange={(value) => onCandidate(item, Number(value))}
                     options={item.candidates.map((candidate, index) => ({
                       value: String(index),
-                      label: formatCandidate(candidate),
+                      label: candidate.cannot_complete
+                        ? `${formatCandidate(candidate)} · incomplete`
+                        : formatCandidate(candidate),
                     }))}
                     placeholder="Candidate"
                     ariaLabel={`Candidate for ${item.title}`}
@@ -66,6 +69,11 @@ export function DiscographyBatchReview({
                     triggerClassName="min-h-11 w-full max-w-xl"
                   />
                 </div>
+              ) : null}
+              {pickable && shown?.cannot_complete ? (
+                <p className="m-0 pl-7 text-xs text-state-warning-text">
+                  {INCOMPLETE_CANDIDATE_COPY}
+                </p>
               ) : null}
               {!pickable && shown ? (
                 <MonoLabel as="p">{formatCandidate(shown)}</MonoLabel>

@@ -70,6 +70,7 @@ const VIEW: DiscographyView = {
   artist_mbid: MBID,
   artist_name: "Sonic Youth",
   local_artist_name: "Sonic Youth",
+  max_albums: 50,
   release_groups: [
     {
       release_group_mbid: "rg-daydream",
@@ -122,13 +123,19 @@ const VIEW: DiscographyView = {
   ],
 };
 
-function candidate(username: string, quality: string, audio = 10) {
+function candidate(
+  username: string,
+  quality: string,
+  audio = 10,
+  cannotComplete = false,
+) {
   return {
     username,
     folder: `Music\\Sonic Youth\\${username}`,
     audio_count: audio,
     expected_track_count: 10,
     quality,
+    ...(cannotComplete ? { cannot_complete: true } : {}),
   };
 }
 
@@ -291,6 +298,75 @@ describe("SoulseekDiscography selection", () => {
     ).toHaveLength(1);
   });
 
+  it("shows the batch limit and the current selection count", async () => {
+    renderPage(NEW_ROUTE);
+    await screen.findByText("Daydream Nation");
+    expect(screen.getByText("2 / 50 selected")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Live at CBGB" }),
+    );
+    expect(screen.getByText("3 / 50 selected")).toBeInTheDocument();
+  });
+
+  it("caps the default selection at the batch limit", async () => {
+    routeApi({
+      discography: () => ({ ...VIEW, max_albums: 1 }),
+    });
+    renderPage(NEW_ROUTE);
+    await screen.findByText("Daydream Nation");
+    expect(screen.getByText("1 / 1 selected")).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Daydream Nation" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Bad Moon Rising" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Search 1 albums on Soulseek" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("disables the search with an explanation when the selection exceeds the limit", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      discography: () => ({ ...VIEW, max_albums: 2 }),
+    });
+    renderPage(NEW_ROUTE);
+    await screen.findByText("Daydream Nation");
+    await user.click(screen.getByRole("checkbox", { name: "Live at CBGB" }));
+
+    expect(screen.getByText("3 / 2 selected")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A batch holds at most 2 albums. Deselect 1 to continue.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Search 3 albums on Soulseek" }),
+    ).toBeDisabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Live at CBGB" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Search 2 albums on Soulseek" }),
+    ).toBeEnabled();
+  });
+
+  it("counts a better-quality upgrade against the limit", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      discography: () => ({ ...VIEW, max_albums: 2 }),
+    });
+    renderPage(NEW_ROUTE);
+    await screen.findByText("Daydream Nation");
+    await user.click(
+      screen.getByRole("switch", { name: /Search better quality.*Goo/ }),
+    );
+    expect(screen.getByText("3 / 2 selected")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Search 3 albums on Soulseek" }),
+    ).toBeDisabled();
+  });
+
   it("keeps the owned album checkbox disabled and driven by better quality", async () => {
     const user = userEvent.setup();
     renderPage(NEW_ROUTE);
@@ -448,6 +524,76 @@ describe("SoulseekDiscography batch", () => {
     expect(
       screen.getByRole("checkbox", { name: "Washing Machine" }),
     ).not.toBeChecked();
+  });
+
+  it("warns about an incomplete candidate and does not preselect it", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      batch: () =>
+        batch("review", [
+          item(1, "Daydream Nation", "found", {
+            candidates: [candidate("peer-a", "FLAC 16/44", 6, true)],
+          }),
+          item(2, "Goo", "found", {
+            candidates: [candidate("peer-b", "MP3 320")],
+          }),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Daydream Nation")).closest("li")!;
+    expect(
+      within(row).getByText(/fewer audio files than the album needs/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "Daydream Nation" }),
+    ).not.toBeChecked();
+    const clean = screen.getByText("Goo").closest("li")!;
+    expect(
+      within(clean).queryByText(/fewer audio files than the album needs/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Goo" })).toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Download 1 albums" }),
+    ).toBeEnabled();
+
+    // The admin may still choose it.
+    await user.click(screen.getByRole("checkbox", { name: "Daydream Nation" }));
+    expect(
+      screen.getByRole("button", { name: "Download 2 albums" }),
+    ).toBeEnabled();
+  });
+
+  it("does not preselect an item when switching to an incomplete candidate", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      batch: () =>
+        batch("review", [
+          item(1, "Daydream Nation", "found", {
+            candidates: [
+              candidate("peer-a", "FLAC 16/44"),
+              candidate("peer-b", "MP3 320", 6, true),
+            ],
+          }),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    await screen.findByText("Daydream Nation");
+    expect(
+      screen.getByRole("checkbox", { name: "Daydream Nation" }),
+    ).toBeChecked();
+    expect(
+      screen.queryByText(/fewer audio files than the album needs/),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("combobox", { name: "Candidate for Daydream Nation" }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: /peer-b.*incomplete/ }),
+    );
+    expect(
+      screen.getByText(/fewer audio files than the album needs/),
+    ).toBeInTheDocument();
   });
 
   it("changes the candidate and downloads the selected albums", async () => {
@@ -684,6 +830,34 @@ describe("SoulseekDiscography batch", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  it("refetches the task after cancelling a batch", async () => {
+    const user = userEvent.setup();
+    let current: DiscographyBatch["status"] = "searching";
+    const taskCalls = () =>
+      apiMock.mock.calls.filter(([url]) => url === "/api/tasks/task-1").length;
+    routeApi({
+      batch: () => batch(current, REVIEW_BATCH.items),
+      post: {
+        [`POST /api/acquisition/discography/${BATCH_ID}/cancel`]: () => {
+          current = "cancelled";
+          return batch("cancelled", REVIEW_BATCH.items);
+        },
+      },
+    });
+    renderPage(BATCH_ROUTE);
+    await screen.findByText("Daydream Nation");
+    await waitFor(() => expect(taskCalls()).toBeGreaterThan(0));
+    const before = taskCalls();
+
+    await user.click(screen.getByRole("button", { name: "Cancel batch" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Cancel batch" }),
+    );
+
+    await waitFor(() => expect(taskCalls()).toBeGreaterThan(before));
+  });
 
   it("keeps the batch when the cancel dialog is dismissed", async () => {
     const user = userEvent.setup();
