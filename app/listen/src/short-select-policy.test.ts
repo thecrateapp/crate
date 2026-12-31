@@ -18,6 +18,8 @@ const DYNAMIC_SELECTS: Record<string, string> = {
     "Existing1AZ SleepTimer presentation extracted from controller; typed timer preset choices, no added control.",
   "app/listen/src/pages/LibraryCollectionSortDropdown.tsx:Select:selected.value":
     "One shared collection Sort form adapter takes the typed artist/album/liked choice arrays; Sort uses Select by Diego's1AQ amendment, reconciled1AY.",
+  "app/ui/src/components/acquisition/discography/DiscographyBatchReview.tsx:AdminSelect:String(candidateIndex(item))":
+    "Choices are the Soulseek candidates found for each album of the discography batch, read from the batch API (up to 5 per album).",
   "app/ui/src/components/agents/connections/TelegramApprovers.tsx:select:selected":
     "Choices are the service connections without a Telegram approver, read from the agent connections API.",
   "app/ui/src/components/ai-models/ActivityPanel.tsx:AdminSelect:actionId":
@@ -120,7 +122,6 @@ type FormSelect = { choices: number; sites: number; reason: string };
 // Diego's1AQ amendment: categorical form fields use Select, while existing filter chips stay.
 // Exact cardinality and site count prevent blanket exemptions or accidental extra controls.
 const FORM_SELECTS: Record<string, FormSelect> = {
-
   "app/listen/src/components/crates/CrateForm.tsx:Select:values.visibility": {
     choices: 2,
     sites: 1,
