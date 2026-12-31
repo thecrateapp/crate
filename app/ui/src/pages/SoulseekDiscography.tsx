@@ -205,7 +205,11 @@ function NewBatchScreen() {
             <div className="space-y-1">
               <MonoLabel as="p">{`${selected.length} / ${maxAlbums} selected`}</MonoLabel>
               {overLimit ? (
-                <p role="alert" className="m-0 text-sm text-state-warning-text">
+                <p
+                  id="discography-over-limit"
+                  role="alert"
+                  className="m-0 text-sm text-state-warning-text"
+                >
                   {`A batch holds at most ${maxAlbums} albums. Deselect ${selected.length - maxAlbums} to continue.`}
                 </p>
               ) : null}
@@ -214,6 +218,9 @@ function NewBatchScreen() {
           <ActionGroup label="Batch actions">
             <Button
               disabled={selected.length === 0 || overLimit}
+              aria-describedby={
+                overLimit ? "discography-over-limit" : undefined
+              }
               loading={creating}
               onClick={() => void createBatch()}
             >
