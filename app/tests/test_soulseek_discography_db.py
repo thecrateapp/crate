@@ -386,7 +386,9 @@ def test_reconcile_requeues_downloading_items_without_a_task_after_300_seconds(p
         update_discography_item,
     )
 
-    batch_id = _create(pg_db, count=2)
+    # A live driver: reads of a batch with a dead one report these items failed.
+    batch_id = _create(pg_db, count=2, task_id="driver-running")
+    _insert_task("driver-running", "running", task_type="soulseek_discography")
     ids = _item_ids(batch_id)
     update_discography_item(ids[0], status="downloading")
     update_discography_item(ids[1], status="downloading")
@@ -1188,7 +1190,8 @@ def test_get_batch_leaves_dead_downloads_of_a_live_batch_to_the_driver(pg_db):
         list_discography_batches,
     )
 
-    batch_id = _create(pg_db, count=1)
+    batch_id = _create(pg_db, count=1, task_id="driver-running")
+    _insert_task("driver-running", "running", task_type="soulseek_discography")
     _insert_task("dl-ended", "failed")
     _set_item(_item_ids(batch_id)[0], status="downloading", download_task_id="dl-ended")
     _set_batch(batch_id, status="downloading")
@@ -1196,3 +1199,38 @@ def test_get_batch_leaves_dead_downloads_of_a_live_batch_to_the_driver(pg_db):
     assert _statuses(batch_id) == ["downloading"]
     assert get_discography_batch(batch_id)["items"][0]["error"] is None
     assert list_discography_batches()[0]["counts"] == {"downloading": 1}
+
+
+def test_get_batch_reports_dead_downloads_as_failed_when_the_driver_is_dead(pg_db):
+    # A driver waiting between runs is pending; cancelling it from Tasks ends it
+    # without running the handler, so nothing releases the batch's items.
+    from crate.db.queries.soulseek_discography import (
+        get_discography_batch,
+        list_discography_batches,
+    )
+    from crate.db.repositories.soulseek_discography import DOWNLOAD_ENDED_ERROR
+
+    batch_id = _create(pg_db, count=3, task_id="driver-cancelled")
+    _insert_task("driver-cancelled", "cancelled", task_type="soulseek_discography")
+    _insert_task("dl-ended", "failed")
+    _insert_task("dl-running", "running")
+    ids = _item_ids(batch_id)
+    _set_item(ids[0], status="downloading", download_task_id="dl-ended")
+    _set_item(ids[1], status="downloading", download_task_id="dl-running")
+    _set_item(ids[2], status="queued")
+    _set_batch(batch_id, status="downloading")
+
+    batch = get_discography_batch(batch_id)
+
+    assert batch["status"] == "downloading"  # Resume can still pick it up
+    assert [item["status"] for item in batch["items"]] == [
+        "failed",
+        "downloading",
+        "queued",
+    ]
+    assert batch["items"][0]["error"] == DOWNLOAD_ENDED_ERROR
+    assert list_discography_batches()[0]["counts"] == {
+        "failed": 1,
+        "downloading": 1,
+        "queued": 1,
+    }

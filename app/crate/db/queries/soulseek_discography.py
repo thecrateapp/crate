@@ -10,23 +10,28 @@ from sqlalchemy.orm import Session
 from crate.db.repositories.soulseek_discography import (
     DOWNLOAD_ENDED_ERROR,
     ENDED_TASK_STATUSES,
+    batch_task_dead_sql,
     item_download_alive_sql,
 )
 from crate.db.tx import read_scope
 
 
-def _released_sql(batch_status: str, alias: str = "i") -> str:
-    """SQL predicate: the item would have been released when its batch froze.
+def _released_sql(batch: str = "b", item: str = "i") -> str:
+    """SQL predicate: a ``downloading`` item nothing will ever finish.
 
-    A ``downloading`` item of a cancelled or interrupted batch whose download
-    task ended or never existed: ``release_frozen_batch_items`` fails it, and
-    reads report it the same way when the batch was frozen without releasing
-    its items. Binds ``:ended``.
+    Its download task ended or never existed, and its batch is either frozen
+    (cancelled or interrupted) or has a dead driver. The latter happens when a
+    waiting driver, which is ``pending`` between runs, is cancelled from Tasks:
+    it is cancelled without running, so nothing releases the items. The cancel
+    endpoint and ``release_frozen_batch_items`` fail such items; reads report
+    them the same way. A running driver reads its own batch with a live task,
+    so its reads are unaffected. Binds ``:ended``.
     """
     return (
-        f"({batch_status} IN ('cancelled', 'interrupted') "
-        f"AND {alias}.status = 'downloading' "
-        f"AND NOT {item_download_alive_sql(alias)})"
+        f"(({batch}.status IN ('cancelled', 'interrupted') "
+        f"OR {batch_task_dead_sql(batch)}) "
+        f"AND {item}.status = 'downloading' "
+        f"AND NOT {item_download_alive_sql(item)})"
     )
 
 
@@ -53,7 +58,7 @@ def get_discography_batch(
         )
         if batch is None:
             return None
-        released = _released_sql(":batch_status")
+        released = _released_sql()
         items = (
             current.execute(
                 text(
@@ -70,13 +75,13 @@ def get_discography_batch(
                                AS error,
                            i.updated_at
                     FROM soulseek_discography_items i
+                    JOIN soulseek_discography_batches b ON b.id = i.batch_id
                     WHERE i.batch_id = CAST(:batch_id AS uuid)
                     ORDER BY i.position
                     """
                 ),
                 {
                     "batch_id": batch_id,
-                    "batch_status": batch["status"],
                     "ended": list(ENDED_TASK_STATUSES),
                     "released_error": DOWNLOAD_ENDED_ERROR,
                 },
@@ -110,7 +115,7 @@ def list_discography_batches(
                                    FROM (
                                        SELECT r.status, count(*) AS n
                                        FROM (
-                                           SELECT CASE WHEN {_released_sql("b.status")}
+                                           SELECT CASE WHEN {_released_sql()}
                                                        THEN 'failed' ELSE i.status
                                                   END AS status
                                            FROM soulseek_discography_items i
