@@ -238,6 +238,29 @@ def test_search_phase_searches_without_reserving_when_slot_was_booked(world):
     assert result[RUN_AGAIN_AFTER_KEY] == 5
 
 
+@pytest.mark.parametrize(
+    ("interval", "overdue", "rebooks"),
+    [
+        (10, 30, False),  # a late requeue within the 60 s floor keeps its slot
+        (10, 61, True),
+        (90, 80, False),  # above the floor the interval itself is the grace
+        (90, 91, True),
+    ],
+)
+def test_search_phase_stale_grace_is_the_interval_with_a_60_second_floor(
+    world, monkeypatch, interval, overdue, rebooks
+):
+    monkeypatch.setattr(f"{MODULE}.get_int_setting", lambda key, default: interval)
+    world.batch["next_search_at"] = datetime.now(timezone.utc) - timedelta(
+        seconds=overdue
+    )
+
+    _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert ("reserve" in _names(world)) is rebooks
+    assert "start_search" in _names(world)
+
+
 def test_search_phase_reserves_again_when_the_booked_slot_is_stale(world):
     # A crash or a late resume left a slot booked long ago: other batches may
     # have searched since, so the global pause must be honoured again.

@@ -49,6 +49,7 @@ MUSICBRAINZ_RETRY_SECONDS = 300
 SOULSEEK_RETRY_SECONDS = 300
 DISPATCH_POLL_SECONDS = 15
 CONTINUE_SECONDS = 1
+STALE_SLOT_MIN_GRACE_SECONDS = 60
 
 _UNRESOLVED_SEARCH_STATUSES = ("pending", "searching")
 _DOWNLOAD_ACTIVE_STATUSES = ("queued", "downloading")
@@ -166,12 +167,13 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     next_search_at = batch.get("next_search_at")
     now = datetime.now(timezone.utc)
     interval = float(get_int_setting("soulseek_discography_search_interval", 10))
-    if (
-        next_search_at is not None
-        and (now - _as_utc(next_search_at)).total_seconds() > interval
-    ):
+    if next_search_at is not None and (
+        now - _as_utc(next_search_at)
+    ).total_seconds() > max(interval, STALE_SLOT_MIN_GRACE_SECONDS):
         # Booked so long ago (a crash, a late resume) that the reservation has
         # lapsed and other batches may have searched since: book a fresh slot.
+        # The floor keeps a driver requeued a little late on a busy worker from
+        # rebooking (and pushing the shared slot forward) on every run.
         next_search_at = None
 
     if next_search_at is None:

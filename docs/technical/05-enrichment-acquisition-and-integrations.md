@@ -370,7 +370,7 @@ desde Tasks (`/api/tasks/retry`) equivale a «Resume» del lote: reutiliza
 `resume_discography_batch` y responde 409 si el estado del lote no permite
 reanudarlo. Tras una caída o una reanudación tardía, la tarea motor vuelve a
 reservar hueco en la pausa global si el `next_search_at` guardado venció hace
-más que la pausa entre búsquedas.
+más que la pausa entre búsquedas, con un mínimo de 60 s.
 
 **Descargas hijas.** `soulseek_download` tiene un modo «lote»: arranca sus
 propias transferencias, prueba los candidatos en orden y se encola sin
