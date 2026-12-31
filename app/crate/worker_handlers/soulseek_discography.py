@@ -153,6 +153,12 @@ def _ensure_edition_track_counts(task_id: str, batch: dict, item: dict) -> dict 
     return None
 
 
+def _soulseek_ready() -> bool:
+    """True when slskd is connected to the Soulseek server and logged in."""
+    status = soulseek.get_status()
+    return bool(status.get("connected")) and bool(status.get("loggedIn"))
+
+
 def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     batch_id = batch["id"]
     title = item["title"]
@@ -177,8 +183,8 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     search_id = soulseek.start_search(queries[index]) if queries else None
     _set_batch_state(batch_id, next_search_at=None)
     if search_id is None:
-        if not soulseek.get_status().get("connected"):
-            # slskd is down or offline: wait instead of failing every album.
+        if not _soulseek_ready():
+            # slskd is down, offline or logged out: wait instead of failing every album.
             return _wait(
                 task_id,
                 SOULSEEK_RETRY_SECONDS,

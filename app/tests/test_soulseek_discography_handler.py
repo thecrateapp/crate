@@ -536,9 +536,19 @@ def test_search_phase_searches_without_counts_when_release_group_is_gone(world):
     assert result[RUN_AGAIN_AFTER_KEY] == 5
 
 
-def test_search_phase_waits_for_soulseek_when_slskd_is_disconnected(world):
+@pytest.mark.parametrize(
+    "slskd_status",
+    [
+        {"connected": False, "loggedIn": False},
+        # Connected to the server but not logged in: searches cannot run either.
+        {"connected": True, "loggedIn": False},
+    ],
+)
+def test_search_phase_waits_for_soulseek_when_slskd_is_disconnected(
+    world, slskd_status
+):
     world.search_id_to_return = None
-    world.slskd_status = {"connected": False, "loggedIn": False}
+    world.slskd_status = slskd_status
 
     result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
 
