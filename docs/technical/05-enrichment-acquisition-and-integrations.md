@@ -357,10 +357,13 @@ habían empezado y libera al instante (como fallidos) los discos «downloading»
 cuya tarea hija ya terminó o no existe, para que no bloqueen el cupo ni el
 artista. Las descargas aún vivas terminan con normalidad. Todas las vías que
 congelan un lote liberan sus discos igual (`release_frozen_batch_items`): el
-endpoint de cancelar, la cancelación de la tarea motor desde Tasks y la
-sustitución de un lote cuya tarea motor murió (queda «interrupted»). Si aun así
-un lote cancelado o interrumpido conserva un disco «downloading» sin descarga
-viva, la lectura del lote lo muestra como «failed».
+endpoint de cancelar, la tarea motor que detecta en ejecución que la
+cancelaron desde Tasks y la sustitución de un lote cuya tarea motor murió
+(queda «interrupted»). Entre ejecuciones la tarea motor está «pending» y
+cancelarla desde Tasks la termina sin ejecutarla: el lote conserva su estado,
+se puede reanudar y nada libera sus discos. Por eso, en un lote cancelado,
+interrumpido o con la tarea motor muerta, la lectura del lote muestra como
+«failed» todo disco «downloading» cuya descarga ya no está viva.
 
 **Reintentar la tarea motor.** Reintentar una tarea `soulseek_discography`
 desde Tasks (`/api/tasks/retry`) equivale a «Resume» del lote: reutiliza
