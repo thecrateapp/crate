@@ -165,9 +165,16 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     progress = _search_progress(batch["items"], title)
     next_search_at = batch.get("next_search_at")
     now = datetime.now(timezone.utc)
+    interval = float(get_int_setting("soulseek_discography_search_interval", 10))
+    if (
+        next_search_at is not None
+        and (now - _as_utc(next_search_at)).total_seconds() > interval
+    ):
+        # Booked so long ago (a crash, a late resume) that the reservation has
+        # lapsed and other batches may have searched since: book a fresh slot.
+        next_search_at = None
 
     if next_search_at is None:
-        interval = float(get_int_setting("soulseek_discography_search_interval", 10))
         wait = reserve_provider_slot(SEARCH_PROVIDER, interval)
         if wait > 0:
             _set_batch_state(batch_id, next_search_at=now + timedelta(seconds=wait))

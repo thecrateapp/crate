@@ -231,6 +231,29 @@ def test_search_phase_searches_without_reserving_when_slot_was_booked(world):
     assert result[RUN_AGAIN_AFTER_KEY] == 5
 
 
+def test_search_phase_reserves_again_when_the_booked_slot_is_stale(world):
+    # A crash or a late resume left a slot booked long ago: other batches may
+    # have searched since, so the global pause must be honoured again.
+    world.batch["next_search_at"] = datetime.now(timezone.utc) - timedelta(hours=1)
+    world.slot_wait = 7.5
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert ("reserve", ("soulseek_search", 10.0), {}) in world.calls
+    assert "start_search" not in _names(world)
+    assert result[RUN_AGAIN_AFTER_KEY] == 7.5
+    assert world.batch["next_search_at"] > datetime.now(timezone.utc)
+
+
+def test_search_phase_searches_after_reserving_a_free_slot_for_a_stale_booking(world):
+    world.batch["next_search_at"] = datetime.now(timezone.utc) - timedelta(hours=1)
+
+    _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert _names(world).index("reserve") < _names(world).index("start_search")
+    assert world.batch["next_search_at"] is None
+
+
 def test_search_phase_marks_item_not_found_when_soulseek_is_unavailable(world):
     world.search_id_to_return = None
 
