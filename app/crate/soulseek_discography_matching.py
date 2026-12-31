@@ -126,6 +126,10 @@ def _is_audio(file: dict) -> bool:
 
 
 _SEPARATOR_CHARS = "-\u2013_"
+# An artist/album boundary is a hyphen or en dash with a space (or an
+# underscore standing for one) on both sides: an unspaced hyphen is part of the
+# name, so "Jay" never matches "Jay-Z" and "Low" never matches "Low-Roar".
+_SPACED_SEPARATOR_RE = re.compile(r"[\s_]+[-\u2013]+[\s_]+")
 _YEAR_PREFIX_RE = re.compile(
     r"^\s*(?:\[\s*\d{4}\s*\]|\(\s*\d{4}\s*\)|\d{4})\s*(?:[-\u2013_.]\s*)?"
 )
@@ -162,10 +166,13 @@ def _strip_prefixes(value: str) -> str:
 
 
 def _starts_with_artist(value: str, norm_artist: str) -> str | None:
-    """Return the text after ``<artist> <separator>``, or None when it is absent."""
-    for pos, char in enumerate(value):
-        if char in _SEPARATOR_CHARS and _name_matches(value[:pos], norm_artist):
-            return value[pos + 1 :].lstrip(f" {_SEPARATOR_CHARS}")
+    """Return the text after ``<artist> - ``, or None when it is absent.
+
+    Only a spaced separator counts (see ``_SPACED_SEPARATOR_RE``).
+    """
+    for match in _SPACED_SEPARATOR_RE.finditer(value):
+        if _name_matches(value[: match.start()], norm_artist):
+            return value[match.end() :].lstrip(f" {_SEPARATOR_CHARS}")
     return None
 
 

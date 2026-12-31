@@ -300,3 +300,36 @@ def test_merge_multidisc_rows_handles_forward_slash_separators():
     assert len(merged[0]["files"]) == 13
     assert merged[0]["artist"] == "Artist"
     assert merged[0]["album"] == "Album"
+
+
+@pytest.mark.parametrize(
+    ("artist", "folder"),
+    [
+        ("Jay", "Music\\Jay-Z - Album"),
+        ("Jay", "Music\\Jay-Z\\Album"),
+        ("Low", "Music\\Low-Roar - Album"),
+        ("Low", "Music\\Low-Roar\\Album"),
+    ],
+)
+def test_match_treats_unspaced_hyphen_as_part_of_the_name(artist, folder):
+    assert _match([_row(folder, 10)], artist=artist)["status"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("artist", "folder"),
+    [
+        ("Jay-Z", "Music\\Jay-Z - Album"),
+        ("Jay-Z", "Music\\Jay-Z\\Album"),
+        ("Low", "Music\\Low \u2013 Album"),
+        ("Low", "Music\\Low_-_Album"),
+    ],
+)
+def test_match_accepts_spaced_separators(artist, folder):
+    assert _match([_row(folder, 10, album="Album")], artist=artist)["status"] == (
+        "found"
+    )
+
+
+def test_match_rejects_unspaced_artist_album_folder_as_ambiguous():
+    result = _match([_row("Music\\Low-Album", 10, album="Low-Album")], artist="Low")
+    assert result == {"status": "not_found", "candidates": []}
