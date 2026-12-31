@@ -194,6 +194,7 @@ def test_discography_returns_503_on_musicbrainz_network_error(test_app, monkeypa
 
 
 def test_discography_returns_view_and_never_caches_an_empty_one(test_app, monkeypatch):
+    monkeypatch.setattr(f"{API}.get_int_setting", lambda key, default: default)
     views = iter([_view([_group(1)]), _view([])])
     monkeypatch.setattr(
         f"{API}.build_discography_view", lambda mbid, *, artist_name: next(views)
@@ -209,6 +210,28 @@ def test_discography_returns_view_and_never_caches_an_empty_one(test_app, monkey
     assert empty.status_code == 200
     assert empty.json()["release_groups"] == []
     assert empty.headers["cache-control"] == "no-store"
+
+
+def test_discography_view_reports_the_configured_batch_limit(test_app, monkeypatch):
+    seen = []
+
+    def _setting(key, default):
+        seen.append((key, default))
+        return 12
+
+    monkeypatch.setattr(f"{API}.get_int_setting", _setting)
+    monkeypatch.setattr(
+        f"{API}.build_discography_view",
+        lambda mbid, *, artist_name: _view([_group(1)]),
+    )
+
+    resp = test_app.get(
+        f"/api/acquisition/musicbrainz/artists/{ARTIST_MBID}/discography"
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["max_albums"] == 12
+    assert seen == [("soulseek_discography_max_albums", 50)]
 
 
 def test_set_artist_mbid_never_overwrites(test_app, monkeypatch):

@@ -49,6 +49,8 @@ class DiscographyResponse(BaseModel):
     artist_name: str
     local_artist_name: str | None = None
     release_groups: list[DiscographyReleaseGroup]
+    # Largest batch the create endpoint accepts, so the selection UI can show it.
+    max_albums: int
 
 
 class ArtistMbidUpdateRequest(BaseModel):

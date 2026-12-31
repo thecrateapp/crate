@@ -135,7 +135,10 @@ def api_musicbrainz_artist_discography(
     if not view["release_groups"]:
         # An empty discography may be a transient MusicBrainz miss: never cache it.
         response.headers["Cache-Control"] = "no-store"
-    return view
+    return {
+        **view,
+        "max_albums": get_int_setting("soulseek_discography_max_albums", 50),
+    }
 
 
 @router.put(
