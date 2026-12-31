@@ -809,6 +809,49 @@ describe("Settings", () => {
       expect(cap).toHaveValue(80);
     });
 
+    it("confirms the queued value when both saves succeed", async () => {
+      const { writes, cap } = renderCard();
+
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "80");
+      await userEvent.tab();
+      await act(async () => writes[0]!.resolve({ ok: true }));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      await act(async () => writes[1]!.resolve({ ok: true }));
+
+      // The server holds 80: a failing edit to 70 must roll back to 80, not 60.
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "70");
+      await userEvent.tab();
+      expect(writes[2]!.body).toEqual({ discography_max_albums: 70 });
+      await act(async () => writes[2]!.reject(new Error("offline")));
+      expect(cap).toHaveValue(80);
+    });
+
+    it("rolls back to the first saved value when the queued save fails", async () => {
+      const { writes, cap } = renderCard();
+
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "80");
+      await userEvent.tab();
+      await act(async () => writes[0]!.resolve({ ok: true }));
+      await waitFor(() => expect(writes).toHaveLength(2));
+      await act(async () => writes[1]!.reject(new Error("offline")));
+      expect(cap).toHaveValue(60);
+
+      // 60 is confirmed: editing back to it needs no save, anything else does.
+      await userEvent.clear(cap);
+      await userEvent.type(cap, "60");
+      await userEvent.tab();
+      expect(writes).toHaveLength(2);
+    });
+
     it("restores the confirmed value when the queued save fails too", async () => {
       const { writes, cap } = renderCard();
 

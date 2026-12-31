@@ -143,6 +143,7 @@ interface AuditResponse {
 interface QueuedWrite {
   data: Record<string, unknown>;
   rollback: () => void;
+  onSaved?: () => void;
   resolve: (saved: boolean) => void;
 }
 
@@ -150,7 +151,8 @@ interface QueuedWrite {
  * `latestWins` keeps an edit made while a save is in flight: the newest one
  * waits and is sent when the running save settles, replacing any older waiting
  * edit (which resolves `false`). A failing save then leaves its rollback to the
- * queued one. Without it a second `save` is dropped.
+ * queued one. `onSaved` runs as soon as that save succeeds, before the queued
+ * one starts. Without `latestWins` a second `save` is dropped.
  */
 function useSettingsWrite(
   path: string,
@@ -166,12 +168,13 @@ function useSettingsWrite(
   async function save(
     data: Record<string, unknown>,
     rollback: () => void,
+    onSaved?: () => void,
   ): Promise<boolean> {
     if (inFlight.current) {
       if (!latestWins) return false;
       queued.current?.resolve(false);
       return new Promise<boolean>((resolve) => {
-        queued.current = { data, rollback, resolve };
+        queued.current = { data, rollback, onSaved, resolve };
       });
     }
     inFlight.current = true;
@@ -182,6 +185,8 @@ function useSettingsWrite(
       await api(path, "PUT", data);
       toast.success(successMessage);
       saved = true;
+      // Before the queued save starts, so its rollback sees this value as confirmed.
+      onSaved?.();
     } catch {
       if (!queued.current) {
         rollback();
@@ -196,7 +201,7 @@ function useSettingsWrite(
     }
     const next = queued.current;
     queued.current = null;
-    if (next) next.resolve(await save(next.data, next.rollback));
+    if (next) next.resolve(await save(next.data, next.rollback, next.onSaved));
     return saved;
   }
   return { saving, error, save };
@@ -937,16 +942,16 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
     setSearchInterval(next);
     if (next === sent.current.searchInterval) return;
     sent.current.searchInterval = next;
-    if (
-      await intervalWrite.save(
-        { discography_search_interval: Number(next) },
-        () => {
-          sent.current.searchInterval = confirmed.current.searchInterval;
-          setSearchInterval(confirmed.current.searchInterval);
-        },
-      )
-    )
-      confirmed.current.searchInterval = next;
+    await intervalWrite.save(
+      { discography_search_interval: Number(next) },
+      () => {
+        sent.current.searchInterval = confirmed.current.searchInterval;
+        setSearchInterval(confirmed.current.searchInterval);
+      },
+      () => {
+        confirmed.current.searchInterval = next;
+      },
+    );
   }
 
   async function saveMaxAlbums() {
@@ -956,16 +961,16 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
     setMaxAlbums(next);
     if (next === sent.current.maxAlbums) return;
     sent.current.maxAlbums = next;
-    if (
-      await maxAlbumsWrite.save(
-        { discography_max_albums: Number(next) },
-        () => {
-          sent.current.maxAlbums = confirmed.current.maxAlbums;
-          setMaxAlbums(confirmed.current.maxAlbums);
-        },
-      )
-    )
-      confirmed.current.maxAlbums = next;
+    await maxAlbumsWrite.save(
+      { discography_max_albums: Number(next) },
+      () => {
+        sent.current.maxAlbums = confirmed.current.maxAlbums;
+        setMaxAlbums(confirmed.current.maxAlbums);
+      },
+      () => {
+        confirmed.current.maxAlbums = next;
+      },
+    );
   }
 
   return (
