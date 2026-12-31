@@ -679,8 +679,12 @@ def _retry_discography_driver(request: Request, task_id: str, params: dict) -> d
     """Retry a discography driver the way the batch Resume endpoint does.
 
     A clone would not own its batch (the batch points at its driver task) and
-    would skip without doing anything.
+    would skip without doing anything. Resuming a batch needs the same
+    permission as the Resume endpoint, on top of the task-operator one.
     """
+    from crate.api.acquisition import _require_acquisition_manager
+
+    _require_acquisition_manager(request)
     batch_id = str(params.get("batch_id") or "")
     try:
         uuid.UUID(batch_id)

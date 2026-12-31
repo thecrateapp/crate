@@ -716,6 +716,45 @@ class TestTaskRetry:
         assert resp.status_code == 409
         assert resp.json()["detail"] == "batch b-1 is done"
 
+    def test_retry_of_discography_driver_requires_acquisition_manager(self, test_app):
+        # A task operator without acquisition rights must not resume a batch, and
+        # the retry never falls back to cloning the driver.
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch(
+                "crate.api.permissions.has_capability",
+                side_effect=lambda user, capability: capability == "ops.tasks.manage",
+            ),
+            patch("crate.api.tasks.create_task") as mock_create,
+            patch("crate.api.tasks.resume_discography_batch") as mock_resume,
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 403
+        mock_resume.assert_not_called()
+        mock_create.assert_not_called()
+
+    def test_retry_of_discography_driver_with_task_and_acquisition_rights_resumes(
+        self, test_app
+    ):
+        granted = {"ops.tasks.manage", "library.import.manage"}
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch(
+                "crate.api.permissions.has_capability",
+                side_effect=lambda user, capability: capability in granted,
+            ),
+            patch(
+                "crate.api.tasks.resume_discography_batch",
+                return_value=("t-resumed", True),
+            ) as mock_resume,
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 200
+        assert resp.json()["task_id"] == "t-resumed"
+        mock_resume.assert_called_once()
+
     def test_retry_of_discography_driver_without_a_valid_batch_id_returns_404(
         self, test_app
     ):
