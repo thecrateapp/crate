@@ -333,3 +333,20 @@ def test_match_accepts_spaced_separators(artist, folder):
 def test_match_rejects_unspaced_artist_album_folder_as_ambiguous():
     result = _match([_row("Music\\Low-Album", 10, album="Low-Album")], artist="Low")
     assert result == {"status": "not_found", "candidates": []}
+
+
+@pytest.mark.parametrize(
+    ("count", "editions", "cannot_complete"),
+    [
+        (10, (12,), True),  # every edition needs more tracks than the folder has
+        (11, (10,), False),
+        (11, (10, 12), False),
+        (10, (10,), False),
+        (10, (), False),  # no editions: the folder's own audio count is required
+    ],
+)
+def test_candidate_flags_folders_that_can_never_complete(
+    count, editions, cannot_complete
+):
+    result = _match([_row("Music\\Artist\\Album", count)], editions=editions)
+    assert result["candidates"][0]["cannot_complete"] is cannot_complete

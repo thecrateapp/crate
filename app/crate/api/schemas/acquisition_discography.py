@@ -84,6 +84,18 @@ class DiscographyDownloadRequest(BaseModel):
     selections: list[DiscographySelection] = Field(min_length=1)
 
 
+def _candidate_response(candidate: dict[str, Any]) -> dict[str, Any]:
+    sent = {key: field for key, field in candidate.items() if key != "files"}
+    if "cannot_complete" not in sent:
+        # Candidates saved before matching set the flag: same rule as
+        # ``soulseek_discography_matching.cannot_complete``.
+        expected = int(sent.get("expected_track_count") or 0)
+        sent["cannot_complete"] = expected > 0 and expected > int(
+            sent.get("audio_count") or 0
+        )
+    return sent
+
+
 class DiscographyItemResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -116,9 +128,7 @@ class DiscographyItemResponse(BaseModel):
         if not isinstance(value, list):
             return value
         return [
-            {key: field for key, field in candidate.items() if key != "files"}
-            if isinstance(candidate, dict)
-            else candidate
+            _candidate_response(candidate) if isinstance(candidate, dict) else candidate
             for candidate in value
         ]
 

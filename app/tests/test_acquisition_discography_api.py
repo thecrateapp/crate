@@ -455,7 +455,10 @@ def test_get_batch_omits_candidate_files(test_app, monkeypatch):
     assert resp.status_code == 200
     (sent,) = resp.json()["items"][0]["candidates"]
     assert "files" not in sent
-    assert sent == {key: value for key, value in candidate.items() if key != "files"}
+    assert sent == {
+        **{key: value for key, value in candidate.items() if key != "files"},
+        "cannot_complete": False,
+    }
     # The stored candidate keeps its files: the download worker needs them.
     assert stored["items"][0]["candidates"][0]["files"] == candidate["files"]
 
@@ -680,3 +683,41 @@ def test_discography_routes_require_acquisition_capability(test_app, monkeypatch
         kwargs = {"json": body} if body is not None else {}
         resp = getattr(test_app, method)(url, **kwargs)
         assert resp.status_code == 403, (method, url)
+
+
+@pytest.mark.parametrize(
+    ("stored_flag", "audio_count", "expected_track_count", "sent_flag"),
+    [
+        (None, 9, 10, True),  # candidate saved before the flag existed
+        (None, 10, 10, False),
+        (None, 10, 0, False),
+        (False, 9, 10, False),  # a stored flag is sent as is
+    ],
+)
+def test_get_batch_reports_candidates_that_cannot_complete(
+    test_app, monkeypatch, stored_flag, audio_count, expected_track_count, sent_flag
+):
+    candidate = {
+        "username": "peer-a",
+        "audio_count": audio_count,
+        "expected_track_count": expected_track_count,
+    }
+    if stored_flag is not None:
+        candidate["cannot_complete"] = stored_flag
+    item = {
+        "id": 1,
+        "batch_id": BATCH_ID,
+        "position": 0,
+        "release_group_mbid": "rg-1",
+        "title": "Album",
+        "status": "doubtful",
+        "candidates": [candidate],
+    }
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch", lambda batch_id: _batch(items=[item])
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
+
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["candidates"][0]["cannot_complete"] is sent_flag

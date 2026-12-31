@@ -214,6 +214,16 @@ def _expected_track_count(audio_count: int, editions: list[int]) -> int:
     return max(not_above) if not_above else min(editions)
 
 
+def cannot_complete(audio_count: int, expected: int) -> bool:
+    """True when the download worker would demand more tracks than the folder has.
+
+    Mirrors ``_required_tracks`` of the batch download: it requires
+    ``expected_track_count`` when set, else every audio file of the folder. Such
+    a candidate downloads in full and is still set aside as incomplete.
+    """
+    return expected > 0 and expected > audio_count
+
+
 def _track_match(audio_count: int, expected: int, editions: list[int]) -> str:
     if not editions:
         return "mismatch"
@@ -280,6 +290,7 @@ def match_candidates(
                 "quality": quality,
                 "quality_rank": rank,
                 "track_match": _track_match(audio_count, expected, editions),
+                "cannot_complete": cannot_complete(audio_count, expected),
                 "name_match": "exact" if norm_title == norm_album else "similar",
                 "free_slot": bool(row.get("freeSlot")),
                 "speed": row.get("speed") or 0,
