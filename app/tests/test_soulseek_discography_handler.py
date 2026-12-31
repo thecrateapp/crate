@@ -595,3 +595,67 @@ def test_search_phase_waits_for_soulseek_when_slskd_is_disconnected(
     assert "update_item" not in _names(world)
     assert result[RUN_AGAIN_AFTER_KEY] == 300
     assert json.loads(result["progress"])["item"] == "Waiting for Soulseek"
+
+
+def test_download_phase_progress_counts_finished_downloads(world, monkeypatch):
+    world.batch["status"] = "downloading"
+    world.batch["items"] = [
+        _item(1, status="completed"),
+        _item(2, status="failed"),
+        _item(3, status="downloading", download_task_id="d-3"),
+        _item(4, status="queued"),
+        _item(5, status="skipped"),  # never selected: not part of the downloads
+        _item(6, status="not_found"),
+    ]
+    monkeypatch.setattr(
+        f"{MODULE}.claim_and_enqueue_discography_download", lambda *_a, **_kw: None
+    )
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    progress = json.loads(result["progress"])
+    assert progress["phase"] == "downloading"
+    assert (progress["done"], progress["total"]) == (2, 4)
+
+
+def test_search_phase_progress_counts_resolved_items(world):
+    world.batch["items"] = [
+        _item(1, status="found"),
+        _item(2, status="not_found"),
+        _item(3, status="pending"),
+        _item(4, status="pending"),
+    ]
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    progress = json.loads(result["progress"])
+    assert progress["phase"] == "searching"
+    assert (progress["done"], progress["total"]) == (2, 4)
+
+
+def test_search_phase_progress_counts_the_item_resolved_in_this_run(world, monkeypatch):
+    world.batch["items"] = [
+        _item(1, status="found"),
+        _item(
+            2,
+            status="searching",
+            search_id="s-1",
+            search_started_at=None,
+            search_query_index=1,
+        ),
+        _item(3, status="pending"),
+    ]
+    # The batch read at the start of the run does not see this run's item write.
+    monkeypatch.setattr(
+        f"{MODULE}.update_discography_item",
+        lambda item_id, **fields: world.calls.append(
+            ("update_item", (item_id,), fields)
+        ),
+    )
+
+    result = _handle_soulseek_discography("t1", {"batch_id": "batch-1"}, {})
+
+    assert _fields(world, "update_item")[-1]["status"] == "not_found"
+
+    progress = json.loads(result["progress"])
+    assert (progress["done"], progress["total"]) == (2, 3)
