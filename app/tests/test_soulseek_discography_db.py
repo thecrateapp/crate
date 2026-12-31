@@ -1172,6 +1172,25 @@ def test_superseded_batch_releases_items_like_the_cancel_endpoint(pg_db):
     assert _statuses(first) == ["skipped", "failed", "completed"]
 
 
+def test_superseding_a_dead_driver_batch_cancels_its_pending_child_downloads(pg_db):
+    from crate.db.queries.soulseek_discography import get_discography_batch
+
+    first = _create(pg_db, count=2, task_id="driver-dead")
+    _insert_task("driver-dead", "failed", task_type="soulseek_discography")
+    _insert_task("dl-pending", "pending")
+    _insert_task("dl-running", "running")
+    ids = _item_ids(first)
+    _set_item(ids[0], status="downloading", download_task_id="dl-pending")
+    _set_item(ids[1], status="downloading", download_task_id="dl-running")
+    _set_batch(first, status="downloading")
+
+    _create(pg_db)
+
+    assert get_discography_batch(first)["status"] == "interrupted"
+    assert _task_status("dl-pending") == "cancelled"
+    assert _task_status("dl-running") == "running"
+
+
 @pytest.mark.parametrize("status", ["cancelled", "interrupted"])
 def test_get_batch_reports_dead_downloads_of_a_frozen_batch_as_failed(pg_db, status):
     from crate.db.queries.soulseek_discography import (
