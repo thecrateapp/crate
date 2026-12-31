@@ -141,6 +141,12 @@ def world(monkeypatch):
             "soulseek_quality": "flac",
         }.get(key, default),
     )
+    monkeypatch.setattr(
+        f"{MODULE}.get_int_setting",
+        lambda key, default: {"soulseek_discography_search_interval": 10}.get(
+            key, default
+        ),
+    )
     monkeypatch.setattr(f"{MODULE}.soulseek.start_search", start_search)
     monkeypatch.setattr(f"{MODULE}.soulseek.get_status", lambda: w.slskd_status)
     monkeypatch.setattr(

@@ -15,7 +15,7 @@ import musicbrainzngs
 
 from crate import soulseek
 from crate.acquisition_tasks import build_soulseek_discography_download_params
-from crate.db.cache_settings import get_setting
+from crate.db.cache_settings import get_int_setting, get_setting
 from crate.db.jobs.soulseek_discography import (
     claim_and_enqueue_discography_download,
     get_next_search_item,
@@ -167,7 +167,7 @@ def _start_item_search(task_id: str, batch: dict, item: dict) -> dict:
     now = datetime.now(timezone.utc)
 
     if next_search_at is None:
-        interval = float(get_setting("soulseek_discography_search_interval", "10"))
+        interval = float(get_int_setting("soulseek_discography_search_interval", 10))
         wait = reserve_provider_slot(SEARCH_PROVIDER, interval)
         if wait > 0:
             _set_batch_state(batch_id, next_search_at=now + timedelta(seconds=wait))

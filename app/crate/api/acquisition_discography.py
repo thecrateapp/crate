@@ -28,7 +28,7 @@ from crate.api.schemas.acquisition_discography import (
     MusicBrainzArtistSearchResponse,
 )
 from crate.api.schemas.common import TaskEnqueueResponse
-from crate.db.cache_settings import get_setting
+from crate.db.cache_settings import get_int_setting
 from crate.db.queries.soulseek_discography import (
     get_discography_batch,
     list_discography_batches,
@@ -156,7 +156,7 @@ def api_create_discography_batch(request: Request, body: DiscographyBatchCreateR
     requested: dict[str, bool] = {}
     for entry in body.items:
         requested.setdefault(entry.release_group_mbid, entry.upgrade)
-    max_albums = int(get_setting("soulseek_discography_max_albums", "50"))
+    max_albums = get_int_setting("soulseek_discography_max_albums", 50)
     if len(requested) > max_albums:
         raise HTTPException(
             status_code=422,

@@ -47,3 +47,26 @@ def test_put_soulseek_settings_rejects_out_of_range_limits(
     soulseek = test_app.get("/api/settings").json()["soulseek"]
     assert soulseek["discography_search_interval"] == 10
     assert soulseek["discography_max_albums"] == 50
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "default"),
+    [
+        ("soulseek_discography_search_interval", "discography_search_interval", 10),
+        ("soulseek_discography_max_albums", "discography_max_albums", 50),
+    ],
+)
+def test_get_settings_falls_back_to_default_for_a_corrupt_discography_value(
+    pg_db, test_app, caplog, key, field, default
+) -> None:
+    from crate.db.cache_settings import set_setting
+
+    del pg_db
+    set_setting(key, "not-a-number")
+
+    with caplog.at_level("WARNING", logger="crate.db.cache_settings"):
+        response = test_app.get("/api/settings")
+
+    assert response.status_code == 200
+    assert response.json()["soulseek"][field] == default
+    assert any(key in record.getMessage() for record in caplog.records)

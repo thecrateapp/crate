@@ -40,7 +40,7 @@ from crate.smart_mix.stems import (
     stem_track_limit,
 )
 from crate.db.audit import get_db_table_stats
-from crate.db.cache_settings import get_setting, set_setting
+from crate.db.cache_settings import get_int_setting, get_setting, set_setting
 from crate.db.cache_store import (
     clear_all_cache_tables,
     delete_cache,
@@ -134,11 +134,11 @@ def get_settings(request: Request):
                 "slskd_username", os.environ.get("SLSKD_SLSK_USERNAME", "")
             ),
             "shares_music": get_setting("slskd_shares_music", "true") == "true",
-            "discography_search_interval": int(
-                get_setting("soulseek_discography_search_interval", "10")
+            "discography_search_interval": get_int_setting(
+                "soulseek_discography_search_interval", 10
             ),
-            "discography_max_albums": int(
-                get_setting("soulseek_discography_max_albums", "50")
+            "discography_max_albums": get_int_setting(
+                "soulseek_discography_max_albums", 50
             ),
         },
         "about": _get_about_info(),

@@ -258,7 +258,7 @@ def create_stubs(monkeypatch, fake_tx):
     monkeypatch.setattr(f"{REPO}.create_discography_batch", _create_batch)
     monkeypatch.setattr(f"{REPO}.create_task_dedup", _create_task)
     monkeypatch.setattr(f"{REPO}.attach_discography_batch_task", _attach)
-    monkeypatch.setattr(f"{API}.get_setting", lambda key, default=None: default)
+    monkeypatch.setattr(f"{API}.get_int_setting", lambda key, default: default)
     monkeypatch.setattr(
         f"{API}.build_discography_view",
         lambda mbid, *, artist_name: _view(
@@ -313,7 +313,7 @@ def test_create_batch_rolls_back_when_the_task_cannot_be_created(
 def test_create_batch_rejects_more_albums_than_setting(
     test_app, create_stubs, create_body, monkeypatch
 ):
-    monkeypatch.setattr(f"{API}.get_setting", lambda key, default=None: default)
+    monkeypatch.setattr(f"{API}.get_int_setting", lambda key, default: default)
     create_body["items"] = [
         {"release_group_mbid": f"rg-{n}", "upgrade": False} for n in range(51)
     ]
