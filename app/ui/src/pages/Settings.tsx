@@ -1050,7 +1050,7 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
             type="number"
             min={5}
             max={120}
-            className="h-10 w-24"
+            className="w-24"
             value={searchInterval}
             onChange={(e) => setSearchInterval(e.target.value)}
             onBlur={() => void saveSearchInterval()}
@@ -1062,7 +1062,7 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
             type="number"
             min={1}
             max={200}
-            className="h-10 w-24"
+            className="w-24"
             value={maxAlbums}
             onChange={(e) => setMaxAlbums(e.target.value)}
             onBlur={() => void saveMaxAlbums()}
