@@ -1363,9 +1363,6 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
   const { hasCapability } = useAuth();
   const navigate = useNavigate();
   const [showMbConfirm, setShowMbConfirm] = useState(false);
-  const canSearchSoulseekDiscography =
-    hasCapability("library.import.manage") ||
-    hasCapability("library.tidal.manage");
   const [facetInferenceLoading, setFacetInferenceLoading] = useState(false);
   const [facetProposal, setFacetProposal] =
     useState<ArtistFacetProposalResult | null>(null);
@@ -1471,6 +1468,11 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     mergeArtistInto,
   } = model;
   const pendingSuggestion = data.entity_suggestion_task_id;
+  // Without an MBID or an id there is nothing to open or to confirm against.
+  const canSearchSoulseekDiscography =
+    (hasCapability("library.import.manage") ||
+      hasCapability("library.tidal.manage")) &&
+    (Boolean(data.mbid) || data.id != null);
   const openSoulseekDiscography = (mbid: string) => {
     const params = new URLSearchParams({ mbid, artist: artistName });
     if (data.id != null) params.set("artistId", String(data.id));

@@ -1102,11 +1102,14 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
-function renderArtistWithMbid(mbid: string | null) {
+function renderArtistWithMbid(
+  mbid: string | null,
+  id: number | null = 7,
+) {
   mockUseApi.mockImplementation((url: string | null) => ({
     data:
       url === "/api/artist-slugs/camel"
-        ? { id: 7, name: "Camel", slug: "camel", albums: [], mbid }
+        ? { id, name: "Camel", slug: "camel", albums: [], mbid }
         : null,
     loading: false,
     error: null,
@@ -1149,5 +1152,32 @@ it("asks to confirm the MusicBrainz artist when the MBID is missing", async () =
   );
   expect(screen.getByTestId("where")).toHaveTextContent(
     "/download/discography/new?mbid=chosen-mbid&artist=Camel&artistId=7",
+  );
+});
+
+it("hides the discography action when the artist has neither an MBID nor an id", async () => {
+  await act(async () => {
+    renderArtistWithMbid(null, null);
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: false }),
+  );
+});
+
+it("offers the discography action with an MBID even when the artist has no id", async () => {
+  await act(async () => {
+    renderArtistWithMbid("abc-mbid", null);
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: true }),
+  );
+});
+
+it("offers the discography action with an id even when the artist has no MBID", async () => {
+  await act(async () => {
+    renderArtistWithMbid(null, 7);
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: true }),
   );
 });
