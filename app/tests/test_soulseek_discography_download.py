@@ -856,6 +856,9 @@ def test_rollback_restores_library_track_replaced_by_the_import(env, monkeypatch
     assert result["status"] == "failed"
     assert env.finished[0]["error"] == "incomplete: 1/2"
     assert existing.read_bytes() == b"ORIGINAL"  # back at its path
+    assert result["error"] == "incomplete"
+    assert result["expected"] is True
+    assert "restore_failures" not in result
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
     names = sorted(p.name for p in target.iterdir())
     assert names == ["01.flac", "02.flac"]  # the new files, set aside
@@ -876,8 +879,13 @@ def test_rollback_reports_when_a_replaced_track_cannot_be_restored(env, monkeypa
         "incomplete: 1/2; replaced files could not be restored"
     )
     assert not existing.exists()
-    # Losing the replaced files is not expected: it must still reach Sentry.
+    # Losing the replaced files is not expected: it must still reach Sentry, and
+    # the result error is the reason Sentry records.
     assert result["expected"] is False
+    assert result["error"] == (
+        "incomplete: 1/2; 1 of 1 replaced files could not be restored"
+    )
+    assert result["restore_failures"] == 1
 
 
 def test_upgrade_rollback_restores_replaced_files_without_the_warning(env, monkeypatch):

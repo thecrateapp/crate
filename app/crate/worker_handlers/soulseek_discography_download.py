@@ -721,7 +721,7 @@ def _finish_incomplete(
     if restore_failures:
         error += "; replaced files could not be restored"
     run.finish(status="failed", error=error, result={"set_aside": set_aside})
-    return {
+    outcome = {
         "status": "failed",
         "error": "incomplete",
         "artist": artist,
@@ -736,3 +736,12 @@ def _finish_incomplete(
         # actor skips Sentry; failing to restore replaced files is not.
         "expected": not restore_failures,
     }
+    if restore_failures:
+        # The actor sends ``error`` to Sentry as the failure reason: say what was
+        # lost (counts only, the paths stay in the worker log).
+        outcome["error"] = (
+            f"incomplete: {found}/{required}; {restore_failures} of "
+            f"{len(replaced or [])} replaced files could not be restored"
+        )
+        outcome["restore_failures"] = restore_failures
+    return outcome
