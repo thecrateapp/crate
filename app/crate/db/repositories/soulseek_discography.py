@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -96,7 +98,7 @@ def release_batch_downloads(session: Session, batch_id: str, *, error: str) -> i
         ),
         {"batch_id": batch_id, "error": error, "ended": list(ENDED_TASK_STATUSES)},
     )
-    return int(result.rowcount or 0)
+    return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
 def _find_live_batch(session: Session, artist_mbid: str, *, lock: bool = False):
@@ -307,7 +309,7 @@ def skip_unstarted_items(session: Session, batch_id: str) -> int:
         ),
         {"batch_id": batch_id, "statuses": list(CANCEL_SKIPPED_ITEM_STATUSES)},
     )
-    return int(result.rowcount or 0)
+    return int(cast(CursorResult[Any], result).rowcount or 0)
 
 
 def _lock_batch(session: Session, batch_id: str):

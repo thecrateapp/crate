@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal, cast
 
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 
 from crate.db.repositories.soulseek_discography import (
     DOWNLOAD_ENDED_ERROR,
@@ -147,7 +148,7 @@ def set_discography_batch_state(
             ),
             params,
         )
-    return bool(result.rowcount)
+    return bool(cast(CursorResult[Any], result).rowcount)
 
 
 def cancel_discography_batch_by_driver(batch_id: str, task_id: str) -> bool:
@@ -189,9 +190,11 @@ def cancel_discography_batch_by_driver(batch_id: str, task_id: str) -> bool:
 
 def reconcile_discography_downloads(batch_id: str) -> int:
     with transaction_scope() as session:
-        failed = session.execute(
-            text(
-                """
+        failed = cast(
+            CursorResult[Any],
+            session.execute(
+                text(
+                    """
                 UPDATE soulseek_discography_items i
                 SET status = 'failed', error = :error, updated_at = now()
                 WHERE i.batch_id = CAST(:batch_id AS uuid)
@@ -203,12 +206,15 @@ def reconcile_discography_downloads(batch_id: str) -> int:
                         AND t.status NOT IN ('completed', 'failed', 'cancelled')
                   )
                 """
+                ),
+                {"batch_id": batch_id, "error": DOWNLOAD_ENDED_ERROR},
             ),
-            {"batch_id": batch_id, "error": DOWNLOAD_ENDED_ERROR},
         ).rowcount
-        requeued = session.execute(
-            text(
-                """
+        requeued = cast(
+            CursorResult[Any],
+            session.execute(
+                text(
+                    """
                 UPDATE soulseek_discography_items
                 SET status = 'queued', updated_at = now()
                 WHERE batch_id = CAST(:batch_id AS uuid)
@@ -216,8 +222,9 @@ def reconcile_discography_downloads(batch_id: str) -> int:
                   AND download_task_id IS NULL
                   AND updated_at < now() - make_interval(secs => :grace)
                 """
+                ),
+                {"batch_id": batch_id, "grace": ORPHAN_DOWNLOAD_GRACE_SECONDS},
             ),
-            {"batch_id": batch_id, "grace": ORPHAN_DOWNLOAD_GRACE_SECONDS},
         ).rowcount
     return int(failed or 0) + int(requeued or 0)
 

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from crate.db.orm.library import LibraryAlbum, LibraryArtist, LibraryTrack
@@ -188,7 +189,7 @@ def set_artist_mbid_if_missing(
             ),
             {"mbid": cleaned, "id": int(artist_id)},
         )
-        return bool(result.rowcount)
+        return bool(cast(CursorResult[Any], result).rowcount)
 
     with optional_scope(session) as s:
         return _impl(s)
