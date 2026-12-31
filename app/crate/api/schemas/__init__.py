@@ -93,6 +93,7 @@ from crate.api.schemas.mcp_oauth import (
 from crate.api.schemas.acquisition_discography import (
     ArtistMbidUpdateRequest,
     ArtistMbidUpdateResponse,
+    DiscographyBatchConflictResponse,
     DiscographyBatchCreateRequest,
     DiscographyBatchCreateResponse,
     DiscographyBatchItemRequest,
@@ -534,6 +535,7 @@ from crate.api.schemas.utility import (
 __all__ = [
     "ArtistMbidUpdateRequest",
     "ArtistMbidUpdateResponse",
+    "DiscographyBatchConflictResponse",
     "DiscographyBatchCreateRequest",
     "DiscographyBatchCreateResponse",
     "DiscographyBatchItemRequest",

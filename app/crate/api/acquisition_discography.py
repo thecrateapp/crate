@@ -19,6 +19,7 @@ from crate.api.openapi_responses import (
 from crate.api.schemas.acquisition_discography import (
     ArtistMbidUpdateRequest,
     ArtistMbidUpdateResponse,
+    DiscographyBatchConflictResponse,
     DiscographyBatchCreateRequest,
     DiscographyBatchCreateResponse,
     DiscographyBatchListResponse,
@@ -62,6 +63,16 @@ _RESPONSES = merge_responses(
         409: error_response("The batch is not in a state that allows this action."),
         422: error_response("The request payload failed validation."),
         503: error_response("MusicBrainz is not responding."),
+    },
+)
+
+_CREATE_RESPONSES = merge_responses(
+    _RESPONSES,
+    {
+        409: {
+            "model": DiscographyBatchConflictResponse,
+            "description": "An active discography batch already exists for this artist.",
+        },
     },
 )
 
@@ -147,7 +158,7 @@ def api_set_discography_artist_mbid(
 @router.post(
     "/discography",
     response_model=DiscographyBatchCreateResponse,
-    responses=_RESPONSES,
+    responses=_CREATE_RESPONSES,
     summary="Create a Soulseek discography batch",
 )
 def api_create_discography_batch(request: Request, body: DiscographyBatchCreateRequest):

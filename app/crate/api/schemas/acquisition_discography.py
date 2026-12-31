@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from crate.api.schemas.common import ApiErrorResponse
+
 _MBID_PATTERN = (
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -73,6 +75,12 @@ class DiscographyBatchCreateRequest(BaseModel):
 class DiscographyBatchCreateResponse(BaseModel):
     batch_id: str
     task_id: str
+
+
+class DiscographyBatchConflictResponse(ApiErrorResponse):
+    """409 on batch create: a live batch already exists for the artist."""
+
+    batch_id: str = Field(description="The live batch of the same artist.")
 
 
 class DiscographySelection(BaseModel):

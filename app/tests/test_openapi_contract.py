@@ -807,6 +807,14 @@ def test_openapi_types_acquisition_routes_and_marks_them_authenticated(test_app)
                 "$ref"
             ].endswith(f"/{request_model}"), path
 
+    create_conflict = data["paths"][f"{base}/discography"]["post"]["responses"]["409"]
+    assert create_conflict["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/DiscographyBatchConflictResponse"
+    )
+    conflict_schema = data["components"]["schemas"]["DiscographyBatchConflictResponse"]
+    assert "batch_id" in conflict_schema["required"]
+    assert conflict_schema["properties"]["batch_id"]["type"] == "string"
+
 
 def test_openapi_types_tidal_routes_and_marks_them_authenticated(test_app):
     data = test_app.get("/openapi.json").json()
