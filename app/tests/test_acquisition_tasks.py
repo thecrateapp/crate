@@ -129,6 +129,7 @@ def _discography_item(**overrides):
         "upgrade": False,
         "local_album_id": None,
         "edition_track_counts": [12, 13],
+        "release_group_mbid": "rg-42",
     }
     item.update(overrides)
     return item
@@ -142,7 +143,8 @@ def test_build_discography_download_params_starts_at_selected_candidate():
     )
 
     params, dedup_key = build_soulseek_discography_download_params(
-        {"id": "batch-1", "artist_name": "Low"}, _discography_item()
+        {"id": "batch-1", "artist_name": "Low", "artist_mbid": " mb-low "},
+        _discography_item(),
     )
 
     assert [c["username"] for c in params["candidates"]] == ["bob", "alice", "carol"]
@@ -156,6 +158,8 @@ def test_build_discography_download_params_starts_at_selected_candidate():
     assert params["discography_item_id"] == 42
     assert params["candidates"][0]["expected_track_count"] == 12
     assert params["edition_track_counts"] == [12, 13]
+    assert params["release_group_mbid"] == "rg-42"
+    assert params["artist_mbid"] == "mb-low"
     assert params["candidates"][0]["files"] == [
         {"filename": "bob\\01.flac", "size": 10}
     ]
@@ -188,3 +192,5 @@ def test_build_discography_download_params_defaults_missing_edition_counts():
     )
 
     assert params["edition_track_counts"] == []
+    # A batch without an artist MBID sends an empty id (the tag is skipped).
+    assert params["artist_mbid"] == ""

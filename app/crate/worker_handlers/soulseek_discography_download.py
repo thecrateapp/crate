@@ -328,6 +328,63 @@ def _find_on_disk(
     return found
 
 
+def write_canonical_album_tags(
+    paths: list[Path],
+    *,
+    album: str,
+    albumartist: str,
+    release_group_mbid: str = "",
+    artist_mbid: str = "",
+) -> int:
+    """Write the batch item's MusicBrainz identity to downloaded audio files.
+
+    Sets ``album``, ``albumartist``, ``musicbrainz_releasegroupid`` and
+    ``musicbrainz_albumartistid`` through mutagen's easy interface, the same
+    keys the matcher and enrichment write (Picard-compatible frames). Track
+    titles, numbers and every other tag are left alone. Empty values are not
+    written. Returns how many files were updated; never raises.
+    """
+    import mutagen
+    from mutagen.easymp4 import EasyMP4Tags
+
+    if "musicbrainz_releasegroupid" not in EasyMP4Tags.Get:
+        # mutagen registers the other MusicBrainz ids for MP4 but not this one;
+        # same freeform atom as Picard.
+        EasyMP4Tags.RegisterFreeformKey(
+            "musicbrainz_releasegroupid", "MusicBrainz Release Group Id"
+        )
+    tags = {
+        key: value
+        for key, value in (
+            ("album", album.strip()),
+            ("albumartist", albumartist.strip()),
+            ("musicbrainz_releasegroupid", release_group_mbid.strip()),
+            ("musicbrainz_albumartistid", artist_mbid.strip()),
+        )
+        if value
+    }
+    if not tags:
+        return 0
+    written = 0
+    for path in paths:
+        if path.suffix.lower() not in SOULSEEK_AUDIO_EXTENSIONS:
+            continue
+        try:
+            audio = getattr(mutagen, "File")(str(path), easy=True)
+            if audio is None:
+                continue
+            for key, value in tags.items():
+                try:
+                    audio[key] = value
+                except (KeyError, ValueError):
+                    log.debug("%s does not support the %s tag", path, key)
+            audio.save()
+            written += 1
+        except Exception:
+            log.warning("Could not write canonical tags to %s", path, exc_info=True)
+    return written
+
+
 def _move_aside(source: Path, target: Path) -> None:
     dest = target / source.name
     counter = 1
@@ -1008,6 +1065,22 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     # a same-named file an earlier peer or another download left.
     own_files = _resolved_rows(download_root, used)
     required = _required_tracks(candidate)
+    # Canonical MusicBrainz tags before the import: the library album is named
+    # after the ``album`` tag and the import's artist comes from ``albumartist``,
+    # so the peer's "Title (96khz 24bit Vinyl)" never reaches the library.
+    tagged = write_canonical_album_tags(
+        [Path(row["localPath"]) for row in own_files],
+        album=album,
+        albumartist=artist,
+        release_group_mbid=str(params.get("release_group_mbid") or ""),
+        artist_mbid=str(params.get("artist_mbid") or ""),
+    )
+    if tagged:
+        emit_task_event(
+            task_id,
+            "info",
+            {"message": f"Wrote MusicBrainz album tags to {tagged} file(s)"},
+        )
     moved_info = _move_soulseek_completed_files(
         config,
         artist,

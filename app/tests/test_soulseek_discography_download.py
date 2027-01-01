@@ -2176,3 +2176,220 @@ def test_exception_during_import_does_not_delete_the_downloads(env, monkeypatch)
 
     # The import phase owns the files: abort leaves them for a retry.
     assert (env.downloads_root / "@@u1" / "Album" / "01.flac").exists()
+
+
+# --- canonical MusicBrainz tags ----------------------------------------------------
+
+# Captured at import time: the ``env`` fixture replaces it with a fake.
+from crate.library_sync import LibrarySync as _RealLibrarySync  # noqa: E402
+
+PEER_ALBUM = "Born Villain (96khz 24bit Vinyl)"
+RG_MBID = "9ee4d8d0-3a0e-4f4e-9f0e-1b1d2c3a4b5c"
+ARTIST_MBID = "8e494408-8620-4c6a-82c2-c2ca4a1e4f12"
+
+
+def _flac(path: Path, **tags) -> Path:
+    from mutagen.flac import FLAC
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = (
+        (4096).to_bytes(2, "big") * 2
+        + bytes(6)
+        + ((44100 << 44) | (1 << 41) | (15 << 36) | 44100).to_bytes(8, "big")
+        + bytes(16)
+    )
+    path.write_bytes(b"fLaC" + bytes([128]) + len(stream).to_bytes(3, "big") + stream)
+    audio = FLAC(path)
+    for name, value in tags.items():
+        audio[name] = [value]
+    audio.save()
+    return path
+
+
+def _tags(path: Path) -> dict:
+    from mutagen.flac import FLAC
+
+    return {key: values[0] for key, values in FLAC(path).tags.items()}
+
+
+def test_canonical_tags_replace_album_identity_and_keep_track_tags(tmp_path):
+    path = _flac(
+        tmp_path / "01.flac",
+        album=PEER_ALBUM,
+        albumartist="marilyn manson",
+        artist="Marilyn Manson feat. Someone",
+        title="Hey, Cruel World...",
+        tracknumber="1",
+    )
+    cover = tmp_path / "cover.jpg"
+    cover.write_bytes(b"jpeg")
+
+    written = mod.write_canonical_album_tags(
+        [path, cover],
+        album="Born Villain",
+        albumartist="Marilyn Manson",
+        release_group_mbid=RG_MBID,
+        artist_mbid=ARTIST_MBID,
+    )
+
+    assert written == 1
+    assert cover.read_bytes() == b"jpeg"
+    tags = _tags(path)
+    assert tags["album"] == "Born Villain"
+    assert tags["albumartist"] == "Marilyn Manson"
+    assert tags["musicbrainz_releasegroupid"] == RG_MBID
+    assert tags["musicbrainz_albumartistid"] == ARTIST_MBID
+    # Track-level tags are untouched.
+    assert tags["title"] == "Hey, Cruel World..."
+    assert tags["tracknumber"] == "1"
+    assert tags["artist"] == "Marilyn Manson feat. Someone"
+    # Read back the way the library scan reads them.
+    from crate.audio import read_tags
+
+    assert read_tags(path)["album"] == "Born Villain"
+
+
+def test_canonical_tags_skip_empty_ids_and_never_raise(tmp_path):
+    path = _flac(tmp_path / "01.flac", album=PEER_ALBUM)
+    broken = tmp_path / "02.flac"
+    broken.write_bytes(b"not audio")
+
+    written = mod.write_canonical_album_tags(
+        [path, broken, tmp_path / "missing.flac"],
+        album="Born Villain",
+        albumartist="Marilyn Manson",
+    )
+
+    assert written == 1
+    tags = _tags(path)
+    assert tags["album"] == "Born Villain"
+    assert "musicbrainz_releasegroupid" not in tags
+    assert "musicbrainz_albumartistid" not in tags
+
+
+def _peer_album_download(env, monkeypatch):
+    """A complete two-track album whose files carry the peer's own album tag."""
+    _real_move_unmanaged(env, monkeypatch)
+    env.materialize = False
+    folder = env.downloads_root / "Born Villain (96khz 24bit Vinyl)"
+    names = ["01.flac", "02.flac"]
+
+    def on_download():
+        for index, name in enumerate(names, start=1):
+            _flac(
+                folder / name,
+                album=PEER_ALBUM,
+                albumartist="marilyn manson",
+                artist="Marilyn Manson",
+                title=f"Track {index}",
+                tracknumber=str(index),
+            )
+
+    env.on_download = on_download
+    cand = _candidate("u1", names, folder="Born Villain (96khz 24bit Vinyl)")
+    env.listing = lambda: [
+        _row(n, DONE, folder="Born Villain (96khz 24bit Vinyl)") for n in names
+    ]
+    params = _params(
+        [cand],
+        artist="Marilyn Manson",
+        album="Born Villain",
+        release_group_mbid=RG_MBID,
+        artist_mbid=ARTIST_MBID,
+    )
+    return params
+
+
+def test_batch_import_writes_canonical_musicbrainz_tags(env, monkeypatch):
+    params = _peer_album_download(env, monkeypatch)
+
+    result = mod.handle_discography_soulseek_download("t1", params, env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    album_dir = Path(env.config["library_path"]) / "Marilyn Manson" / "Born Villain"
+    installed = sorted(album_dir.glob("*.flac"))
+    assert len(installed) == 2
+    for index, path in enumerate(installed, start=1):
+        tags = _tags(path)
+        assert tags["album"] == "Born Villain"
+        assert tags["albumartist"] == "Marilyn Manson"
+        assert tags["musicbrainz_releasegroupid"] == RG_MBID
+        assert tags["musicbrainz_albumartistid"] == ARTIST_MBID
+        assert tags["title"] == f"Track {index}"
+        assert tags["tracknumber"] == str(index)
+    # The import took its artist from the canonical albumartist tag.
+    assert result["artist"] == "Marilyn Manson"
+    assert env.synced == [(str(album_dir), "Marilyn Manson")]
+
+
+def test_batch_import_library_album_is_named_after_the_musicbrainz_title(
+    env, monkeypatch
+):
+    from crate import library_sync
+
+    params = _peer_album_download(env, monkeypatch)
+    upserts: list[dict] = []
+
+    def upsert(*, artist_payload, album_payload, track_payloads, **_kw):
+        upserts.append(album_payload)
+        return (
+            artist_payload["name"],
+            1,
+            "album-uid",
+            {t["path"] for t in track_payloads},
+        )
+
+    # The real scanner, with its database edges faked.
+    monkeypatch.setattr(library_sync, "LibrarySync", _RealLibrarySync)
+    monkeypatch.setattr(library_sync, "get_library_artist", lambda *a, **k: None)
+    monkeypatch.setattr(library_sync, "upsert_scanned_album", upsert)
+    monkeypatch.setattr(library_sync, "get_album_id_by_path", lambda *_a, **_k: None)
+    monkeypatch.setattr(library_sync, "get_tracks_by_album_id", lambda *_a, **_k: {})
+    monkeypatch.setattr(library_sync, "delete_track_by_path", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        library_sync, "queue_artwork_materialization", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        _RealLibrarySync,
+        "_refresh_artist_summary_unlocked",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        "crate.native_scan.maybe_prepare_native_album_payload", lambda *a, **k: None
+    )
+
+    mod.handle_discography_soulseek_download("t1", params, env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    (album_payload,) = upserts
+    assert album_payload["name"] == "Born Villain"
+    assert album_payload["tag_album"] == "Born Villain"
+
+
+def test_manual_import_keeps_the_peer_tags(env, monkeypatch):
+    # The shared import (manual downloads) never rewrites tags: only batch mode
+    # writes the canonical ones, before calling it.
+    _real_move_unmanaged(env, monkeypatch)
+    from crate.worker_handlers import acquisition
+
+    source = _flac(
+        env.downloads_root / "Born Villain (96khz 24bit Vinyl)" / "01.flac",
+        album=PEER_ALBUM,
+        albumartist="marilyn manson",
+        title="Track 1",
+    )
+    calls: list = []
+    monkeypatch.setattr(
+        mod, "write_canonical_album_tags", lambda *a, **k: calls.append(a) or 0
+    )
+    row = _download("01.flac", DONE, folder="Born Villain (96khz 24bit Vinyl)")
+
+    moved = acquisition._move_soulseek_completed_files(
+        env.config, "Marilyn Manson", "Born Villain", [row]
+    )
+
+    assert not source.exists()
+    (installed,) = moved["installed_audio"]
+    assert _tags(Path(installed))["album"] == PEER_ALBUM
+    assert "musicbrainz_releasegroupid" not in _tags(Path(installed))
+    assert calls == []
