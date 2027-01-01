@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -288,7 +289,10 @@ def poll_candidate_transfer(
             key = _transfer_key(download)
             seen.add(key)
             current = _bytes(download)
-            if key in last_bytes and current > last_bytes[key]:
+            # Queued files report handshake bytes (~28 KB); they are not
+            # progress, so the 300 s queue rule governs them, not the stall one.
+            queued = "Queued" in _state(download)
+            if key in last_bytes and current > last_bytes[key] and not queued:
                 progressed = True
                 started_keys.add(key)
             last_bytes[key] = current
@@ -330,10 +334,10 @@ def poll_candidate_transfer(
         dead = {_transfer_key(d) for d in failed} | {
             key for key, polls in missing_for.items() if polls >= VANISHED_POLLS
         }
-        # Only a failure triggers it: a folder with fewer files than required
-        # from the start (``cannot_complete``) still downloads in full and is
-        # set aside.
-        if dead and len(audio_keys - dead) < need:
+        # Only a failure triggers it, and never for a folder with fewer files
+        # than required from the start (``cannot_complete``): that one still
+        # downloads in full and is set aside.
+        if dead and len(audio_keys) >= need and len(audio_keys - dead) < need:
             return _with_started(
                 CandidateOutcome("impossible", completed, failed, active), started_keys
             )
@@ -890,7 +894,7 @@ def _stash_collisions(
             targets.update(_strict_paths(download_root, download))
         for path in sorted(owned & targets):
             stash_dir.mkdir(parents=True, exist_ok=True)
-            dest = stash_dir / f"{len(best.stashed)}_{path.name}"
+            dest = stash_dir / f"{uuid.uuid4().hex[:12]}_{path.name}"
             os.replace(path, dest)
             best.stashed.append((path, dest))
     except Exception:
@@ -901,29 +905,34 @@ def _restore_stash(download_root: Path, attempt: _Attempt | None) -> None:
     """Put stashed files back where they were; never raises."""
     if attempt is None:
         return
+    moved = [stashed for _original, stashed in attempt.stashed]
+    remaining: list[tuple[Path, Path]] = []
     for original, stashed in attempt.stashed:
         try:
             if original.exists():
                 log.warning("Cannot restore %s: the path is taken", original)
+                remaining.append((original, stashed))  # never forget a file
                 continue
             original.parent.mkdir(parents=True, exist_ok=True)
             os.replace(stashed, original)
         except Exception:
             log.warning("Could not restore %s", original, exc_info=True)
-    attempt.stashed = []
-    _prune_stash_dirs(download_root)
+            remaining.append((original, stashed))
+    attempt.stashed = remaining
+    _prune_stash_dirs(download_root, moved)
 
 
 def _drop_stash(download_root: Path, attempt: _Attempt) -> int:
     deleted = 0
-    for _original, stashed in attempt.stashed:
+    moved = [stashed for _original, stashed in attempt.stashed]
+    for stashed in moved:
         try:
             stashed.unlink(missing_ok=True)
             deleted += 1
         except Exception:
             log.warning("Could not delete %s", stashed, exc_info=True)
     attempt.stashed = []
-    _prune_stash_dirs(download_root)
+    _prune_stash_dirs(download_root, moved)
     return deleted
 
 
@@ -931,19 +940,17 @@ def _stash_root(download_root: Path) -> Path:
     return download_root / _DISCOGRAPHY_FAILED_DIR / ".stash"
 
 
-def _prune_stash_dirs(download_root: Path) -> None:
-    stash = _stash_root(download_root)
-    if not stash.is_dir():
-        return
-    for directory in sorted(stash.rglob("*"), reverse=True):
-        try:
-            directory.rmdir()
-        except OSError:
-            pass
-    try:
-        stash.rmdir()
-    except OSError:
-        pass
+def _prune_stash_dirs(download_root: Path, stashed: list[Path]) -> None:
+    """Remove this item's emptied stash directories, never another item's."""
+    stop = download_root / _DISCOGRAPHY_FAILED_DIR
+    for directory in {path.parent for path in stashed}:
+        current = directory
+        while current != stop and stop in current.parents:
+            try:
+                current.rmdir()  # only succeeds when empty
+            except OSError:
+                break
+            current = current.parent
 
 
 def _discard_attempt(
@@ -1468,12 +1475,18 @@ def _try_candidates(
         attempt.completed = completed
 
         reason = outcome.reason
+        done_keys = {_transfer_key(d) for d in completed}
         if attempt.audio_done() >= required:
             # Pre-move gate: every required file must be located strictly
             # before anything is moved.
             if _count_on_disk_audio(download_root, completed, attempt) >= required:
                 state.used = attempt
                 run.attempt = None
+                # Leftover transfers (extra tracks, alternates still running)
+                # would land later as orphans: cancel and remove them.
+                _release_transfers(
+                    [d for d in attempt.downloads if _transfer_key(d) not in done_keys]
+                )
                 return "used"
             emit_task_event(
                 task_id,

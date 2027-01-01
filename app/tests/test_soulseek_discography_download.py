@@ -2414,10 +2414,6 @@ def test_manual_import_keeps_the_peer_tags(env, monkeypatch):
         albumartist="marilyn manson",
         title="Track 1",
     )
-    calls: list = []
-    monkeypatch.setattr(
-        mod, "write_canonical_album_tags", lambda *a, **k: calls.append(a) or 0
-    )
     row = _download("01.flac", DONE, folder="Born Villain (96khz 24bit Vinyl)")
 
     moved = acquisition._move_soulseek_completed_files(
@@ -2428,7 +2424,6 @@ def test_manual_import_keeps_the_peer_tags(env, monkeypatch):
     (installed,) = moved["installed_audio"]
     assert _tags(Path(installed))["album"] == PEER_ALBUM
     assert "musicbrainz_releasegroupid" not in _tags(Path(installed))
-    assert calls == []
 
 
 # --- concurrent downloads sharing a folder/file name ------------------------------
@@ -2690,3 +2685,92 @@ def test_mp4_release_ids_are_registered_as_picard_freeform_atoms():
 
     for key in ("musicbrainz_releasegroupid", "musicbrainz_releasetrackid"):
         assert key in EasyMP4Tags.Get
+
+
+# --- review follow-ups ------------------------------------------------------------
+
+
+def test_handshake_bytes_on_a_queued_file_are_not_progress(env):
+    # 0 bytes at first sight, then the ~28 KB slskd reports once queued remotely.
+    polls = _polled(
+        env,
+        lambda n: [_row("01.flac", QUEUED, nbytes=0 if n == 1 else HANDSHAKE)],
+    )
+
+    outcome = _poll([_file("01.flac")])
+
+    assert outcome.reason == "queued_timeout"
+    assert polls["n"] * 5 == 300
+
+
+def test_used_attempt_leftover_transfers_are_cancelled(env):
+    # Three files, two required: the album is complete while 03 is stuck.
+    cand = _candidate("u1", ["01.flac", "02.flac", "03.flac"], expected=2)
+    env.listing = lambda: [
+        _row("01.flac", DONE),
+        _row("02.flac", DONE),
+        _row("03.flac", RUNNING, nbytes=HANDSHAKE),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    assert [r["id"] for r in env.cancelled_transfers] == ["u1-Album-03.flac"]
+
+
+def test_cannot_complete_folder_is_not_left_on_its_first_failure(env):
+    # 2 audio files, 3 required: it downloads in full and is set aside.
+    cand = _candidate("u1", ["01.flac", "02.flac"], expected=3)
+    polls = _polled(
+        env,
+        lambda n: [
+            _row("01.flac", ERR),
+            _row("02.flac", DONE if n >= 3 else RUNNING, nbytes=HANDSHAKE + n),
+        ],
+    )
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert polls["n"] >= 3  # waited for 02 instead of giving up on poll 1
+    assert result["status"] == "failed"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert [p.name for p in target.iterdir()] == ["02.flac"]
+
+
+def test_stash_cleanup_leaves_other_items_stash_directories(env):
+    album = _shared_folder_env(env)
+    other_item = env.downloads_root / "_discography_failed" / ".stash" / "b1" / "99"
+    other_item.mkdir(parents=True)
+    c1 = _candidate("u1", ["01.flac", "02.flac"])
+    c2 = _candidate("u2", ["01.flac", "02.flac"])
+
+    def on_download():
+        user = env.download_calls[-1][0]
+        _write(album / "01.flac", user.encode())
+
+    env.on_download = on_download
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1"),
+        _row("02.flac", ERR, "u1"),
+        _row("01.flac", DONE, "u2"),
+        _row("02.flac", QUEUED, "u2", nbytes=HANDSHAKE),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert other_item.is_dir()
+    assert not (other_item.parent / "7").exists()
+
+
+def test_restore_never_forgets_a_stashed_file_whose_path_is_taken(tmp_path):
+    root = tmp_path / "dl"
+    original = _write(root / "Album" / "01.flac", b"someone else")
+    stashed = _write(root / "_discography_failed" / ".stash" / "b1" / "7" / "x_01.flac")
+    attempt = mod._Attempt({"username": "u1"})
+    attempt.stashed = [(original, stashed)]
+
+    mod._restore_stash(root, attempt)
+
+    assert attempt.stashed == [(original, stashed)]
+    assert stashed.exists()
+    assert original.read_bytes() == b"someone else"
