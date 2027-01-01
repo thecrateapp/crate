@@ -1,6 +1,13 @@
 import type { InfoBadgeTone } from "@crate/ui/primitives/InfoBadge";
 
-import type { BatchStatus, ItemStatus } from "./discographyTypes";
+import type {
+  BatchStatus,
+  DiscographyAbandonedPeer,
+  DiscographyDownloadStatus,
+  DiscographyFileState,
+  DiscographyItem,
+  ItemStatus,
+} from "./discographyTypes";
 
 export const DISCOGRAPHY_ITEM_STATUS: Record<
   ItemStatus,
@@ -11,9 +18,9 @@ export const DISCOGRAPHY_ITEM_STATUS: Record<
   found: { label: "Found", tone: "success" },
   doubtful: { label: "Doubtful", tone: "warning" },
   not_found: { label: "Not found", tone: "neutral" },
-  queued: { label: "Queued", tone: "info" },
+  queued: { label: "Queued", tone: "neutral" },
   downloading: { label: "Downloading", tone: "info" },
-  completed: { label: "Downloaded", tone: "success" },
+  completed: { label: "Completed", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
   skipped: { label: "Skipped", tone: "neutral" },
 };
@@ -123,3 +130,76 @@ export function itemStatusInfo(status: string): {
     )[status] ?? { label: status || "Unknown", tone: UNKNOWN_STATUS_TONE }
   );
 }
+
+/** The worker's status of an item's download, if it reported one. */
+export function downloadStatusOf(
+  item: DiscographyItem,
+): DiscographyDownloadStatus | null {
+  const status = item.result?.download_status;
+  return status && typeof status === "object"
+    ? (status as DiscographyDownloadStatus)
+    : null;
+}
+
+/**
+ * Peers the item's download abandoned: reported live while it downloads, and
+ * kept in the final result once it finishes.
+ */
+export function abandonedPeersOf(
+  item: DiscographyItem,
+): DiscographyAbandonedPeer[] {
+  const live = downloadStatusOf(item)?.abandoned;
+  const kept = item.result?.abandoned;
+  const peers = live ?? (Array.isArray(kept) ? kept : []);
+  return peers.filter(
+    (peer): peer is DiscographyAbandonedPeer =>
+      typeof peer === "object" && peer !== null && "username" in peer,
+  );
+}
+
+/** Accessible name of an album row's disclosure button. */
+export function disclosureLabel(open: boolean, title: string): string {
+  return `${open ? "Hide" : "Show"} details for ${title}`;
+}
+
+/** "Peer 2 of 4" for the peer being tried, or null when unknown. */
+export function peerPosition(
+  status: { attempt?: number | null; attempts?: number | null } | null,
+): string | null {
+  if (!status?.attempt || !status.attempts) return null;
+  return `Peer ${status.attempt} of ${status.attempts}`;
+}
+
+const ABANDON_REASON_LABEL: Record<string, string> = {
+  stalled: "Stalled",
+  impossible: "Cannot complete",
+  queued_timeout: "Queued too long",
+  mostly_failed: "Most files failed",
+  partial: "Incomplete",
+  vanished: "Files vanished",
+  timeout: "Timed out",
+  rejected: "Rejected",
+  missing_on_disk: "Missing on disk",
+};
+
+export function abandonReasonLabel(reason: string): string {
+  return ABANDON_REASON_LABEL[reason] ?? (reason || "Unknown");
+}
+
+export const FILE_STATE_INFO: Record<
+  DiscographyFileState,
+  { label: string; tone: InfoBadgeTone }
+> = {
+  completed: { label: "Completed", tone: "success" },
+  downloading: { label: "Downloading", tone: "info" },
+  queued: { label: "Queued", tone: "neutral" },
+  pending: { label: "Pending", tone: "neutral" },
+  failed: { label: "Failed", tone: "danger" },
+};
+
+// slskd may be down, slow past the timeout or send an unreadable payload: the
+// copy states what the admin loses, not a cause the API cannot tell apart.
+export const SLSKD_DOWN_COPY =
+  "Live Soulseek progress is unavailable. Showing album status only.";
+
+export const SLSKD_DOWN_DETAIL_COPY = "Live file progress is unavailable.";

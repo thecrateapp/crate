@@ -13,6 +13,7 @@ HTTP_ROUTES = frozenset(
         "/api/acquisition/discography/:param",
         "/api/acquisition/discography/:param/cancel",
         "/api/acquisition/discography/:param/download",
+        "/api/acquisition/discography/:param/items/:param/transfers",
         "/api/acquisition/discography/:param/resume",
         "/api/acquisition/discography/artists/:param/mbid",
         "/api/acquisition/download",

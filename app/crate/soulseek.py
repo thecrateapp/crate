@@ -19,14 +19,16 @@ def _api_key() -> str | None:
     return get_setting("slskd_api_key", os.environ.get("SLSKD_API_KEY", ""))
 
 
-def _get(endpoint: str, params: dict | None = None) -> dict | list | None:
+def _get(
+    endpoint: str, params: dict | None = None, *, timeout: float = 10
+) -> dict | list | None:
     url = f"{_base_url()}/api/v0/{endpoint}"
     headers = {}
     key = _api_key()
     if key:
         headers["X-API-Key"] = key
     try:
-        resp = requests.get(url, params=params, headers=headers, timeout=10)
+        resp = requests.get(url, params=params, headers=headers, timeout=timeout)
         resp.raise_for_status()
         return resp.json()
     except Exception as e:
@@ -281,7 +283,23 @@ def cancel_downloads(downloads: list[dict]) -> int:
 
 def get_downloads() -> list[dict]:
     """Get all current downloads, deduplicated by filename (keeps latest state)."""
-    data = _get("transfers/downloads") or []
+    data = _get("transfers/downloads")
+    return _parse_downloads(data if isinstance(data, list) else [])
+
+
+def fetch_downloads(*, timeout: float = 10) -> list[dict] | None:
+    """Like ``get_downloads``, but ``None`` when slskd could not be read.
+
+    ``get_downloads`` returns an empty list on failure, so callers that must
+    tell "slskd is down" from "nothing is downloading" use this instead.
+    """
+    data = _get("transfers/downloads", timeout=timeout)
+    if not isinstance(data, list):
+        return None
+    return _parse_downloads(data)
+
+
+def _parse_downloads(data: list) -> list[dict]:
     # Collect all, then dedupe by fullPath (retries create duplicates)
     by_path: dict[str, dict] = {}
     for user_group in data:

@@ -134,6 +134,7 @@ def build_soulseek_discography_download_params(
                 candidate.get("file_count") or len(candidate.get("files") or [])
             ),
             "expected_track_count": int(candidate.get("expected_track_count") or 0),
+            "quality": str(candidate.get("quality") or ""),
         }
         for candidate in ordered
     ]

@@ -118,6 +118,8 @@ const supportingScope = [
   "app/ui/src/components/backups/SnapshotsTab.tsx",
   "app/ui/src/components/backups/BackupsPolicies.tsx",
   "app/ui/src/components/backups/BackupsRuns.tsx",
+  // Soulseek discography batch (Diego, 2027-01-01): row disclosure chevron.
+  "app/ui/src/components/acquisition/discography/DiscographyDownloadList.tsx",
 ];
 const scope = ["Sidebar", "CommandPalette", "Shell", "SearchBar"]
   .map((name) => `app/ui/src/components/layout/${name}.tsx`)
@@ -1418,6 +1420,12 @@ const approvedUx = new Map([
   ["backup-ui:backup-kind-volume", ["@crate/ui/icons", "SsdRound"]],
   ["backup-ui:backups-copy", ["@crate/ui/icons", "Copy"]],
   // End of Backups (BK5) glyph sites.
+  // Soulseek discography batch (Diego, 2027-01-01): one disclosure chevron per
+  // album row, rotated while expanded.
+  [
+    "DiscographyDownloadList:discography-row-disclosure",
+    ["@crate/ui/icons", "ChevronRight"],
+  ],
   ["Errors:header-refresh", ["@crate/ui/icons", "RefreshCw"]],
   ["ListPagination:pagination-previous", ["lucide-react", "ChevronLeft"]],
   ["ListPagination:pagination-next", ["lucide-react", "ChevronRight"]],

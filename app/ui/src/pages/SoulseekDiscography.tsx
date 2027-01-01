@@ -4,14 +4,15 @@ import { toast } from "sonner";
 
 import { OpsPageHero } from "@/components/admin/ops-surfaces";
 import { DiscographyBatchReview } from "@/components/acquisition/discography/DiscographyBatchReview";
+import { DiscographyBatchSummary } from "@/components/acquisition/discography/DiscographyBatchSummary";
+import { DiscographyDownloadList } from "@/components/acquisition/discography/DiscographyDownloadList";
 import { DiscographySelectionList } from "@/components/acquisition/discography/DiscographySelectionList";
 import {
   BATCH_STATUS_LABEL,
   isActiveBatchStatus,
-  isDownloadSettled,
-  isSearchSettled,
   MB_OUTAGE_COPY,
   parseApiError,
+  SLSKD_DOWN_COPY,
 } from "@/components/acquisition/discography/discographyStatus";
 import type {
   DiscographyBatch,
@@ -31,7 +32,6 @@ import { LoadingState } from "@crate/ui/domain/states/LoadingState";
 import { ActionGroup } from "@crate/ui/primitives/ActionGroup";
 import { ErrorState } from "@crate/ui/primitives/ErrorState";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
-import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
 import { Button } from "@crate/ui/shadcn/button";
 
 const DISCOGRAPHY_API = "/api/acquisition/discography";
@@ -400,27 +400,6 @@ function BatchScreen({ batchId }: { batchId: string }) {
     }
   }
 
-  const downloads = items.filter((item) =>
-    ["queued", "downloading", "completed", "failed"].includes(item.status),
-  );
-  const progress =
-    batch.status === "searching"
-      ? {
-          label: "Search progress",
-          done: items.filter((item) => isSearchSettled(item.status)).length,
-          total: items.length,
-          noun: "searched",
-        }
-      : batch.status === "downloading"
-        ? {
-            label: "Download progress",
-            done: downloads.filter((item) => isDownloadSettled(item.status))
-              .length,
-            total: downloads.length,
-            noun: "finished",
-          }
-        : null;
-
   return (
     <div className="space-y-6">
       <BackLink />
@@ -451,28 +430,28 @@ function BatchScreen({ batchId }: { batchId: string }) {
       {batch.error ? (
         <p className="m-0 text-sm text-state-warning-text">{batch.error}</p>
       ) : null}
-      {progress && progress.total > 0 ? (
-        <div className="space-y-2">
-          <MonoLabel as="p">{`${progress.done} of ${progress.total} albums ${progress.noun}`}</MonoLabel>
-          <ProgressHairline
-            label={progress.label}
-            value={progress.done / progress.total}
-            valueText={`${progress.done} of ${progress.total} albums ${progress.noun}`}
-          />
-        </div>
+      <DiscographyBatchSummary status={batch.status} items={items} />
+      {batch.slskd_available === false ? (
+        <p role="status" className="m-0 text-sm text-state-warning-text">
+          {SLSKD_DOWN_COPY}
+        </p>
       ) : null}
-      <DiscographyBatchReview
-        items={items}
-        interactive={batch.status === "review"}
-        isChecked={isChecked}
-        candidateIndex={candidateIndex}
-        onToggle={(item, value) =>
-          setChecked((prev) => ({ ...prev, [item.id]: value }))
-        }
-        onCandidate={(item, index) =>
-          setPicked((prev) => ({ ...prev, [item.id]: index }))
-        }
-      />
+      {batch.status === "review" ? (
+        <DiscographyBatchReview
+          items={items}
+          interactive
+          isChecked={isChecked}
+          candidateIndex={candidateIndex}
+          onToggle={(item, value) =>
+            setChecked((prev) => ({ ...prev, [item.id]: value }))
+          }
+          onCandidate={(item, index) =>
+            setPicked((prev) => ({ ...prev, [item.id]: index }))
+          }
+        />
+      ) : (
+        <DiscographyDownloadList batchId={batchId} items={items} />
+      )}
       {active || batch.status === "review" ? (
         <ActionGroup label="Batch actions">
           {batch.status === "review" ? (
