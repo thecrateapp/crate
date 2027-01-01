@@ -418,16 +418,22 @@ mejor intento que ocupan sus rutas se apartan temporalmente a
 `_discography_failed/.stash/<lote>/<disco>/` y se devuelven a su sitio si el
 candidato falla sin superarlo; se borran si lo supera. La importación recibe la
 ruta local resuelta de cada fichero (`localPath`); las descargas manuales no la
-usan y siguen igual.
+usan y siguen igual. Los parciales de la carpeta `incomplete/` de slskd bajo
+`downloads_path` nunca cuentan como descarga terminada, y si slskd deja de listar
+las transferencias solo cuenta un fichero con el tamaño exacto esperado.
 
 **Limpieza al abandonar.** Cada candidato abandonado (también al cancelar o ante
 una salida inesperada, como una excepción o el límite de tiempo, mientras se
 prueban candidatos) cancela sus transferencias en slskd y las quita de su lista
 (`DELETE transfers/downloads/<usuario>/<id>?remove=true`, también para las ya
 terminadas), y borra del disco sus propios ficheros completos y parciales bajo
-`downloads_path`: solo los que casan de forma estricta con sus rutas remotas y
-no estaban antes de encolarlos, nunca lo apartado en `_discography_failed/`. Si no
-se pudo anotar el disco, no se borra nada. La excepción es el mejor intento hasta
+`downloads_path`. Un fichero solo es del intento si casa de forma estricta con la
+ruta remota de una transferencia suya que llegó a mover datos (un fichero en cola
+no tiene fichero), no estaba antes de encolarla, no lo reclama otra transferencia
+que slskd liste en la misma `<carpeta>/<fichero>` (otra descarga concurrente) y no
+supera el tamaño de la transferencia. Nunca se toca lo apartado en
+`_discography_failed/`. Si no se pudo anotar el disco o slskd no responde, no se
+borra nada. La excepción es el mejor intento hasta
 el momento: sus ficheros se conservan hasta que otro intento lo supera y, si el
 disco acaba incompleto, se apartan como siempre. Durante la importación o el
 apartado no se borra nada. Un fallo de limpieza se registra en el log y nunca
@@ -438,8 +444,14 @@ escribe en los ficheros de audio descargados la identidad de MusicBrainz del
 disco: `album` (título del grupo de publicación del disco), `albumartist` (nombre
 del artista del lote), `musicbrainz_releasegroupid` y `musicbrainz_albumartistid`,
 con la interfaz «easy» de mutagen (las mismas claves que escriben el emparejador y
-el enriquecimiento; en MP4, el átomo libre «MusicBrainz Release Group Id» como
-Picard). Los títulos, números de pista y demás etiquetas no se tocan. Como el
+el enriquecimiento; en MP4, los átomos libres de Picard). Además borra los ids de
+release del par (`musicbrainz_albumid`, `musicbrainz_releasetrackid`): el escaneo
+guarda el id de release y el enriquecimiento deriva de él el grupo, así que un
+release de otro grupo desharía la identidad. Se conservan `musicbrainz_trackid`,
+los ids de artista, los títulos, los números de pista y demás etiquetas. En WAV,
+AIFF y WMA mutagen no ofrece la interfaz «easy»: no se escribe nada (se registra
+un aviso) y el nombre del álbum sale de las etiquetas que traiga el par o, si no
+hay, de la carpeta canónica. Como el
 escaneo nombra el álbum de la biblioteca con la etiqueta `album` y la
 importación toma el artista de `albumartist`, el disco entra como «Born Villain»
 y no con la etiqueta del par («Born Villain (96khz 24bit Vinyl)»). Los ids viajan
