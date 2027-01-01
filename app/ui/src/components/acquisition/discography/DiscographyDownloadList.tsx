@@ -18,6 +18,7 @@ import {
   formatCandidate,
   itemStatusInfo,
   peerPosition,
+  SLSKD_DOWN_DETAIL_COPY,
 } from "./discographyStatus";
 import type {
   DiscographyAbandonedPeer,
@@ -247,7 +248,7 @@ function TransferDetail({
       )}
       {data.slskd_available === false ? (
         <p role="status" className="m-0 text-xs text-state-warning-text">
-          Soulseek is not responding. File progress is unavailable.
+          {SLSKD_DOWN_DETAIL_COPY}
         </p>
       ) : null}
       {data.files.length > 0 ? (

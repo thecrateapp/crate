@@ -18,9 +18,9 @@ export const DISCOGRAPHY_ITEM_STATUS: Record<
   found: { label: "Found", tone: "success" },
   doubtful: { label: "Doubtful", tone: "warning" },
   not_found: { label: "Not found", tone: "neutral" },
-  queued: { label: "Queued", tone: "info" },
+  queued: { label: "Queued", tone: "neutral" },
   downloading: { label: "Downloading", tone: "info" },
-  completed: { label: "Downloaded", tone: "success" },
+  completed: { label: "Completed", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
   skipped: { label: "Skipped", tone: "neutral" },
 };
@@ -197,5 +197,9 @@ export const FILE_STATE_INFO: Record<
   failed: { label: "Failed", tone: "danger" },
 };
 
+// slskd may be down, slow past the timeout or send an unreadable payload: the
+// copy states what the admin loses, not a cause the API cannot tell apart.
 export const SLSKD_DOWN_COPY =
-  "Soulseek is not responding. Showing album status only.";
+  "Live Soulseek progress is unavailable. Showing album status only.";
+
+export const SLSKD_DOWN_DETAIL_COPY = "Live file progress is unavailable.";

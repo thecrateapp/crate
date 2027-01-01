@@ -1,11 +1,15 @@
 import { useId } from "react";
 
 import { OpsSurface } from "@/components/admin/ops-surfaces";
-import { cn } from "@/lib/utils";
+import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
 import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
 
-import { isDownloadSettled, isSearchSettled } from "./discographyStatus";
+import {
+  isDownloadSettled,
+  isSearchSettled,
+  itemStatusInfo,
+} from "./discographyStatus";
 import type {
   BatchStatus,
   DiscographyItem,
@@ -19,13 +23,14 @@ const DOWNLOAD_STATUSES: ReadonlySet<string> = new Set([
   "failed",
 ]);
 
-const DOWNLOAD_TOTALS: { status: ItemStatus; label: string; warn?: boolean }[] =
-  [
-    { status: "completed", label: "Completed" },
-    { status: "downloading", label: "Downloading" },
-    { status: "queued", label: "Queued" },
-    { status: "failed", label: "Failed", warn: true },
-  ];
+// Labels and tones come from the item status map, so the totals read the
+// same as the album badges below them.
+const DOWNLOAD_TOTALS: { status: ItemStatus; flag?: boolean }[] = [
+  { status: "completed" },
+  { status: "downloading" },
+  { status: "queued" },
+  { status: "failed", flag: true },
+];
 
 /**
  * Batch progress: counter, bar and per-status totals, in the summary card
@@ -58,6 +63,7 @@ export function DiscographyBatchSummary({
             noun: "finished",
             totals: DOWNLOAD_TOTALS.map((total) => ({
               ...total,
+              ...itemStatusInfo(total.status),
               value: downloads.filter((item) => item.status === total.status)
                 .length,
             })),
@@ -91,15 +97,14 @@ export function DiscographyBatchSummary({
               className="crate-form-field border-t border-border-quiet pt-2"
             >
               <MonoLabel as="dt">{total.label}</MonoLabel>
-              <dd
-                className={cn(
-                  "m-0 font-mono text-base font-normal leading-tight tabular-nums",
-                  total.warn && total.value > 0
-                    ? "text-state-warning-text"
-                    : "text-text-primary",
+              <dd className="m-0 font-mono text-base font-normal leading-tight tabular-nums text-text-primary">
+                {total.flag && total.value > 0 ? (
+                  <InfoBadge tone={total.tone} variant="counter">
+                    {total.value}
+                  </InfoBadge>
+                ) : (
+                  total.value
                 )}
-              >
-                {total.value}
               </dd>
             </div>
           ))}

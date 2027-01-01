@@ -784,7 +784,7 @@ describe("SoulseekDiscography batch", () => {
     renderPage(BATCH_ROUTE);
     await screen.findByText("Daydream Nation");
     const rows: [string, string][] = [
-      ["Daydream Nation", "Downloaded"],
+      ["Daydream Nation", "Completed"],
       ["Washing Machine", "Downloading"],
       ["Murray Street", "Queued"],
       ["Goo", "Failed"],
@@ -1229,7 +1229,7 @@ describe("SoulseekDiscography downloads", () => {
     const row = (await screen.findByText("Goo")).closest("li")!;
     expect(
       screen.getByText(
-        "Soulseek is not responding. Showing album status only.",
+        "Live Soulseek progress is unavailable. Showing album status only.",
       ),
     ).toBeInTheDocument();
     expect(within(row).getByText("Downloading")).toBeInTheDocument();
@@ -1238,9 +1238,7 @@ describe("SoulseekDiscography downloads", () => {
 
     await user.click(within(row).getByRole("button", { name: /Show details/ }));
     expect(
-      await within(row).findByText(
-        "Soulseek is not responding. File progress is unavailable.",
-      ),
+      await within(row).findByText("Live file progress is unavailable."),
     ).toBeInTheDocument();
     expect(
       within(row).queryByRole("list", { name: "Files" }),
@@ -1291,6 +1289,101 @@ describe("SoulseekDiscography downloads", () => {
     expect(
       apiMock.mock.calls.some(([url]) => String(url).includes("/transfers")),
     ).toBe(false);
+  });
+
+  it("refreshes an expanded row's transfers every 5 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({
+        advanceTimers: vi.advanceTimersByTime.bind(vi),
+      });
+      routeLive();
+      renderPage(BATCH_ROUTE);
+      const row = (await screen.findByText("Goo")).closest("li")!;
+      await user.click(
+        within(row).getByRole("button", { name: "Show details for Goo" }),
+      );
+      await within(row).findByText("02 Tunic.flac");
+      expect(transferCalls()).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(transferCalls()).toBe(2);
+
+      await user.click(
+        within(row).getByRole("button", { name: "Hide details for Goo" }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      // A collapsed row stops reading its transfers.
+      expect(transferCalls()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says so when the transfers of an album cannot be loaded", async () => {
+    const user = userEvent.setup();
+    routeLive(() => {
+      throw new ApiErrorMock(500, JSON.stringify({ detail: "boom" }));
+    });
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: /Show details/ }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent(
+      "Could not load the transfers of this album.",
+    );
+  });
+
+  it("shows no slskd notice when the batch did not need slskd", async () => {
+    routeLive(() => TRANSFERS, { slskd_available: null });
+    renderPage(BATCH_ROUTE);
+    await screen.findByText("Goo");
+
+    expect(
+      screen.queryByText(/progress is unavailable/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the summary card once the batch is done", async () => {
+    routeApi({
+      batch: () =>
+        batch("done", [
+          item(1, "Daydream Nation", "completed"),
+          item(2, "Washing Machine", "completed"),
+          item(3, "Goo", "failed", { error: "incomplete: 7/10" }),
+          item(4, "Confusion", "not_found"),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    const summary = await screen.findByRole("region", {
+      name: "Download progress",
+    });
+    expect(
+      within(summary).getByText("3 of 3 albums finished"),
+    ).toBeInTheDocument();
+    expect(
+      within(summary).getByRole("progressbar", { name: "Download progress" }),
+    ).toHaveAttribute("aria-valuenow", "100");
+    // Same word and tone as the album badges.
+    const failedTotal =
+      within(summary).getByText("Failed").nextElementSibling!
+        .firstElementChild!;
+    const failedBadge = within(
+      screen.getByText("Goo").closest("li")!,
+    ).getByText("Failed");
+    expect(failedTotal).toHaveTextContent("1");
+    expect(failedTotal.className).toContain("text-state-danger-text");
+    expect(failedBadge.className).toContain("text-state-danger-text");
+    expect(within(summary).getByText("Completed")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Daydream Nation").closest("li")!).getByText(
+        "Completed",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows a last-resort search instead of a peer", async () => {
