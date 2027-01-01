@@ -36,7 +36,7 @@ def test_admin_catalog_mutations_resolve_against_local_library_repositories():
     management_source = _read("crate/api/management.py")
 
     assert "get_library_artist_by_entity_uid" in deps_source
-    assert "get_library_album_by_entity_uid" in deps_source
+    assert "get_library_album_by_entity_uid" in management_source
     assert "get_library_track_by_entity_uid" in management_source
     assert "global_catalog" not in deps_source
     assert "federation_catalog" not in deps_source

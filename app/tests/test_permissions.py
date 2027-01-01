@@ -1038,6 +1038,14 @@ def test_update_track_tags_writes_audit_entry(tmp_path, monkeypatch):
 
     monkeypatch.setattr("mutagen.File", lambda *_args, **_kwargs: fake_audio)
     monkeypatch.setattr("crate.worker_handlers.management.log_audit", audit)
+    monkeypatch.setattr(
+        "crate.worker_handlers.management._resync_track_album_after_tag_update",
+        lambda *_args: 9,
+    )
+    monkeypatch.setattr(
+        "crate.worker_handlers.management._broadcast_album_tags_invalidation",
+        MagicMock(),
+    )
 
     result = _handle_update_track_tags(
         "task-1",
@@ -1049,7 +1057,7 @@ def test_update_track_tags_writes_audit_entry(tmp_path, monkeypatch):
         {"library_path": str(tmp_path)},
     )
 
-    assert result == {"status": "ok", "file": "01 - Song.flac"}
+    assert result == {"status": "ok", "file": "01 - Song.flac", "album_id": 9}
     audit.assert_called_once()
     _, _, target_name = audit.call_args.args[:3]
     assert target_name == "Artist/Album/01 - Song.flac"
@@ -2384,8 +2392,8 @@ def test_full_album_delete_requires_librarian_file_delete_capability(monkeypatch
 
     created: list[tuple[str, dict]] = []
     monkeypatch.setattr(
-        "crate.api.management.album_names_from_id",
-        lambda _album_id: ("Artist", "Album"),
+        "crate.api.management.get_library_album_by_id",
+        lambda _album_id: {"id": 123, "artist": "Artist", "name": "Album"},
     )
     monkeypatch.setattr(
         "crate.api.management.create_task",
@@ -2400,7 +2408,10 @@ def test_full_album_delete_requires_librarian_file_delete_capability(monkeypatch
 
     assert response == {"task_id": "task-1"}
     assert created == [
-        ("delete_album", {"artist": "Artist", "album": "Album", "mode": "full"})
+        (
+            "delete_album",
+            {"album_id": 123, "artist": "Artist", "album": "Album", "mode": "full"},
+        )
     ]
 
     with pytest.raises(HTTPException) as exc:

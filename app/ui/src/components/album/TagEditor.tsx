@@ -106,8 +106,12 @@ export function TagEditor({
           `Tags saved (${Number(task.result?.updated ?? 0)} tracks)`,
         );
         onSaved?.();
-      } else if (task.status === "failed") {
-        toast.error("Failed to save tags");
+      } else {
+        toast.error(
+          task.error
+            ? `Failed to save tags: ${task.error}`
+            : "Failed to save tags",
+        );
       }
     } catch (e) {
       toast.error(`Failed: ${e instanceof Error ? e.message : "Unknown"}`);

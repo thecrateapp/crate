@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import shutil
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from crate.db.jobs.repair import (
     update_album_artist_and_path,
 )
 from crate.db.queries.health import get_duplicate_tracks
+from crate.db.repositories.library_shared import LibraryAlbumRow
 from crate.db.repositories.library import (
     delete_album as db_delete_album,
     delete_artist as db_delete_artist,
@@ -820,13 +822,39 @@ def _handle_delete_artist(task_id: str, params: dict, config: dict) -> dict:
     return {"deleted": name, "mode": mode}
 
 
+def _library_album_for_task_id(album_id: Any) -> LibraryAlbumRow | None:
+    """Return the album row a task names by id, or ``None`` when it is gone."""
+    try:
+        return get_library_album_by_id(int(album_id))
+    except (TypeError, ValueError):
+        return None
+
+
 def _handle_delete_album(task_id: str, params: dict, config: dict) -> dict:
     artist_name = params.get("artist", "")
     album_name = params.get("album", "")
     mode = params.get("mode", "db_only")
     lib = Path(config["library_path"])
 
-    db_path = find_album_path(artist_name, album_name, _escape_like)
+    # Current tasks name the album row by id, whose stored path locates the
+    # folder in any layout; only older tasks, without an id, fall back to the
+    # names. When the row is gone the album was already deleted: a repeated
+    # delivery must not look it up by name, because the year-prefix pattern
+    # of that lookup can match another live album of the artist.
+    album_id = params.get("album_id")
+    if album_id is not None:
+        album_row = _library_album_for_task_id(album_id)
+        if not album_row or not album_row.get("path"):
+            return {
+                "status": "skipped",
+                "reason": "Album no longer exists",
+                "album_id": album_id,
+            }
+        db_path = str(album_row["path"])
+        artist_name = str(album_row.get("artist") or artist_name)
+        album_name = str(album_row.get("name") or album_name)
+    else:
+        db_path = find_album_path(artist_name, album_name, _escape_like)
 
     album_dir = Path(db_path) if db_path else lib / artist_name / album_name
     if mode == "full":
@@ -2029,9 +2057,89 @@ def _handle_rebuild_library(task_id: str, params: dict, config: dict) -> dict:
     return result
 
 
+def _resolve_album_tags_dir(lib: Path, params: dict) -> Path | None:
+    """Return the album folder an ``update_album_tags`` task edits.
+
+    Current tasks carry ``album_path`` (relative to the library root and taken
+    from the stored album path). Tasks queued before it only carry the
+    ``artist_folder``/``album_folder`` names: the stored path of the album row
+    they identify wins, and the ``Artist/Album`` folder is the last resort. The
+    returned path is not resolved, so it keeps matching the path stored in the
+    library index.
+    """
+    album_path = str(params.get("album_path") or "").strip()
+    if album_path:
+        return lib / album_path
+
+    artist_folder = str(params.get("artist_folder") or "").strip()
+    album_folder = str(params.get("album_folder") or "").strip()
+    if not artist_folder or not album_folder:
+        return None
+    album = get_library_album(artist_folder, album_folder)
+    stored_path = str((album or {}).get("path") or "").strip()
+    return Path(stored_path) if stored_path else lib / artist_folder / album_folder
+
+
+def _album_audio_files(album_dir: Path) -> list[Path]:
+    """Audio files of an album folder, including per-disc subfolders.
+
+    Hidden entries are skipped, as the library scanner skips them.
+    """
+    return [
+        path
+        for path in sorted(album_dir.rglob("*"))
+        if path.is_file()
+        and path.suffix.lower() in DEFAULT_AUDIO_EXTENSIONS
+        and not any(part.startswith(".") for part in path.relative_to(album_dir).parts)
+    ]
+
+
+def _track_tag_edits(
+    track_tags: Mapping[str, Any], relative: str, name: str, name_is_unique: bool
+) -> Mapping[str, Any]:
+    """Return the per-track edits for one file of the album.
+
+    Edits are keyed by the path relative to the album folder or, as the admin
+    album page sends them, by file name. A file name shared by several discs
+    only matches through its relative path.
+    """
+    edits = track_tags.get(relative)
+    if edits is None and name_is_unique:
+        edits = track_tags.get(name)
+    return edits if isinstance(edits, Mapping) else {}
+
+
+def _resync_album_after_tag_update(
+    album_dir: Path, artist_name: str, config: dict
+) -> dict:
+    from crate.library_sync import LibrarySync
+
+    sync = LibrarySync(config)
+    if not artist_name:
+        artist_name = sync._canonical_artist_name(
+            album_dir.parent, album_dir.parent.name
+        )
+    return sync.sync_album(album_dir, artist_name)
+
+
+def _broadcast_album_tags_invalidation(album_id: Any) -> None:
+    try:
+        from crate.api.cache_events import (
+            broadcast_invalidation,
+            wait_for_cache_invalidation,
+        )
+
+        scopes = ["library", "home"]
+        if album_id:
+            scopes.append(f"album:{album_id}")
+        broadcast_invalidation(*scopes)
+        wait_for_cache_invalidation()
+    except Exception:
+        log.debug("Failed to broadcast album tags invalidation", exc_info=True)
+
+
 def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     import mutagen
-    from crate.audio import get_audio_files
 
     lib = Path(config["library_path"])
     artist_folder = params.get("artist_folder", "")
@@ -2041,43 +2149,70 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     actor_user_id = params.get("actor_user_id")
     actor_user_id = actor_user_id if isinstance(actor_user_id, int) else None
 
-    album_dir = lib / artist_folder / album_folder
+    album_dir = _resolve_album_tags_dir(lib, params)
+    if album_dir is None:
+        return {"error": "Album not found"}
+    try:
+        ensure_within_roots(album_dir, library_mutation_roots(lib))
+    except UnsafeMutationPathError as exc:
+        return {"error": str(exc)}
     if not album_dir.is_dir():
         return {"error": "Album not found"}
 
-    tracks = get_audio_files(album_dir, list(DEFAULT_AUDIO_EXTENSIONS))
+    tracks = _album_audio_files(album_dir)
+    name_counts = Counter(track.name for track in tracks)
     updated = 0
-    errors = []
+    # A per-track edit keyed by a file name that several discs share matches
+    # no file; report it instead of dropping it silently.
+    errors = [
+        {"file": key, "error": "File name is shared by several discs"}
+        for key in track_tags
+        if name_counts[key] > 1
+    ]
     changes = []
 
     for track in tracks:
+        relative = track.relative_to(album_dir).as_posix()
         try:
             mutagen_file = getattr(mutagen, "File")
             audio = mutagen_file(track, easy=True)
             if audio is None:
                 continue
+            edits = _track_tag_edits(
+                track_tags, relative, track.name, name_counts[track.name] == 1
+            )
             fields = set(album_fields)
-            fields.update((track_tags.get(track.name) or {}).keys())
+            fields.update(edits.keys())
             before = {key: _tag_values(audio.get(key)) for key in sorted(fields)}
             for key, value in album_fields.items():
                 audio[key] = value
-            if track.name in track_tags:
-                for key, value in track_tags[track.name].items():
-                    audio[key] = value
+            for key, value in edits.items():
+                audio[key] = value
             after = {key: _tag_values(audio.get(key)) for key in sorted(fields)}
             audio.save()
             updated += 1
             if before != after:
-                changes.append({"file": track.name, "before": before, "after": after})
+                changes.append({"file": relative, "before": before, "after": after})
         except Exception as exc:
-            errors.append({"file": track.name, "error": str(exc)})
+            errors.append({"file": relative, "error": str(exc)})
 
     emit_task_event(task_id, "info", {"message": f"Updated tags: {updated} tracks"})
+
+    artist_name = str(artist_folder or "").strip()
+    album_name = str(album_folder or "").strip()
+    audit_target = (
+        f"{artist_name}/{album_name}"
+        if artist_name and album_name
+        else str(params.get("album_path") or album_dir)
+    )
     log_audit(
         "manual_update_album_tags",
         "album",
-        f"{artist_folder}/{album_folder}",
+        audit_target,
         details={
+            "album_id": params.get("album_id"),
+            "album_entity_uid": params.get("album_entity_uid"),
+            "album_path": str(album_dir),
             "artist_folder": artist_folder,
             "album_folder": album_folder,
             "album_fields": album_fields,
@@ -2090,7 +2225,48 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
         user_id=actor_user_id,
         task_id=task_id,
     )
-    return {"updated": updated, "errors": errors}
+
+    # Refresh this album in the library index so the new title, artist and
+    # date show without a full rescan. Files stay where they are.
+    try:
+        sync_result = _resync_album_after_tag_update(album_dir, artist_name, config)
+    except Exception as exc:
+        log.warning(
+            "Re-sync after album tag update failed for %s", album_dir, exc_info=True
+        )
+        message = (
+            f"Tags were written to {updated} tracks, but the library index "
+            f"could not be refreshed: {exc}"
+        )
+        emit_task_event(task_id, "warning", {"message": message})
+        return {"error": message, "updated": updated, "errors": errors}
+
+    album_id = sync_result.get("album_id") or params.get("album_id")
+    _broadcast_album_tags_invalidation(album_id)
+    return {"updated": updated, "errors": errors, "album_id": album_id}
+
+
+def _resync_track_album_after_tag_update(
+    lib: Path, track_path: Path, track_id: Any, config: dict
+) -> int | None:
+    """Re-sync the indexed album of an edited track; return its id.
+
+    Returns ``None`` when the track or its album is not in the library index,
+    so there is nothing to refresh.
+    """
+    track = resolve_library_track_reference(
+        track_id=int(track_id) if isinstance(track_id, int) else None,
+        track_path=str(track_path),
+    )
+    album_id = (track or {}).get("album_id")
+    album = get_library_album_by_id(int(album_id)) if album_id else None
+    stored_path = str((album or {}).get("path") or "").strip()
+    if not album or not stored_path:
+        return None
+    album_dir = Path(stored_path)
+    ensure_within_roots(album_dir, library_mutation_roots(lib))
+    _resync_album_after_tag_update(album_dir, str(album.get("artist") or ""), config)
+    return int(album["id"])
 
 
 def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
@@ -2103,6 +2279,10 @@ def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
     actor_user_id = actor_user_id if isinstance(actor_user_id, int) else None
 
     track_path = lib / filepath
+    try:
+        ensure_within_roots(track_path, library_mutation_roots(lib))
+    except UnsafeMutationPathError as exc:
+        return {"error": str(exc)}
     if not track_path.is_file():
         return {"error": "Track not found"}
 
@@ -2129,9 +2309,35 @@ def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
             user_id=actor_user_id,
             task_id=task_id,
         )
-        return {"status": "ok", "file": track_path.name}
     except Exception as exc:
         return {"error": str(exc)}
+
+    # Refresh the track's album in the library index so the edit shows
+    # without a full rescan.
+    try:
+        album_id = _resync_track_album_after_tag_update(
+            lib, track_path, params.get("track_id"), config
+        )
+    except Exception as exc:
+        log.warning(
+            "Re-sync after track tag update failed for %s", track_path, exc_info=True
+        )
+        message = (
+            f"Tags were written to {track_path.name}, but the library index "
+            f"could not be refreshed: {exc}"
+        )
+        emit_task_event(task_id, "warning", {"message": message})
+        return {"error": message, "file": track_path.name}
+
+    if album_id is None:
+        emit_task_event(
+            task_id,
+            "info",
+            {"message": f"{track_path.name} is not indexed; skipped the re-sync"},
+        )
+    else:
+        _broadcast_album_tags_invalidation(album_id)
+    return {"status": "ok", "file": track_path.name, "album_id": album_id}
 
 
 def _handle_update_artist_metadata(task_id: str, params: dict, config: dict) -> dict:
