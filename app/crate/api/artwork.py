@@ -1,14 +1,15 @@
 import base64
 import io
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from crate.api._deps import (
-    album_names_from_entity_uid,
-    album_names_from_id,
+    album_library_dir,
     artist_name_from_entity_uid,
     artist_name_from_id,
     extensions,
@@ -60,7 +61,12 @@ from crate.artist_hero_publication import (
     artist_hero_publication_lock,
     resolve_artist_hero_publication_path,
 )
-from crate.db.repositories.library import get_albums_missing_covers, get_library_artist
+from crate.db.repositories.library import (
+    get_albums_missing_covers,
+    get_library_album_by_entity_uid,
+    get_library_album_by_id,
+    get_library_artist,
+)
 from crate.db.repositories.artist_artwork_assets import (
     get_artist_artwork_asset,
     list_artist_artwork_assets,
@@ -249,10 +255,14 @@ def api_artwork_fetch_all(request: Request):
 
 
 async def api_upload_cover(
-    request: Request, artist: str, album: str, file: UploadFile = File(...)
+    request: Request, album: Mapping[str, Any] | None, file: UploadFile = File(...)
 ):
-    """Upload a cover image for an album. Saved to staging, worker copies to album dir."""
+    """Upload a cover image for an album. The worker saves it in the album folder."""
     _require_artwork_editor(request)
+    # The stored album path locates the folder in both the legacy and the
+    # managed layout; it must sit inside the library.
+    if album is None or album_library_dir(album) is None:
+        return JSONResponse({"error": "Album not found"}, status_code=404)
     import base64
 
     data = await file.read()
@@ -260,8 +270,9 @@ async def api_upload_cover(
         "upload_image",
         {
             "type": "cover",
-            "artist": artist,
-            "album": album,
+            "album_id": album.get("id"),
+            "artist": album.get("artist"),
+            "album": album.get("name"),
             "data_b64": base64.b64encode(data).decode(),
         },
     )
@@ -297,11 +308,7 @@ async def api_upload_cover_by_id(
         )
         return {"status": "queued", "task_id": task_id}
 
-    album_names = album_names_from_id(album_id)
-    if not album_names:
-        return JSONResponse({"error": "Album not found"}, status_code=404)
-    artist, album = album_names
-    return await api_upload_cover(request, artist, album, file)
+    return await api_upload_cover(request, get_library_album_by_id(album_id), file)
 
 
 @router.post(
@@ -313,11 +320,9 @@ async def api_upload_cover_by_id(
 async def api_upload_cover_by_entity_uid(
     request: Request, album_entity_uid: str, file: UploadFile = File(...)
 ):
-    album_names = album_names_from_entity_uid(album_entity_uid)
-    if not album_names:
-        return JSONResponse({"error": "Album not found"}, status_code=404)
-    artist, album = album_names
-    return await api_upload_cover(request, artist, album, file)
+    return await api_upload_cover(
+        request, get_library_album_by_entity_uid(album_entity_uid), file
+    )
 
 
 async def api_upload_artist_photo(

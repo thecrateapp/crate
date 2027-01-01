@@ -827,7 +827,16 @@ def _handle_delete_album(task_id: str, params: dict, config: dict) -> dict:
     mode = params.get("mode", "db_only")
     lib = Path(config["library_path"])
 
-    db_path = find_album_path(artist_name, album_name, _escape_like)
+    # Current tasks name the album row by id, whose stored path locates the
+    # folder in any layout; older tasks only carry the names.
+    album_id = params.get("album_id")
+    album_row = get_library_album_by_id(album_id) if isinstance(album_id, int) else None
+    if album_row and album_row.get("path"):
+        db_path = str(album_row["path"])
+        artist_name = str(album_row.get("artist") or artist_name)
+        album_name = str(album_row.get("name") or album_name)
+    else:
+        db_path = find_album_path(artist_name, album_name, _escape_like)
 
     album_dir = Path(db_path) if db_path else lib / artist_name / album_name
     if mode == "full":

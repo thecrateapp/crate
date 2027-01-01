@@ -2392,8 +2392,8 @@ def test_full_album_delete_requires_librarian_file_delete_capability(monkeypatch
 
     created: list[tuple[str, dict]] = []
     monkeypatch.setattr(
-        "crate.api.management.album_names_from_id",
-        lambda _album_id: ("Artist", "Album"),
+        "crate.api.management.get_library_album_by_id",
+        lambda _album_id: {"id": 123, "artist": "Artist", "name": "Album"},
     )
     monkeypatch.setattr(
         "crate.api.management.create_task",
@@ -2408,7 +2408,10 @@ def test_full_album_delete_requires_librarian_file_delete_capability(monkeypatch
 
     assert response == {"task_id": "task-1"}
     assert created == [
-        ("delete_album", {"artist": "Artist", "album": "Album", "mode": "full"})
+        (
+            "delete_album",
+            {"album_id": 123, "artist": "Artist", "album": "Album", "mode": "full"},
+        )
     ]
 
     with pytest.raises(HTTPException) as exc:

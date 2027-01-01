@@ -7,8 +7,6 @@ from typing import Any
 from crate.config import load_config
 from crate.db.repositories.library import (
     enrich_track_refs,
-    get_library_album_by_entity_uid,
-    get_library_album_by_id,
     get_library_artist_by_entity_uid,
     get_library_artist_by_id,
     get_library_artist_by_slug,
@@ -189,17 +187,3 @@ def artist_name_from_ref(artist_id: int, slug: str | None = None) -> str | None:
         if artist:
             return artist["name"]
     return None
-
-
-def album_names_from_id(album_id: int) -> tuple[str, str] | None:
-    album = get_library_album_by_id(album_id)
-    if not album:
-        return None
-    return album["artist"], album["name"]
-
-
-def album_names_from_entity_uid(album_entity_uid: str) -> tuple[str, str] | None:
-    album = get_library_album_by_entity_uid(album_entity_uid)
-    if not album:
-        return None
-    return album["artist"], album["name"]

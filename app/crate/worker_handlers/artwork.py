@@ -1638,7 +1638,13 @@ def _handle_upload_image(task_id: str, params: dict, config: dict) -> dict:
     materialization_assets: list[ArtworkAsset] = []
 
     if img_type == "cover":
-        album_data = get_library_album(artist, album)
+        # Current tasks name the album row by id; older ones only by names.
+        album_id = params.get("album_id")
+        album_data = (
+            get_library_album_by_id(album_id) if isinstance(album_id, int) else None
+        )
+        if not album_data:
+            album_data = get_library_album(artist, album)
         if not album_data:
             return {"error": "Album not found"}
         dest = _safe_dest(Path(album_data["path"]) / "cover.jpg")
