@@ -170,11 +170,14 @@ def poll_candidate_transfer(
     stall_seconds: int = CANDIDATE_STALL_SECONDS,
     required: int | None = None,
     download_root: Path | None = None,
+    deadline: float | None = None,
 ) -> CandidateOutcome:
     """Follow the transfers of one candidate until they settle or give up.
 
-    ``max_wait_seconds`` is the time left before the task deadline: a candidate
-    that keeps moving bytes is never cut earlier. It is left early when
+    ``max_wait_seconds`` is the time left before the task deadline and
+    ``deadline`` the same limit on the ``_now()`` clock, which also counts the
+    time slskd calls take: a candidate that keeps moving bytes is never cut
+    earlier. The stall and queue rules count polls of ``_POLL_INTERVAL_SECONDS``. It is left early when
 
     - nothing started transferring within ``queued_timeout_seconds``
       (``queued_timeout``; bytes are compared with the first value seen,
@@ -211,7 +214,7 @@ def poll_candidate_transfer(
     while True:
         if is_cancelled(task_id):
             return CandidateOutcome("cancelled", completed, [], last_active)
-        if elapsed >= max_wait_seconds:
+        if elapsed >= max_wait_seconds or (deadline is not None and _now() >= deadline):
             return CandidateOutcome("timeout", completed, [], last_active)
 
         time.sleep(_POLL_INTERVAL_SECONDS)
@@ -291,7 +294,10 @@ def poll_candidate_transfer(
         dead = {_transfer_key(d) for d in failed} | {
             key for key, polls in missing_for.items() if polls >= VANISHED_POLLS
         }
-        if len(audio_keys - dead) < need:
+        # Only a failure triggers it: a folder with fewer files than required
+        # from the start (``cannot_complete``) still downloads in full and is
+        # set aside.
+        if dead and len(audio_keys - dead) < need:
             return CandidateOutcome("impossible", completed, failed, active)
 
         if not started and elapsed >= queued_timeout_seconds:
@@ -980,6 +986,7 @@ def _try_candidates(
             max_wait_seconds=int(remaining),
             required=required,
             download_root=download_root,
+            deadline=started + TASK_DEADLINE_SECONDS,
         )
         run.current = None
         if outcome.reason == "cancelled":

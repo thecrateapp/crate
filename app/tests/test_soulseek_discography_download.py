@@ -1754,3 +1754,52 @@ def test_status_update_failure_does_not_stop_the_download(env, monkeypatch):
     mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
 
     assert env.finished[0]["status"] == "completed"
+
+
+def test_wall_clock_deadline_ends_a_progressing_candidate(env):
+    # Each slskd call takes longer than the poll interval: the real clock
+    # reaches the deadline well before the poll counter does.
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        env.now += 30
+        return [
+            _row("01.flac", DONE),
+            _row("02.flac", RUNNING, nbytes=HANDSHAKE + polls["n"]),
+        ]
+
+    env.listing = listing
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    # One listing per poll until the deadline, plus the cleanup's listing.
+    assert polls["n"] == mod.TASK_DEADLINE_SECONDS // 30 + 1
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    assert {r["id"] for r in env.cancelled_transfers} == {
+        "u1-Album-01.flac",
+        "u1-Album-02.flac",
+    }
+
+
+def test_folder_short_of_required_tracks_still_downloads_in_full(env):
+    # cannot_complete: 2 audio files, 3 required. Nothing failed, so it is not
+    # "impossible"; it downloads and is set aside as incomplete.
+    cand = _candidate("u1", ["01.flac", "02.flac"], expected=3)
+    polls = _polled(
+        env,
+        lambda n: [
+            _row("01.flac", DONE if n >= 3 else RUNNING, nbytes=HANDSHAKE + n),
+            _row("02.flac", DONE if n >= 3 else RUNNING, nbytes=HANDSHAKE + n),
+        ],
+    )
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert polls["n"] == 3 + 1  # three polls, then the cleanup's listing
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 2/3"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert sorted(p.name for p in target.iterdir()) == ["01.flac", "02.flac"]
