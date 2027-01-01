@@ -594,7 +594,7 @@ def _located_paths(download_root: Path, attempt: _Attempt) -> set[Path]:
     return paths
 
 
-def _release_transfers(downloads: list[dict]) -> None:
+def _release_transfers(downloads: list[dict], *, finished_only: bool = False) -> None:
     """Cancel an attempt's slskd transfers and remove them from slskd's list.
 
     ``cancel_downloads`` sends ``DELETE ...?remove=true``, which slskd documents
@@ -606,6 +606,8 @@ def _release_transfers(downloads: list[dict]) -> None:
         return
     try:
         rows = [d for d in soulseek.get_downloads() if _transfer_key(d) in keys]
+        if finished_only:
+            rows = [d for d in rows if not _active(d)]
         if rows:
             soulseek.cancel_downloads(rows)
     except Exception:
@@ -780,6 +782,11 @@ class _Run:
         self.current: tuple[str, list[str]] | None = None
         # Keys of the alternate-peer transfers of the candidate in progress.
         self.owned: set[tuple[str, str]] | None = None
+        # Set while candidates are being tried, so an unexpected exit cleans up
+        # the attempt in progress and the best one like any other abandon.
+        self.download_root: Path | None = None
+        self.attempt: _Attempt | None = None
+        self.candidates: _Candidates | None = None
 
     def finish(self, *, status: Literal["completed", "failed"], **kwargs) -> None:
         finish_discography_item(self.item_id, status=status, **kwargs)
@@ -821,6 +828,22 @@ class _Run:
                 exc_info=True,
             )
         self._cancel_current_transfers()
+        self._clean_up_attempts()
+
+    def _clean_up_attempts(self) -> None:
+        root = self.download_root
+        if root is None:
+            return
+        try:
+            if self.attempt is not None:
+                # Live transfers were just cancelled; remove the finished ones.
+                _release_transfers(self.attempt.downloads, finished_only=True)
+                _delete_attempt_files(root, self.attempt)
+            best = self.candidates.best if self.candidates is not None else None
+            if best is not None and best is not self.attempt:
+                _delete_attempt_files(root, best)
+        except BaseException:  # best-effort; the original exception propagates
+            log.warning("Failed to clean up files on abort", exc_info=True)
 
 
 def handle_discography_soulseek_download(
@@ -878,6 +901,8 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     state.stash_dir = (
         _stash_root(download_root) / Path(batch_id or "batch").name / str(run.item_id)
     )
+    run.download_root = download_root
+    run.candidates = state
     ended = _try_candidates(
         task_id,
         run,
@@ -936,6 +961,9 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
                 )
 
     run.owned = None
+    # Candidates are settled: the import or the set-aside owns the files now.
+    run.download_root = None
+    run.candidates = None
     if ended == "cancelled":
         if state.best is not None:
             _delete_attempt_files(download_root, state.best)
@@ -1139,6 +1167,7 @@ def _try_candidates(
             {"message": f"Trying peer {number} of {attempts_total}: {username}"},
         )
         attempt = _Attempt(candidate)
+        run.attempt = attempt
         downloads = [_synthetic_download(username, f, "") for f in files]
         _stash_collisions(download_root, state.best, downloads, state.stash_dir)
         attempt.add(downloads, _disk_snapshot(download_root))
@@ -1153,6 +1182,7 @@ def _try_candidates(
             )
             state.previous_reason = "rejected"
             _restore_stash(download_root, state.best)
+            run.attempt = None
             continue
 
         run.current = (username, [f["filename"] for f in files])
@@ -1169,6 +1199,7 @@ def _try_candidates(
         run.current = None
         if outcome.reason == "cancelled":
             _discard_attempt(download_root, attempt)
+            run.attempt = None
             return "cancelled"
 
         completed = outcome.completed
@@ -1216,6 +1247,7 @@ def _try_candidates(
             # before anything is moved.
             if _count_on_disk_audio(download_root, completed, attempt) >= required:
                 state.used = attempt
+                run.attempt = None
                 return "used"
             emit_task_event(
                 task_id,
@@ -1239,6 +1271,7 @@ def _try_candidates(
         else:
             _delete_attempt_files(download_root, attempt)
             _restore_stash(download_root, best)
+        run.attempt = None
     return "exhausted"
 
 

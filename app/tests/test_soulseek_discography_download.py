@@ -2097,3 +2097,82 @@ def test_file_on_disk_before_the_attempt_is_never_its_own(env):
     assert leftover.read_bytes() == b"leftover"
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
     assert [p.name for p in target.iterdir()] == ["02.flac"]
+
+
+# --- unexpected exits ------------------------------------------------------------
+
+
+def test_exception_exit_cleans_up_the_attempt_and_the_best_files(env, monkeypatch):
+    album = _shared_folder_env(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"])
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    partial = env.downloads_root / "incomplete" / "AlbumB" / "01.flac"
+
+    def on_download():
+        if env.download_calls[-1][0] == "u1":
+            _write(album / "01.flac", b"u1")
+        else:
+            _write(partial, b"half")
+
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        if env.download_calls[-1][0] == "u2":
+            raise RuntimeError("slskd exploded")
+        return [_row("01.flac", DONE, "u1"), _row("02.flac", ERR, "u1")]
+
+    env.on_download = on_download
+    env.listing = listing
+
+    with pytest.raises(RuntimeError, match="slskd exploded"):
+        mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "failed"
+    assert not (album / "01.flac").exists()  # the best attempt's file
+    assert not partial.exists()  # the attempt in progress
+    assert not (env.downloads_root / "_discography_failed" / ".stash").exists()
+
+
+def test_exception_exit_keeps_files_on_disk_before_the_task(env):
+    before = _write(env.downloads_root / "Album" / "01.flac", b"other")
+    cand = _candidate("u1", ["01.flac"])
+
+    def boom():
+        raise RuntimeError("slskd exploded")
+
+    env.listing = boom
+
+    with pytest.raises(RuntimeError):
+        mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert before.read_bytes() == b"other"
+
+
+def test_failing_abort_cleanup_does_not_mask_the_original_exception(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac"])
+    env.listing = lambda: (_ for _ in ()).throw(RuntimeError("original"))
+
+    def broken(*_a, **_k):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(mod, "_delete_attempt_files", broken)
+
+    with pytest.raises(RuntimeError, match="original"):
+        mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+
+def test_exception_during_import_does_not_delete_the_downloads(env, monkeypatch):
+    cand = _candidate("u1", ["01.flac"])
+    env.listing = lambda: [_download("01.flac", DONE)]
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mod, "_move_soulseek_completed_files", boom)
+
+    with pytest.raises(OSError, match="disk full"):
+        mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    # The import phase owns the files: abort leaves them for a retry.
+    assert (env.downloads_root / "@@u1" / "Album" / "01.flac").exists()
