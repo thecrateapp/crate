@@ -8,6 +8,7 @@ importing it.
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import shutil
@@ -17,16 +18,28 @@ from pathlib import Path
 from typing import Literal, cast
 
 from crate import soulseek
+from crate.db.cache_settings import get_int_setting, get_setting
 from crate.db.events import emit_task_event
-from crate.db.jobs.soulseek_discography import finish_discography_item
+from crate.db.jobs.soulseek_discography import (
+    finish_discography_item,
+    update_discography_item,
+)
 from crate.db.repositories.library import (
+    get_album_quality_map,
     get_library_album_by_id,
     quarantine_album,
     unquarantine_album,
 )
+from crate.provider_rate_limits import reserve_provider_slot
+from crate.soulseek_discography_matching import (
+    build_search_queries,
+    match_candidates,
+    quality_rank,
+)
 from crate.task_progress import TaskProgress, emit_progress, entity_label
 from crate.worker_handlers import is_cancelled
 from crate.worker_handlers.acquisition import (
+    _DISCOGRAPHY_FAILED_DIR,
     SOULSEEK_AUDIO_EXTENSIONS,
     _emit_acquisition_completed_for_albums,
     _emit_acquisition_domain_event,
@@ -37,17 +50,22 @@ from crate.worker_handlers.acquisition import (
     _search_alternate_peers,
     _select_soulseek_task_downloads,
     _soulseek_download_active,
-    _soulseek_download_completed,
-    _soulseek_download_failed,
     _upgrade_album_id,
 )
 
 log = logging.getLogger(__name__)
 
-CANDIDATE_MAX_WAIT_SECONDS = 1200
-CANDIDATE_QUEUED_TIMEOUT_SECONDS = 600
-# Margin under the 7200 s time limit of ``soulseek_download``.
+# A candidate that moved bytes and then stops moving them for this long is left.
+CANDIDATE_STALL_SECONDS = 180
+# A candidate none of whose files started transferring within this long is left.
+CANDIDATE_QUEUED_TIMEOUT_SECONDS = 300
+# Margin under the 7200 s time limit of ``soulseek_download``. A candidate that
+# keeps moving bytes runs until this deadline: there is no per-candidate cap.
 TASK_DEADLINE_SECONDS = 6000
+# The last-resort search (one per item) waits at most this long for results.
+LAST_RESORT_SEARCH_TIMEOUT_SECONDS = 45
+# Shared with the batch driver: searches of every batch are paced together.
+SEARCH_PROVIDER = "soulseek_search"
 MOSTLY_FAILED_RATIO = 0.5
 # Consecutive polls without any listed transfer before it counts as vanished:
 # slskd errors and timeouts make ``get_downloads`` return an empty list.
@@ -61,6 +79,8 @@ Reason = Literal[
     "partial",
     "mostly_failed",
     "rejected",
+    "impossible",
+    "stalled",
     "queued_timeout",
     "vanished",
     "cancelled",
@@ -106,22 +126,71 @@ def _synthetic_download(username: str, file: dict, state: str) -> dict:
     }
 
 
+def _state(download: dict) -> str:
+    return str(download.get("state") or "")
+
+
+def _succeeded(download: dict) -> bool:
+    """slskd finished the transfer successfully (``Completed, Succeeded``)."""
+    return "Succeeded" in _state(download)
+
+
+def _terminal_failure(download: dict) -> bool:
+    """slskd ended the transfer without success.
+
+    Covers ``Completed, Rejected|Errored|Cancelled|TimedOut|Aborted|Failed``.
+    Stricter than the shared ``_soulseek_download_completed`` of the manual
+    path, which counts ``Completed, Cancelled`` and ``Completed, TimedOut`` as
+    completed.
+    """
+    state = _state(download)
+    if _succeeded(download):
+        return False
+    return "Completed" in state or "Errored" in state or "Rejected" in state
+
+
+def _active(download: dict) -> bool:
+    return not _succeeded(download) and not _terminal_failure(download)
+
+
+def _bytes(download: dict) -> int:
+    try:
+        return int(download.get("bytesTransferred") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def poll_candidate_transfer(
     task_id: str,
     *,
     username: str,
     files: list[dict],
     max_wait_seconds: int,
-    queued_timeout_seconds: int,
+    queued_timeout_seconds: int = CANDIDATE_QUEUED_TIMEOUT_SECONDS,
+    stall_seconds: int = CANDIDATE_STALL_SECONDS,
+    required: int | None = None,
     download_root: Path | None = None,
 ) -> CandidateOutcome:
     """Follow the transfers of one candidate until they settle or give up.
+
+    ``max_wait_seconds`` is the time left before the task deadline: a candidate
+    that keeps moving bytes is never cut earlier. It is left early when
+
+    - nothing started transferring within ``queued_timeout_seconds``
+      (``queued_timeout``; bytes are compared with the first value seen,
+      because slskd reports a few KB on queued files),
+    - it started but moved no bytes for ``stall_seconds`` (``stalled``),
+    - failed or vanished files leave fewer than ``required`` audio files
+      reachable while others are still pending (``impossible``).
 
     ``download_root`` lets a vanished transfer (slskd no longer lists it) be
     recognised as completed when its file is on disk.
     """
     expected = [str(f.get("filename") or "") for f in files]
     total = len(expected)
+    need = required if required is not None else _required_tracks({"files": files})
+    file_keys = [(username, _normalize_soulseek_path(name)) for name in expected]
+    audio_keys = {k for k, f in zip(file_keys, files) if _is_audio(f)} or set(file_keys)
     progress = TaskProgress(
         phase="downloading",
         phase_count=1,
@@ -132,6 +201,12 @@ def poll_candidate_transfer(
     completed: list[dict] = []
     last_active: list[dict] = []  # last non-empty list, kept across empty polls
     missing_polls = 0
+    last_bytes: dict[tuple[str, str], int] = {}
+    succeeded_keys: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+    missing_for: dict[tuple[str, str], int] = {}
+    started = False
+    last_progress = 0
 
     while True:
         if is_cancelled(task_id):
@@ -145,9 +220,9 @@ def poll_candidate_transfer(
         selected = _select_soulseek_task_downloads(
             soulseek.get_downloads(), username=username, expected_files=expected
         )
-        completed = [d for d in selected if _soulseek_download_completed(d)]
-        failed = [d for d in selected if _soulseek_download_failed(d)]
-        active = [d for d in selected if _soulseek_download_active(d)]
+        completed = [d for d in selected if _succeeded(d)]
+        failed = [d for d in selected if _terminal_failure(d)]
+        active = [d for d in selected if _active(d)]
         if active:
             last_active = active
 
@@ -176,6 +251,23 @@ def poll_candidate_transfer(
             return CandidateOutcome("partial", on_disk, missing)
         missing_polls = 0
 
+        # Byte progress, per file against the previous poll: a retry that
+        # restarts from zero counts again as soon as it grows.
+        progressed = False
+        for download in selected:
+            key = _transfer_key(download)
+            seen.add(key)
+            current = _bytes(download)
+            if key in last_bytes and current > last_bytes[key]:
+                progressed = True
+            last_bytes[key] = current
+            if _succeeded(download) and key not in succeeded_keys:
+                succeeded_keys.add(key)
+                progressed = True
+        if progressed:
+            started = True
+            last_progress = elapsed
+
         if not active:
             # Everything left is settled; whatever is not completed failed or
             # disappeared from slskd.
@@ -190,12 +282,22 @@ def poll_candidate_transfer(
                 return CandidateOutcome("mostly_failed", completed, all_failed)
             return CandidateOutcome("partial", completed, all_failed)
 
-        if (
-            elapsed >= queued_timeout_seconds
-            and len(selected) >= total
-            and all("Queued" in str(d.get("state") or "") for d in selected)
-        ):
-            return CandidateOutcome("queued_timeout", completed, [], last_active)
+        listed_keys = {_transfer_key(d) for d in selected}
+        for key in file_keys:
+            if key in seen and key not in listed_keys:
+                missing_for[key] = missing_for.get(key, 0) + 1
+            else:
+                missing_for.pop(key, None)
+        dead = {_transfer_key(d) for d in failed} | {
+            key for key, polls in missing_for.items() if polls >= VANISHED_POLLS
+        }
+        if len(audio_keys - dead) < need:
+            return CandidateOutcome("impossible", completed, failed, active)
+
+        if not started and elapsed >= queued_timeout_seconds:
+            return CandidateOutcome("queued_timeout", completed, [], active)
+        if started and elapsed - last_progress >= stall_seconds:
+            return CandidateOutcome("stalled", completed, [], active)
 
 
 def _find_on_disk(
@@ -325,14 +427,162 @@ def _merge_completed(first: list[dict], extra: list[dict]) -> list[dict]:
     return merged
 
 
-def _abandon(outcome: CandidateOutcome) -> None:
-    """Cancel the transfers of a candidate that is being given up."""
-    if not outcome.active:
+@dataclass
+class _Attempt:
+    """One candidate tried by the task, with what it left behind."""
+
+    candidate: dict
+    # Every transfer the attempt started: the candidate's files plus any
+    # alternate-peer transfers, as ``get_downloads``-like rows.
+    downloads: list[dict]
+    # Paths matching the attempt's files that were on disk before it started:
+    # another candidate or download owns them, so cleanup never deletes them.
+    protected: set[Path]
+    completed: list[dict] = field(default_factory=list)
+
+    def audio_done(self) -> int:
+        return sum(1 for d in self.completed if _is_audio(d))
+
+
+def _strict_paths(download_root: Path, download: dict) -> list[Path]:
+    """Every file under the root that strictly matches a transfer's remote path.
+
+    Same rules as the strict mode of ``_locate_soulseek_download_file`` but
+    returns all matches, so the completed file and a leftover partial copy are
+    both found. Set-aside files, symlinks and anything resolving outside the
+    root are never returned.
+    """
+    if not download_root.is_dir():
+        return []
+    full_path = str(download.get("fullPath") or "")
+    name = Path(full_path.replace("\\", "/")).name or str(
+        download.get("filename") or ""
+    )
+    if not name:
+        return []
+    full_suffix = _normalize_soulseek_path(full_path)
+    dir_suffix = _normalize_soulseek_path(str(download.get("directory") or ""))
+    last_dir = dir_suffix.rsplit("/", 1)[-1]
+    name_norm = name.casefold()
+    root = download_root.resolve()
+    found: list[Path] = []
+    for path in download_root.rglob(glob.escape(name)):
+        if path.is_symlink() or not path.is_file():
+            continue
+        relative = path.relative_to(download_root)
+        if _DISCOGRAPHY_FAILED_DIR in relative.parts:
+            continue
+        if not path.resolve().is_relative_to(root):
+            continue
+        rel_norm = _normalize_soulseek_path(str(relative))
+        if (
+            (full_suffix and rel_norm.endswith(full_suffix))
+            or (dir_suffix and rel_norm.endswith(f"{dir_suffix}/{name_norm}"))
+            or (last_dir and rel_norm.endswith(f"/{last_dir}/{name_norm}"))
+            or (last_dir and rel_norm == f"{last_dir}/{name_norm}")
+        ):
+            found.append(path)
+    return found
+
+
+def _existing_paths(download_root: Path, downloads: list[dict]) -> set[Path]:
+    paths: set[Path] = set()
+    for download in downloads:
+        try:
+            paths.update(_strict_paths(download_root, download))
+        except Exception:
+            log.warning("Could not scan %s", download_root, exc_info=True)
+    return paths
+
+
+def _located_paths(download_root: Path, downloads: list[dict]) -> set[Path]:
+    """Where the strict locator of the import finds these transfers."""
+    paths: set[Path] = set()
+    if not download_root.is_dir():
+        return paths
+    for download in downloads:
+        try:
+            found = _locate_soulseek_download_file(download_root, download, strict=True)
+        except Exception:
+            log.warning("Could not locate %s", download.get("fullPath"), exc_info=True)
+            continue
+        if found is not None:
+            paths.add(found)
+    return paths
+
+
+def _release_transfers(downloads: list[dict]) -> None:
+    """Cancel an attempt's slskd transfers and remove them from slskd's list.
+
+    ``cancel_downloads`` sends ``DELETE ...?remove=true``, which slskd documents
+    as cancel, then remove the tracked transfer; finished transfers are only
+    removed. Never raises.
+    """
+    keys = {_transfer_key(d) for d in downloads}
+    if not keys:
         return
     try:
-        soulseek.cancel_downloads(outcome.active)
+        rows = [d for d in soulseek.get_downloads() if _transfer_key(d) in keys]
+        if rows:
+            soulseek.cancel_downloads(rows)
     except Exception:
         log.warning("Failed to cancel abandoned transfers", exc_info=True)
+
+
+def _prune_empty_dirs(directory: Path, download_root: Path) -> None:
+    root = download_root.resolve()
+    current = directory
+    while current.resolve() != root and current.resolve().is_relative_to(root):
+        try:
+            current.rmdir()  # only succeeds when empty
+        except OSError:
+            return
+        current = current.parent
+
+
+def _delete_attempt_files(
+    download_root: Path, attempt: _Attempt, *, keep: set[Path] | None = None
+) -> int:
+    """Delete the partial and completed files of one attempt; never raises.
+
+    Only files that strictly match the attempt's own transfers and were not on
+    disk before it started are deleted; ``keep`` adds paths to spare.
+    """
+    spared = attempt.protected | (keep or set())
+    deleted = 0
+    for download in attempt.downloads:
+        try:
+            for path in _strict_paths(download_root, download):
+                if path in spared:
+                    continue
+                path.unlink(missing_ok=True)
+                deleted += 1
+                _prune_empty_dirs(path.parent, download_root)
+        except Exception:
+            log.warning(
+                "Could not delete files of %s", download.get("fullPath"), exc_info=True
+            )
+    return deleted
+
+
+def _discard_attempt(
+    download_root: Path, attempt: _Attempt, *, keep: set[Path] | None = None
+) -> None:
+    _release_transfers(attempt.downloads)
+    _delete_attempt_files(download_root, attempt, keep=keep)
+
+
+def _report_status(run: "_Run", status: dict) -> None:
+    """Expose the item's download status in its ``result`` (batch GET payload).
+
+    ``finish_discography_item`` replaces it with the final result. Never raises.
+    """
+    try:
+        update_discography_item(run.item_id, result={"download_status": status})
+    except Exception:
+        log.warning(
+            "Could not update status of discography item %s", run.item_id, exc_info=True
+        )
 
 
 def _restore_upgrade(upgrade_album_id: int | None) -> None:
@@ -450,116 +700,81 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
         album=album,
     )
 
-    best: tuple[dict, list[dict]] | None = None  # (candidate, completed)
-    used: tuple[dict, list[dict]] | None = None
-
-    for candidate in candidates:
+    state = _Candidates()
+    ended = _try_candidates(
+        task_id,
+        run,
+        candidates,
+        state,
+        artist=artist,
+        config=config,
+        download_root=download_root,
+        started=started,
+        first_number=1,
+        attempts_total=len(candidates),
+    )
+    if ended == "exhausted":
         remaining = TASK_DEADLINE_SECONDS - (_now() - started)
-        if remaining <= 0:
-            emit_task_event(
-                task_id, "info", {"message": "Task deadline reached; giving up"}
-            )
-            break
-        if is_cancelled(task_id):
-            _restore_upgrade(upgrade_album_id)
-            run.finish(status="failed", error="cancelled")
-            return {"status": "cancelled"}
-
-        run.owned = None
-        username = str(candidate.get("username") or "")
-        files = [
-            {"filename": f["filename"], "size": f.get("size", 0)}
-            for f in candidate.get("files") or []
-        ]
-        try:
-            response = soulseek.download_files(username, files)
-        except Exception:
-            log.warning("slskd refused the transfer from %s", username, exc_info=True)
-            response = {}
-        if not (response or {}).get("enqueued"):
-            emit_task_event(
-                task_id, "info", {"message": f"{username} rejected the transfer"}
-            )
-            continue
-
-        run.current = (username, [f["filename"] for f in files])
-        outcome = poll_candidate_transfer(
-            task_id,
-            username=username,
-            files=files,
-            max_wait_seconds=int(min(CANDIDATE_MAX_WAIT_SECONDS, remaining)),
-            queued_timeout_seconds=CANDIDATE_QUEUED_TIMEOUT_SECONDS,
-            download_root=download_root,
-        )
-        run.current = None
-        if outcome.reason == "cancelled":
-            _abandon(outcome)
-            _restore_upgrade(upgrade_album_id)
-            run.finish(status="failed", error="cancelled")
-            return {"status": "cancelled"}
-
-        completed = outcome.completed
-        if outcome.reason == "partial":
-            emit_task_event(
-                task_id,
-                "info",
+        if remaining > LAST_RESORT_SEARCH_TIMEOUT_SECONDS:
+            _report_status(
+                run,
                 {
-                    "message": f"{len(outcome.failed)} files failed. Searching alternate peers..."
+                    "phase": "searching",
+                    "attempts": len(candidates),
+                    "previous_reason": state.previous_reason,
                 },
             )
-            enqueued = _search_alternate_peers(
-                task_id, artist, username, outcome.failed, config
+            fresh = _fresh_candidates(
+                task_id,
+                params,
+                candidates,
+                artist=artist,
+                album=album,
+                tried=state.tried,
+                upgrade_album_id=upgrade_album_id,
+                remaining=remaining,
             )
-            # Only transfers this task started count: the candidate's own
-            # files plus what the alternate search enqueued.
-            owned = {
-                (username, _normalize_soulseek_path(f["filename"])) for f in files
-            } | {
-                (
-                    str(e.get("username") or ""),
-                    _normalize_soulseek_path(str(e.get("filename") or "")),
+            if fresh:
+                emit_task_event(
+                    task_id,
+                    "info",
+                    {"message": f"Last resort: {len(fresh)} new candidate(s)"},
                 )
-                for e in enqueued or []
-            }
-            run.owned = owned
-            listing = [d for d in soulseek.get_downloads() if _transfer_key(d) in owned]
-            recovered = [d for d in listing if _soulseek_download_completed(d)]
-            completed = _merge_completed(completed, recovered)
-            outcome.active = [d for d in listing if _soulseek_download_active(d)]
-        else:
-            emit_task_event(
-                task_id,
-                "info",
-                {"message": f"Candidate from {username}: {outcome.reason}"},
-            )
-            if outcome.reason != "complete":
-                _abandon(outcome)
-
-        audio_done = sum(1 for d in completed if _is_audio(d))
-        if best is None or audio_done > sum(1 for d in best[1] if _is_audio(d)):
-            best = (candidate, completed)
-        if audio_done >= _required_tracks(candidate):
-            # Pre-move gate: every required file must be located strictly
-            # before anything is moved.
-            if _count_on_disk_audio(download_root, completed) >= _required_tracks(
-                candidate
-            ):
-                used = (candidate, completed)
-                break
-            emit_task_event(
-                task_id,
-                "info",
-                {"message": f"Files from {username} not found on disk; next candidate"},
-            )
-        if outcome.reason == "partial":
-            _abandon(outcome)
+                ended = _try_candidates(
+                    task_id,
+                    run,
+                    fresh,
+                    state,
+                    artist=artist,
+                    config=config,
+                    download_root=download_root,
+                    started=started,
+                    first_number=len(candidates) + 1,
+                    attempts_total=len(candidates) + len(fresh),
+                    last_resort=True,
+                )
+            else:
+                emit_task_event(
+                    task_id, "info", {"message": "Last resort: no new candidates"}
+                )
 
     run.owned = None
+    if ended == "cancelled":
+        if state.best is not None:
+            _delete_attempt_files(download_root, state.best)
+        _restore_upgrade(upgrade_album_id)
+        run.finish(status="failed", error="cancelled")
+        return {"status": "cancelled"}
+
+    used = state.used
     if used is None:
-        candidate, completed = (
-            best if best else (candidates[0] if candidates else {}, [])
-        )
-        return _finish_incomplete(
+        best = state.best
+        if best is None:
+            candidate: dict = candidates[0] if candidates else {}
+            completed: list[dict] = []
+        else:
+            candidate, completed = best.candidate, best.completed
+        result = _finish_incomplete(
             run,
             task_id,
             config,
@@ -571,8 +786,18 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             batch_id=batch_id,
             moved=0,
         )
+        if best is not None:
+            # The completed files are set aside; drop the partial leftovers.
+            _delete_attempt_files(download_root, best)
+        return result
 
-    candidate, completed_files = used
+    if state.best is not None and state.best is not used:
+        _delete_attempt_files(
+            download_root,
+            state.best,
+            keep=_located_paths(download_root, used.completed),
+        )
+    candidate, completed_files = used.candidate, used.completed
     required = _required_tracks(candidate)
     moved_info = _move_soulseek_completed_files(
         config,
@@ -658,6 +883,275 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
         "moved": moved,
         "completed": len(completed_files),
     }
+
+
+class _Candidates:
+    """What the candidate loop learned, across the saved and last-resort rounds."""
+
+    def __init__(self) -> None:
+        # The attempt with the most completed audio; its files stay on disk so
+        # an incomplete album can be set aside.
+        self.best: _Attempt | None = None
+        self.used: _Attempt | None = None
+        self.tried: set[str] = set()
+        self.previous_reason: str | None = None
+
+
+def _candidate_files(candidate: dict) -> list[dict]:
+    return [
+        {"filename": f["filename"], "size": f.get("size", 0)}
+        for f in candidate.get("files") or []
+    ]
+
+
+def _try_candidates(
+    task_id: str,
+    run: _Run,
+    candidates: list[dict],
+    state: _Candidates,
+    *,
+    artist: str,
+    config: dict,
+    download_root: Path,
+    started: float,
+    first_number: int,
+    attempts_total: int,
+    last_resort: bool = False,
+) -> Literal["used", "exhausted", "deadline", "cancelled"]:
+    """Try candidates in order until one yields a complete album.
+
+    Every abandoned attempt has its slskd transfers cancelled and removed and
+    its files deleted, except the best one so far, whose files are kept until a
+    better attempt replaces it (the final best is set aside when incomplete).
+    """
+    for index, candidate in enumerate(candidates):
+        remaining = TASK_DEADLINE_SECONDS - (_now() - started)
+        if remaining <= 0:
+            emit_task_event(
+                task_id, "info", {"message": "Task deadline reached; giving up"}
+            )
+            return "deadline"
+        if is_cancelled(task_id):
+            return "cancelled"
+
+        run.owned = None
+        username = str(candidate.get("username") or "")
+        files = _candidate_files(candidate)
+        required = _required_tracks(candidate)
+        number = first_number + index
+        state.tried.add(username)
+        _report_status(
+            run,
+            {
+                "phase": "trying",
+                "attempt": number,
+                "attempts": attempts_total,
+                "username": username,
+                "previous_reason": state.previous_reason,
+                "last_resort": last_resort,
+            },
+        )
+        emit_task_event(
+            task_id,
+            "info",
+            {"message": f"Trying peer {number} of {attempts_total}: {username}"},
+        )
+        downloads = [_synthetic_download(username, f, "") for f in files]
+        attempt = _Attempt(
+            candidate, downloads, _existing_paths(download_root, downloads)
+        )
+        try:
+            response = soulseek.download_files(username, files)
+        except Exception:
+            log.warning("slskd refused the transfer from %s", username, exc_info=True)
+            response = {}
+        if not (response or {}).get("enqueued"):
+            emit_task_event(
+                task_id, "info", {"message": f"{username} rejected the transfer"}
+            )
+            state.previous_reason = "rejected"
+            continue
+
+        run.current = (username, [f["filename"] for f in files])
+        outcome = poll_candidate_transfer(
+            task_id,
+            username=username,
+            files=files,
+            max_wait_seconds=int(remaining),
+            required=required,
+            download_root=download_root,
+        )
+        run.current = None
+        if outcome.reason == "cancelled":
+            _discard_attempt(download_root, attempt)
+            return "cancelled"
+
+        completed = outcome.completed
+        if outcome.reason == "partial":
+            emit_task_event(
+                task_id,
+                "info",
+                {
+                    "message": f"{len(outcome.failed)} files failed. Searching alternate peers..."
+                },
+            )
+            enqueued = _search_alternate_peers(
+                task_id, artist, username, outcome.failed, config
+            )
+            alternates = [
+                _synthetic_download(
+                    str(e.get("username") or ""),
+                    {"filename": str(e.get("filename") or "")},
+                    "",
+                )
+                for e in enqueued or []
+            ]
+            attempt.downloads = attempt.downloads + alternates
+            # Only transfers this task started count: the candidate's own
+            # files plus what the alternate search enqueued.
+            owned = {_transfer_key(d) for d in attempt.downloads}
+            run.owned = owned
+            listing = [d for d in soulseek.get_downloads() if _transfer_key(d) in owned]
+            recovered = [d for d in listing if _succeeded(d)]
+            completed = _merge_completed(completed, recovered)
+        else:
+            emit_task_event(
+                task_id,
+                "info",
+                {"message": f"Candidate from {username}: {outcome.reason}"},
+            )
+        attempt.completed = completed
+
+        reason = outcome.reason
+        if attempt.audio_done() >= required:
+            # Pre-move gate: every required file must be located strictly
+            # before anything is moved.
+            if _count_on_disk_audio(download_root, completed) >= required:
+                state.used = attempt
+                return "used"
+            emit_task_event(
+                task_id,
+                "info",
+                {"message": f"Files from {username} not found on disk; next candidate"},
+            )
+            reason = "missing_on_disk"
+
+        state.previous_reason = reason
+        _release_transfers(attempt.downloads)
+        run.owned = None
+        best = state.best
+        if best is None or attempt.audio_done() > best.audio_done():
+            state.best = attempt
+            if best is not None:
+                _delete_attempt_files(
+                    download_root,
+                    best,
+                    keep=_located_paths(download_root, attempt.completed),
+                )
+        else:
+            _delete_attempt_files(download_root, attempt)
+    return "exhausted"
+
+
+def _edition_track_counts(params: dict, candidates: list[dict]) -> list[int]:
+    counts = [int(n) for n in params.get("edition_track_counts") or [] if n]
+    if counts:
+        return counts
+    # Tasks queued before the params carried them: the saved candidates'
+    # expected counts are editions MusicBrainz listed.
+    return sorted(
+        {
+            int(c.get("expected_track_count") or 0)
+            for c in candidates
+            if int(c.get("expected_track_count") or 0) > 0
+        }
+    )
+
+
+def _fresh_candidates(
+    task_id: str,
+    params: dict,
+    candidates: list[dict],
+    *,
+    artist: str,
+    album: str,
+    tried: set[str],
+    upgrade_album_id: int | None,
+    remaining: float,
+) -> list[dict]:
+    """Run the item's one last-resort Soulseek search; never raises.
+
+    Same query, quality filter and matching as the batch search, paced by the
+    shared search slot. Peers already tried and folders that cannot complete
+    the album are skipped.
+    """
+    try:
+        queries = build_search_queries(artist, album)
+        if not queries:
+            return []
+        min_rank = 0
+        if upgrade_album_id:
+            quality = (
+                get_album_quality_map([upgrade_album_id], include_format=True).get(
+                    upgrade_album_id
+                )
+                or {}
+            )
+            min_rank = quality_rank(quality.get("format"), quality.get("bit_depth"))
+        interval = float(get_int_setting("soulseek_discography_search_interval", 10))
+        wait = reserve_provider_slot(SEARCH_PROVIDER, interval)
+        if wait >= remaining - LAST_RESORT_SEARCH_TIMEOUT_SECONDS:
+            return []
+        if wait > 0:
+            time.sleep(wait)
+        emit_task_event(
+            task_id, "info", {"message": f"Last resort: searching {queries[0]}"}
+        )
+        search_id = soulseek.start_search(queries[0])
+        if not search_id:
+            return []
+        waited = 0
+        while waited < LAST_RESORT_SEARCH_TIMEOUT_SECONDS:
+            time.sleep(_POLL_INTERVAL_SECONDS)
+            waited += _POLL_INTERVAL_SECONDS
+            if is_cancelled(task_id):
+                return []
+            if soulseek.get_search_status(search_id).get("isComplete"):
+                break
+        rows = soulseek.get_search_results(
+            search_id, get_setting("soulseek_quality", "flac")
+        )
+        matched = match_candidates(
+            rows,
+            artist=artist,
+            title=album,
+            edition_track_counts=_edition_track_counts(params, candidates),
+            min_quality_rank=min_rank,
+        )
+    except Exception:
+        log.warning(
+            "Last-resort search failed for %s - %s", artist, album, exc_info=True
+        )
+        return []
+    fresh: list[dict] = []
+    for found in matched.get("candidates") or []:
+        username = str(found.get("username") or "")
+        if not username or username in tried or found.get("cannot_complete"):
+            continue
+        files = [
+            {"filename": f.get("filename", ""), "size": f.get("size", 0)}
+            for f in found.get("files") or []
+        ]
+        fresh.append(
+            {
+                "username": username,
+                "folder": found.get("folder", ""),
+                "files": files,
+                "file_count": len(files),
+                "expected_track_count": int(found.get("expected_track_count") or 0),
+            }
+        )
+    return fresh
 
 
 def _count_on_disk_audio(download_root: Path, downloads: list[dict]) -> int:

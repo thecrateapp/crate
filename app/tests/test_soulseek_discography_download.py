@@ -83,6 +83,10 @@ class Env:
         self.no_files_for: set[str] = set()
         self.cancelled_transfers: list[dict] = []
         self.finalized: list[dict] = []
+        self.statuses: list[dict] = []
+        self.searches: list[str] = []
+        self.search_rows: list[dict] = []
+        self.slot_waits: list[float] = []
 
 
 @pytest.fixture
@@ -113,6 +117,9 @@ def env(monkeypatch, tmp_path):
         download_files=download_files,
         get_downloads=get_downloads,
         cancel_downloads=lambda rows: e.cancelled_transfers.extend(rows) or len(rows),
+        start_search=lambda q: e.searches.append(q) or None,
+        get_search_status=lambda _sid: {"isComplete": True},
+        get_search_results=lambda _sid, _q: list(e.search_rows),
     )
     monkeypatch.setattr(mod, "soulseek", fake)
     monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
@@ -135,6 +142,21 @@ def env(monkeypatch, tmp_path):
         "finish_discography_item",
         lambda item_id, **kw: e.finished.append({"item_id": item_id, **kw}),
     )
+    monkeypatch.setattr(
+        mod,
+        "update_discography_item",
+        lambda item_id, **kw: (
+            e.statuses.append(kw["result"]["download_status"]) or True
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "reserve_provider_slot",
+        lambda provider, interval: e.slot_waits.append(interval) or 0.0,
+    )
+    monkeypatch.setattr(mod, "get_setting", lambda _k, default=None: default)
+    monkeypatch.setattr(mod, "get_int_setting", lambda _k, default=0: default)
+    monkeypatch.setattr(mod, "get_album_quality_map", lambda *a, **k: {})
 
     def move(config, artist, album, completed, **kw):
         e.moves.append((config, artist, album, completed, kw))
@@ -1154,3 +1176,581 @@ def test_replaces_pointing_at_a_batch_file_keeps_nothing_in_the_library(
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
     names = sorted(p.name for p in target.iterdir())
     assert names == ["01.flac", "02.flac", "03.flac"]
+
+
+# --- stall recovery, cleanup and last resort --------------------------------
+
+RUNNING = "InProgress"
+HANDSHAKE = 28_000  # slskd reports a few KB on files that are only queued
+
+
+def _row(name, state, user="u1", folder="Album", nbytes=0):
+    return {**_download(name, state, user, folder), "bytesTransferred": nbytes}
+
+
+def _polled(env, frames):
+    """Serve ``frames(poll_number)`` and count the polls."""
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        return frames(polls["n"])
+
+    env.listing = listing
+    return polls
+
+
+def _poll(files, **kw):
+    kw.setdefault("max_wait_seconds", mod.TASK_DEADLINE_SECONDS)
+    return mod.poll_candidate_transfer("t1", username="u1", files=files, **kw)
+
+
+def test_stall_constants_match_the_approved_values():
+    assert mod.CANDIDATE_STALL_SECONDS == 180
+    assert mod.CANDIDATE_QUEUED_TIMEOUT_SECONDS == 300
+    assert mod.TASK_DEADLINE_SECONDS == 6000
+    assert not hasattr(mod, "CANDIDATE_MAX_WAIT_SECONDS")
+    from crate.worker_handlers.soulseek_discography import SEARCH_PROVIDER
+
+    assert mod.SEARCH_PROVIDER == SEARCH_PROVIDER
+
+
+def test_candidate_is_stalled_after_180_seconds_without_byte_growth(env):
+    # Bytes grow until poll 4 (20 s), then stay flat.
+    polls = _polled(
+        env,
+        lambda n: [
+            _row("01.flac", RUNNING, nbytes=HANDSHAKE + 1000 * min(n, 4)),
+            _row("02.flac", QUEUED, nbytes=HANDSHAKE),
+        ],
+    )
+
+    outcome = _poll([_file("01.flac"), _file("02.flac")])
+
+    assert outcome.reason == "stalled"
+    # Last growth at 20 s; left at 20 + 180 = 200 s, not one poll earlier.
+    assert polls["n"] * 5 == 200
+    assert [d["id"] for d in outcome.active] == ["u1-Album-01.flac", "u1-Album-02.flac"]
+
+
+def test_completed_file_counts_as_progress_for_the_stall_timer(env):
+    # 01 completes at 100 s; 02 stays queued afterwards.
+    polls = _polled(
+        env,
+        lambda n: [
+            _row("01.flac", DONE if n >= 20 else QUEUED, nbytes=HANDSHAKE),
+            _row("02.flac", QUEUED, nbytes=HANDSHAKE),
+        ],
+    )
+
+    outcome = _poll([_file("01.flac"), _file("02.flac")])
+
+    assert outcome.reason == "stalled"
+    assert polls["n"] * 5 == 100 + 180
+
+
+def test_rejected_required_file_abandons_the_candidate_immediately(env):
+    # The prod case: 14 queued, 1 running without bytes, 1 rejected.
+    names = [f"{i:02d}.flac" for i in range(1, 17)]
+    rows = (
+        [_row(n, QUEUED, nbytes=HANDSHAKE) for n in names[:14]]
+        + [_row(names[14], RUNNING, nbytes=HANDSHAKE)]
+        + [_row(names[15], "Completed, Rejected")]
+    )
+    polls = _polled(env, lambda _n: rows)
+
+    outcome = _poll([_file(n) for n in names], required=16)
+
+    assert outcome.reason == "impossible"
+    assert polls["n"] == 1
+    assert [d["fullPath"] for d in outcome.failed] == ["@@u1\\Album\\16.flac"]
+    assert len(outcome.active) == 15
+
+
+@pytest.mark.parametrize(
+    "state", ["Completed, Errored", "Completed, Cancelled", "Completed, TimedOut"]
+)
+def test_terminal_non_success_states_make_a_candidate_impossible(env, state):
+    polls = _polled(
+        env,
+        lambda _n: [_row("01.flac", state), _row("02.flac", QUEUED, nbytes=HANDSHAKE)],
+    )
+
+    outcome = _poll([_file("01.flac"), _file("02.flac")], required=2)
+
+    assert outcome.reason == "impossible"
+    assert polls["n"] == 1
+
+
+def test_failed_file_beyond_the_required_count_does_not_end_the_candidate(env):
+    # 3 audio files, 2 required: losing one still leaves a complete album.
+    polls = _polled(
+        env,
+        lambda n: [
+            _row("01.flac", "Completed, Rejected"),
+            _row("02.flac", DONE if n >= 3 else RUNNING, nbytes=HANDSHAKE + n),
+            _row("03.flac", DONE if n >= 3 else RUNNING, nbytes=HANDSHAKE + n),
+        ],
+    )
+
+    outcome = _poll([_file(n) for n in ("01.flac", "02.flac", "03.flac")], required=2)
+
+    assert outcome.reason == "partial"
+    assert polls["n"] == 3
+
+
+def test_file_vanished_from_slskd_makes_a_candidate_impossible(env):
+    def frames(n):
+        rows = [_row("01.flac", QUEUED, nbytes=HANDSHAKE)]
+        if n == 1:
+            rows.append(_row("02.flac", QUEUED, nbytes=HANDSHAKE))
+        return rows
+
+    polls = _polled(env, frames)
+
+    outcome = _poll([_file("01.flac"), _file("02.flac")], required=2)
+
+    assert outcome.reason == "impossible"
+    assert polls["n"] == 1 + mod.VANISHED_POLLS
+
+
+def test_queued_timeout_with_a_mixed_queued_and_in_progress_set(env):
+    # One file is "InProgress" but never moves past the handshake bytes.
+    polls = _polled(
+        env,
+        lambda _n: [
+            _row("01.flac", RUNNING, nbytes=HANDSHAKE),
+            _row("02.flac", QUEUED, nbytes=HANDSHAKE),
+        ],
+    )
+
+    outcome = _poll([_file("01.flac"), _file("02.flac")])
+
+    assert outcome.reason == "queued_timeout"
+    assert polls["n"] * 5 == 300
+
+
+def test_no_cut_while_bytes_grow_past_the_old_20_minute_cap(env):
+    done_at = 2400 // 5  # 40 minutes
+
+    polls = _polled(
+        env,
+        lambda n: [
+            _row("01.flac", DONE if n >= done_at else RUNNING, nbytes=HANDSHAKE + n),
+        ],
+    )
+
+    outcome = _poll([_file("01.flac")])
+
+    assert outcome.reason == "complete"
+    assert polls["n"] == done_at
+
+
+def test_task_deadline_still_bounds_a_progressing_candidate(env):
+    _polled(env, lambda n: [_row("01.flac", RUNNING, nbytes=HANDSHAKE + n)])
+
+    outcome = _poll([_file("01.flac")], max_wait_seconds=60)
+
+    assert outcome.reason == "timeout"
+
+
+def test_stalled_candidate_switches_to_the_next_one(env):
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        grow = HANDSHAKE + 1000 * min(polls["n"], 2)
+        return [
+            _row("01.flac", RUNNING, "u1", "AlbumA", grow),
+            _row("02.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+            _row("01.flac", DONE, "u2", "AlbumB"),
+            _row("02.flac", DONE, "u2", "AlbumB"),
+        ]
+
+    env.listing = listing
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert [c[0] for c in env.download_calls] == ["u1", "u2"]
+    assert env.finished[0]["status"] == "completed"
+    assert sorted(r["id"] for r in env.cancelled_transfers) == [
+        "u1-AlbumA-01.flac",
+        "u1-AlbumA-02.flac",
+    ]
+    assert env.statuses[1]["previous_reason"] == "stalled"
+
+
+def test_impossible_candidate_switches_without_waiting(env):
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    env.listing = lambda: [
+        _row("01.flac", "Completed, Rejected", "u1", "AlbumA"),
+        _row("02.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+        _row("01.flac", DONE, "u2", "AlbumB"),
+        _row("02.flac", DONE, "u2", "AlbumB"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert [c[0] for c in env.download_calls] == ["u1", "u2"]
+    assert env.finished[0]["status"] == "completed"
+    assert {r["id"] for r in env.cancelled_transfers} == {
+        "u1-AlbumA-01.flac",
+        "u1-AlbumA-02.flac",
+    }
+    assert env.statuses[1]["previous_reason"] == "impossible"
+
+
+def _write(path: Path, data: bytes = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_cleanup_deletes_only_the_abandoned_candidates_files(env):
+    root = env.downloads_root
+    # On disk before the task: same folder and file names, owned by others.
+    foreign_same_folder = _write(root / "older" / "AlbumA" / "02.flac", b"other")
+    foreign_same_name = _write(root / "Other" / "01.flac", b"other")
+    set_aside = _write(root / "_discography_failed" / "b0" / "1" / "AlbumA" / "01.flac")
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    partial = root / "incomplete" / "AlbumA" / "02.flac"
+
+    def on_download():
+        if env.download_calls[-1][0] == "u1":
+            _write(partial, b"half")
+
+    env.on_download = on_download
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1", "AlbumA"),
+        _row("02.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+        _row("01.flac", DONE, "u2", "AlbumB"),
+        _row("02.flac", DONE, "u2", "AlbumB"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    assert not (root / "@@u1" / "AlbumA" / "01.flac").exists()
+    assert not partial.exists()
+    assert foreign_same_folder.read_bytes() == b"other"
+    assert foreign_same_name.read_bytes() == b"other"
+    assert set_aside.exists()
+    # slskd: every transfer of the abandoned candidate, finished ones too.
+    assert sorted(r["id"] for r in env.cancelled_transfers) == [
+        "u1-AlbumA-01.flac",
+        "u1-AlbumA-02.flac",
+    ]
+
+
+def test_best_attempt_is_set_aside_and_worse_attempts_are_deleted(env):
+    root = env.downloads_root
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    partial = root / "incomplete" / "AlbumB" / "01.flac"
+
+    def on_download():
+        if env.download_calls[-1][0] == "u2":
+            _write(partial, b"half")
+
+    env.on_download = on_download
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+        _row("01.flac", QUEUED, "u2", "AlbumB", HANDSHAKE),
+        _row("02.flac", QUEUED, "u2", "AlbumB", HANDSHAKE),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    target = root / "_discography_failed" / "b1" / "7"
+    assert [p.name for p in target.iterdir()] == ["01.flac"]
+    assert not partial.exists()
+
+
+def test_superseded_best_attempt_files_are_deleted(env):
+    root = env.downloads_root
+    c1 = _candidate("u1", ["01.flac", "02.flac", "03.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac", "03.flac"], folder="AlbumB")
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+        _row("03.flac", ERR, "u1", "AlbumA"),
+        _row("01.flac", DONE, "u2", "AlbumB"),
+        _row("02.flac", DONE, "u2", "AlbumB"),
+        _row("03.flac", ERR, "u2", "AlbumB"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert not (root / "@@u1" / "AlbumA" / "01.flac").exists()
+    target = root / "_discography_failed" / "b1" / "7"
+    assert sorted(p.name for p in target.iterdir()) == ["01.flac", "02.flac"]
+    assert env.finished[0]["error"] == "incomplete: 2/3"
+
+
+def test_cleanup_failures_never_raise(env, monkeypatch):
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    env.listing = lambda: [
+        _row("01.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+        _row("02.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+        _row("01.flac", DONE, "u2", "AlbumB"),
+        _row("02.flac", DONE, "u2", "AlbumB"),
+    ]
+
+    def broken_cancel(_rows):
+        raise ConnectionError("slskd down")
+
+    def broken_delete(*_a, **_k):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(mod.soulseek, "cancel_downloads", broken_cancel)
+    monkeypatch.setattr(mod, "_strict_paths", broken_delete)
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+
+
+def test_cancel_cleans_up_the_current_candidate(env):
+    polls = {"n": 0}
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+
+    def listing():
+        polls["n"] += 1
+        if polls["n"] >= 2:
+            env.cancelled = True
+        return [_row("01.flac", DONE), _row("02.flac", QUEUED, nbytes=HANDSHAKE)]
+
+    env.listing = listing
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert result == {"status": "cancelled"}
+    assert not (env.downloads_root / "@@u1" / "Album" / "01.flac").exists()
+    assert {r["id"] for r in env.cancelled_transfers} == {
+        "u1-Album-01.flac",
+        "u1-Album-02.flac",
+    }
+
+
+# --- last resort ---------------------------------------------------------------
+
+FRESH_FOLDER = "Music\\Artist\\Artist - Album"
+
+
+def _search_row(user: str, names: list[str], folder: str = FRESH_FOLDER) -> dict:
+    return {
+        "username": user,
+        "speed": 100,
+        "freeSlot": True,
+        "album": "Album",
+        "artist": "Artist",
+        "folder": f"@@{user}\\{folder}",
+        "files": [
+            {"filename": f"@@{user}\\{folder}\\{n}", "size": 10, "extension": "flac"}
+            for n in names
+        ],
+        "quality": "FLAC 16/44kHz",
+        "totalSize": 10 * len(names),
+    }
+
+
+def _enable_search(env):
+    def start_search(query):
+        env.searches.append(query)
+        return f"s{len(env.searches)}"
+
+    mod.soulseek.start_search = start_search
+
+
+def test_last_resort_search_tries_new_peers_once_and_skips_tried_ones(env):
+    _enable_search(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    env.search_rows = [
+        _search_row("u1", ["01.flac", "02.flac"]),  # already tried
+        _search_row("u3", ["01.flac", "02.flac"]),
+    ]
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+        _row("01.flac", DONE, "u3", FRESH_FOLDER),
+        _row("02.flac", DONE, "u3", FRESH_FOLDER),
+    ]
+
+    result = mod.handle_discography_soulseek_download(
+        "t1", _params([c1], edition_track_counts=[2]), env.config
+    )
+
+    assert env.searches == ["artist album"]
+    assert len(env.slot_waits) == 1  # paced by the shared search slot
+    assert [c[0] for c in env.download_calls] == ["u1", "u3"]
+    assert result["moved"] == 2
+    assert env.finished[0]["status"] == "completed"
+    assert env.statuses[-2] == {
+        "phase": "searching",
+        "attempts": 1,
+        "previous_reason": "mostly_failed",
+    }
+    assert env.statuses[-1] == {
+        "phase": "trying",
+        "attempt": 2,
+        "attempts": 2,
+        "username": "u3",
+        "previous_reason": "mostly_failed",
+        "last_resort": True,
+    }
+
+
+def test_last_resort_runs_once_even_when_its_candidates_fail(env):
+    _enable_search(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    env.search_rows = [_search_row("u3", ["01.flac", "02.flac"])]
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+        _row("01.flac", ERR, "u3", FRESH_FOLDER),
+        _row("02.flac", ERR, "u3", FRESH_FOLDER),
+    ]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([c1]), env.config)
+
+    assert len(env.searches) == 1
+    assert [c[0] for c in env.download_calls] == ["u1", "u3"]
+    assert result["status"] == "failed"
+
+
+def test_last_resort_with_only_tried_peers_downloads_nothing_more(env):
+    _enable_search(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    env.search_rows = [_search_row("u1", ["01.flac", "02.flac"])]
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1]), env.config)
+
+    assert len(env.searches) == 1
+    assert [c[0] for c in env.download_calls] == ["u1"]
+    assert env.finished[0]["status"] == "failed"
+
+
+def test_last_resort_skips_folders_that_cannot_complete(env):
+    _enable_search(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    env.search_rows = [_search_row("u3", ["01.flac"])]  # 1 of 2 tracks
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+    ]
+
+    mod.handle_discography_soulseek_download(
+        "t1", _params([c1], edition_track_counts=[2]), env.config
+    )
+
+    assert [c[0] for c in env.download_calls] == ["u1"]
+
+
+def test_last_resort_is_skipped_near_the_task_deadline(env):
+    _enable_search(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    env.search_rows = [_search_row("u3", ["01.flac", "02.flac"])]
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+    ]
+    env.on_download = lambda: setattr(env, "now", mod.TASK_DEADLINE_SECONDS - 10)
+
+    mod.handle_discography_soulseek_download("t1", _params([c1]), env.config)
+
+    assert env.searches == []
+
+
+def test_last_resort_upgrade_requires_better_quality(env, monkeypatch):
+    _enable_search(env)
+    monkeypatch.setattr(
+        mod,
+        "get_album_quality_map",
+        lambda ids, **k: {ids[0]: {"format": "flac", "bit_depth": 16}},
+    )
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    env.search_rows = [_search_row("u3", ["01.flac", "02.flac"])]  # FLAC 16 too
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+    ]
+
+    mod.handle_discography_soulseek_download(
+        "t1", _params([c1], upgrade_album_id=5), env.config
+    )
+
+    assert len(env.searches) == 1
+    assert [c[0] for c in env.download_calls] == ["u1"]
+
+
+def test_last_resort_search_failure_fails_the_item_normally(env):
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+
+    def boom(_query):
+        raise ConnectionError("slskd down")
+
+    mod.soulseek.start_search = boom
+    env.listing = lambda: [
+        _row("01.flac", ERR, "u1", "AlbumA"),
+        _row("02.flac", ERR, "u1", "AlbumA"),
+    ]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([c1]), env.config)
+
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 0/2"
+
+
+# --- per-item status -----------------------------------------------------------
+
+
+def test_each_attempt_reports_its_status_on_the_item(env):
+    c1 = _candidate("u1", ["01.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac"], folder="AlbumB")
+    env.enqueue_ok["u1"] = False
+    env.listing = lambda: [_row("01.flac", DONE, "u2", "AlbumB")]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.statuses == [
+        {
+            "phase": "trying",
+            "attempt": 1,
+            "attempts": 2,
+            "username": "u1",
+            "previous_reason": None,
+            "last_resort": False,
+        },
+        {
+            "phase": "trying",
+            "attempt": 2,
+            "attempts": 2,
+            "username": "u2",
+            "previous_reason": "rejected",
+            "last_resort": False,
+        },
+    ]
+
+
+def test_status_update_failure_does_not_stop_the_download(env, monkeypatch):
+    def broken(*_a, **_k):
+        raise ConnectionError("db down")
+
+    monkeypatch.setattr(mod, "update_discography_item", broken)
+    cand = _candidate("u1", ["01.flac"])
+    env.listing = lambda: [_row("01.flac", DONE)]
+
+    mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
