@@ -26,6 +26,7 @@ from crate.db.jobs.repair import (
     update_album_artist_and_path,
 )
 from crate.db.queries.health import get_duplicate_tracks
+from crate.db.repositories.library_shared import LibraryAlbumRow
 from crate.db.repositories.library import (
     delete_album as db_delete_album,
     delete_artist as db_delete_artist,
@@ -821,7 +822,7 @@ def _handle_delete_artist(task_id: str, params: dict, config: dict) -> dict:
     return {"deleted": name, "mode": mode}
 
 
-def _library_album_for_task_id(album_id: Any) -> dict | None:
+def _library_album_for_task_id(album_id: Any) -> LibraryAlbumRow | None:
     """Return the album row a task names by id, or ``None`` when it is gone."""
     try:
         return get_library_album_by_id(int(album_id))
