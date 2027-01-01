@@ -1,6 +1,12 @@
 import type { InfoBadgeTone } from "@crate/ui/primitives/InfoBadge";
 
-import type { BatchStatus, ItemStatus } from "./discographyTypes";
+import type {
+  BatchStatus,
+  DiscographyDownloadStatus,
+  DiscographyFileState,
+  DiscographyItem,
+  ItemStatus,
+} from "./discographyTypes";
 
 export const DISCOGRAPHY_ITEM_STATUS: Record<
   ItemStatus,
@@ -123,3 +129,51 @@ export function itemStatusInfo(status: string): {
     )[status] ?? { label: status || "Unknown", tone: UNKNOWN_STATUS_TONE }
   );
 }
+
+/** The worker's status of an item's download, if it reported one. */
+export function downloadStatusOf(
+  item: DiscographyItem,
+): DiscographyDownloadStatus | null {
+  const status = item.result?.download_status;
+  return status && typeof status === "object"
+    ? (status as DiscographyDownloadStatus)
+    : null;
+}
+
+/** "Peer 2 of 4" for the peer being tried, or null when unknown. */
+export function peerPosition(
+  status: { attempt?: number | null; attempts?: number | null } | null,
+): string | null {
+  if (!status?.attempt || !status.attempts) return null;
+  return `Peer ${status.attempt} of ${status.attempts}`;
+}
+
+const ABANDON_REASON_LABEL: Record<string, string> = {
+  stalled: "Stalled",
+  impossible: "Cannot complete",
+  queued_timeout: "Queued too long",
+  mostly_failed: "Most files failed",
+  partial: "Incomplete",
+  vanished: "Files vanished",
+  timeout: "Timed out",
+  rejected: "Rejected",
+  missing_on_disk: "Missing on disk",
+};
+
+export function abandonReasonLabel(reason: string): string {
+  return ABANDON_REASON_LABEL[reason] ?? (reason || "Unknown");
+}
+
+export const FILE_STATE_INFO: Record<
+  DiscographyFileState,
+  { label: string; tone: InfoBadgeTone }
+> = {
+  completed: { label: "Completed", tone: "success" },
+  downloading: { label: "Downloading", tone: "info" },
+  queued: { label: "Queued", tone: "neutral" },
+  pending: { label: "Pending", tone: "neutral" },
+  failed: { label: "Failed", tone: "danger" },
+};
+
+export const SLSKD_DOWN_COPY =
+  "Soulseek is not responding. Showing album status only.";

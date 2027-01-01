@@ -91,6 +91,69 @@ export interface DiscographyCandidate {
   cannot_complete?: boolean;
 }
 
+/** Live slskd progress of the peer an item downloads from (batch GET). */
+export interface DiscographyItemProgress {
+  files_done: number;
+  files_failed: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+  /** Bytes per second across running files. */
+  speed: number;
+  attempt: number | null;
+  attempts: number | null;
+}
+
+export interface DiscographyAbandonedPeer {
+  attempt: number | null;
+  username: string;
+  reason: string;
+}
+
+/** `result.download_status`, written by the download worker. */
+export interface DiscographyDownloadStatus {
+  phase?: string;
+  attempt?: number;
+  attempts?: number;
+  username?: string;
+  previous_reason?: string | null;
+  last_resort?: boolean;
+  folder?: string;
+  quality?: string;
+  abandoned?: DiscographyAbandonedPeer[];
+}
+
+export type DiscographyFileState =
+  "completed" | "failed" | "downloading" | "queued" | "pending";
+
+export interface DiscographyFileTransfer {
+  filename: string;
+  path: string;
+  size: number;
+  bytes_transferred: number;
+  percent: number;
+  speed: number;
+  state: DiscographyFileState;
+}
+
+/** GET /api/acquisition/discography/{batch_id}/items/{item_id}/transfers */
+export interface DiscographyItemTransfers {
+  item_id: number;
+  item_status: string;
+  live: boolean;
+  slskd_available: boolean | null;
+  phase: string | null;
+  username: string | null;
+  folder: string | null;
+  quality: string | null;
+  attempt: number | null;
+  attempts: number | null;
+  last_resort: boolean;
+  abandoned: DiscographyAbandonedPeer[];
+  files: DiscographyFileTransfer[];
+  progress: DiscographyItemProgress | null;
+}
+
 export interface DiscographyItem {
   id: number;
   batch_id: string;
@@ -113,6 +176,8 @@ export interface DiscographyItem {
   result: Record<string, unknown> | null;
   error: string | null;
   updated_at: string | null;
+  /** Null unless the item downloads from a peer and slskd answered. */
+  progress?: DiscographyItemProgress | null;
 }
 
 export interface DiscographyBatch {
@@ -129,6 +194,8 @@ export interface DiscographyBatch {
   created_at: string | null;
   updated_at: string | null;
   items: DiscographyItem[];
+  /** Whether slskd answered for live progress; null when no item needed it. */
+  slskd_available?: boolean | null;
 }
 
 export interface MusicBrainzArtistCandidate {

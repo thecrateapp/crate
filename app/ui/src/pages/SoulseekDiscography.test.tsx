@@ -783,13 +783,56 @@ describe("SoulseekDiscography batch", () => {
     });
     renderPage(BATCH_ROUTE);
     await screen.findByText("Daydream Nation");
-    for (const label of ["Downloaded", "Downloading", "Queued", "Failed"])
-      expect(screen.getByText(label)).toBeInTheDocument();
+    const rows: [string, string][] = [
+      ["Daydream Nation", "Downloaded"],
+      ["Washing Machine", "Downloading"],
+      ["Murray Street", "Queued"],
+      ["Goo", "Failed"],
+    ];
+    for (const [title, label] of rows)
+      expect(
+        within(screen.getByText(title).closest("li")!).getByText(label),
+      ).toBeInTheDocument();
     expect(screen.getByText("peer went offline")).toBeInTheDocument();
-    expect(screen.getByRole("progressbar")).toHaveAttribute(
-      "aria-valuenow",
-      "50",
+    expect(
+      screen.getByRole("progressbar", { name: "Download progress" }),
+    ).toHaveAttribute("aria-valuenow", "50");
+  });
+
+  it("totals the albums of the batch by status under the counter", async () => {
+    routeApi({
+      batch: () =>
+        batch("downloading", [
+          item(1, "Daydream Nation", "completed"),
+          item(2, "Washing Machine", "completed"),
+          item(3, "Murray Street", "downloading"),
+          item(4, "Goo", "queued"),
+          item(5, "Sister", "queued"),
+          item(6, "Evol", "failed"),
+          item(7, "Confusion", "not_found"),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    const summary = await screen.findByRole("region", {
+      name: "Download progress",
+    });
+    expect(
+      within(summary).getByText("3 of 6 albums finished"),
+    ).toBeInTheDocument();
+    const totals = Object.fromEntries(
+      within(summary)
+        .getAllByRole("term")
+        .map((term) => [
+          term.textContent,
+          term.nextElementSibling?.textContent,
+        ]),
     );
+    expect(totals).toEqual({
+      Completed: "2",
+      Downloading: "1",
+      Queued: "2",
+      Failed: "1",
+    });
   });
 
   it("renders an unknown item status without crashing", async () => {
@@ -978,5 +1021,248 @@ describe("SoulseekDiscography batch", () => {
     expect(
       screen.queryByRole("button", { name: "Cancel batch" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+const LIVE_STATUS = {
+  phase: "trying",
+  attempt: 2,
+  attempts: 4,
+  username: "peer-b",
+  previous_reason: "stalled",
+  last_resort: false,
+  folder: "Music\\Sonic Youth\\Goo",
+  quality: "FLAC 16/44",
+  abandoned: [{ attempt: 1, username: "peer-a", reason: "stalled" }],
+};
+
+const LIVE_PROGRESS = {
+  files_done: 3,
+  files_failed: 0,
+  files_total: 10,
+  bytes_done: 150 * 1024 * 1024,
+  bytes_total: 400 * 1024 * 1024,
+  speed: 512 * 1024,
+  attempt: 2,
+  attempts: 4,
+};
+
+const TRANSFERS_URL = `/api/acquisition/discography/${BATCH_ID}/items/2/transfers`;
+
+function transfer(
+  filename: string,
+  state: string,
+  percent = 0,
+): Record<string, unknown> {
+  return {
+    filename,
+    path: `Music\\Sonic Youth\\Goo\\${filename}`,
+    size: 1000,
+    bytes_transferred: percent * 10,
+    percent,
+    speed: state === "downloading" ? 1024 : 0,
+    state,
+  };
+}
+
+const TRANSFERS = {
+  item_id: 2,
+  item_status: "downloading",
+  live: true,
+  slskd_available: true,
+  phase: "trying",
+  username: "peer-b",
+  folder: "Music\\Sonic Youth\\Goo",
+  quality: "FLAC 16/44",
+  attempt: 2,
+  attempts: 4,
+  last_resort: false,
+  abandoned: [
+    { attempt: 1, username: "peer-a", reason: "stalled" },
+    { attempt: 2, username: "peer-c", reason: "queued_timeout" },
+  ],
+  files: [
+    transfer("01 Dirty Boots.flac", "completed", 100),
+    transfer("02 Tunic.flac", "downloading", 42),
+    transfer("03 Mary-Christ.flac", "queued"),
+    transfer("04 Kool Thing.flac", "failed"),
+    transfer("05 Mote.flac", "pending"),
+  ],
+  progress: LIVE_PROGRESS,
+};
+
+function liveBatch(extra: Partial<DiscographyBatch> = {}) {
+  return batch(
+    "downloading",
+    [
+      item(1, "Daydream Nation", "completed"),
+      item(2, "Goo", "downloading", {
+        result: { download_status: LIVE_STATUS },
+        progress: LIVE_PROGRESS,
+      }),
+    ],
+    { slskd_available: true, ...extra },
+  );
+}
+
+function routeLive(
+  transfers: () => unknown = () => TRANSFERS,
+  batchExtra: Partial<DiscographyBatch> = {},
+) {
+  routeApi({ batch: () => liveBatch(batchExtra) });
+  const base = apiMock.getMockImplementation()!;
+  apiMock.mockImplementation(async (url: string, method = "GET") =>
+    method === "GET" && url === TRANSFERS_URL ? transfers() : base(url, method),
+  );
+}
+
+const transferCalls = () =>
+  apiMock.mock.calls.filter(([url]) => url === TRANSFERS_URL).length;
+
+describe("SoulseekDiscography downloads", () => {
+  it("shows the real progress, speed and peer of a live download", async () => {
+    routeLive();
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    expect(within(row).getByText("peer-b")).toBeInTheDocument();
+    expect(within(row).getByText("FLAC 16/44")).toBeInTheDocument();
+    expect(within(row).getByText("Peer 2 of 4")).toBeInTheDocument();
+    expect(within(row).getByText("512 KB/s")).toBeInTheDocument();
+    expect(within(row).getByText("3 of 10 files")).toBeInTheDocument();
+    expect(within(row).getByText("150 MB of 400 MB")).toBeInTheDocument();
+    expect(
+      within(row).getByRole("progressbar", { name: "Goo download progress" }),
+    ).toHaveAttribute("aria-valuenow", "37.5");
+  });
+
+  it("fetches the transfer detail only when a row is expanded", async () => {
+    const user = userEvent.setup();
+    routeLive();
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    const toggle = within(row).getByRole("button", {
+      name: "Show details for Goo",
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(transferCalls()).toBe(0);
+    // A finished album has no transfers to inspect.
+    expect(
+      within(screen.getByText("Daydream Nation").closest("li")!).queryByRole(
+        "button",
+      ),
+    ).not.toBeInTheDocument();
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const controlled = document.getElementById(
+      toggle.getAttribute("aria-controls")!,
+    )!;
+    expect(controlled).toBeInTheDocument();
+    await within(controlled).findByText("02 Tunic.flac");
+    expect(transferCalls()).toBe(1);
+
+    await user.click(
+      within(row).getByRole("button", { name: "Hide details for Goo" }),
+    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("02 Tunic.flac")).not.toBeInTheDocument();
+  });
+
+  it("lists every file with its state and the abandoned peers", async () => {
+    const user = userEvent.setup();
+    routeLive();
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    await user.click(within(row).getByRole("button", { name: /Show details/ }));
+
+    const files = await within(row).findByRole("list", { name: "Files" });
+    const states = within(files)
+      .getAllByRole("listitem")
+      .map((file) => file.textContent);
+    expect(states).toEqual([
+      "01 Dirty Boots.flac Completed",
+      "02 Tunic.flac 42%Downloading",
+      "03 Mary-Christ.flac Queued",
+      "04 Kool Thing.flac Failed",
+      "05 Mote.flac Pending",
+    ]);
+    const peers = within(row).getByRole("list", { name: "Abandoned peers" });
+    expect(within(peers).getByText("peer-a")).toBeInTheDocument();
+    expect(within(peers).getByText("Stalled")).toBeInTheDocument();
+    expect(within(peers).getByText("Queued too long")).toBeInTheDocument();
+    expect(within(row).getByText("Current peer")).toBeInTheDocument();
+  });
+
+  it("shows item status only when slskd is not responding", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      batch: () =>
+        batch(
+          "downloading",
+          [
+            item(2, "Goo", "downloading", {
+              result: { download_status: LIVE_STATUS },
+              progress: null,
+            }),
+          ],
+          { slskd_available: false },
+        ),
+    });
+    const base = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (url: string, method = "GET") =>
+      method === "GET" && url === TRANSFERS_URL
+        ? {
+            ...TRANSFERS,
+            slskd_available: false,
+            files: [],
+            progress: null,
+          }
+        : base(url, method),
+    );
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    expect(
+      screen.getByText(
+        "Soulseek is not responding. Showing album status only.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("Downloading")).toBeInTheDocument();
+    expect(within(row).getByText("Peer 2 of 4")).toBeInTheDocument();
+    expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
+
+    await user.click(within(row).getByRole("button", { name: /Show details/ }));
+    expect(
+      await within(row).findByText(
+        "Soulseek is not responding. File progress is unavailable.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByRole("list", { name: "Files" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a last-resort search instead of a peer", async () => {
+    routeApi({
+      batch: () =>
+        batch("downloading", [
+          item(2, "Goo", "downloading", {
+            result: {
+              download_status: {
+                phase: "searching",
+                attempts: 3,
+                previous_reason: "stalled",
+                abandoned: [],
+              },
+            },
+          }),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    expect(
+      within(row).getByText("Searching Soulseek for new peers"),
+    ).toBeInTheDocument();
+    expect(within(row).queryByText(/^Peer /)).not.toBeInTheDocument();
   });
 });
