@@ -157,6 +157,8 @@ def test_build_discography_download_params_starts_at_selected_candidate():
     assert params["discography_batch_id"] == "batch-1"
     assert params["discography_item_id"] == 42
     assert params["candidates"][0]["expected_track_count"] == 12
+    # The batch screen shows the quality of the peer being downloaded.
+    assert params["candidates"][0]["quality"] == "FLAC 16/44"
     assert params["edition_track_counts"] == [12, 13]
     assert params["release_group_mbid"] == "rg-42"
     assert params["artist_mbid"] == "mb-low"

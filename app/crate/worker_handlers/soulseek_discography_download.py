@@ -1136,6 +1136,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
                     "phase": "searching",
                     "attempts": len(candidates),
                     "previous_reason": state.previous_reason,
+                    "abandoned": list(state.abandoned),
                 },
             )
             fresh = _fresh_candidates(
@@ -1332,7 +1333,15 @@ class _Candidates:
         self.used: _Attempt | None = None
         self.tried: set[str] = set()
         self.previous_reason: str | None = None
+        # Every abandoned peer in order, for the admin's batch screen.
+        self.abandoned: list[dict] = []
         self.stash_dir: Path = Path()
+
+    def abandon(self, attempt: int, username: str, reason: str) -> None:
+        self.previous_reason = reason
+        self.abandoned.append(
+            {"attempt": attempt, "username": username, "reason": reason}
+        )
 
 
 def _candidate_files(candidate: dict) -> list[dict]:
@@ -1387,6 +1396,12 @@ def _try_candidates(
                 "username": username,
                 "previous_reason": state.previous_reason,
                 "last_resort": last_resort,
+                "folder": str(candidate.get("folder") or ""),
+                "quality": str(candidate.get("quality") or ""),
+                # The API matches these against slskd for live progress and
+                # strips them from the batch payload.
+                "files": files,
+                "abandoned": list(state.abandoned),
             },
         )
         emit_task_event(
@@ -1408,7 +1423,7 @@ def _try_candidates(
             emit_task_event(
                 task_id, "info", {"message": f"{username} rejected the transfer"}
             )
-            state.previous_reason = "rejected"
+            state.abandon(number, username, "rejected")
             _restore_stash(download_root, state.best)
             run.attempt = None
             continue
@@ -1495,7 +1510,7 @@ def _try_candidates(
             )
             reason = "missing_on_disk"
 
-        state.previous_reason = reason
+        state.abandon(number, username, reason)
         _release_transfers(attempt.downloads)
         run.owned = None
         best = state.best
@@ -1610,6 +1625,7 @@ def _fresh_candidates(
                 "files": files,
                 "file_count": len(files),
                 "expected_track_count": int(found.get("expected_track_count") or 0),
+                "quality": str(found.get("quality") or ""),
             }
         )
     return fresh
