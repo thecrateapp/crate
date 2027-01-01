@@ -233,6 +233,8 @@ function NewBatchScreen() {
   );
 }
 
+const BATCH_REFRESH_INTERVAL_MS = 5_000;
+
 interface TaskDetail {
   id: string;
   status: string;
@@ -258,6 +260,26 @@ function BatchScreen({ batchId }: { batchId: string }) {
     refetchBatch();
     refetchTask();
   }, [latestEvent, doneStatus, refetchBatch, refetchTask]);
+
+  // The driver task only writes progress to the database and emits no task
+  // events while it searches or waits between runs, so poll while active.
+  useEffect(() => {
+    if (!active) return;
+    const refreshIfVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      refetchBatch();
+      refetchTask();
+    };
+    const timer = window.setInterval(
+      refreshIfVisible,
+      BATCH_REFRESH_INTERVAL_MS,
+    );
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
+  }, [active, refetchBatch, refetchTask]);
 
   const [checked, setChecked] = useState<Record<number, boolean>>({});
   const [picked, setPicked] = useState<Record<number, number>>({});

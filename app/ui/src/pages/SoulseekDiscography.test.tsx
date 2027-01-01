@@ -690,6 +690,63 @@ describe("SoulseekDiscography batch", () => {
     );
   });
 
+  it("polls an active batch even when its task emits no events", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let searched = 1;
+      routeApi({
+        batch: () =>
+          batch("searching", [
+            item(1, "Daydream Nation", searched > 1 ? "found" : "pending"),
+          ]),
+      });
+      renderPage(BATCH_ROUTE);
+      const row = (await screen.findByText("Daydream Nation")).closest("li")!;
+      expect(within(row).getByText("Pending")).toBeInTheDocument();
+
+      searched = 2;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      await waitFor(() =>
+        expect(
+          within(screen.getByText("Daydream Nation").closest("li")!).getByText(
+            "Found",
+          ),
+        ).toBeInTheDocument(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops polling once the batch is no longer active", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      routeApi({
+        batch: () =>
+          batch("review", [
+            item(1, "Daydream Nation", "found", {
+              candidates: [candidate("peer-a", "FLAC 16/44")],
+            }),
+          ]),
+      });
+      renderPage(BATCH_ROUTE);
+      await screen.findByText("Daydream Nation");
+      const batchCalls = () =>
+        apiMock.mock.calls.filter(
+          ([url]) => url === `/api/acquisition/discography/${BATCH_ID}`,
+        ).length;
+      const before = batchCalls();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(batchCalls()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("hides download controls while the batch is searching", async () => {
     routeApi({
       batch: () =>
