@@ -10,8 +10,6 @@ from starlette.responses import StreamingResponse
 
 from crate.api._deps import json_dumps
 from crate.api._deps import (
-    album_names_from_entity_uid,
-    album_names_from_id,
     artist_name_from_entity_uid,
     artist_name_from_id,
 )
@@ -996,12 +994,25 @@ def merge_artist_by_entity_uid(
 # ── Album Management ────────────────────────────────────────────
 
 
-def delete_album(request: Request, artist: str, album: str, body: DeleteRequest):
+def delete_album(
+    request: Request, album: Mapping[str, Any] | None, body: DeleteRequest
+):
     if body.mode not in ("db_only", "full"):
         raise HTTPException(status_code=422, detail="mode must be 'db_only' or 'full'")
     _require_album_removal(request, body.mode)
+    if album is None:
+        raise HTTPException(status_code=404, detail="Album not found")
+    # The worker deletes the folder at the stored album path, which works for
+    # the legacy and the managed layout. The names keep older workers and the
+    # admin task list working.
     task_id = create_task(
-        "delete_album", {"artist": artist, "album": album, "mode": body.mode}
+        "delete_album",
+        {
+            "album_id": album.get("id"),
+            "artist": album.get("artist"),
+            "album": album.get("name"),
+            "mode": body.mode,
+        },
     )
     return {"task_id": task_id}
 
@@ -1013,11 +1024,7 @@ def delete_album(request: Request, artist: str, album: str, body: DeleteRequest)
     summary="Queue deletion of an album",
 )
 def delete_album_by_id(request: Request, album_id: int, body: DeleteRequest):
-    album_names = album_names_from_id(album_id)
-    if not album_names:
-        raise HTTPException(status_code=404, detail="Album not found")
-    artist, album = album_names
-    return delete_album(request, artist, album, body)
+    return delete_album(request, get_library_album_by_id(album_id), body)
 
 
 @router.post(
@@ -1029,11 +1036,9 @@ def delete_album_by_id(request: Request, album_id: int, body: DeleteRequest):
 def delete_album_by_entity_uid(
     request: Request, album_entity_uid: str, body: DeleteRequest
 ):
-    album_names = album_names_from_entity_uid(album_entity_uid)
-    if not album_names:
-        raise HTTPException(status_code=404, detail="Album not found")
-    artist, album = album_names
-    return delete_album(request, artist, album, body)
+    return delete_album(
+        request, get_library_album_by_entity_uid(album_entity_uid), body
+    )
 
 
 def _queue_album_move_to_artist(
@@ -1680,11 +1685,6 @@ def reanalyze_album(request: Request, album_id: int):
     summary="Queue re-analysis for an album by entity UID",
 )
 def reanalyze_album_by_entity_uid(request: Request, album_entity_uid: str):
-    album_names = album_names_from_entity_uid(album_entity_uid)
-    if not album_names:
-        raise HTTPException(status_code=404, detail="Album not found")
-    from crate.db.repositories.library import get_library_album_by_entity_uid
-
     album = get_library_album_by_entity_uid(album_entity_uid)
     if not album:
         raise HTTPException(status_code=404, detail="Album not found")

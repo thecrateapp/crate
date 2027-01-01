@@ -1,12 +1,12 @@
 import json
+from collections.abc import Mapping
 from datetime import date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 from crate.config import load_config
 from crate.db.repositories.library import (
     enrich_track_refs,
-    get_library_album_by_entity_uid,
-    get_library_album_by_id,
     get_library_artist_by_entity_uid,
     get_library_artist_by_id,
     get_library_artist_by_slug,
@@ -88,6 +88,44 @@ def safe_path(base: Path, user_path: str) -> Path | None:
     return resolved
 
 
+def library_relative_path(stored_path: str, base: Path) -> str:
+    """Return a DB-stored library path relative to ``base``.
+
+    Stored paths are absolute paths written by the workers. When the API runs
+    with another library mount, paths under the default ``/music`` mount are
+    also mapped onto ``base``. Any other value is returned unchanged so that
+    ``safe_path`` can reject it.
+    """
+    candidate = PurePosixPath(stored_path)
+    for root in (PurePosixPath(str(base)), PurePosixPath("/music")):
+        if candidate.is_relative_to(root):
+            return candidate.relative_to(root).as_posix()
+    return stored_path
+
+
+def album_library_dir(album: Mapping[str, Any] | None) -> tuple[Path, str] | None:
+    """Resolve an album row to its folder inside the library.
+
+    Uses the stored album path, so it works for the legacy ``Artist/Album``
+    layout and for the managed ``<artist-uid>/<album-uid>`` layout. Returns the
+    resolved folder and its path relative to the library root, or ``None`` when
+    the folder is missing, is the library root or lies outside it.
+    """
+    if not album:
+        return None
+    stored_path = str(album.get("path") or "").strip()
+    if not stored_path:
+        return None
+    base = library_path()
+    relative = library_relative_path(stored_path, base)
+    if relative in ("", "."):
+        return None
+    resolved = safe_path(base, relative)
+    if resolved is None or resolved == base.resolve() or not resolved.is_dir():
+        return None
+    return resolved, relative
+
+
 def enrich_radio_tracks(tracks: list[dict]) -> list[dict]:
     if not tracks:
         return []
@@ -149,17 +187,3 @@ def artist_name_from_ref(artist_id: int, slug: str | None = None) -> str | None:
         if artist:
             return artist["name"]
     return None
-
-
-def album_names_from_id(album_id: int) -> tuple[str, str] | None:
-    album = get_library_album_by_id(album_id)
-    if not album:
-        return None
-    return album["artist"], album["name"]
-
-
-def album_names_from_entity_uid(album_entity_uid: str) -> tuple[str, str] | None:
-    album = get_library_album_by_entity_uid(album_entity_uid)
-    if not album:
-        return None
-    return album["artist"], album["name"]

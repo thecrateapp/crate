@@ -4,9 +4,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 from crate.api._deps import (
-    album_names_from_entity_uid,
-    album_names_from_id,
+    album_library_dir,
     library_path,
+    library_relative_path,
     safe_path,
 )
 from crate.api.openapi_responses import (
@@ -22,6 +22,8 @@ from crate.api.schemas.utility import (
 )
 from crate.api.permissions import require_permission
 from crate.db.repositories.library import (
+    get_library_album_by_entity_uid,
+    get_library_album_by_id,
     get_library_artist_by_entity_uid,
     get_library_artist_by_id,
     get_track_path_by_id,
@@ -91,13 +93,13 @@ def api_update_artist_metadata_by_id(
 
 
 def _update_album_tags(
-    request: Request, artist: str, album: str, data: AlbumTagsUpdate
+    request: Request, album: Mapping[str, Any] | None, data: AlbumTagsUpdate
 ):
     actor = require_permission(request, "library.metadata.write")
-    lib = library_path()
-    album_dir = safe_path(lib, f"{artist}/{album}")
-    if not album_dir or not album_dir.is_dir():
+    resolved = album_library_dir(album)
+    if album is None or resolved is None:
         raise HTTPException(status_code=404, detail="Not found")
+    _, album_path = resolved
 
     album_fields = {}
     for field in ["artist", "albumartist", "album", "date", "genre"]:
@@ -108,8 +110,13 @@ def _update_album_tags(
     task_id = create_task(
         "update_album_tags",
         {
-            "artist_folder": artist,
-            "album_folder": album,
+            "album_id": album.get("id"),
+            "album_entity_uid": album.get("entity_uid"),
+            "album_path": album_path,
+            # Names from the album row: the admin task list labels the task with
+            # them and the worker re-syncs the album under this artist.
+            "artist_folder": album.get("artist"),
+            "album_folder": album.get("name"),
             "album_fields": album_fields,
             "track_tags": data.tracks,
             "actor_user_id": actor.get("id"),
@@ -125,10 +132,7 @@ def _update_album_tags(
     summary="Queue an album-tag update",
 )
 def api_update_tags_by_id(request: Request, album_id: int, data: AlbumTagsUpdate):
-    names = album_names_from_id(album_id)
-    if not names:
-        raise HTTPException(status_code=404, detail="Not found")
-    return _update_album_tags(request, names[0], names[1], data)
+    return _update_album_tags(request, get_library_album_by_id(album_id), data)
 
 
 @router.put(
@@ -140,27 +144,32 @@ def api_update_tags_by_id(request: Request, album_id: int, data: AlbumTagsUpdate
 def api_update_tags_by_entity_uid(
     request: Request, album_entity_uid: str, data: AlbumTagsUpdate
 ):
-    names = album_names_from_entity_uid(album_entity_uid)
-    if not names:
-        raise HTTPException(status_code=404, detail="Not found")
-    return _update_album_tags(request, names[0], names[1], data)
+    return _update_album_tags(
+        request, get_library_album_by_entity_uid(album_entity_uid), data
+    )
 
 
-def _update_track_tags(request: Request, filepath: str, data: TrackTagsUpdate):
+def _update_track_tags(
+    request: Request,
+    filepath: str,
+    data: TrackTagsUpdate,
+    *,
+    track_id: int | None = None,
+):
     actor = require_permission(request, "library.metadata.write")
     lib = library_path()
     track_path = safe_path(lib, filepath)
     if not track_path or not track_path.is_file():
         raise HTTPException(status_code=404, detail="Not found")
 
-    task_id = create_task(
-        "update_track_tags",
-        {
-            "filepath": filepath,
-            "tags": data.model_dump(),
-            "actor_user_id": actor.get("id"),
-        },
-    )
+    params: dict[str, Any] = {
+        "filepath": filepath,
+        "tags": data.model_dump(),
+        "actor_user_id": actor.get("id"),
+    }
+    if track_id is not None:
+        params["track_id"] = track_id
+    task_id = create_task("update_track_tags", params)
     return {"task_id": task_id}
 
 
@@ -174,10 +183,5 @@ def api_update_track_tags_by_id(request: Request, track_id: int, data: TrackTags
     filepath = get_track_path_by_id(track_id)
     if not filepath:
         raise HTTPException(status_code=404, detail="Not found")
-    lib = library_path()
-    lib_str = str(lib)
-    if filepath.startswith(lib_str):
-        filepath = filepath[len(lib_str) :].lstrip("/")
-    elif filepath.startswith("/music/"):
-        filepath = filepath[len("/music/") :].lstrip("/")
-    return _update_track_tags(request, filepath, data)
+    filepath = library_relative_path(filepath, library_path())
+    return _update_track_tags(request, filepath, data, track_id=track_id)
