@@ -5,7 +5,7 @@ section: architecture
 audience: [developer]
 status: canonical
 order: 90
-verified: 2026-12-30
+verified: 2027-01-01
 sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain, app/crate/api/acquisition_discography.py, app/crate/soulseek_discography_matching.py]
 ---
 
@@ -380,6 +380,99 @@ reintentos (`max_retries=0`); si falla, el disco queda «failed» y el lote sigu
 Un candidato con menos ficheros de audio que las pistas que se le exigirán
 (`expected_track_count`) nunca puede completarse: el GET del lote lo marca con
 `cannot_complete` para que la revisión avise, pero no se descarta.
+
+**Recuperación de candidatos atascados.** La descarga hija nunca se queda
+esperando a un par que no avanza. Sigue el total de `bytesTransferred` de las
+transferencias del candidato (por fichero, comparado con la lectura anterior) y
+lo abandona para pasar al siguiente en cuanto se cumple una de estas
+condiciones (constantes de `soulseek_discography_download.py`):
+
+- `queued_timeout`: en `CANDIDATE_QUEUED_TIMEOUT_SECONDS = 300` ningún fichero
+  ha empezado a transferir, sea cual sea la mezcla de estados («Queued» o
+  «InProgress» sin bytes). slskd declara unos 28 KB en ficheros solo encolados,
+  así que se compara con el primer valor visto, no con cero.
+- `stalled`: el candidato ya movió bytes (o completó algún fichero) y lleva
+  `CANDIDATE_STALL_SECONDS = 180` sin mover ninguno más.
+- `impossible`: mientras quedan transferencias pendientes, un fichero acaba en un
+  estado terminal sin éxito de slskd (`Completed, Rejected|Errored|Cancelled|TimedOut`…)
+  o desaparece de su lista, y el candidato ya no puede alcanzar las pistas
+  exigidas (`_required_tracks`). Si todo terminó ya, se mantiene el camino de
+  siempre: `partial` busca pares alternativos para los ficheros fallidos y
+  `mostly_failed` pasa al siguiente.
+
+Las ventanas se miden con el reloj monotónico, no contando sondeos, así que el
+tiempo de las llamadas a slskd también cuenta. No hay tope fijo por candidato:
+mientras mueva bytes sigue hasta el plazo de la tarea (`TASK_DEADLINE_SECONDS`),
+también medido con el reloj real. A diferencia de la descarga manual, el modo lote
+no cuenta `Completed, Cancelled` ni `Completed, TimedOut` como completados.
+
+**Ficheros propios de cada intento.** Antes de encolar las transferencias de un
+candidato, y otra vez antes de encolar las de pares alternativos, la tarea anota
+qué ficheros hay en `downloads_path`. Un fichero que ya estaba ahí nunca es de
+ese intento: no cuenta para completar el disco, no se importa, no se aparta y no
+se borra. slskd guarda el fichero de cualquier par en `<carpeta remota>/<fichero>`
+y, si ya existe, renombra el nuevo o sobrescribe el viejo
+(`Transfers.Download.Destination.Exists`), así que dos pares con carpetas del
+mismo nombre comparten rutas. Por eso, antes de cada candidato, los ficheros del
+mejor intento que ocupan sus rutas se apartan temporalmente a
+`_discography_failed/.stash/<lote>/<disco>/` y se devuelven a su sitio si el
+candidato falla sin superarlo; se borran si lo supera. La importación recibe la
+ruta local resuelta de cada fichero (`localPath`); las descargas manuales no la
+usan y siguen igual. Los parciales de la carpeta `incomplete/` de slskd bajo
+`downloads_path` nunca cuentan como descarga terminada, y si slskd deja de listar
+las transferencias solo cuenta un fichero con el tamaño exacto esperado.
+
+**Limpieza al abandonar.** Cada candidato abandonado (también al cancelar o ante
+una salida inesperada, como una excepción o el límite de tiempo, mientras se
+prueban candidatos) cancela sus transferencias en slskd y las quita de su lista
+(`DELETE transfers/downloads/<usuario>/<id>?remove=true`, también para las ya
+terminadas), y borra del disco sus propios ficheros completos y parciales bajo
+`downloads_path`. Un fichero solo es del intento si casa de forma estricta con la
+ruta remota de una transferencia suya que llegó a mover datos (un fichero en cola
+no tiene fichero), no estaba antes de encolarla, no lo reclama otra transferencia
+que slskd liste en la misma `<carpeta>/<fichero>` (otra descarga concurrente) y no
+supera el tamaño de la transferencia. Nunca se toca lo apartado en
+`_discography_failed/`. Si no se pudo anotar el disco o slskd no responde, no se
+borra nada. La excepción es el mejor intento hasta
+el momento: sus ficheros se conservan hasta que otro intento lo supera y, si el
+disco acaba incompleto, se apartan como siempre. Durante la importación o el
+apartado no se borra nada. Un fallo de limpieza se registra en el log y nunca
+interrumpe la descarga ni oculta la excepción original.
+
+**Etiquetas canónicas.** Antes de importar un disco completo, la descarga hija
+escribe en los ficheros de audio descargados la identidad de MusicBrainz del
+disco: `album` (título del grupo de publicación del disco), `albumartist` (nombre
+del artista del lote), `musicbrainz_releasegroupid` y `musicbrainz_albumartistid`,
+con la interfaz «easy» de mutagen (las mismas claves que escriben el emparejador y
+el enriquecimiento; en MP4, los átomos libres de Picard). Además borra los ids de
+release del par (`musicbrainz_albumid`, `musicbrainz_releasetrackid`): el escaneo
+guarda el id de release y el enriquecimiento deriva de él el grupo, así que un
+release de otro grupo desharía la identidad. Se conservan `musicbrainz_trackid`,
+los ids de artista, los títulos, los números de pista y demás etiquetas. En WAV,
+AIFF y WMA mutagen no ofrece la interfaz «easy»: no se escribe nada (se registra
+un aviso) y el nombre del álbum sale de las etiquetas que traiga el par o, si no
+hay, de la carpeta canónica. Como el
+escaneo nombra el álbum de la biblioteca con la etiqueta `album` y la
+importación toma el artista de `albumartist`, el disco entra como «Born Villain»
+y no con la etiqueta del par («Born Villain (96khz 24bit Vinyl)»). Los ids viajan
+en los parámetros de la tarea (`release_group_mbid`, `artist_mbid`); si falta
+uno, esa etiqueta no se escribe. Un fallo de escritura se registra y no impide
+la importación. Las descargas manuales no cambian.
+
+**Último recurso.** Si se agotan los candidatos guardados sin éxito y queda plazo,
+la tarea hace una única búsqueda nueva en Soulseek (la primera consulta de
+`build_search_queries`, con la pausa global de búsquedas, el filtro de calidad y
+`match_candidates` de siempre, incluidas las ediciones de MusicBrainz que ahora
+viajan en `edition_track_counts` y la calidad mínima en las mejoras). Descarta los
+pares ya probados y las carpetas con `cannot_complete`, y prueba el resto con las
+mismas reglas antes de dar el disco por fallido.
+
+**Estado por disco.** Mientras descarga, el `result` del disco en el GET del lote
+lleva `download_status`: `{"phase": "trying", "attempt", "attempts", "username",
+"previous_reason", "last_resort"}` («Trying peer 2 of 4») o `{"phase":
+"searching", "attempts", "previous_reason"}` durante la búsqueda de último
+recurso. Al terminar, `finish_discography_item` lo sustituye por el resultado
+final. El detalle de cada abandono va a los eventos de la tarea.
 
 **Capacidad del worker.** Cada descarga hija ocupa, mientras dura, uno de los
 procesos generales de `crate-worker` (colas `default,fast`; un hilo por

@@ -486,6 +486,36 @@ def test_get_batch_omits_candidate_files(test_app, monkeypatch):
     assert stored["items"][0]["candidates"][0]["files"] == candidate["files"]
 
 
+def test_get_batch_exposes_the_download_status_of_an_item(test_app, monkeypatch):
+    status = {
+        "phase": "trying",
+        "attempt": 2,
+        "attempts": 4,
+        "username": "peer-b",
+        "previous_reason": "stalled",
+        "last_resort": False,
+    }
+    item = {
+        "id": 1,
+        "batch_id": BATCH_ID,
+        "position": 0,
+        "release_group_mbid": "rg-1",
+        "title": "Album",
+        "status": "downloading",
+        "candidates": [],
+        "result": {"download_status": status},
+    }
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("downloading", items=[item]),
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
+
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["result"] == {"download_status": status}
+
+
 @pytest.fixture
 def batch_state(monkeypatch):
     state = {"status": "review"}
