@@ -64,15 +64,14 @@ class TestAlbumTagsByID:
         assert params["album_path"] == f"{MANAGED_ARTIST_UID}/{MANAGED_ALBUM_UID}"
         assert params["album_id"] == 7
         assert params["album_entity_uid"] == MANAGED_ALBUM_UID
-        assert params["artist_name"] == "Marilyn Manson"
-        assert params["album_name"] == "Born Villain (96khz 24bit Vinyl)"
+        assert params["artist_folder"] == "Marilyn Manson"
+        assert params["album_folder"] == "Born Villain (96khz 24bit Vinyl)"
         assert params["album_fields"] == {
             "artist": "Marilyn Manson",
             "album": "Born Villain",
             "date": "2012",
             "genre": "Industrial Metal",
         }
-        assert "artist_folder" not in params
 
     def test_enqueues_update_task_for_legacy_album(self, test_app, library):
         album_dir = library / "Tool" / "Lateralus"

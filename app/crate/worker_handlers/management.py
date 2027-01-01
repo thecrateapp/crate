@@ -2033,7 +2033,7 @@ def _resolve_album_tags_dir(lib: Path, params: dict) -> Path | None:
     """Return the album folder an ``update_album_tags`` task edits.
 
     Current tasks carry ``album_path`` (relative to the library root and taken
-    from the stored album path). Tasks queued before it carry the legacy
+    from the stored album path). Tasks queued before it only carry the
     ``artist_folder``/``album_folder`` names; when those do not name a folder,
     the album row they identify supplies its stored path. The returned path is
     not resolved, so it keeps matching the path stored in the library index.
@@ -2134,8 +2134,8 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
 
     emit_task_event(task_id, "info", {"message": f"Updated tags: {updated} tracks"})
 
-    artist_name = str(params.get("artist_name") or artist_folder or "").strip()
-    album_name = str(params.get("album_name") or album_folder or "").strip()
+    artist_name = str(artist_folder or "").strip()
+    album_name = str(album_folder or "").strip()
     audit_target = (
         f"{artist_name}/{album_name}"
         if artist_name and album_name

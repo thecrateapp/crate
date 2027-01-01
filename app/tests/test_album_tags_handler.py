@@ -153,8 +153,8 @@ def test_managed_album_tags_are_written_and_reindexed_in_place(pg_db, library):
                 "album_id": album_id,
                 "album_entity_uid": before["entity_uid"],
                 "album_path": f"{ARTIST_UID}/{ALBUM_UID}",
-                "artist_name": ARTIST,
-                "album_name": ALBUM,
+                "artist_folder": ARTIST,
+                "album_folder": ALBUM,
                 "album_fields": {"album": "Born Villain", "date": "2013"},
                 "track_tags": {f"{TRACK_UIDS[0]}.flac": {"title": "Hey, Cruel World"}},
                 "actor_user_id": 42,
@@ -286,7 +286,7 @@ def test_failed_reindex_fails_the_task_after_writing_tags(library):
             library,
             {
                 "album_path": f"{ARTIST_UID}/{ALBUM_UID}",
-                "artist_name": ARTIST,
+                "artist_folder": ARTIST,
                 "album_fields": {"album": "Born Villain"},
             },
         )

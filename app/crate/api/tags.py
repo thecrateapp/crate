@@ -113,8 +113,10 @@ def _update_album_tags(
             "album_id": album.get("id"),
             "album_entity_uid": album.get("entity_uid"),
             "album_path": album_path,
-            "artist_name": album.get("artist"),
-            "album_name": album.get("name"),
+            # Names from the album row: the admin task list labels the task with
+            # them and the worker re-syncs the album under this artist.
+            "artist_folder": album.get("artist"),
+            "album_folder": album.get("name"),
             "album_fields": album_fields,
             "track_tags": data.tracks,
             "actor_user_id": actor.get("id"),
