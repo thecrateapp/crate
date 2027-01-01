@@ -330,8 +330,9 @@ def test_vanished_transfers_with_files_on_disk_count_as_completed(env):
         # Written by the transfer (after the attempt started), then slskd
         # forgets it: files already there before would not count.
         album_dir.mkdir(parents=True)
-        (album_dir / "01.flac").write_bytes(b"a")
-        (album_dir / "02.flac").write_bytes(b"b")
+        # Full size (the candidate files are 100 bytes).
+        (album_dir / "01.flac").write_bytes(b"a" * 100)
+        (album_dir / "02.flac").write_bytes(b"b" * 100)
 
     env.on_download = transfer_writes_files
     env.listing = lambda: []
@@ -2541,3 +2542,59 @@ def test_nothing_is_deleted_when_slskd_cannot_be_listed(env, monkeypatch):
     mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
 
     assert own.read_bytes() == b"u1 partial"
+
+
+# --- slskd partial files ------------------------------------------------------------
+
+
+def test_vanished_transfers_never_import_partials_from_incomplete(env):
+    root = env.downloads_root
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+
+    def on_download():
+        _write(root / "incomplete" / "Album" / "01.flac", b"half")
+        _write(root / "incomplete" / "Album" / "02.flac", b"half")
+
+    env.on_download = on_download
+    env.listing = lambda: []  # slskd unreachable or restarting
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert env.moves == []
+    assert result["status"] == "failed"
+    assert env.finished[0]["status"] == "failed"
+    # slskd never showed the transfers moving data, so nothing is attributed to
+    # them: the partials stay for slskd (its retention or a resumed transfer).
+    assert (root / "incomplete" / "Album" / "01.flac").exists()
+
+
+def test_vanished_transfers_never_import_truncated_files(env):
+    root = env.downloads_root
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+
+    def on_download():
+        _write(root / "u1" / "Album" / "01.flac", b"a" * 100)
+        _write(root / "u1" / "Album" / "02.flac", b"b" * 40)  # truncated
+
+    env.on_download = on_download
+    env.listing = lambda: []
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert env.moves == []
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+
+
+def test_completed_transfer_never_resolves_to_its_partial_copy(env):
+    env.materialize = False
+    root = env.downloads_root
+    cand = _candidate("u1", ["01.flac"])
+    # Only the partial copy is on disk, although slskd reports success.
+    env.on_download = lambda: _write(root / "incomplete" / "Album" / "01.flac", b"h")
+    env.listing = lambda: [_row("01.flac", DONE)]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert env.moves == []
+    assert result["status"] == "failed"

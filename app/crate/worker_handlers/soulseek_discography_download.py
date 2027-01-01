@@ -72,6 +72,9 @@ MOSTLY_FAILED_RATIO = 0.5
 VANISHED_POLLS = 3
 
 _POLL_INTERVAL_SECONDS = 5
+# slskd's incomplete directory under the downloads root (``SLSKD_INCOMPLETE_DIR``
+# in the compose files): partial files there are never a finished download.
+_SLSKD_INCOMPLETE_DIR = "incomplete"
 _DEFAULT_DOWNLOADS_PATH = "/downloads/soulseek"
 
 Reason = Literal[
@@ -374,8 +377,15 @@ def _find_on_disk(
     found: list[dict] = []
     for file in files:
         download = _synthetic_download(username, file, "Completed, Succeeded")
-        if _owned_path(download_root, download, exclude) is not None:
-            found.append(download)
+        path = _owned_path(download_root, download, exclude)
+        if path is None:
+            continue
+        # slskd no longer lists the transfer: only a file of the exact expected
+        # size counts as finished.
+        size = int(file.get("size") or 0)
+        if size > 0 and path.stat().st_size != size:
+            continue
+        found.append(download)
     return found
 
 
@@ -659,16 +669,22 @@ def _owned_path(
 
     Files in ``snapshot`` belong to an earlier attempt or another download, even
     when they sit at the same ``<folder>/<file>`` path (two peers with
-    same-named folders). Prefers a full remote-path match, then the shortest
+    same-named folders). Partial files in slskd's ``incomplete/`` directory
+    never resolve. Prefers a full remote-path match, then the shortest
     path, like the strict locator. Without a snapshot it falls back to the
     strict locator.
     """
     if not download_root.is_dir():
         return None
     if snapshot is None:
-        return _locate_soulseek_download_file(download_root, download, strict=True)
+        found = _locate_soulseek_download_file(download_root, download, strict=True)
+        return None if found is None or _in_incomplete(download_root, found) else found
     full_suffix = _normalize_soulseek_path(str(download.get("fullPath") or ""))
-    matches = [p for p in _strict_paths(download_root, download) if p not in snapshot]
+    matches = [
+        p
+        for p in _strict_paths(download_root, download)
+        if p not in snapshot and not _in_incomplete(download_root, p)
+    ]
     if not matches:
         return None
 
@@ -677,6 +693,12 @@ def _owned_path(
         return (not (full_suffix and rel.endswith(full_suffix)), len(rel))
 
     return min(matches, key=rank)
+
+
+def _in_incomplete(download_root: Path, path: Path) -> bool:
+    """True for slskd's partial files; cleanup still deletes them."""
+    parts = path.relative_to(download_root).parts
+    return bool(parts) and parts[0] == _SLSKD_INCOMPLETE_DIR
 
 
 def _resolved_rows(download_root: Path, attempt: _Attempt) -> list[dict]:
