@@ -402,7 +402,14 @@ def test_incomplete_after_all_candidates_is_set_aside_not_imported(env):
     assert not (album_dir / "01.flac").exists()
     assert env.finished[0]["status"] == "failed"
     assert env.finished[0]["error"] == "incomplete: 1/2"
-    assert env.finished[0]["result"] == {"set_aside": str(target)}
+    assert env.finished[0]["result"] == {
+        "set_aside": str(target),
+        # The peer history survives the final result.
+        "abandoned": [
+            {"attempt": 1, "username": "u1", "reason": "partial"},
+            {"attempt": 2, "username": "u2", "reason": "mostly_failed"},
+        ],
+    }
     assert result["status"] == "failed"
     assert result["error"] == "incomplete"
     # An incomplete album is an expected outcome: the actor skips Sentry.
@@ -1836,6 +1843,68 @@ def test_status_keeps_every_abandoned_peer_with_its_reason(env):
         {"attempt": 1, "username": "u1", "reason": "rejected"},
         {"attempt": 2, "username": "u2", "reason": "mostly_failed"},
     ]
+
+
+def test_completed_album_keeps_the_peers_abandoned_before_it(env):
+    c1 = _candidate("u1", ["01.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac"], folder="AlbumB")
+    env.enqueue_ok["u1"] = False
+    env.listing = lambda: [_row("01.flac", DONE, "u2", "AlbumB")]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    finished = env.finished[0]
+    assert finished["status"] == "completed"
+    assert finished["result"]["username"] == "u2"
+    assert finished["result"]["abandoned"] == [
+        {"attempt": 1, "username": "u1", "reason": "rejected"}
+    ]
+
+
+def test_album_without_abandoned_peers_keeps_its_plain_result(env):
+    cand = _candidate("u1", ["01.flac"])
+    env.listing = lambda: [_row("01.flac", DONE)]
+
+    mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert "abandoned" not in env.finished[0]["result"]
+
+
+def test_cancelled_album_keeps_its_peer_history(env):
+    c1 = _candidate("u1", ["01.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    env.enqueue_ok["u1"] = False
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        if polls["n"] >= 2:
+            env.cancelled = True
+        return [_row("01.flac", QUEUED, "u2", "AlbumB")]
+
+    env.listing = listing
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["error"] == "cancelled"
+    assert env.finished[0]["result"] == {
+        "abandoned": [{"attempt": 1, "username": "u1", "reason": "rejected"}]
+    }
+
+
+def test_aborted_album_keeps_its_peer_history(env):
+    c1 = _candidate("u1", ["01.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac"], folder="AlbumB")
+    env.enqueue_ok["u1"] = False
+    env.listing = lambda: (_ for _ in ()).throw(RuntimeError("slskd exploded"))
+
+    with pytest.raises(RuntimeError):
+        mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "failed"
+    assert env.finished[0]["result"] == {
+        "abandoned": [{"attempt": 1, "username": "u1", "reason": "rejected"}]
+    }
 
 
 def test_status_update_failure_does_not_stop_the_download(env, monkeypatch):

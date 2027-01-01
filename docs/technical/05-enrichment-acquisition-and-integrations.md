@@ -474,8 +474,11 @@ lleva `download_status`: `{"phase": "trying", "attempt", "attempts", "username",
 "abandoned"}` durante la búsqueda de último recurso. `abandoned` es la lista
 ordenada de peers abandonados (`{"attempt", "username", "reason"}`). `files` es
 la lista de ficheros del peer actual; el GET del lote no la devuelve. Al
-terminar, `finish_discography_item` lo sustituye por el resultado final. El
-detalle de cada abandono va también a los eventos de la tarea.
+terminar, `finish_discography_item` lo sustituye por el resultado final, que
+conserva `abandoned` junto a sus propios campos cuando hubo peers abandonados
+(también en un disco cancelado o abortado), de modo que un disco fallido o
+incompleto sigue mostrando su historial. El detalle de cada abandono va también
+a los eventos de la tarea.
 
 **Progreso en vivo.** El GET del lote añade `progress` a cada disco que descarga
 de un peer conocido (`files_done`, `files_failed`, `files_total`, `bytes_done`,

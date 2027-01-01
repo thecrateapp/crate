@@ -999,9 +999,25 @@ class _Run:
         self.download_root: Path | None = None
         self.attempt: _Attempt | None = None
         self.candidates: _Candidates | None = None
+        # Abandoned peers so far (the candidate loop's list): the final result
+        # keeps them, so a failed or incomplete album still shows its history.
+        self.abandoned: list[dict] = []
 
-    def finish(self, *, status: Literal["completed", "failed"], **kwargs) -> None:
-        finish_discography_item(self.item_id, status=status, **kwargs)
+    def _with_history(self, result: dict | None) -> dict | None:
+        if not self.abandoned:
+            return result
+        return {**(result or {}), "abandoned": list(self.abandoned)}
+
+    def finish(
+        self,
+        *,
+        status: Literal["completed", "failed"],
+        result: dict | None = None,
+        **kwargs,
+    ) -> None:
+        finish_discography_item(
+            self.item_id, status=status, result=self._with_history(result), **kwargs
+        )
         self.finished = True
 
     def _cancel_current_transfers(self) -> None:
@@ -1031,6 +1047,7 @@ class _Run:
             finish_discography_item(
                 self.item_id,
                 status="failed",
+                result=self._with_history(None),
                 error=f"{type(exc).__name__}: {exc}"[:300],
             )
         except Exception:
@@ -1115,6 +1132,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     )
     run.download_root = download_root
     run.candidates = state
+    run.abandoned = state.abandoned
     ended = _try_candidates(
         task_id,
         run,

@@ -58,6 +58,20 @@ def download_status(item: dict) -> dict:
     return status if isinstance(status, dict) else {}
 
 
+def abandoned_peers(item: dict) -> list[dict]:
+    """Peers the item's download abandoned, while running or once finished.
+
+    A running download reports them in ``download_status``; the final result
+    keeps them next to its own fields.
+    """
+    result = item.get("result")
+    status = download_status(item)
+    source = status.get("abandoned")
+    if source is None and isinstance(result, dict):
+        source = result.get("abandoned")
+    return [entry for entry in source or [] if isinstance(entry, dict)]
+
+
 def is_live(item: dict) -> bool:
     """The item's download task is transferring from a known peer."""
     status = download_status(item)
@@ -196,9 +210,7 @@ def item_transfers(item: dict) -> dict:
         "attempt": _int(status.get("attempt")) or None,
         "attempts": _int(status.get("attempts")) or None,
         "last_resort": bool(status.get("last_resort")),
-        "abandoned": [
-            entry for entry in status.get("abandoned") or [] if isinstance(entry, dict)
-        ],
+        "abandoned": abandoned_peers(item),
         "files": [],
         "progress": None,
     }
@@ -216,6 +228,7 @@ def item_transfers(item: dict) -> dict:
 
 __all__ = [
     "SLSKD_TIMEOUT_SECONDS",
+    "abandoned_peers",
     "current_transfers",
     "download_status",
     "is_live",

@@ -708,6 +708,51 @@ def test_item_transfers_when_slskd_is_down(test_app, monkeypatch, slskd_calls):
     assert resp.json()["files"] == []
 
 
+def test_get_batch_keeps_the_peer_history_of_a_finished_album(
+    test_app, monkeypatch, slskd_calls
+):
+    history = [
+        {"attempt": 1, "username": "peer-a", "reason": "stalled"},
+        {"attempt": 2, "username": "peer-b", "reason": "impossible"},
+    ]
+    failed = {
+        **_live_item(1),
+        "status": "failed",
+        "error": "incomplete: 7/10",
+        "result": {"set_aside": "/dl/_discography_failed/b/1", "abandoned": history},
+    }
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("done", items=[failed]),
+    )
+
+    body = test_app.get(f"/api/acquisition/discography/{BATCH_ID}").json()
+
+    assert slskd_calls["calls"] == []
+    assert body["items"][0]["result"]["abandoned"] == history
+    assert body["items"][0]["progress"] is None
+
+    detail = test_app.get(
+        f"/api/acquisition/discography/{BATCH_ID}/items/1/transfers"
+    ).json()
+    assert detail["live"] is False
+    assert detail["abandoned"] == history
+
+
+def test_get_batch_strips_peer_files_from_a_live_status_only(
+    test_app, monkeypatch, slskd_calls
+):
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("downloading", items=[_live_item(1)]),
+    )
+
+    item = test_app.get(f"/api/acquisition/discography/{BATCH_ID}").json()["items"][0]
+
+    assert "files" not in item["result"]["download_status"]
+    assert item["result"]["download_status"]["abandoned"][0]["username"] == "peer-a"
+
+
 @pytest.mark.parametrize(
     ("batch_id", "item_id", "found"),
     [

@@ -299,3 +299,23 @@ def test_fetch_downloads_tells_slskd_down_from_no_downloads(monkeypatch):
     # get_downloads keeps its contract: an empty list when slskd is down.
     answers["data"] = None
     assert soulseek.get_downloads() == []
+
+
+def test_item_transfers_of_a_finished_item_keep_its_peer_history(slskd):
+    history = [
+        {"attempt": 1, "username": "peer-a", "reason": "stalled"},
+        {"attempt": 2, "username": "peer-b", "reason": "mostly_failed"},
+    ]
+    item = {
+        "id": 7,
+        "status": "failed",
+        "candidates": [],
+        "result": {"set_aside": "/dl/_discography_failed/b1/7", "abandoned": history},
+    }
+
+    payload = progress.item_transfers(item)
+
+    assert slskd["calls"] == []
+    assert payload["live"] is False
+    assert payload["item_status"] == "failed"
+    assert payload["abandoned"] == history
