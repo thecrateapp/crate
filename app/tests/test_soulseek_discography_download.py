@@ -2598,3 +2598,95 @@ def test_completed_transfer_never_resolves_to_its_partial_copy(env):
 
     assert env.moves == []
     assert result["status"] == "failed"
+
+
+PEER_RELEASE = "11111111-2222-3333-4444-555555555555"
+PEER_RELEASE_TRACK = "66666666-7777-8888-9999-000000000000"
+RECORDING = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+PEER_ARTIST = "12345678-1234-1234-1234-123456789012"
+
+
+def test_canonical_tags_drop_peer_release_ids_and_keep_recording_ids(tmp_path):
+    path = _flac(
+        tmp_path / "01.flac",
+        album=PEER_ALBUM,
+        musicbrainz_albumid=PEER_RELEASE,
+        musicbrainz_releasetrackid=PEER_RELEASE_TRACK,
+        musicbrainz_trackid=RECORDING,
+        musicbrainz_artistid=PEER_ARTIST,
+    )
+
+    mod.write_canonical_album_tags(
+        [path],
+        album="Born Villain",
+        albumartist="Marilyn Manson",
+        release_group_mbid=RG_MBID,
+        artist_mbid=ARTIST_MBID,
+    )
+
+    tags = _tags(path)
+    assert "musicbrainz_albumid" not in tags
+    assert "musicbrainz_releasetrackid" not in tags
+    assert tags["musicbrainz_trackid"] == RECORDING
+    assert tags["musicbrainz_artistid"] == PEER_ARTIST
+    assert tags["musicbrainz_releasegroupid"] == RG_MBID
+
+
+def test_canonical_tags_without_peer_release_ids_still_write_everything(tmp_path):
+    # Deleting absent ids must not skip the rest of the file.
+    path = _flac(tmp_path / "01.flac", album=PEER_ALBUM)
+
+    written = mod.write_canonical_album_tags(
+        [path],
+        album="Born Villain",
+        albumartist="Marilyn Manson",
+        release_group_mbid=RG_MBID,
+    )
+
+    assert written == 1
+    assert _tags(path)["album"] == "Born Villain"
+
+
+def test_canonical_tags_on_mp3_use_the_picard_frames(tmp_path, monkeypatch):
+    import mutagen
+    from mutagen.easyid3 import EasyID3
+    from mutagen.id3 import ID3
+
+    path = tmp_path / "01.mp3"
+    path.write_bytes(b"")
+    peer = EasyID3()
+    peer["album"] = PEER_ALBUM
+    peer["musicbrainz_albumid"] = PEER_RELEASE
+    peer["musicbrainz_releasetrackid"] = PEER_RELEASE_TRACK
+    peer["musicbrainz_trackid"] = RECORDING
+    peer.save(path)
+    # mutagen.File cannot open an MP3 without audio frames: hand it the ID3
+    # tag through the same easy interface it returns for a real MP3.
+    monkeypatch.setattr(mutagen, "File", lambda target, easy=False: EasyID3(target))
+
+    written = mod.write_canonical_album_tags(
+        [path],
+        album="Born Villain",
+        albumartist="Marilyn Manson",
+        release_group_mbid=RG_MBID,
+        artist_mbid=ARTIST_MBID,
+    )
+
+    assert written == 1
+    frames = ID3(path)
+    assert str(frames["TALB"]) == "Born Villain"
+    assert str(frames["TPE2"]) == "Marilyn Manson"
+    assert str(frames["TXXX:MusicBrainz Release Group Id"]) == RG_MBID
+    assert str(frames["TXXX:MusicBrainz Album Artist Id"]) == ARTIST_MBID
+    assert "TXXX:MusicBrainz Album Id" not in frames
+    assert "TXXX:MusicBrainz Release Track Id" not in frames
+    assert frames["UFID:http://musicbrainz.org"].data.decode() == RECORDING
+
+
+def test_mp4_release_ids_are_registered_as_picard_freeform_atoms():
+    from mutagen.easymp4 import EasyMP4Tags
+
+    mod.write_canonical_album_tags([], album="x", albumartist="y")
+
+    for key in ("musicbrainz_releasegroupid", "musicbrainz_releasetrackid"):
+        assert key in EasyMP4Tags.Get

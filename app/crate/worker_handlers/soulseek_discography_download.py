@@ -389,6 +389,10 @@ def _find_on_disk(
     return found
 
 
+# Release-level MusicBrainz ids of the peer's files, removed on import.
+_PEER_RELEASE_TAGS = ("musicbrainz_albumid", "musicbrainz_releasetrackid")
+
+
 def write_canonical_album_tags(
     paths: list[Path],
     *,
@@ -401,19 +405,26 @@ def write_canonical_album_tags(
 
     Sets ``album``, ``albumartist``, ``musicbrainz_releasegroupid`` and
     ``musicbrainz_albumartistid`` through mutagen's easy interface, the same
-    keys the matcher and enrichment write (Picard-compatible frames). Track
-    titles, numbers and every other tag are left alone. Empty values are not
-    written. Returns how many files were updated; never raises.
+    keys the matcher and enrichment write (Picard-compatible frames), and
+    removes the peer's release-level ids (``musicbrainz_albumid``,
+    ``musicbrainz_releasetrackid``): the scan stores the album id and enrichment
+    derives the release group from it, so a peer's release from another group
+    would undo the canonical identity. Recording and artist ids
+    (``musicbrainz_trackid``, ``musicbrainz_artistid``), track titles, numbers
+    and every other tag are left alone. Empty values are not written. Returns
+    how many files were updated; never raises.
     """
     import mutagen
     from mutagen.easymp4 import EasyMP4Tags
 
-    if "musicbrainz_releasegroupid" not in EasyMP4Tags.Get:
-        # mutagen registers the other MusicBrainz ids for MP4 but not this one;
-        # same freeform atom as Picard.
-        EasyMP4Tags.RegisterFreeformKey(
-            "musicbrainz_releasegroupid", "MusicBrainz Release Group Id"
-        )
+    for key, atom in (
+        ("musicbrainz_releasegroupid", "MusicBrainz Release Group Id"),
+        ("musicbrainz_releasetrackid", "MusicBrainz Release Track Id"),
+    ):
+        if key not in EasyMP4Tags.Get:
+            # mutagen registers the other MusicBrainz ids for MP4 but not these;
+            # same freeform atoms as Picard.
+            EasyMP4Tags.RegisterFreeformKey(key, atom)
     tags = {
         key: value
         for key, value in (
@@ -437,6 +448,12 @@ def write_canonical_album_tags(
             for key, value in tags.items():
                 try:
                     audio[key] = value
+                except (KeyError, ValueError):
+                    log.debug("%s does not support the %s tag", path, key)
+            for key in _PEER_RELEASE_TAGS:
+                try:
+                    if key in audio:
+                        del audio[key]
                 except (KeyError, ValueError):
                     log.debug("%s does not support the %s tag", path, key)
             audio.save()
