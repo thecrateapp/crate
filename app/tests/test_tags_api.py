@@ -286,6 +286,7 @@ class TestTrackTagsByID:
         assert params["filepath"] == (
             f"{MANAGED_ARTIST_UID}/{MANAGED_ALBUM_UID}/{MANAGED_TRACK_UID}.flac"
         )
+        assert params["track_id"] == 42
 
     def test_track_not_found_in_db(self, test_app):
         with patch("crate.api.tags.get_track_path_by_id", return_value=None):

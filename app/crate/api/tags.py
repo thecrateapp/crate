@@ -149,21 +149,27 @@ def api_update_tags_by_entity_uid(
     )
 
 
-def _update_track_tags(request: Request, filepath: str, data: TrackTagsUpdate):
+def _update_track_tags(
+    request: Request,
+    filepath: str,
+    data: TrackTagsUpdate,
+    *,
+    track_id: int | None = None,
+):
     actor = require_permission(request, "library.metadata.write")
     lib = library_path()
     track_path = safe_path(lib, filepath)
     if not track_path or not track_path.is_file():
         raise HTTPException(status_code=404, detail="Not found")
 
-    task_id = create_task(
-        "update_track_tags",
-        {
-            "filepath": filepath,
-            "tags": data.model_dump(),
-            "actor_user_id": actor.get("id"),
-        },
-    )
+    params: dict[str, Any] = {
+        "filepath": filepath,
+        "tags": data.model_dump(),
+        "actor_user_id": actor.get("id"),
+    }
+    if track_id is not None:
+        params["track_id"] = track_id
+    task_id = create_task("update_track_tags", params)
     return {"task_id": task_id}
 
 
@@ -178,4 +184,4 @@ def api_update_track_tags_by_id(request: Request, track_id: int, data: TrackTags
     if not filepath:
         raise HTTPException(status_code=404, detail="Not found")
     filepath = library_relative_path(filepath, library_path())
-    return _update_track_tags(request, filepath, data)
+    return _update_track_tags(request, filepath, data, track_id=track_id)

@@ -295,3 +295,105 @@ def test_failed_reindex_fails_the_task_after_writing_tags(library):
     assert result["updated"] == 1
     assert "could not be refreshed: duplicate album name" in result["error"]
     effects.invalidation.assert_not_called()
+
+
+def _run_track(library: Path, params: dict) -> dict:
+    from crate.worker_handlers.management import _handle_update_track_tags
+
+    return _handle_update_track_tags("task-2", params, {"library_path": str(library)})
+
+
+@requires_pg
+def test_track_tag_edit_reindexes_the_managed_album(pg_db, library):
+    album_dir = library / ARTIST_UID / ALBUM_UID
+    tracks = _write_album(album_dir, TRACK_UIDS)
+    album_id = _index_album(library, album_dir)
+    track_id = _rows(
+        "SELECT id FROM library_tracks WHERE path = :path", path=str(tracks[1])
+    )[0]["id"]
+
+    with _handler_side_effects() as effects:
+        result = _run_track(
+            library,
+            {
+                "filepath": f"{ARTIST_UID}/{ALBUM_UID}/{TRACK_UIDS[1]}.flac",
+                "track_id": track_id,
+                "tags": {"title": "Overneath the Path of Misery"},
+            },
+        )
+
+    assert result == {
+        "status": "ok",
+        "file": f"{TRACK_UIDS[1]}.flac",
+        "album_id": album_id,
+    }
+    assert _tags(tracks[1])["title"] == ["Overneath the Path of Misery"]
+    assert sorted(album_dir.iterdir()) == sorted(tracks)
+    indexed = _rows(
+        "SELECT id, title, path FROM library_tracks WHERE path = :path",
+        path=str(tracks[1]),
+    )
+    assert indexed == [
+        {
+            "id": track_id,
+            "title": "Overneath the Path of Misery",
+            "path": str(tracks[1]),
+        }
+    ]
+    assert _album(album_id)["path"] == str(album_dir)
+    effects.invalidation.assert_called_once_with(album_id)
+
+
+@requires_pg
+def test_track_tag_edit_of_an_unindexed_file_skips_the_reindex(pg_db, library):
+    album_dir = library / ARTIST_UID / ALBUM_UID
+    tracks = _write_album(album_dir, TRACK_UIDS[:1])
+
+    with _handler_side_effects() as effects:
+        result = _run_track(
+            library,
+            {
+                "filepath": f"{ARTIST_UID}/{ALBUM_UID}/{TRACK_UIDS[0]}.flac",
+                "tags": {"title": "Loose"},
+            },
+        )
+
+    assert result == {"status": "ok", "file": f"{TRACK_UIDS[0]}.flac", "album_id": None}
+    assert _tags(tracks[0])["title"] == ["Loose"]
+    effects.invalidation.assert_not_called()
+
+
+def test_failed_track_reindex_fails_the_task_after_writing_tags(library):
+    album_dir = library / ARTIST_UID / ALBUM_UID
+    tracks = _write_album(album_dir, TRACK_UIDS[:1])
+
+    with (
+        _handler_side_effects() as effects,
+        patch(
+            "crate.worker_handlers.management._resync_track_album_after_tag_update",
+            side_effect=RuntimeError("index unavailable"),
+        ),
+    ):
+        result = _run_track(
+            library,
+            {
+                "filepath": f"{ARTIST_UID}/{ALBUM_UID}/{TRACK_UIDS[0]}.flac",
+                "tags": {"title": "Written"},
+            },
+        )
+
+    assert _tags(tracks[0])["title"] == ["Written"]
+    assert "could not be refreshed: index unavailable" in result["error"]
+    effects.invalidation.assert_not_called()
+
+
+def test_track_path_outside_the_library_is_refused(tmp_path, library):
+    tracks = _write_album(tmp_path / "outside", ("01",))
+
+    with _handler_side_effects():
+        result = _run_track(
+            library, {"filepath": "../outside/01.flac", "tags": {"title": "X"}}
+        )
+
+    assert "outside the allowed roots" in result["error"]
+    assert _tags(tracks[0])["title"] == ["Track 1"]

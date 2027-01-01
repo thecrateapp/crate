@@ -2182,6 +2182,29 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     return {"updated": updated, "errors": errors, "album_id": album_id}
 
 
+def _resync_track_album_after_tag_update(
+    lib: Path, track_path: Path, track_id: Any, config: dict
+) -> int | None:
+    """Re-sync the indexed album of an edited track; return its id.
+
+    Returns ``None`` when the track or its album is not in the library index,
+    so there is nothing to refresh.
+    """
+    track = resolve_library_track_reference(
+        track_id=int(track_id) if isinstance(track_id, int) else None,
+        track_path=str(track_path),
+    )
+    album_id = (track or {}).get("album_id")
+    album = get_library_album_by_id(int(album_id)) if album_id else None
+    stored_path = str((album or {}).get("path") or "").strip()
+    if not album or not stored_path:
+        return None
+    album_dir = Path(stored_path)
+    ensure_within_roots(album_dir, library_mutation_roots(lib))
+    _resync_album_after_tag_update(album_dir, str(album.get("artist") or ""), config)
+    return int(album["id"])
+
+
 def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
     import mutagen
 
@@ -2192,6 +2215,10 @@ def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
     actor_user_id = actor_user_id if isinstance(actor_user_id, int) else None
 
     track_path = lib / filepath
+    try:
+        ensure_within_roots(track_path, library_mutation_roots(lib))
+    except UnsafeMutationPathError as exc:
+        return {"error": str(exc)}
     if not track_path.is_file():
         return {"error": "Track not found"}
 
@@ -2218,9 +2245,35 @@ def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
             user_id=actor_user_id,
             task_id=task_id,
         )
-        return {"status": "ok", "file": track_path.name}
     except Exception as exc:
         return {"error": str(exc)}
+
+    # Refresh the track's album in the library index so the edit shows
+    # without a full rescan.
+    try:
+        album_id = _resync_track_album_after_tag_update(
+            lib, track_path, params.get("track_id"), config
+        )
+    except Exception as exc:
+        log.warning(
+            "Re-sync after track tag update failed for %s", track_path, exc_info=True
+        )
+        message = (
+            f"Tags were written to {track_path.name}, but the library index "
+            f"could not be refreshed: {exc}"
+        )
+        emit_task_event(task_id, "warning", {"message": message})
+        return {"error": message, "file": track_path.name}
+
+    if album_id is None:
+        emit_task_event(
+            task_id,
+            "info",
+            {"message": f"{track_path.name} is not indexed; skipped the re-sync"},
+        )
+    else:
+        _broadcast_album_tags_invalidation(album_id)
+    return {"status": "ok", "file": track_path.name, "album_id": album_id}
 
 
 def _handle_update_artist_metadata(task_id: str, params: dict, config: dict) -> dict:
