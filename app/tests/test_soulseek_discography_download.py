@@ -1,5 +1,6 @@
 """Batch mode of ``soulseek_download`` (discography items)."""
 
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -122,7 +123,8 @@ def env(monkeypatch, tmp_path):
         get_search_results=lambda _sid, _q: list(e.search_rows),
     )
     monkeypatch.setattr(mod, "soulseek", fake)
-    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+    # Fake clock: sleeping advances it, and tests may move it themselves.
+    monkeypatch.setattr(mod.time, "sleep", lambda s: setattr(e, "now", e.now + s))
     monkeypatch.setattr(mod, "_now", lambda: e.now)
     monkeypatch.setattr(mod, "is_cancelled", lambda _t: e.cancelled)
     monkeypatch.setattr(mod, "emit_task_event", lambda *a, **k: None)
@@ -1774,8 +1776,9 @@ def test_wall_clock_deadline_ends_a_progressing_candidate(env):
 
     result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
 
-    # One listing per poll until the deadline, plus the cleanup's listing.
-    assert polls["n"] == mod.TASK_DEADLINE_SECONDS // 30 + 1
+    # 35 s per poll (5 s sleep + 30 s slskd call) until the deadline, plus the
+    # cleanup's listing.
+    assert polls["n"] == math.ceil(mod.TASK_DEADLINE_SECONDS / 35) + 1
     assert result["status"] == "failed"
     assert env.finished[0]["error"] == "incomplete: 1/2"
     assert {r["id"] for r in env.cancelled_transfers} == {
@@ -1803,3 +1806,37 @@ def test_folder_short_of_required_tracks_still_downloads_in_full(env):
     assert env.finished[0]["error"] == "incomplete: 2/3"
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
     assert sorted(p.name for p in target.iterdir()) == ["01.flac", "02.flac"]
+
+
+def test_stall_window_uses_the_real_clock_not_the_poll_count(env):
+    # Each slskd call takes 55 s: 3 polls (3 x 60 s) already exceed 180 s.
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        env.now += 55
+        return [_row("01.flac", RUNNING, nbytes=HANDSHAKE + min(polls["n"], 2))]
+
+    env.listing = listing
+
+    outcome = _poll([_file("01.flac")])
+
+    assert outcome.reason == "stalled"
+    # Last growth on poll 2 (120 s); left once 180 s passed: poll 5 (300 s).
+    assert polls["n"] == 5
+
+
+def test_queued_window_uses_the_real_clock_not_the_poll_count(env):
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        env.now += 95
+        return [_row("01.flac", QUEUED, nbytes=HANDSHAKE)]
+
+    env.listing = listing
+
+    outcome = _poll([_file("01.flac")])
+
+    assert outcome.reason == "queued_timeout"
+    assert polls["n"] == 3  # 3 x 100 s = 300 s

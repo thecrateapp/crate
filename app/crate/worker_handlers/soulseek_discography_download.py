@@ -174,10 +174,11 @@ def poll_candidate_transfer(
 ) -> CandidateOutcome:
     """Follow the transfers of one candidate until they settle or give up.
 
-    ``max_wait_seconds`` is the time left before the task deadline and
-    ``deadline`` the same limit on the ``_now()`` clock, which also counts the
-    time slskd calls take: a candidate that keeps moving bytes is never cut
-    earlier. The stall and queue rules count polls of ``_POLL_INTERVAL_SECONDS``. It is left early when
+    Every window is measured on the ``_now()`` monotonic clock, so the time
+    slskd calls take counts too. ``max_wait_seconds`` is the time left before
+    the task deadline and ``deadline`` the same limit as an absolute ``_now()``
+    value: a candidate that keeps moving bytes is never cut earlier. It is left
+    early when
 
     - nothing started transferring within ``queued_timeout_seconds``
       (``queued_timeout``; bytes are compared with the first value seen,
@@ -200,7 +201,7 @@ def poll_candidate_transfer(
         total=total,
         item=entity_label(artist=username),
     )
-    elapsed = 0
+    started_at = _now()
     completed: list[dict] = []
     last_active: list[dict] = []  # last non-empty list, kept across empty polls
     missing_polls = 0
@@ -209,16 +210,18 @@ def poll_candidate_transfer(
     seen: set[tuple[str, str]] = set()
     missing_for: dict[tuple[str, str], int] = {}
     started = False
-    last_progress = 0
+    last_progress = started_at
 
     while True:
         if is_cancelled(task_id):
             return CandidateOutcome("cancelled", completed, [], last_active)
-        if elapsed >= max_wait_seconds or (deadline is not None and _now() >= deadline):
+        now = _now()
+        if now - started_at >= max_wait_seconds or (
+            deadline is not None and now >= deadline
+        ):
             return CandidateOutcome("timeout", completed, [], last_active)
 
         time.sleep(_POLL_INTERVAL_SECONDS)
-        elapsed += _POLL_INTERVAL_SECONDS
 
         selected = _select_soulseek_task_downloads(
             soulseek.get_downloads(), username=username, expected_files=expected
@@ -267,9 +270,10 @@ def poll_candidate_transfer(
             if _succeeded(download) and key not in succeeded_keys:
                 succeeded_keys.add(key)
                 progressed = True
+        now = _now()
         if progressed:
             started = True
-            last_progress = elapsed
+            last_progress = now
 
         if not active:
             # Everything left is settled; whatever is not completed failed or
@@ -300,9 +304,9 @@ def poll_candidate_transfer(
         if dead and len(audio_keys - dead) < need:
             return CandidateOutcome("impossible", completed, failed, active)
 
-        if not started and elapsed >= queued_timeout_seconds:
+        if not started and now - started_at >= queued_timeout_seconds:
             return CandidateOutcome("queued_timeout", completed, [], active)
-        if started and elapsed - last_progress >= stall_seconds:
+        if started and now - last_progress >= stall_seconds:
             return CandidateOutcome("stalled", completed, [], active)
 
 
