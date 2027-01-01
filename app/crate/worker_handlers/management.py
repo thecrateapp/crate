@@ -2029,6 +2029,60 @@ def _handle_rebuild_library(task_id: str, params: dict, config: dict) -> dict:
     return result
 
 
+def _resolve_album_tags_dir(lib: Path, params: dict) -> Path | None:
+    """Return the album folder an ``update_album_tags`` task edits.
+
+    Current tasks carry ``album_path`` (relative to the library root and taken
+    from the stored album path). Tasks queued before it carry the legacy
+    ``artist_folder``/``album_folder`` names; when those do not name a folder,
+    the album row they identify supplies its stored path. The returned path is
+    not resolved, so it keeps matching the path stored in the library index.
+    """
+    album_path = str(params.get("album_path") or "").strip()
+    if album_path:
+        return lib / album_path
+
+    artist_folder = str(params.get("artist_folder") or "").strip()
+    album_folder = str(params.get("album_folder") or "").strip()
+    if not artist_folder or not album_folder:
+        return None
+    candidate = lib / artist_folder / album_folder
+    if candidate.is_dir():
+        return candidate
+    album = get_library_album(artist_folder, album_folder)
+    stored_path = str((album or {}).get("path") or "").strip()
+    return Path(stored_path) if stored_path else candidate
+
+
+def _resync_album_after_tag_update(
+    album_dir: Path, artist_name: str, config: dict
+) -> dict:
+    from crate.library_sync import LibrarySync
+
+    sync = LibrarySync(config)
+    if not artist_name:
+        artist_name = sync._canonical_artist_name(
+            album_dir.parent, album_dir.parent.name
+        )
+    return sync.sync_album(album_dir, artist_name)
+
+
+def _broadcast_album_tags_invalidation(album_id: Any) -> None:
+    try:
+        from crate.api.cache_events import (
+            broadcast_invalidation,
+            wait_for_cache_invalidation,
+        )
+
+        scopes = ["library", "home"]
+        if album_id:
+            scopes.append(f"album:{album_id}")
+        broadcast_invalidation(*scopes)
+        wait_for_cache_invalidation()
+    except Exception:
+        log.debug("Failed to broadcast album tags invalidation", exc_info=True)
+
+
 def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     import mutagen
     from crate.audio import get_audio_files
@@ -2041,7 +2095,13 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     actor_user_id = params.get("actor_user_id")
     actor_user_id = actor_user_id if isinstance(actor_user_id, int) else None
 
-    album_dir = lib / artist_folder / album_folder
+    album_dir = _resolve_album_tags_dir(lib, params)
+    if album_dir is None:
+        return {"error": "Album not found"}
+    try:
+        ensure_within_roots(album_dir, library_mutation_roots(lib))
+    except UnsafeMutationPathError as exc:
+        return {"error": str(exc)}
     if not album_dir.is_dir():
         return {"error": "Album not found"}
 
@@ -2073,11 +2133,22 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
             errors.append({"file": track.name, "error": str(exc)})
 
     emit_task_event(task_id, "info", {"message": f"Updated tags: {updated} tracks"})
+
+    artist_name = str(params.get("artist_name") or artist_folder or "").strip()
+    album_name = str(params.get("album_name") or album_folder or "").strip()
+    audit_target = (
+        f"{artist_name}/{album_name}"
+        if artist_name and album_name
+        else str(params.get("album_path") or album_dir)
+    )
     log_audit(
         "manual_update_album_tags",
         "album",
-        f"{artist_folder}/{album_folder}",
+        audit_target,
         details={
+            "album_id": params.get("album_id"),
+            "album_entity_uid": params.get("album_entity_uid"),
+            "album_path": str(album_dir),
             "artist_folder": artist_folder,
             "album_folder": album_folder,
             "album_fields": album_fields,
@@ -2090,7 +2161,25 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
         user_id=actor_user_id,
         task_id=task_id,
     )
-    return {"updated": updated, "errors": errors}
+
+    # Refresh this album in the library index so the new title, artist and
+    # date show without a full rescan. Files stay where they are.
+    try:
+        sync_result = _resync_album_after_tag_update(album_dir, artist_name, config)
+    except Exception as exc:
+        log.warning(
+            "Re-sync after album tag update failed for %s", album_dir, exc_info=True
+        )
+        message = (
+            f"Tags were written to {updated} tracks, but the library index "
+            f"could not be refreshed: {exc}"
+        )
+        emit_task_event(task_id, "warning", {"message": message})
+        return {"error": message, "updated": updated, "errors": errors}
+
+    album_id = sync_result.get("album_id") or params.get("album_id")
+    _broadcast_album_tags_invalidation(album_id)
+    return {"updated": updated, "errors": errors, "album_id": album_id}
 
 
 def _handle_update_track_tags(task_id: str, params: dict, config: dict) -> dict:
