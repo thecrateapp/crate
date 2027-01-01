@@ -821,6 +821,14 @@ def _handle_delete_artist(task_id: str, params: dict, config: dict) -> dict:
     return {"deleted": name, "mode": mode}
 
 
+def _library_album_for_task_id(album_id: Any) -> dict | None:
+    """Return the album row a task names by id, or ``None`` when it is gone."""
+    try:
+        return get_library_album_by_id(int(album_id))
+    except (TypeError, ValueError):
+        return None
+
+
 def _handle_delete_album(task_id: str, params: dict, config: dict) -> dict:
     artist_name = params.get("artist", "")
     album_name = params.get("album", "")
@@ -828,10 +836,19 @@ def _handle_delete_album(task_id: str, params: dict, config: dict) -> dict:
     lib = Path(config["library_path"])
 
     # Current tasks name the album row by id, whose stored path locates the
-    # folder in any layout; older tasks only carry the names.
+    # folder in any layout; only older tasks, without an id, fall back to the
+    # names. When the row is gone the album was already deleted: a repeated
+    # delivery must not look it up by name, because the year-prefix pattern
+    # of that lookup can match another live album of the artist.
     album_id = params.get("album_id")
-    album_row = get_library_album_by_id(album_id) if isinstance(album_id, int) else None
-    if album_row and album_row.get("path"):
+    if album_id is not None:
+        album_row = _library_album_for_task_id(album_id)
+        if not album_row or not album_row.get("path"):
+            return {
+                "status": "skipped",
+                "reason": "Album no longer exists",
+                "album_id": album_id,
+            }
         db_path = str(album_row["path"])
         artist_name = str(album_row.get("artist") or artist_name)
         album_name = str(album_row.get("name") or album_name)

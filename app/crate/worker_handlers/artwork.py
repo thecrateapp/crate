@@ -1638,12 +1638,16 @@ def _handle_upload_image(task_id: str, params: dict, config: dict) -> dict:
     materialization_assets: list[ArtworkAsset] = []
 
     if img_type == "cover":
-        # Current tasks name the album row by id; older ones only by names.
+        # Current tasks name the album row by id; only older tasks, without
+        # an id, are resolved by names. A missing row is not looked up by
+        # name, which could pick another album.
         album_id = params.get("album_id")
-        album_data = (
-            get_library_album_by_id(album_id) if isinstance(album_id, int) else None
-        )
-        if not album_data:
+        if album_id is not None:
+            try:
+                album_data = get_library_album_by_id(int(album_id))
+            except (TypeError, ValueError):
+                album_data = None
+        else:
             album_data = get_library_album(artist, album)
         if not album_data:
             return {"error": "Album not found"}

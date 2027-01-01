@@ -275,3 +275,52 @@ def test_delete_worker_refuses_a_stored_path_outside_the_library(
     assert "error" in result
     assert (outside / "keep.txt").exists()
     assert quiet_delete == []
+
+
+def test_delete_worker_skips_a_vanished_album_without_a_name_lookup(
+    library, managed_album, quiet_delete, monkeypatch
+):
+    """A repeated delete must not fall back to names and hit another album."""
+    from crate.worker_handlers.management import _handle_delete_album
+
+    # The artist's other live album, which the year-prefix name lookup matches.
+    other = library / "Artist" / "1969 - Abbey Road"
+    other.mkdir(parents=True)
+    (other / "01.flac").write_bytes(b"fake")
+    monkeypatch.setattr(f"{MANAGEMENT}.get_library_album_by_id", lambda _id: None)
+    monkeypatch.setattr(f"{MANAGEMENT}.find_album_path", lambda *_args: str(other))
+
+    result = _handle_delete_album(
+        "task",
+        {"album_id": 42, "artist": "Artist", "album": "Abbey Road", "mode": "full"},
+        {"library_path": str(library)},
+    )
+
+    assert result == {
+        "status": "skipped",
+        "reason": "Album no longer exists",
+        "album_id": 42,
+    }
+    assert (other / "01.flac").exists()
+    assert quiet_delete == []
+
+
+def test_cover_worker_does_not_fall_back_to_names_for_a_vanished_album(
+    library, managed_album, monkeypatch
+):
+    other_dir = library / ARTIST / "2012 - Born Villain"
+    other_dir.mkdir(parents=True)
+    monkeypatch.setattr(
+        "crate.worker_handlers.artwork.get_library_album_by_id", lambda _id: None
+    )
+    monkeypatch.setattr(
+        "crate.worker_handlers.artwork.get_library_album",
+        lambda *_args: {"id": 8, "path": str(other_dir)},
+    )
+
+    result = _upload_cover(
+        library, {"album_id": 7, "artist": ARTIST, "album": ALBUM}, monkeypatch
+    )
+
+    assert result == {"error": "Album not found"}
+    assert not (other_dir / "cover.jpg").exists()
