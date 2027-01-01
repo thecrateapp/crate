@@ -63,7 +63,9 @@ export function MusicBrainzArtistConfirmDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Is this the artist?</DialogTitle>
+          <DialogTitle className="font-display">
+            Is this the artist?
+          </DialogTitle>
           <DialogDescription>
             {artistName} has no MusicBrainz ID yet. Pick the matching artist to
             save it and open the discography.
