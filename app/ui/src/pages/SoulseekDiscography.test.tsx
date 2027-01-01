@@ -1152,9 +1152,14 @@ describe("SoulseekDiscography downloads", () => {
       ),
     ).not.toBeInTheDocument();
 
+    const chevron = toggle.querySelector("svg")!;
+    expect(chevron).toHaveAttribute("aria-hidden", "true");
+    expect(chevron).not.toHaveClass("rotate-90");
+
     await user.click(toggle);
 
     expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle.querySelector("svg")).toHaveClass("rotate-90");
     const controlled = document.getElementById(
       toggle.getAttribute("aria-controls")!,
     )!;
@@ -1240,6 +1245,52 @@ describe("SoulseekDiscography downloads", () => {
     expect(
       within(row).queryByRole("list", { name: "Files" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("expands a finished album to show the peers it abandoned", async () => {
+    const user = userEvent.setup();
+    routeApi({
+      batch: () =>
+        batch("done", [
+          item(1, "Daydream Nation", "completed", {
+            result: { moved: 10, username: "peer-a", folder: "x" },
+          }),
+          item(2, "Goo", "failed", {
+            error: "incomplete: 7/10",
+            result: {
+              set_aside: "/downloads/_discography_failed/b/2",
+              abandoned: [
+                { attempt: 1, username: "peer-a", reason: "stalled" },
+                { attempt: 2, username: "peer-b", reason: "impossible" },
+              ],
+            },
+          }),
+        ]),
+    });
+    renderPage(BATCH_ROUTE);
+    const row = (await screen.findByText("Goo")).closest("li")!;
+    // Nothing to inspect on an album that finished without abandoned peers.
+    expect(
+      within(screen.getByText("Daydream Nation").closest("li")!).queryByRole(
+        "button",
+      ),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(row).getByRole("button", { name: "Show details for Goo" }),
+    );
+
+    const peers = within(row).getByRole("list", { name: "Abandoned peers" });
+    expect(
+      within(peers)
+        .getAllByRole("listitem")
+        .map((peer) => peer.textContent),
+    ).toEqual(["01 peer-a Stalled", "02 peer-b Cannot complete"]);
+    expect(within(row).getByText("incomplete: 7/10")).toBeInTheDocument();
+    // The history comes with the batch: no live transfer read for it.
+    expect(
+      apiMock.mock.calls.some(([url]) => String(url).includes("/transfers")),
+    ).toBe(false);
   });
 
   it("shows a last-resort search instead of a peer", async () => {

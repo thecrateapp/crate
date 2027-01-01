@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from "react";
 
 import { OpsSurface } from "@/components/admin/ops-surfaces";
 import { useApi } from "@/hooks/use-api";
-import { formatBytes } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
+import { ChevronRight } from "@crate/ui/icons";
 import { HairlineList, HairlineRow } from "@crate/ui/primitives/HairlineList";
 import { InfoBadge } from "@crate/ui/primitives/InfoBadge";
 import { MonoLabel } from "@crate/ui/primitives/MonoLabel";
@@ -10,13 +11,16 @@ import { ProgressHairline } from "@crate/ui/primitives/ProgressHairline";
 
 import {
   FILE_STATE_INFO,
+  abandonedPeersOf,
   abandonReasonLabel,
+  disclosureLabel,
   downloadStatusOf,
   formatCandidate,
   itemStatusInfo,
   peerPosition,
 } from "./discographyStatus";
 import type {
+  DiscographyAbandonedPeer,
   DiscographyItem,
   DiscographyItemProgress,
   DiscographyItemTransfers,
@@ -74,8 +78,11 @@ function DownloadRow({
   const progress = item.progress ?? null;
   const peer = peerPosition(progress ?? download);
   const searching = download?.phase === "searching";
-  // Only a running download has transfers to inspect.
-  const expandable = item.status === "downloading";
+  const live = item.status === "downloading";
+  const history = abandonedPeersOf(item);
+  // A running download has transfers to inspect; a finished album keeps the
+  // peers it abandoned.
+  const expandable = live || history.length > 0;
   const shown =
     item.candidates[item.selected_candidate ?? 0] ?? item.candidates[0];
 
@@ -118,7 +125,29 @@ function DownloadRow({
             <MonoLabel as="p">{formatCandidate(shown)}</MonoLabel>
           ) : null}
         </div>
-        <InfoBadge tone={status.tone}>{status.label}</InfoBadge>
+        <div className="flex items-center gap-2">
+          <InfoBadge tone={status.tone}>{status.label}</InfoBadge>
+          {expandable ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={detailId}
+              aria-label={disclosureLabel(open, item.title)}
+              title={disclosureLabel(open, item.title)}
+              onClick={() => setOpen((value) => !value)}
+              className="flex size-8 items-center justify-center rounded-md text-text-muted pointer-coarse:size-11 hover:text-text-primary"
+            >
+              <ChevronRight
+                data-admin-ux="discography-row-disclosure"
+                aria-hidden="true"
+                className={cn(
+                  "transition-transform duration-200 motion-reduce:transition-none",
+                  open && "rotate-90",
+                )}
+              />
+            </button>
+          ) : null}
+        </div>
       </div>
       {progress ? (
         <div className="grid gap-2">
@@ -136,25 +165,15 @@ function DownloadRow({
       {item.error ? (
         <p className="m-0 text-xs text-state-warning-text">{item.error}</p>
       ) : null}
-      {expandable ? (
-        <div>
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={detailId}
-            onClick={() => setOpen((value) => !value)}
-            className="inline-flex min-h-11 items-center text-left"
-          >
-            <MonoLabel as="span" tone="accent">
-              {open ? "Hide details" : "Show details"}
-            </MonoLabel>{" "}
-            <span className="sr-only">{`for ${item.title}`}</span>
-          </button>
-        </div>
-      ) : null}
       {expandable && open ? (
         <div id={detailId}>
-          <TransferDetail batchId={batchId} itemId={item.id} />
+          {live ? (
+            <TransferDetail batchId={batchId} itemId={item.id} />
+          ) : (
+            <div className="grid gap-4 border-t border-border-quiet pt-3">
+              <AbandonedPeers peers={history} />
+            </div>
+          )}
         </div>
       ) : null}
     </OpsSurface>
@@ -260,27 +279,32 @@ function TransferDetail({
           </HairlineList>
         </section>
       ) : null}
-      {data.abandoned.length > 0 ? (
-        <section className="grid gap-2">
-          <MonoLabel as="h3">Abandoned peers</MonoLabel>
-          <HairlineList label="Abandoned peers">
-            {data.abandoned.map((entry, index) => (
-              <HairlineRow
-                key={`${entry.attempt ?? index}-${entry.username}`}
-                index={entry.attempt ?? index + 1}
-                truncate={false}
-                trailing={
-                  <MonoLabel as="span">
-                    {abandonReasonLabel(entry.reason)}
-                  </MonoLabel>
-                }
-              >
-                {entry.username}
-              </HairlineRow>
-            ))}
-          </HairlineList>
-        </section>
-      ) : null}
+      <AbandonedPeers peers={data.abandoned} />
     </div>
+  );
+}
+
+function AbandonedPeers({ peers }: { peers: DiscographyAbandonedPeer[] }) {
+  if (peers.length === 0) return null;
+  return (
+    <section className="grid gap-2">
+      <MonoLabel as="h3">Abandoned peers</MonoLabel>
+      <HairlineList label="Abandoned peers">
+        {peers.map((entry, index) => (
+          <HairlineRow
+            key={`${entry.attempt ?? index}-${entry.username}`}
+            index={entry.attempt ?? index + 1}
+            truncate={false}
+            trailing={
+              <MonoLabel as="span">
+                {abandonReasonLabel(entry.reason)}
+              </MonoLabel>
+            }
+          >
+            {entry.username}
+          </HairlineRow>
+        ))}
+      </HairlineList>
+    </section>
   );
 }

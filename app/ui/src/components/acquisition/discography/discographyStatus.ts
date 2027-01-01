@@ -2,6 +2,7 @@ import type { InfoBadgeTone } from "@crate/ui/primitives/InfoBadge";
 
 import type {
   BatchStatus,
+  DiscographyAbandonedPeer,
   DiscographyDownloadStatus,
   DiscographyFileState,
   DiscographyItem,
@@ -138,6 +139,27 @@ export function downloadStatusOf(
   return status && typeof status === "object"
     ? (status as DiscographyDownloadStatus)
     : null;
+}
+
+/**
+ * Peers the item's download abandoned: reported live while it downloads, and
+ * kept in the final result once it finishes.
+ */
+export function abandonedPeersOf(
+  item: DiscographyItem,
+): DiscographyAbandonedPeer[] {
+  const live = downloadStatusOf(item)?.abandoned;
+  const kept = item.result?.abandoned;
+  const peers = live ?? (Array.isArray(kept) ? kept : []);
+  return peers.filter(
+    (peer): peer is DiscographyAbandonedPeer =>
+      typeof peer === "object" && peer !== null && "username" in peer,
+  );
+}
+
+/** Accessible name of an album row's disclosure button. */
+export function disclosureLabel(open: boolean, title: string): string {
+  return `${open ? "Hide" : "Show"} details for ${title}`;
 }
 
 /** "Peer 2 of 4" for the peer being tried, or null when unknown. */
