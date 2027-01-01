@@ -400,20 +400,38 @@ condiciones (constantes de `soulseek_discography_download.py`):
   siempre: `partial` busca pares alternativos para los ficheros fallidos y
   `mostly_failed` pasa al siguiente.
 
-No hay tope fijo por candidato: mientras mueva bytes sigue hasta el plazo de la
-tarea (`TASK_DEADLINE_SECONDS`). A diferencia de la descarga manual, el modo lote
+Las ventanas se miden con el reloj monotónico, no contando sondeos, así que el
+tiempo de las llamadas a slskd también cuenta. No hay tope fijo por candidato:
+mientras mueva bytes sigue hasta el plazo de la tarea (`TASK_DEADLINE_SECONDS`),
+también medido con el reloj real. A diferencia de la descarga manual, el modo lote
 no cuenta `Completed, Cancelled` ni `Completed, TimedOut` como completados.
 
-**Limpieza al abandonar.** Cada candidato abandonado (también al cancelar) cancela
-sus transferencias en slskd y las quita de su lista (`DELETE
-transfers/downloads/<usuario>/<id>?remove=true`, también para las ya terminadas),
-y borra del disco sus ficheros completos y parciales bajo `downloads_path`: solo
-los que casan de forma estricta con sus rutas remotas, nunca lo apartado en
-`_discography_failed/`, y nunca un fichero que ya existía antes de encolar el
-candidato (otro par puede tener una carpeta con el mismo nombre). La excepción es
-el mejor intento hasta el momento: sus ficheros se conservan hasta que otro
-intento lo supera y, si el disco acaba incompleto, se apartan como siempre. Un
-fallo de limpieza se registra en el log y nunca interrumpe la descarga.
+**Ficheros propios de cada intento.** Antes de encolar las transferencias de un
+candidato, y otra vez antes de encolar las de pares alternativos, la tarea anota
+qué ficheros hay en `downloads_path`. Un fichero que ya estaba ahí nunca es de
+ese intento: no cuenta para completar el disco, no se importa, no se aparta y no
+se borra. slskd guarda el fichero de cualquier par en `<carpeta remota>/<fichero>`
+y, si ya existe, renombra el nuevo o sobrescribe el viejo
+(`Transfers.Download.Destination.Exists`), así que dos pares con carpetas del
+mismo nombre comparten rutas. Por eso, antes de cada candidato, los ficheros del
+mejor intento que ocupan sus rutas se apartan temporalmente a
+`_discography_failed/.stash/<lote>/<disco>/` y se devuelven a su sitio si el
+candidato falla sin superarlo; se borran si lo supera. La importación recibe la
+ruta local resuelta de cada fichero (`localPath`); las descargas manuales no la
+usan y siguen igual.
+
+**Limpieza al abandonar.** Cada candidato abandonado (también al cancelar o ante
+una salida inesperada, como una excepción o el límite de tiempo, mientras se
+prueban candidatos) cancela sus transferencias en slskd y las quita de su lista
+(`DELETE transfers/downloads/<usuario>/<id>?remove=true`, también para las ya
+terminadas), y borra del disco sus propios ficheros completos y parciales bajo
+`downloads_path`: solo los que casan de forma estricta con sus rutas remotas y
+no estaban antes de encolarlos, nunca lo apartado en `_discography_failed/`. Si no
+se pudo anotar el disco, no se borra nada. La excepción es el mejor intento hasta
+el momento: sus ficheros se conservan hasta que otro intento lo supera y, si el
+disco acaba incompleto, se apartan como siempre. Durante la importación o el
+apartado no se borra nada. Un fallo de limpieza se registra en el log y nunca
+interrumpe la descarga ni oculta la excepción original.
 
 **Último recurso.** Si se agotan los candidatos guardados sin éxito y queda plazo,
 la tarea hace una única búsqueda nueva en Soulseek (la primera consulta de
