@@ -484,9 +484,11 @@ a los eventos de la tarea.
 de un peer conocido (`files_done`, `files_failed`, `files_total`, `bytes_done`,
 `bytes_total`, `speed`, `attempt`, `attempts`) y `slskd_available` al lote. Lo
 calcula `crate/soulseek_discography_progress.py` con una sola llamada a slskd
-por petición (timeout de 3 s), solo si algún disco está vivo, casando los
-ficheros por `(username, ruta completa normalizada)`. Si slskd no responde,
-`slskd_available` es `false` y `progress` queda a `null`. El detalle por fichero
+por petición (timeout de 8 s, por debajo de los 10 s del worker), solo si algún
+disco está vivo, casando los ficheros por `(username, ruta completa
+normalizada)`. Si slskd no responde o su respuesta no se puede leer,
+`slskd_available` es `false`, `progress` queda a `null` y el GET sigue
+respondiendo. El detalle por fichero
 (estado `completed`, `downloading`, `queued`, `failed` o `pending`) lo sirve
 `GET /api/acquisition/discography/{batch_id}/items/{item_id}/transfers`, que la
 pantalla del lote solo pide al desplegar la fila de un disco.

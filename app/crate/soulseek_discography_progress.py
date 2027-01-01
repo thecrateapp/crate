@@ -10,12 +10,17 @@ Nothing here writes anywhere.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from crate import soulseek
 
-# The batch GET is polled every 5 s: a slow slskd must not hold it for long.
-SLSKD_TIMEOUT_SECONDS = 3.0
+log = logging.getLogger(__name__)
+
+# The batch GET is polled every 5 s: a slow slskd must not hold it for long,
+# but a busy one (heavy searches, long transfer history) still answers the
+# worker's 10 s reads, so stay just below them rather than flag it as down.
+SLSKD_TIMEOUT_SECONDS = 8.0
 
 FileState = Literal["completed", "failed", "downloading", "queued", "pending"]
 
@@ -133,7 +138,8 @@ def current_transfers(item: dict, downloads: list[dict]) -> list[dict]:
     ``downloads`` are ``soulseek.get_downloads`` rows. Files are matched by
     ``(username, normalised full path)``; a file slskd does not list yet is
     ``pending``. Without a known file list (a last-resort peer of a task
-    started before files were reported), every slskd row of that peer is used.
+    started before files were reported), the peer's slskd rows under the
+    reported folder are used, or all of them when no folder is known.
     """
     status = download_status(item)
     username = str(status.get("username") or "")
@@ -144,9 +150,11 @@ def current_transfers(item: dict, downloads: list[dict]) -> list[dict]:
     }
     files = _current_files(item, status)
     if files is None:
+        folder = _normalize_path(str(status.get("folder") or ""))
         return [
             _file_transfer(str(row.get("fullPath") or ""), 0, row)
-            for row in rows.values()
+            for path, row in rows.items()
+            if not folder or path.startswith(f"{folder}/")
         ]
     return [
         _file_transfer(
@@ -184,13 +192,25 @@ def with_progress(batch: dict) -> dict:
     live = [item for item in items if is_live(item)]
     available: bool | None = None
     if live:
-        downloads = soulseek.fetch_downloads(timeout=SLSKD_TIMEOUT_SECONDS)
-        available = downloads is not None
-        if downloads is not None:
-            for item in live:
-                item["progress"] = summarize(
-                    current_transfers(item, downloads), download_status(item)
-                )
+        try:
+            downloads = soulseek.fetch_downloads(timeout=SLSKD_TIMEOUT_SECONDS)
+            summaries = (
+                {
+                    id(item): summarize(
+                        current_transfers(item, downloads), download_status(item)
+                    )
+                    for item in live
+                }
+                if downloads is not None
+                else None
+            )
+        except Exception:
+            # An unexpected slskd payload must not take the batch GET down.
+            log.warning("Could not read live Soulseek progress", exc_info=True)
+            summaries = None
+        available = summaries is not None
+        for item in live:
+            item["progress"] = (summaries or {}).get(id(item))
     return {**batch, "items": items, "slskd_available": available}
 
 
@@ -216,13 +236,23 @@ def item_transfers(item: dict) -> dict:
     }
     if not live:
         return payload
-    downloads = soulseek.fetch_downloads(timeout=SLSKD_TIMEOUT_SECONDS)
-    payload["slskd_available"] = downloads is not None
-    if downloads is None:
-        return payload
-    transfers = current_transfers(item, downloads)
-    payload["files"] = transfers
-    payload["progress"] = summarize(transfers, status)
+    try:
+        downloads = soulseek.fetch_downloads(timeout=SLSKD_TIMEOUT_SECONDS)
+        transfers = (
+            current_transfers(item, downloads) if downloads is not None else None
+        )
+        progress = summarize(transfers, status) if transfers is not None else None
+    except Exception:
+        log.warning(
+            "Could not read the Soulseek transfers of item %s",
+            item.get("id"),
+            exc_info=True,
+        )
+        transfers = progress = None
+    payload["slskd_available"] = transfers is not None
+    if transfers is not None:
+        payload["files"] = transfers
+        payload["progress"] = progress
     return payload
 
 

@@ -165,16 +165,23 @@ def test_status_without_files_uses_the_saved_candidate_of_the_peer():
     assert [t["filename"] for t in transfers] == ["01.flac"]
 
 
-def test_unknown_files_fall_back_to_every_row_of_the_peer():
+def test_unknown_files_fall_back_to_the_peer_rows_under_its_folder():
     transfers = progress.current_transfers(_item(files=None), ROWS)
 
+    # The peer's other album (@@peer-b\\Other) is not this item's transfer.
+    assert [t["path"] for t in transfers] == [
+        _path("01.flac"),
+        _path("02.flac"),
+        _path("03.flac"),
+        _path("04.flac"),
+    ]
+
+
+def test_unknown_files_and_folder_fall_back_to_every_row_of_the_peer():
+    transfers = progress.current_transfers(_item(files=None, folder=""), ROWS)
+
     assert len(transfers) == 5
-    assert {t["filename"] for t in transfers} == {
-        "01.flac",
-        "02.flac",
-        "03.flac",
-        "04.flac",
-    }
+    assert "@@peer-b\\Other\\01.flac" in {t["path"] for t in transfers}
 
 
 def test_batch_progress_reads_slskd_once_for_all_live_items(slskd):
@@ -319,3 +326,24 @@ def test_item_transfers_of_a_finished_item_keep_its_peer_history(slskd):
     assert payload["live"] is False
     assert payload["item_status"] == "failed"
     assert payload["abandoned"] == history
+
+
+def test_unexpected_slskd_payload_degrades_instead_of_raising(monkeypatch):
+    def broken(*, timeout):
+        raise TypeError("'NoneType' object is not iterable")
+
+    monkeypatch.setattr(soulseek, "fetch_downloads", broken)
+
+    sent = progress.with_progress({"id": "b1", "items": [_item(1), _item(2)]})
+    payload = progress.item_transfers(_item(7))
+
+    assert sent["slskd_available"] is False
+    assert [item["progress"] for item in sent["items"]] == [None, None]
+    assert payload["slskd_available"] is False
+    assert payload["files"] == []
+    assert payload["progress"] is None
+
+
+def test_progress_timeout_stays_below_the_worker_reads():
+    # A busy slskd still answers the worker's 10 s reads.
+    assert 5 < progress.SLSKD_TIMEOUT_SECONDS < 10

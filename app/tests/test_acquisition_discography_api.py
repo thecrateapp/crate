@@ -649,6 +649,34 @@ def test_get_batch_degrades_when_slskd_is_down(test_app, monkeypatch, slskd_call
     assert resp.json()["items"][0]["status"] == "downloading"
 
 
+def test_slskd_payload_with_null_files_does_not_break_the_batch_get(
+    test_app, monkeypatch
+):
+    null_files = [
+        {
+            "username": "peer-b",
+            "directories": [{"directory": "@@peer-b\\Album", "files": None}],
+        }
+    ]
+    monkeypatch.setattr(
+        "crate.soulseek._get", lambda endpoint, params=None, **_kw: null_files
+    )
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("downloading", items=[_live_item(1)]),
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
+    detail = test_app.get(f"/api/acquisition/discography/{BATCH_ID}/items/1/transfers")
+
+    assert resp.status_code == 200
+    assert resp.json()["slskd_available"] is False
+    assert resp.json()["items"][0]["progress"] is None
+    assert resp.json()["items"][0]["status"] == "downloading"
+    assert detail.status_code == 200
+    assert detail.json()["slskd_available"] is False
+
+
 def test_item_transfers_lists_the_files_of_the_current_peer(
     test_app, monkeypatch, slskd_calls
 ):
