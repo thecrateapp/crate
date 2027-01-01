@@ -5,7 +5,7 @@ section: architecture
 audience: [developer]
 status: canonical
 order: 90
-verified: 2026-12-30
+verified: 2027-01-01
 sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain, app/crate/api/acquisition_discography.py, app/crate/soulseek_discography_matching.py]
 ---
 
@@ -380,6 +380,55 @@ reintentos (`max_retries=0`); si falla, el disco queda «failed» y el lote sigu
 Un candidato con menos ficheros de audio que las pistas que se le exigirán
 (`expected_track_count`) nunca puede completarse: el GET del lote lo marca con
 `cannot_complete` para que la revisión avise, pero no se descarta.
+
+**Recuperación de candidatos atascados.** La descarga hija nunca se queda
+esperando a un par que no avanza. Sigue el total de `bytesTransferred` de las
+transferencias del candidato (por fichero, comparado con la lectura anterior) y
+lo abandona para pasar al siguiente en cuanto se cumple una de estas
+condiciones (constantes de `soulseek_discography_download.py`):
+
+- `queued_timeout`: en `CANDIDATE_QUEUED_TIMEOUT_SECONDS = 300` ningún fichero
+  ha empezado a transferir, sea cual sea la mezcla de estados («Queued» o
+  «InProgress» sin bytes). slskd declara unos 28 KB en ficheros solo encolados,
+  así que se compara con el primer valor visto, no con cero.
+- `stalled`: el candidato ya movió bytes (o completó algún fichero) y lleva
+  `CANDIDATE_STALL_SECONDS = 180` sin mover ninguno más.
+- `impossible`: mientras quedan transferencias pendientes, un fichero acaba en un
+  estado terminal sin éxito de slskd (`Completed, Rejected|Errored|Cancelled|TimedOut`…)
+  o desaparece de su lista, y el candidato ya no puede alcanzar las pistas
+  exigidas (`_required_tracks`). Si todo terminó ya, se mantiene el camino de
+  siempre: `partial` busca pares alternativos para los ficheros fallidos y
+  `mostly_failed` pasa al siguiente.
+
+No hay tope fijo por candidato: mientras mueva bytes sigue hasta el plazo de la
+tarea (`TASK_DEADLINE_SECONDS`). A diferencia de la descarga manual, el modo lote
+no cuenta `Completed, Cancelled` ni `Completed, TimedOut` como completados.
+
+**Limpieza al abandonar.** Cada candidato abandonado (también al cancelar) cancela
+sus transferencias en slskd y las quita de su lista (`DELETE
+transfers/downloads/<usuario>/<id>?remove=true`, también para las ya terminadas),
+y borra del disco sus ficheros completos y parciales bajo `downloads_path`: solo
+los que casan de forma estricta con sus rutas remotas, nunca lo apartado en
+`_discography_failed/`, y nunca un fichero que ya existía antes de encolar el
+candidato (otro par puede tener una carpeta con el mismo nombre). La excepción es
+el mejor intento hasta el momento: sus ficheros se conservan hasta que otro
+intento lo supera y, si el disco acaba incompleto, se apartan como siempre. Un
+fallo de limpieza se registra en el log y nunca interrumpe la descarga.
+
+**Último recurso.** Si se agotan los candidatos guardados sin éxito y queda plazo,
+la tarea hace una única búsqueda nueva en Soulseek (la primera consulta de
+`build_search_queries`, con la pausa global de búsquedas, el filtro de calidad y
+`match_candidates` de siempre, incluidas las ediciones de MusicBrainz que ahora
+viajan en `edition_track_counts` y la calidad mínima en las mejoras). Descarta los
+pares ya probados y las carpetas con `cannot_complete`, y prueba el resto con las
+mismas reglas antes de dar el disco por fallido.
+
+**Estado por disco.** Mientras descarga, el `result` del disco en el GET del lote
+lleva `download_status`: `{"phase": "trying", "attempt", "attempts", "username",
+"previous_reason", "last_resort"}` («Trying peer 2 of 4») o `{"phase":
+"searching", "attempts", "previous_reason"}` durante la búsqueda de último
+recurso. Al terminar, `finish_discography_item` lo sustituye por el resultado
+final. El detalle de cada abandono va a los eventos de la tarea.
 
 **Capacidad del worker.** Cada descarga hija ocupa, mientras dura, uno de los
 procesos generales de `crate-worker` (colas `default,fast`; un hilo por
