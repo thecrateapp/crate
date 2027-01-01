@@ -171,6 +171,7 @@ def poll_candidate_transfer(
     required: int | None = None,
     download_root: Path | None = None,
     deadline: float | None = None,
+    exclude: frozenset[Path] | None = None,
 ) -> CandidateOutcome:
     """Follow the transfers of one candidate until they settle or give up.
 
@@ -188,7 +189,8 @@ def poll_candidate_transfer(
       reachable while others are still pending (``impossible``).
 
     ``download_root`` lets a vanished transfer (slskd no longer lists it) be
-    recognised as completed when its file is on disk.
+    recognised as completed when its file is on disk; files in ``exclude``
+    (on disk before the candidate started) never count.
     """
     expected = [str(f.get("filename") or "") for f in files]
     total = len(expected)
@@ -243,7 +245,7 @@ def poll_candidate_transfer(
             missing_polls += 1
             if missing_polls < VANISHED_POLLS:
                 continue
-            on_disk = _find_on_disk(download_root, username, files)
+            on_disk = _find_on_disk(download_root, username, files, exclude)
             if not on_disk:
                 return CandidateOutcome("vanished", [], [])
             if len(on_disk) >= total:
@@ -311,14 +313,17 @@ def poll_candidate_transfer(
 
 
 def _find_on_disk(
-    download_root: Path | None, username: str, files: list[dict]
+    download_root: Path | None,
+    username: str,
+    files: list[dict],
+    exclude: frozenset[Path] | None = None,
 ) -> list[dict]:
     if download_root is None or not download_root.is_dir():
         return []
     found: list[dict] = []
     for file in files:
         download = _synthetic_download(username, file, "Completed, Succeeded")
-        if _locate_soulseek_download_file(download_root, download, strict=True):
+        if _owned_path(download_root, download, exclude) is not None:
             found.append(download)
     return found
 
@@ -354,7 +359,14 @@ def set_aside_incomplete_download(
     target.mkdir(parents=True, exist_ok=True)
     if root.is_dir():
         for download in completed_files:
-            found = _locate_soulseek_download_file(root, download, strict=True)
+            local = str(download.get("localPath") or "")
+            found = (
+                Path(local)
+                if local and Path(local).is_file()
+                else None
+                if local
+                else _locate_soulseek_download_file(root, download, strict=True)
+            )
             if found is not None:
                 _move_aside(found, target)
     for installed in installed_paths or []:
@@ -452,6 +464,9 @@ class _Attempt:
         default_factory=dict
     )
     completed: list[dict] = field(default_factory=list)
+    # ``(original, stashed)`` files moved out of the way of a later candidate
+    # that maps to the same local paths; put back if that candidate fails.
+    stashed: list[tuple[Path, Path]] = field(default_factory=list)
 
     def add(self, downloads: list[dict], snapshot: frozenset[Path] | None) -> None:
         """Record transfers about to be enqueued with the disk state before them."""
@@ -526,19 +541,56 @@ def _strict_paths(download_root: Path, download: dict) -> list[Path]:
     return found
 
 
-def _located_paths(download_root: Path, downloads: list[dict]) -> set[Path]:
-    """Where the strict locator of the import finds these transfers."""
-    paths: set[Path] = set()
+def _owned_path(
+    download_root: Path, download: dict, snapshot: frozenset[Path] | None
+) -> Path | None:
+    """The file of a transfer: a strict match that was not on disk before it.
+
+    Files in ``snapshot`` belong to an earlier attempt or another download, even
+    when they sit at the same ``<folder>/<file>`` path (two peers with
+    same-named folders). Prefers a full remote-path match, then the shortest
+    path, like the strict locator. Without a snapshot it falls back to the
+    strict locator.
+    """
     if not download_root.is_dir():
-        return paths
-    for download in downloads:
+        return None
+    if snapshot is None:
+        return _locate_soulseek_download_file(download_root, download, strict=True)
+    full_suffix = _normalize_soulseek_path(str(download.get("fullPath") or ""))
+    matches = [p for p in _strict_paths(download_root, download) if p not in snapshot]
+    if not matches:
+        return None
+
+    def rank(path: Path) -> tuple[bool, int]:
+        rel = _normalize_soulseek_path(str(path.relative_to(download_root)))
+        return (not (full_suffix and rel.endswith(full_suffix)), len(rel))
+
+    return min(matches, key=rank)
+
+
+def _resolved_rows(download_root: Path, attempt: _Attempt) -> list[dict]:
+    """The attempt's completed rows whose own file is on disk, with ``localPath``."""
+    rows: list[dict] = []
+    seen: set[Path] = set()
+    for download in attempt.completed:
         try:
-            found = _locate_soulseek_download_file(download_root, download, strict=True)
+            path = _owned_path(download_root, download, attempt.snapshot_for(download))
         except Exception:
             log.warning("Could not locate %s", download.get("fullPath"), exc_info=True)
             continue
-        if found is not None:
-            paths.add(found)
+        if path is not None and path not in seen:
+            seen.add(path)
+            rows.append({**download, "localPath": str(path)})
+    return rows
+
+
+def _located_paths(download_root: Path, attempt: _Attempt) -> set[Path]:
+    """The files the attempt's completed transfers resolve to."""
+    paths: set[Path] = set()
+    if not download_root.is_dir():
+        return paths
+    for row in _resolved_rows(download_root, attempt):
+        paths.add(Path(row["localPath"]))
     return paths
 
 
@@ -580,7 +632,7 @@ def _delete_attempt_files(
     disk before each transfer was enqueued are deleted; ``keep`` adds paths to
     spare.
     """
-    deleted = 0
+    deleted = _drop_stash(download_root, attempt)
     for download in attempt.downloads:
         snapshot = attempt.snapshot_for(download)
         if snapshot is None:
@@ -597,6 +649,94 @@ def _delete_attempt_files(
                 "Could not delete files of %s", download.get("fullPath"), exc_info=True
             )
     return deleted
+
+
+def _stash_collisions(
+    download_root: Path, best: _Attempt | None, downloads: list[dict], stash_dir: Path
+) -> None:
+    """Move the best attempt's files out of the local paths of new transfers.
+
+    slskd saves a download to ``<folder>/<file>`` and, when that file exists,
+    renames the new one or overwrites the old one (``Destination.Exists``). A
+    later peer with a same-named folder would then be credited with, or
+    destroy, the earlier attempt's file. Never raises.
+    """
+    if best is None:
+        return
+    try:
+        owned = _owned_files(download_root, best)
+        targets: set[Path] = set()
+        for download in downloads:
+            targets.update(_strict_paths(download_root, download))
+        for path in sorted(owned & targets):
+            stash_dir.mkdir(parents=True, exist_ok=True)
+            dest = stash_dir / f"{len(best.stashed)}_{path.name}"
+            os.replace(path, dest)
+            best.stashed.append((path, dest))
+    except Exception:
+        log.warning("Could not move earlier files out of the way", exc_info=True)
+
+
+def _owned_files(download_root: Path, attempt: _Attempt) -> set[Path]:
+    """Every file on disk the attempt's transfers created."""
+    owned: set[Path] = set()
+    for download in attempt.downloads:
+        snapshot = attempt.snapshot_for(download)
+        if snapshot is None:
+            continue
+        owned.update(
+            p for p in _strict_paths(download_root, download) if p not in snapshot
+        )
+    return owned
+
+
+def _restore_stash(download_root: Path, attempt: _Attempt | None) -> None:
+    """Put stashed files back where they were; never raises."""
+    if attempt is None:
+        return
+    for original, stashed in attempt.stashed:
+        try:
+            if original.exists():
+                log.warning("Cannot restore %s: the path is taken", original)
+                continue
+            original.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(stashed, original)
+        except Exception:
+            log.warning("Could not restore %s", original, exc_info=True)
+    attempt.stashed = []
+    _prune_stash_dirs(download_root)
+
+
+def _drop_stash(download_root: Path, attempt: _Attempt) -> int:
+    deleted = 0
+    for _original, stashed in attempt.stashed:
+        try:
+            stashed.unlink(missing_ok=True)
+            deleted += 1
+        except Exception:
+            log.warning("Could not delete %s", stashed, exc_info=True)
+    attempt.stashed = []
+    _prune_stash_dirs(download_root)
+    return deleted
+
+
+def _stash_root(download_root: Path) -> Path:
+    return download_root / _DISCOGRAPHY_FAILED_DIR / ".stash"
+
+
+def _prune_stash_dirs(download_root: Path) -> None:
+    stash = _stash_root(download_root)
+    if not stash.is_dir():
+        return
+    for directory in sorted(stash.rglob("*"), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    try:
+        stash.rmdir()
+    except OSError:
+        pass
 
 
 def _discard_attempt(
@@ -735,6 +875,9 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
     )
 
     state = _Candidates()
+    state.stash_dir = (
+        _stash_root(download_root) / Path(batch_id or "batch").name / str(run.item_id)
+    )
     ended = _try_candidates(
         task_id,
         run,
@@ -807,7 +950,8 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             candidate: dict = candidates[0] if candidates else {}
             completed: list[dict] = []
         else:
-            candidate, completed = best.candidate, best.completed
+            # Only the attempt's own files: never one left by an earlier peer.
+            candidate, completed = best.candidate, _resolved_rows(download_root, best)
         result = _finish_incomplete(
             run,
             task_id,
@@ -829,15 +973,18 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
         _delete_attempt_files(
             download_root,
             state.best,
-            keep=_located_paths(download_root, used.completed),
+            keep=_located_paths(download_root, used),
         )
     candidate, completed_files = used.candidate, used.completed
+    # Rows carry ``localPath``: the import takes the attempt's own files, never
+    # a same-named file an earlier peer or another download left.
+    own_files = _resolved_rows(download_root, used)
     required = _required_tracks(candidate)
     moved_info = _move_soulseek_completed_files(
         config,
         artist,
         album,
-        completed_files,
+        own_files,
         replace_existing_audio=bool(upgrade_album_id),
     )
     moved = int(str(moved_info.get("moved") or 0))
@@ -857,7 +1004,7 @@ def _run_batch_download(task_id: str, params: dict, config: dict, run: _Run) -> 
             run,
             task_id,
             config,
-            completed_files,
+            own_files,
             found=len(unique_audio),
             required=required,
             artist=artist,
@@ -929,6 +1076,7 @@ class _Candidates:
         self.used: _Attempt | None = None
         self.tried: set[str] = set()
         self.previous_reason: str | None = None
+        self.stash_dir: Path = Path()
 
 
 def _candidate_files(candidate: dict) -> list[dict]:
@@ -991,10 +1139,9 @@ def _try_candidates(
             {"message": f"Trying peer {number} of {attempts_total}: {username}"},
         )
         attempt = _Attempt(candidate)
-        attempt.add(
-            [_synthetic_download(username, f, "") for f in files],
-            _disk_snapshot(download_root),
-        )
+        downloads = [_synthetic_download(username, f, "") for f in files]
+        _stash_collisions(download_root, state.best, downloads, state.stash_dir)
+        attempt.add(downloads, _disk_snapshot(download_root))
         try:
             response = soulseek.download_files(username, files)
         except Exception:
@@ -1005,6 +1152,7 @@ def _try_candidates(
                 task_id, "info", {"message": f"{username} rejected the transfer"}
             )
             state.previous_reason = "rejected"
+            _restore_stash(download_root, state.best)
             continue
 
         run.current = (username, [f["filename"] for f in files])
@@ -1016,6 +1164,7 @@ def _try_candidates(
             required=required,
             download_root=download_root,
             deadline=started + TASK_DEADLINE_SECONDS,
+            exclude=attempt.snapshot_for(downloads[0]) if downloads else None,
         )
         run.current = None
         if outcome.reason == "cancelled":
@@ -1065,7 +1214,7 @@ def _try_candidates(
         if attempt.audio_done() >= required:
             # Pre-move gate: every required file must be located strictly
             # before anything is moved.
-            if _count_on_disk_audio(download_root, completed) >= required:
+            if _count_on_disk_audio(download_root, completed, attempt) >= required:
                 state.used = attempt
                 return "used"
             emit_task_event(
@@ -1085,10 +1234,11 @@ def _try_candidates(
                 _delete_attempt_files(
                     download_root,
                     best,
-                    keep=_located_paths(download_root, attempt.completed),
+                    keep=_located_paths(download_root, attempt),
                 )
         else:
             _delete_attempt_files(download_root, attempt)
+            _restore_stash(download_root, best)
     return "exhausted"
 
 
@@ -1193,16 +1343,30 @@ def _fresh_candidates(
     return fresh
 
 
-def _count_on_disk_audio(download_root: Path, downloads: list[dict]) -> int:
-    """Distinct audio files located strictly (by remote path) under the root."""
+def _count_on_disk_audio(
+    download_root: Path, downloads: list[dict], attempt: _Attempt | None = None
+) -> int:
+    """Distinct audio files of these transfers on disk under the root.
+
+    Rows with ``localPath`` use it. Otherwise a file is located strictly (by
+    remote path) and, with ``attempt``, only when it was not on disk before the
+    attempt's transfer.
+    """
     if not download_root.is_dir():
         return 0
-    found = {
-        _locate_soulseek_download_file(download_root, d, strict=True)
-        for d in downloads
-        if _is_audio(d)
-    }
-    found.discard(None)
+    found: set[Path] = set()
+    for download in downloads:
+        if not _is_audio(download):
+            continue
+        local = str(download.get("localPath") or "")
+        if local:
+            path: Path | None = Path(local) if Path(local).is_file() else None
+        elif attempt is not None:
+            path = _owned_path(download_root, download, attempt.snapshot_for(download))
+        else:
+            path = _locate_soulseek_download_file(download_root, download, strict=True)
+        if path is not None:
+            found.add(path)
     return len(found)
 
 

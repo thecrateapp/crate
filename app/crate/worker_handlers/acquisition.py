@@ -2398,7 +2398,17 @@ def _move_soulseek_completed_files(
     found_files: list[Path] = []
     if slsk_download_dir.is_dir():
         for download in completed_files:
-            found = _locate_soulseek_download_file(slsk_download_dir, download)
+            # Discography batch mode resolves each file itself (``localPath``)
+            # so a same-named file of another peer is never taken; manual rows
+            # never carry it.
+            local = str(download.get("localPath") or "")
+            found = (
+                Path(local)
+                if local and Path(local).is_file()
+                else None
+                if local
+                else _locate_soulseek_download_file(slsk_download_dir, download)
+            )
             if found:
                 found_files.append(found)
 

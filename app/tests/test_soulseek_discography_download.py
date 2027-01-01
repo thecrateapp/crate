@@ -1,6 +1,7 @@
 """Batch mode of ``soulseek_download`` (discography items)."""
 
 import math
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -88,6 +89,10 @@ class Env:
         self.searches: list[str] = []
         self.search_rows: list[dict] = []
         self.slot_waits: list[float] = []
+        # A peer's completed files appear on disk only once this task started
+        # transfers from it (candidates via download_files; alternate peers are
+        # added by the tests that fake the alternate search).
+        self.started_users: set[str] = set()
 
 
 @pytest.fixture
@@ -96,6 +101,7 @@ def env(monkeypatch, tmp_path):
 
     def download_files(username, files):
         e.download_calls.append((username, files))
+        e.started_users.add(username)
         if e.on_download:
             e.on_download()
         if e.enqueue_ok.get(username, True):
@@ -107,7 +113,10 @@ def env(monkeypatch, tmp_path):
         if e.materialize:
             # A completed transfer leaves its file in the downloads dir.
             for row in rows:
-                if row.get("state") == DONE and row["username"] not in e.no_files_for:
+                user = row["username"]
+                if user not in e.started_users:
+                    continue
+                if row.get("state") == DONE and user not in e.no_files_for:
                     directory = row["directory"].replace("\\", "/")
                     target = e.downloads_root / directory / row["filename"]
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -288,9 +297,15 @@ def test_vanished_transfers_count_as_failed_candidate(env):
 
 def test_vanished_transfers_with_files_on_disk_count_as_completed(env):
     album_dir = env.downloads_root / "u1" / "Album"
-    album_dir.mkdir(parents=True)
-    (album_dir / "01.flac").write_bytes(b"a")
-    (album_dir / "02.flac").write_bytes(b"b")
+
+    def transfer_writes_files():
+        # Written by the transfer (after the attempt started), then slskd
+        # forgets it: files already there before would not count.
+        album_dir.mkdir(parents=True)
+        (album_dir / "01.flac").write_bytes(b"a")
+        (album_dir / "02.flac").write_bytes(b"b")
+
+    env.on_download = transfer_writes_files
     env.listing = lambda: []
     cand = _candidate("u1", ["01.flac", "02.flac"])
 
@@ -315,6 +330,7 @@ def test_partial_failure_uses_alternate_peers_before_next_candidate(env, monkeyp
 
     def alt(*args):
         env.alt_calls.append(args)
+        env.started_users.add("u9")
         # An unrelated peer also has a completed "03.flac": it must not count.
         state["rows"] = [
             _download("01.flac", DONE),
@@ -719,11 +735,12 @@ def test_multidisc_files_with_same_basename_are_both_counted(env, monkeypatch):
         row(names[2], ERR),
         row(names[2], DONE, "u9"),
     ]
-    monkeypatch.setattr(
-        mod,
-        "_search_alternate_peers",
-        lambda *a, **k: [{"username": "u9", "filename": "@@u9\\Album\\CD2\\02.flac"}],
-    )
+
+    def alt(*_a, **_k):
+        env.started_users.add("u9")
+        return [{"username": "u9", "filename": "@@u9\\Album\\CD2\\02.flac"}]
+
+    monkeypatch.setattr(mod, "_search_alternate_peers", alt)
 
     result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
 
@@ -1049,8 +1066,12 @@ def test_multidisc_basename_collision_is_never_counted_twice(env, monkeypatch):
 
     env.listing = lambda: [row(n) for n in names]
     completed = [row(n) for n in names]
+    env.started_users.add("u1")
     mod.soulseek.get_downloads()  # materialise files to check the pre-move gate
     assert mod._count_on_disk_audio(env.downloads_root, completed) == 2
+    # Start from a clean disk: files there before the attempt are not its own.
+    shutil.rmtree(env.downloads_root / "@@u1")
+    env.started_users.clear()
 
     result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
 
@@ -1512,7 +1533,7 @@ def test_cleanup_failures_never_raise(env, monkeypatch):
         raise OSError("read-only")
 
     monkeypatch.setattr(mod.soulseek, "cancel_downloads", broken_cancel)
-    monkeypatch.setattr(mod, "_strict_paths", broken_delete)
+    monkeypatch.setattr(Path, "unlink", broken_delete)
 
     mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
 
@@ -1906,3 +1927,173 @@ def test_failed_disk_snapshot_deletes_nothing(env, monkeypatch):
 
     assert env.finished[0]["status"] == "completed"
     assert (env.downloads_root / "@@u1" / "AlbumA" / "01.flac").exists()
+
+
+# --- peers with same-named folders ---------------------------------------------
+# slskd saves every peer's file to ``<downloads>/<remote folder>/<file>``, so two
+# peers sharing a folder name map to the same local paths.
+
+
+def _shared_folder_env(env):
+    env.materialize = False
+    return env.downloads_root / "Album"
+
+
+def test_earlier_peer_file_is_never_counted_or_imported_for_a_later_one(env):
+    album = _shared_folder_env(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"])
+    c2 = _candidate("u2", ["01.flac", "02.flac"])
+
+    def on_download():
+        user = env.download_calls[-1][0]
+        if user == "u1":
+            _write(album / "01.flac", b"u1")
+        else:
+            # slskd reports both done but only 02 was written for u2.
+            _write(album / "02.flac", b"u2")
+
+    env.on_download = on_download
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1"),
+        _row("02.flac", ERR, "u1"),
+        _row("01.flac", DONE, "u2"),
+        _row("02.flac", DONE, "u2"),
+    ]
+
+    result = mod.handle_discography_soulseek_download(
+        "t1", _params([c1, c2]), env.config
+    )
+
+    assert env.moves == []  # u1's 01.flac never completed u2's album
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert [(p.name, p.read_bytes()) for p in target.iterdir()] == [("02.flac", b"u2")]
+    assert not (env.downloads_root / "_discography_failed" / ".stash").exists()
+
+
+def test_earlier_best_files_survive_a_later_peer_writing_the_same_paths(env):
+    album = _shared_folder_env(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"])
+    c2 = _candidate("u2", ["01.flac", "02.flac"])
+    seen_free = []
+
+    def on_download():
+        user = env.download_calls[-1][0]
+        if user == "u1":
+            _write(album / "01.flac", b"u1")
+        else:
+            # The earlier file was moved out of the way before u2 started, so
+            # slskd neither renames nor overwrites anything.
+            seen_free.append(not (album / "01.flac").exists())
+            _write(album / "01.flac", b"u2")
+
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        return [
+            _row("01.flac", DONE, "u1"),
+            _row("02.flac", ERR, "u1"),
+            _row("01.flac", DONE, "u2"),
+            _row("02.flac", QUEUED, "u2", nbytes=HANDSHAKE),  # stalls
+        ]
+
+    env.on_download = on_download
+    env.listing = listing
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert seen_free == [True]
+    assert env.statuses[1]["username"] == "u2"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    # u1 stays the best attempt: its own file is restored and set aside; u2's
+    # copy at the same path is deleted.
+    assert [(p.name, p.read_bytes()) for p in target.iterdir()] == [("01.flac", b"u1")]
+    assert not (album / "01.flac").exists()
+    assert not (env.downloads_root / "_discography_failed" / ".stash").exists()
+
+
+def test_later_peer_that_succeeds_imports_only_its_own_files(env):
+    album = _shared_folder_env(env)
+    c1 = _candidate("u1", ["01.flac", "02.flac"])
+    c2 = _candidate("u2", ["01.flac", "02.flac"])
+
+    def on_download():
+        user = env.download_calls[-1][0]
+        if user == "u1":
+            _write(album / "01.flac", b"u1")
+        else:
+            _write(album / "01.flac", b"u2")
+            _write(album / "02.flac", b"u2")
+
+    env.on_download = on_download
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1"),
+        _row("02.flac", ERR, "u1"),
+        _row("01.flac", DONE, "u2"),
+        _row("02.flac", DONE, "u2"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    imported = env.moves[0][3]
+    assert {Path(r["localPath"]).read_bytes() for r in imported} == {b"u2"}
+    assert not (env.downloads_root / "_discography_failed" / ".stash").exists()
+
+
+def test_import_takes_the_resolved_local_path_not_a_same_named_file(env, monkeypatch):
+    _real_move_unmanaged(env, monkeypatch)
+    from crate.worker_handlers import acquisition
+
+    root = env.downloads_root
+    # The bare-name locator of the manual path would prefer the shorter path.
+    _write(root / "Album" / "01.flac", b"earlier peer")
+    own = _write(root / "incoming" / "Album" / "01.flac", b"own")
+    row = {**_download("01.flac", DONE, "u2"), "localPath": str(own)}
+
+    moved = acquisition._move_soulseek_completed_files(
+        env.config, "Artist", "Album", [row]
+    )
+
+    (installed,) = moved["installed_audio"]
+    assert Path(installed).read_bytes() == b"own"
+    assert (root / "Album" / "01.flac").read_bytes() == b"earlier peer"
+
+
+def test_import_skips_a_resolved_local_path_that_is_gone(env, monkeypatch):
+    _real_move_unmanaged(env, monkeypatch)
+    from crate.worker_handlers import acquisition
+
+    _write(env.downloads_root / "Album" / "01.flac", b"earlier peer")
+    row = {
+        **_download("01.flac", DONE, "u2"),
+        "localPath": str(env.downloads_root / "missing" / "01.flac"),
+    }
+
+    moved = acquisition._move_soulseek_completed_files(
+        env.config, "Artist", "Album", [row]
+    )
+
+    assert moved["installed_audio"] == []
+
+
+def test_file_on_disk_before_the_attempt_is_never_its_own(env):
+    album = _shared_folder_env(env)
+    # Left by an earlier task or another download at the same local path.
+    leftover = _write(album / "01.flac", b"leftover")
+    cand = _candidate("u1", ["01.flac", "02.flac"])
+    # slskd reports both done; only 02 was written (01 renamed or lost).
+    env.on_download = lambda: _write(album / "02.flac", b"u1")
+    env.listing = lambda: [_row("01.flac", DONE), _row("02.flac", DONE)]
+
+    result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
+
+    assert env.moves == []
+    assert result["status"] == "failed"
+    assert env.finished[0]["error"] == "incomplete: 1/2"
+    assert leftover.read_bytes() == b"leftover"
+    target = env.downloads_root / "_discography_failed" / "b1" / "7"
+    assert [p.name for p in target.iterdir()] == ["02.flac"]
