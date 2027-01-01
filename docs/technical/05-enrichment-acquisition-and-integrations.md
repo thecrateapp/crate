@@ -433,6 +433,20 @@ disco acaba incompleto, se apartan como siempre. Durante la importación o el
 apartado no se borra nada. Un fallo de limpieza se registra en el log y nunca
 interrumpe la descarga ni oculta la excepción original.
 
+**Etiquetas canónicas.** Antes de importar un disco completo, la descarga hija
+escribe en los ficheros de audio descargados la identidad de MusicBrainz del
+disco: `album` (título del grupo de publicación del disco), `albumartist` (nombre
+del artista del lote), `musicbrainz_releasegroupid` y `musicbrainz_albumartistid`,
+con la interfaz «easy» de mutagen (las mismas claves que escriben el emparejador y
+el enriquecimiento; en MP4, el átomo libre «MusicBrainz Release Group Id» como
+Picard). Los títulos, números de pista y demás etiquetas no se tocan. Como el
+escaneo nombra el álbum de la biblioteca con la etiqueta `album` y la
+importación toma el artista de `albumartist`, el disco entra como «Born Villain»
+y no con la etiqueta del par («Born Villain (96khz 24bit Vinyl)»). Los ids viajan
+en los parámetros de la tarea (`release_group_mbid`, `artist_mbid`); si falta
+uno, esa etiqueta no se escribe. Un fallo de escritura se registra y no impide
+la importación. Las descargas manuales no cambian.
+
 **Último recurso.** Si se agotan los candidatos guardados sin éxito y queda plazo,
 la tarea hace una única búsqueda nueva en Soulseek (la primera consulta de
 `build_search_queries`, con la pausa global de búsquedas, el filtro de calidad y
