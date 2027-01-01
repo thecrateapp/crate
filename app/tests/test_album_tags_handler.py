@@ -397,3 +397,110 @@ def test_track_path_outside_the_library_is_refused(tmp_path, library):
 
     assert "outside the allowed roots" in result["error"]
     assert _tags(tracks[0])["title"] == ["Track 1"]
+
+
+def _write_disc_album(album_dir: Path) -> dict[str, Path]:
+    tracks: dict[str, Path] = {}
+    for number, disc in enumerate(("CD1", "Disc 2"), start=1):
+        (path,) = _write_album(album_dir / disc, ("01",))
+        audio = mutagen.File(path, easy=True)
+        audio["discnumber"] = str(number)
+        audio["title"] = f"Disc {number} Track 1"
+        audio.save()
+        tracks[f"{disc}/01.flac"] = path
+    (hidden,) = _write_album(album_dir / ".staging", ("01",))
+    tracks["hidden"] = hidden
+    return tracks
+
+
+def test_album_tags_reach_per_disc_subfolders(library):
+    album_dir = library / ARTIST / ALBUM
+    tracks = _write_disc_album(album_dir)
+
+    with (
+        _handler_side_effects(),
+        patch(
+            "crate.worker_handlers.management._resync_album_after_tag_update",
+            return_value={"album_id": 5},
+        ),
+    ):
+        result = _run(
+            library,
+            {
+                "album_path": f"{ARTIST}/{ALBUM}",
+                "artist_folder": ARTIST,
+                "album_folder": ALBUM,
+                "album_fields": {"album": "Born Villain"},
+                "track_tags": {
+                    # Shared by both discs: ambiguous, so it matches neither.
+                    "01.flac": {"title": "Ambiguous"},
+                    "Disc 2/01.flac": {"title": "Disc Two Opener"},
+                },
+            },
+        )
+
+    assert result == {"updated": 2, "errors": [], "album_id": 5}
+    assert _tags(tracks["CD1/01.flac"])["album"] == ["Born Villain"]
+    assert _tags(tracks["CD1/01.flac"])["title"] == ["Disc 1 Track 1"]
+    assert _tags(tracks["Disc 2/01.flac"])["album"] == ["Born Villain"]
+    assert _tags(tracks["Disc 2/01.flac"])["title"] == ["Disc Two Opener"]
+    assert _tags(tracks["hidden"])["album"] == [ALBUM]
+
+
+def test_track_edit_keyed_by_a_unique_file_name_still_applies(library):
+    album_dir = library / ARTIST / ALBUM
+    (first,) = _write_album(album_dir / "CD1", ("01",))
+    (second,) = _write_album(album_dir / "CD2", ("02",))
+
+    with (
+        _handler_side_effects(),
+        patch(
+            "crate.worker_handlers.management._resync_album_after_tag_update",
+            return_value={"album_id": 5},
+        ),
+    ):
+        result = _run(
+            library,
+            {
+                "album_path": f"{ARTIST}/{ALBUM}",
+                "artist_folder": ARTIST,
+                "album_folder": ALBUM,
+                "album_fields": {},
+                "track_tags": {"02.flac": {"title": "Second Disc"}},
+            },
+        )
+
+    assert result["updated"] == 2
+    assert _tags(first)["title"] == ["Track 1"]
+    assert _tags(second)["title"] == ["Second Disc"]
+
+
+@requires_pg
+def test_per_disc_album_rename_is_reindexed(pg_db, library):
+    album_dir = library / ARTIST / ALBUM
+    tracks = _write_disc_album(album_dir)
+    album_id = _index_album(library, album_dir)
+
+    with _handler_side_effects():
+        result = _run(
+            library,
+            {
+                "album_path": f"{ARTIST}/{ALBUM}",
+                "album_id": album_id,
+                "artist_folder": ARTIST,
+                "album_folder": ALBUM,
+                "album_fields": {"album": "Born Villain"},
+            },
+        )
+
+    assert result["updated"] == 2
+    assert _album(album_id)["name"] == "Born Villain"
+    indexed = _rows(
+        "SELECT path, album FROM library_tracks WHERE album_id = :album_id "
+        "ORDER BY path",
+        album_id=album_id,
+    )
+    assert indexed == [
+        {"path": str(tracks["CD1/01.flac"]), "album": "Born Villain"},
+        {"path": str(tracks["Disc 2/01.flac"]), "album": "Born Villain"},
+    ]

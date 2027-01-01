@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import shutil
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -2054,6 +2055,35 @@ def _resolve_album_tags_dir(lib: Path, params: dict) -> Path | None:
     return Path(stored_path) if stored_path else candidate
 
 
+def _album_audio_files(album_dir: Path) -> list[Path]:
+    """Audio files of an album folder, including per-disc subfolders.
+
+    Hidden entries are skipped, as the library scanner skips them.
+    """
+    return [
+        path
+        for path in sorted(album_dir.rglob("*"))
+        if path.is_file()
+        and path.suffix.lower() in DEFAULT_AUDIO_EXTENSIONS
+        and not any(part.startswith(".") for part in path.relative_to(album_dir).parts)
+    ]
+
+
+def _track_tag_edits(
+    track_tags: Mapping[str, Any], relative: str, name: str, name_is_unique: bool
+) -> Mapping[str, Any]:
+    """Return the per-track edits for one file of the album.
+
+    Edits are keyed by the path relative to the album folder or, as the admin
+    album page sends them, by file name. A file name shared by several discs
+    only matches through its relative path.
+    """
+    edits = track_tags.get(relative)
+    if edits is None and name_is_unique:
+        edits = track_tags.get(name)
+    return edits if isinstance(edits, Mapping) else {}
+
+
 def _resync_album_after_tag_update(
     album_dir: Path, artist_name: str, config: dict
 ) -> dict:
@@ -2085,7 +2115,6 @@ def _broadcast_album_tags_invalidation(album_id: Any) -> None:
 
 def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     import mutagen
-    from crate.audio import get_audio_files
 
     lib = Path(config["library_path"])
     artist_folder = params.get("artist_folder", "")
@@ -2105,32 +2134,36 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     if not album_dir.is_dir():
         return {"error": "Album not found"}
 
-    tracks = get_audio_files(album_dir, list(DEFAULT_AUDIO_EXTENSIONS))
+    tracks = _album_audio_files(album_dir)
+    name_counts = Counter(track.name for track in tracks)
     updated = 0
     errors = []
     changes = []
 
     for track in tracks:
+        relative = track.relative_to(album_dir).as_posix()
         try:
             mutagen_file = getattr(mutagen, "File")
             audio = mutagen_file(track, easy=True)
             if audio is None:
                 continue
+            edits = _track_tag_edits(
+                track_tags, relative, track.name, name_counts[track.name] == 1
+            )
             fields = set(album_fields)
-            fields.update((track_tags.get(track.name) or {}).keys())
+            fields.update(edits.keys())
             before = {key: _tag_values(audio.get(key)) for key in sorted(fields)}
             for key, value in album_fields.items():
                 audio[key] = value
-            if track.name in track_tags:
-                for key, value in track_tags[track.name].items():
-                    audio[key] = value
+            for key, value in edits.items():
+                audio[key] = value
             after = {key: _tag_values(audio.get(key)) for key in sorted(fields)}
             audio.save()
             updated += 1
             if before != after:
-                changes.append({"file": track.name, "before": before, "after": after})
+                changes.append({"file": relative, "before": before, "after": after})
         except Exception as exc:
-            errors.append({"file": track.name, "error": str(exc)})
+            errors.append({"file": relative, "error": str(exc)})
 
     emit_task_event(task_id, "info", {"message": f"Updated tags: {updated} tracks"})
 
