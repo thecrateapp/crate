@@ -469,10 +469,24 @@ mismas reglas antes de dar el disco por fallido.
 
 **Estado por disco.** Mientras descarga, el `result` del disco en el GET del lote
 lleva `download_status`: `{"phase": "trying", "attempt", "attempts", "username",
-"previous_reason", "last_resort"}` («Trying peer 2 of 4») o `{"phase":
-"searching", "attempts", "previous_reason"}` durante la búsqueda de último
-recurso. Al terminar, `finish_discography_item` lo sustituye por el resultado
-final. El detalle de cada abandono va a los eventos de la tarea.
+"previous_reason", "last_resort", "folder", "quality", "files", "abandoned"}`
+(«Peer 2 of 4») o `{"phase": "searching", "attempts", "previous_reason",
+"abandoned"}` durante la búsqueda de último recurso. `abandoned` es la lista
+ordenada de peers abandonados (`{"attempt", "username", "reason"}`). `files` es
+la lista de ficheros del peer actual; el GET del lote no la devuelve. Al
+terminar, `finish_discography_item` lo sustituye por el resultado final. El
+detalle de cada abandono va también a los eventos de la tarea.
+
+**Progreso en vivo.** El GET del lote añade `progress` a cada disco que descarga
+de un peer conocido (`files_done`, `files_failed`, `files_total`, `bytes_done`,
+`bytes_total`, `speed`, `attempt`, `attempts`) y `slskd_available` al lote. Lo
+calcula `crate/soulseek_discography_progress.py` con una sola llamada a slskd
+por petición (timeout de 3 s), solo si algún disco está vivo, casando los
+ficheros por `(username, ruta completa normalizada)`. Si slskd no responde,
+`slskd_available` es `false` y `progress` queda a `null`. El detalle por fichero
+(estado `completed`, `downloading`, `queued`, `failed` o `pending`) lo sirve
+`GET /api/acquisition/discography/{batch_id}/items/{item_id}/transfers`, que la
+pantalla del lote solo pide al desplegar la fila de un disco.
 
 **Capacidad del worker.** Cada descarga hija ocupa, mientras dura, uno de los
 procesos generales de `crate-worker` (colas `default,fast`; un hilo por

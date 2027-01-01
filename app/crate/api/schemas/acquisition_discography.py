@@ -1,7 +1,7 @@
 """Request and response models for Soulseek discography batches."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -106,6 +106,28 @@ def _candidate_response(candidate: dict[str, Any]) -> dict[str, Any]:
     return sent
 
 
+class DiscographyItemProgress(BaseModel):
+    """Live slskd progress of the peer an item is downloading from."""
+
+    files_done: int
+    files_failed: int
+    files_total: int
+    bytes_done: int
+    bytes_total: int
+    speed: int = Field(description="Bytes per second across running files.")
+    attempt: int | None = Field(None, description="Peer number being tried.")
+    attempts: int | None = Field(None, description="Peers the task can try.")
+
+
+def _status_response(result: Any) -> Any:
+    status = result.get("download_status") if isinstance(result, dict) else None
+    if not isinstance(status, dict) or "files" not in status:
+        return result
+    # The peer's file list feeds the live progress; the batch payload omits it.
+    sent = {key: field for key, field in status.items() if key != "files"}
+    return {**result, "download_status": sent}
+
+
 class DiscographyItemResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -130,6 +152,16 @@ class DiscographyItemResponse(BaseModel):
     result: dict[str, Any] | None = None
     error: str | None = None
     updated_at: datetime | None = None
+    progress: DiscographyItemProgress | None = Field(
+        None,
+        description="Live slskd progress; null unless the item is downloading "
+        "from a peer and slskd answered.",
+    )
+
+    @field_validator("result", mode="before")
+    @classmethod
+    def _drop_status_files(cls, value: Any) -> Any:
+        return _status_response(value)
 
     @field_validator("candidates", mode="before")
     @classmethod
@@ -168,3 +200,45 @@ class DiscographyBatchListResponse(BaseModel):
 
 class DiscographyBatchResponse(DiscographyBatchSummaryResponse):
     items: list[DiscographyItemResponse]
+    slskd_available: bool | None = Field(
+        None,
+        description="Whether slskd answered for live progress; null when no "
+        "item needed it.",
+    )
+
+
+class DiscographyAbandonedPeer(BaseModel):
+    attempt: int | None = None
+    username: str
+    reason: str
+
+
+class DiscographyFileTransfer(BaseModel):
+    filename: str
+    path: str
+    size: int
+    bytes_transferred: int
+    percent: float
+    speed: int
+    state: Literal["completed", "failed", "downloading", "queued", "pending"]
+
+
+class DiscographyItemTransfersResponse(BaseModel):
+    """Per-file slskd detail of one item, for its expanded row."""
+
+    item_id: int
+    item_status: str
+    live: bool = Field(description="The item is downloading from a known peer.")
+    slskd_available: bool | None = Field(
+        None, description="Whether slskd answered; null when the item is not live."
+    )
+    phase: str | None = None
+    username: str | None = None
+    folder: str | None = None
+    quality: str | None = None
+    attempt: int | None = None
+    attempts: int | None = None
+    last_resort: bool = False
+    abandoned: list[DiscographyAbandonedPeer] = Field(default_factory=list)
+    files: list[DiscographyFileTransfer] = Field(default_factory=list)
+    progress: DiscographyItemProgress | None = None

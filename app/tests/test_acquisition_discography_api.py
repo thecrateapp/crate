@@ -509,11 +509,224 @@ def test_get_batch_exposes_the_download_status_of_an_item(test_app, monkeypatch)
         f"{API}.get_discography_batch",
         lambda batch_id: _batch("downloading", items=[item]),
     )
+    monkeypatch.setattr("crate.soulseek.fetch_downloads", lambda **_kw: [])
 
     resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
 
     assert resp.status_code == 200
     assert resp.json()["items"][0]["result"] == {"download_status": status}
+
+
+_PEER_FILES = [
+    {"filename": "@@peer-b\\Album\\01.flac", "size": 1000},
+    {"filename": "@@peer-b\\Album\\02.flac", "size": 3000},
+]
+
+
+def _live_item(item_id: int = 1, **overrides) -> dict:
+    return {
+        "id": item_id,
+        "batch_id": BATCH_ID,
+        "position": item_id,
+        "release_group_mbid": f"rg-{item_id}",
+        "title": f"Album {item_id}",
+        "status": "downloading",
+        "candidates": [],
+        "result": {
+            "download_status": {
+                "phase": "trying",
+                "attempt": 2,
+                "attempts": 3,
+                "username": "peer-b",
+                "previous_reason": "stalled",
+                "last_resort": False,
+                "folder": "@@peer-b\\Album",
+                "quality": "FLAC 16/44",
+                "files": _PEER_FILES,
+                "abandoned": [
+                    {"attempt": 1, "username": "peer-a", "reason": "stalled"}
+                ],
+            }
+        },
+        **overrides,
+    }
+
+
+_SLSKD_ROWS = [
+    {
+        "username": "peer-b",
+        "fullPath": "@@peer-b\\Album\\01.flac",
+        "size": 1000,
+        "bytesTransferred": 1000,
+        "state": "Completed, Succeeded",
+        "averageSpeed": 0,
+    },
+    {
+        "username": "peer-b",
+        "fullPath": "@@peer-b\\Album\\02.flac",
+        "size": 3000,
+        "bytesTransferred": 1500,
+        "state": "InProgress",
+        "averageSpeed": 64_000,
+    },
+]
+
+
+@pytest.fixture
+def slskd_calls(monkeypatch):
+    calls: list[float] = []
+    rows = {"value": _SLSKD_ROWS}
+
+    def fetch(*, timeout):
+        calls.append(timeout)
+        return rows["value"]
+
+    monkeypatch.setattr("crate.soulseek.fetch_downloads", fetch)
+    return {"calls": calls, "rows": rows}
+
+
+def test_get_batch_adds_live_progress_from_one_slskd_call(
+    test_app, monkeypatch, slskd_calls
+):
+    done = {**_live_item(3), "status": "completed", "result": {"moved": 2}}
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch(
+            "downloading", items=[_live_item(1), _live_item(2), done]
+        ),
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(slskd_calls["calls"]) == 1
+    assert body["slskd_available"] is True
+    assert body["items"][0]["progress"] == {
+        "files_done": 1,
+        "files_failed": 0,
+        "files_total": 2,
+        "bytes_done": 2500,
+        "bytes_total": 4000,
+        "speed": 64_000,
+        "attempt": 2,
+        "attempts": 3,
+    }
+    assert body["items"][2]["progress"] is None
+    # The peer's file list stays out of the polled payload.
+    status = body["items"][0]["result"]["download_status"]
+    assert "files" not in status
+    assert status["abandoned"] == [
+        {"attempt": 1, "username": "peer-a", "reason": "stalled"}
+    ]
+
+
+def test_get_batch_without_live_items_does_not_call_slskd(
+    test_app, monkeypatch, slskd_calls
+):
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch", lambda batch_id: _batch("review")
+    )
+
+    body = test_app.get(f"/api/acquisition/discography/{BATCH_ID}").json()
+
+    assert slskd_calls["calls"] == []
+    assert body["slskd_available"] is None
+
+
+def test_get_batch_degrades_when_slskd_is_down(test_app, monkeypatch, slskd_calls):
+    slskd_calls["rows"]["value"] = None
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("downloading", items=[_live_item(1)]),
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}")
+
+    assert resp.status_code == 200
+    assert resp.json()["slskd_available"] is False
+    assert resp.json()["items"][0]["progress"] is None
+    assert resp.json()["items"][0]["status"] == "downloading"
+
+
+def test_item_transfers_lists_the_files_of_the_current_peer(
+    test_app, monkeypatch, slskd_calls
+):
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("downloading", items=[_live_item(1), _live_item(2)]),
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}/items/2/transfers")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(slskd_calls["calls"]) == 1
+    assert body["item_id"] == 2
+    assert body["live"] is True
+    assert body["slskd_available"] is True
+    assert body["username"] == "peer-b"
+    assert body["quality"] == "FLAC 16/44"
+    assert [(f["filename"], f["state"], f["percent"]) for f in body["files"]] == [
+        ("01.flac", "completed", 100.0),
+        ("02.flac", "downloading", 50.0),
+    ]
+    assert body["abandoned"][0]["reason"] == "stalled"
+    assert body["progress"]["files_done"] == 1
+
+
+def test_item_transfers_of_a_finished_item_skips_slskd(
+    test_app, monkeypatch, slskd_calls
+):
+    item = {**_live_item(1), "status": "failed", "result": None, "error": "gone"}
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("done", items=[item]),
+    )
+
+    body = test_app.get(
+        f"/api/acquisition/discography/{BATCH_ID}/items/1/transfers"
+    ).json()
+
+    assert slskd_calls["calls"] == []
+    assert body["live"] is False
+    assert body["item_status"] == "failed"
+    assert body["files"] == []
+
+
+def test_item_transfers_when_slskd_is_down(test_app, monkeypatch, slskd_calls):
+    slskd_calls["rows"]["value"] = None
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda batch_id: _batch("downloading", items=[_live_item(1)]),
+    )
+
+    resp = test_app.get(f"/api/acquisition/discography/{BATCH_ID}/items/1/transfers")
+
+    assert resp.status_code == 200
+    assert resp.json()["slskd_available"] is False
+    assert resp.json()["files"] == []
+
+
+@pytest.mark.parametrize(
+    ("batch_id", "item_id", "found"),
+    [
+        ("not-a-uuid", 1, True),
+        (BATCH_ID, 1, False),
+        (BATCH_ID, 99, True),
+    ],
+)
+def test_item_transfers_404s(test_app, monkeypatch, batch_id, item_id, found):
+    monkeypatch.setattr(
+        f"{API}.get_discography_batch",
+        lambda _id: _batch("downloading", items=[_live_item(1)]) if found else None,
+    )
+
+    resp = test_app.get(
+        f"/api/acquisition/discography/{batch_id}/items/{item_id}/transfers"
+    )
+
+    assert resp.status_code == 404
 
 
 @pytest.fixture
@@ -724,6 +937,7 @@ def test_discography_routes_require_acquisition_capability(test_app, monkeypatch
         ),
         ("get", f"{base}/discography", None),
         ("get", f"{base}/discography/{BATCH_ID}", None),
+        ("get", f"{base}/discography/{BATCH_ID}/items/1/transfers", None),
         (
             "post",
             f"{base}/discography/{BATCH_ID}/download",

@@ -2295,3 +2295,21 @@ def test_openapi_exposes_authenticated_scene_and_label_entities(test_app):
         assert detail["responses"]["200"]["content"]["application/json"]["schema"][
             "$ref"
         ].endswith(f"/{schema}")
+
+
+def test_openapi_documents_discography_item_transfers(test_app):
+    paths = test_app.get("/openapi.json").json()["paths"]
+    operation = paths[
+        "/api/acquisition/discography/{batch_id}/items/{item_id}/transfers"
+    ]["get"]
+
+    batch_get = paths["/api/acquisition/discography/{batch_id}"]["get"]
+
+    assert operation["tags"] == ["acquisition"]
+    # Same authentication as the batch GET it details.
+    assert operation["security"] == batch_get["security"]
+    assert {"cookieAuth": []} in operation["security"]
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"][
+        "$ref"
+    ].endswith("/DiscographyItemTransfersResponse")
+    assert "404" in operation["responses"]

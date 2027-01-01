@@ -25,6 +25,7 @@ from crate.api.schemas.acquisition_discography import (
     DiscographyBatchListResponse,
     DiscographyBatchResponse,
     DiscographyDownloadRequest,
+    DiscographyItemTransfersResponse,
     DiscographyResponse,
     MusicBrainzArtistSearchResponse,
 )
@@ -49,6 +50,7 @@ import musicbrainzngs
 
 from crate.musicbrainz_client import MusicBrainzUnavailable
 from crate.musicbrainz_ext import search_artists
+from crate.soulseek_discography_progress import item_transfers, with_progress
 from crate.soulseek_discography_view import build_discography_view
 
 log = logging.getLogger(__name__)
@@ -253,7 +255,23 @@ def api_list_discography_batches(
 )
 def api_get_discography_batch(request: Request, batch_id: str):
     _require_acquisition_manager(request)
-    return _get_batch_or_404(batch_id)
+    # One slskd read for the live items; null progress when slskd is down.
+    return with_progress(_get_batch_or_404(batch_id))
+
+
+@router.get(
+    "/discography/{batch_id}/items/{item_id}/transfers",
+    response_model=DiscographyItemTransfersResponse,
+    responses=_RESPONSES,
+    summary="Get the live Soulseek transfers of one discography item",
+)
+def api_get_discography_item_transfers(request: Request, batch_id: str, item_id: int):
+    _require_acquisition_manager(request)
+    batch = _get_batch_or_404(batch_id)
+    item = next((i for i in batch["items"] if i.get("id") == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return item_transfers(item)
 
 
 @router.post(
