@@ -439,7 +439,13 @@ def test_album_tags_reach_per_disc_subfolders(library):
             },
         )
 
-    assert result == {"updated": 2, "errors": [], "album_id": 5}
+    assert result == {
+        "updated": 2,
+        "errors": [
+            {"file": "01.flac", "error": "File name is shared by several discs"}
+        ],
+        "album_id": 5,
+    }
     assert _tags(tracks["CD1/01.flac"])["album"] == ["Born Villain"]
     assert _tags(tracks["CD1/01.flac"])["title"] == ["Disc 1 Track 1"]
     assert _tags(tracks["Disc 2/01.flac"])["album"] == ["Born Villain"]
@@ -504,3 +510,51 @@ def test_per_disc_album_rename_is_reindexed(pg_db, library):
         {"path": str(tracks["CD1/01.flac"]), "album": "Born Villain"},
         {"path": str(tracks["Disc 2/01.flac"]), "album": "Born Villain"},
     ]
+
+
+def test_legacy_task_params_prefer_the_stored_path_over_a_leftover_folder(library):
+    """After a storage migration, a stale Artist/Album folder must not be tagged."""
+    leftover = library / ARTIST / ALBUM
+    (stale,) = _write_album(leftover, ("01",))
+    album_dir = library / ARTIST_UID / ALBUM_UID
+    (managed,) = _write_album(album_dir, TRACK_UIDS[:1])
+
+    with (
+        _handler_side_effects(),
+        patch(
+            "crate.worker_handlers.management.get_library_album",
+            return_value={"id": 7, "path": str(album_dir)},
+        ),
+        patch(
+            "crate.worker_handlers.management._resync_album_after_tag_update",
+            return_value={"album_id": 7},
+        ) as resync,
+    ):
+        result = _run(
+            library,
+            {
+                "artist_folder": ARTIST,
+                "album_folder": ALBUM,
+                "album_fields": {"album": "Born Villain"},
+            },
+        )
+
+    assert result["updated"] == 1
+    assert _tags(managed)["album"] == ["Born Villain"]
+    assert _tags(stale)["album"] == [ALBUM]
+    assert resync.call_args.args[0] == album_dir
+
+
+def test_album_folder_symlinked_out_of_the_library_is_refused(tmp_path, library):
+    outside = tmp_path / "other-disk" / "Album"
+    (track,) = _write_album(outside, ("01",))
+    (library / "Linked").symlink_to(outside.parent, target_is_directory=True)
+
+    with _handler_side_effects() as effects:
+        result = _run(
+            library, {"album_path": "Linked/Album", "album_fields": {"album": "X"}}
+        )
+
+    assert "outside the allowed roots" in result["error"]
+    assert _tags(track)["album"] == [ALBUM]
+    effects.invalidation.assert_not_called()

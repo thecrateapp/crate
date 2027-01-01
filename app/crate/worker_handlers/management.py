@@ -2061,9 +2061,10 @@ def _resolve_album_tags_dir(lib: Path, params: dict) -> Path | None:
 
     Current tasks carry ``album_path`` (relative to the library root and taken
     from the stored album path). Tasks queued before it only carry the
-    ``artist_folder``/``album_folder`` names; when those do not name a folder,
-    the album row they identify supplies its stored path. The returned path is
-    not resolved, so it keeps matching the path stored in the library index.
+    ``artist_folder``/``album_folder`` names: the stored path of the album row
+    they identify wins, and the ``Artist/Album`` folder is the last resort. The
+    returned path is not resolved, so it keeps matching the path stored in the
+    library index.
     """
     album_path = str(params.get("album_path") or "").strip()
     if album_path:
@@ -2073,12 +2074,9 @@ def _resolve_album_tags_dir(lib: Path, params: dict) -> Path | None:
     album_folder = str(params.get("album_folder") or "").strip()
     if not artist_folder or not album_folder:
         return None
-    candidate = lib / artist_folder / album_folder
-    if candidate.is_dir():
-        return candidate
     album = get_library_album(artist_folder, album_folder)
     stored_path = str((album or {}).get("path") or "").strip()
-    return Path(stored_path) if stored_path else candidate
+    return Path(stored_path) if stored_path else lib / artist_folder / album_folder
 
 
 def _album_audio_files(album_dir: Path) -> list[Path]:
@@ -2163,7 +2161,13 @@ def _handle_update_album_tags(task_id: str, params: dict, config: dict) -> dict:
     tracks = _album_audio_files(album_dir)
     name_counts = Counter(track.name for track in tracks)
     updated = 0
-    errors = []
+    # A per-track edit keyed by a file name that several discs share matches
+    # no file; report it instead of dropping it silently.
+    errors = [
+        {"file": key, "error": "File name is shared by several discs"}
+        for key in track_tags
+        if name_counts[key] > 1
+    ]
     changes = []
 
     for track in tracks:
