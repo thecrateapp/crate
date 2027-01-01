@@ -95,6 +95,9 @@ class CandidateOutcome:
     failed: list[dict] = field(default_factory=list)
     # Transfers still queued or running when the candidate was left.
     active: list[dict] = field(default_factory=list)
+    # Keys of the transfers that really started moving data during the poll:
+    # only those can own files on disk.
+    started: set[tuple[str, str]] = field(default_factory=set)
 
 
 def _now() -> float:
@@ -172,6 +175,7 @@ def poll_candidate_transfer(
     download_root: Path | None = None,
     deadline: float | None = None,
     exclude: frozenset[Path] | None = None,
+    started_keys: set[tuple[str, str]] | None = None,
 ) -> CandidateOutcome:
     """Follow the transfers of one candidate until they settle or give up.
 
@@ -190,7 +194,9 @@ def poll_candidate_transfer(
 
     ``download_root`` lets a vanished transfer (slskd no longer lists it) be
     recognised as completed when its file is on disk; files in ``exclude``
-    (on disk before the candidate started) never count.
+    (on disk before the candidate started) never count. ``started_keys``
+    collects, as polling goes, the transfers seen moving data, so a caller
+    still knows them if polling raises.
     """
     expected = [str(f.get("filename") or "") for f in files]
     total = len(expected)
@@ -213,15 +219,21 @@ def poll_candidate_transfer(
     missing_for: dict[tuple[str, str], int] = {}
     started = False
     last_progress = started_at
+    if started_keys is None:
+        started_keys = set()
 
     while True:
         if is_cancelled(task_id):
-            return CandidateOutcome("cancelled", completed, [], last_active)
+            return _with_started(
+                CandidateOutcome("cancelled", completed, [], last_active), started_keys
+            )
         now = _now()
         if now - started_at >= max_wait_seconds or (
             deadline is not None and now >= deadline
         ):
-            return CandidateOutcome("timeout", completed, [], last_active)
+            return _with_started(
+                CandidateOutcome("timeout", completed, [], last_active), started_keys
+            )
 
         time.sleep(_POLL_INTERVAL_SECONDS)
 
@@ -239,24 +251,31 @@ def poll_candidate_transfer(
         emit_progress(task_id, progress)
 
         if len(completed) >= total:
-            return CandidateOutcome("complete", completed, [])
+            return _with_started(
+                CandidateOutcome("complete", completed, []), started_keys
+            )
 
         if not selected:
             missing_polls += 1
             if missing_polls < VANISHED_POLLS:
                 continue
             on_disk = _find_on_disk(download_root, username, files, exclude)
+            started_keys.update(_transfer_key(d) for d in on_disk)
             if not on_disk:
-                return CandidateOutcome("vanished", [], [])
+                return _with_started(CandidateOutcome("vanished", [], []), started_keys)
             if len(on_disk) >= total:
-                return CandidateOutcome("complete", on_disk, [])
+                return _with_started(
+                    CandidateOutcome("complete", on_disk, []), started_keys
+                )
             known = {str(d.get("fullPath") or "") for d in on_disk}
             missing = [
                 _synthetic_download(username, f, "Completed, Errored")
                 for f in files
                 if str(f.get("filename") or "") not in known
             ]
-            return CandidateOutcome("partial", on_disk, missing)
+            return _with_started(
+                CandidateOutcome("partial", on_disk, missing), started_keys
+            )
         missing_polls = 0
 
         # Byte progress, per file against the previous poll: a retry that
@@ -268,7 +287,10 @@ def poll_candidate_transfer(
             current = _bytes(download)
             if key in last_bytes and current > last_bytes[key]:
                 progressed = True
+                started_keys.add(key)
             last_bytes[key] = current
+            if _transfer_started(download):
+                started_keys.add(key)
             if _succeeded(download) and key not in succeeded_keys:
                 succeeded_keys.add(key)
                 progressed = True
@@ -288,8 +310,13 @@ def poll_candidate_transfer(
             ]
             all_failed = failed + vanished
             if len(all_failed) / total > MOSTLY_FAILED_RATIO:
-                return CandidateOutcome("mostly_failed", completed, all_failed)
-            return CandidateOutcome("partial", completed, all_failed)
+                return _with_started(
+                    CandidateOutcome("mostly_failed", completed, all_failed),
+                    started_keys,
+                )
+            return _with_started(
+                CandidateOutcome("partial", completed, all_failed), started_keys
+            )
 
         listed_keys = {_transfer_key(d) for d in selected}
         for key in file_keys:
@@ -304,12 +331,36 @@ def poll_candidate_transfer(
         # from the start (``cannot_complete``) still downloads in full and is
         # set aside.
         if dead and len(audio_keys - dead) < need:
-            return CandidateOutcome("impossible", completed, failed, active)
+            return _with_started(
+                CandidateOutcome("impossible", completed, failed, active), started_keys
+            )
 
         if not started and now - started_at >= queued_timeout_seconds:
-            return CandidateOutcome("queued_timeout", completed, [], active)
+            return _with_started(
+                CandidateOutcome("queued_timeout", completed, [], active), started_keys
+            )
         if started and now - last_progress >= stall_seconds:
-            return CandidateOutcome("stalled", completed, [], active)
+            return _with_started(
+                CandidateOutcome("stalled", completed, [], active), started_keys
+            )
+
+
+def _with_started(
+    outcome: CandidateOutcome, started_keys: set[tuple[str, str]]
+) -> CandidateOutcome:
+    outcome.started = set(started_keys)
+    return outcome
+
+
+def _transfer_started(download: dict) -> bool:
+    """slskd shows the transfer moving data, so it may have a file on disk."""
+    state = _state(download)
+    return (
+        _succeeded(download)
+        or "InProgress" in state
+        or "Initializing" in state
+        or (_terminal_failure(download) and _bytes(download) > 0)
+    )
 
 
 def _find_on_disk(
@@ -521,6 +572,9 @@ class _Attempt:
         default_factory=dict
     )
     completed: list[dict] = field(default_factory=list)
+    # Transfers seen moving data: a transfer that never left the queue owns no
+    # file, so nothing matching it by name is ever deleted or moved.
+    started: set[tuple[str, str]] = field(default_factory=set)
     # ``(original, stashed)`` files moved out of the way of a later candidate
     # that maps to the same local paths; put back if that candidate fails.
     stashed: list[tuple[Path, Path]] = field(default_factory=list)
@@ -682,31 +736,96 @@ def _prune_empty_dirs(directory: Path, download_root: Path) -> None:
         current = current.parent
 
 
+def _local_claim(download: dict) -> tuple[str, str] | None:
+    """``(last remote folder, file name)``: where slskd saves a transfer."""
+    parts = _normalize_soulseek_path(str(download.get("fullPath") or "")).split("/")
+    if not parts or not parts[-1]:
+        return None
+    return (parts[-2] if len(parts) > 1 else "", parts[-1])
+
+
+def _foreign_claims(attempt: _Attempt) -> set[tuple[str, str]] | None:
+    """Local paths slskd may be writing for transfers that are not the attempt's.
+
+    Any other download (another item, a manual download) listed by slskd claims
+    its ``<folder>/<file>``; a file there is never treated as the attempt's.
+    ``None`` when slskd could not be asked, so callers act on nothing.
+    """
+    keys = set(attempt.snapshots)
+    try:
+        listing = soulseek.get_downloads()
+    except Exception:
+        log.warning("Could not list slskd transfers", exc_info=True)
+        return None
+    claims = {_local_claim(d) for d in listing if _transfer_key(d) not in keys}
+    claims.discard(None)
+    return {c for c in claims if c is not None}
+
+
+def _claimed(download_root: Path, path: Path, claims: set[tuple[str, str]]) -> bool:
+    rel = _normalize_soulseek_path(str(path.relative_to(download_root)))
+    return any(
+        rel.endswith(f"/{folder}/{name}") or rel == f"{folder}/{name}"
+        if folder
+        else rel.rsplit("/", 1)[-1] == name
+        for folder, name in claims
+    )
+
+
+def _owned_files(
+    download_root: Path,
+    attempt: _Attempt,
+    claims: set[tuple[str, str]] | None = None,
+) -> set[Path]:
+    """Files on disk the attempt's own transfers wrote; never raises.
+
+    A file qualifies only when it strictly matches a transfer of the attempt
+    that was seen moving data, was not on disk before that transfer was
+    enqueued, is not claimed by another slskd transfer (``claims``), and is no
+    larger than the transfer's size when that is known.
+    """
+    owned: set[Path] = set()
+    for download in attempt.downloads:
+        key = _transfer_key(download)
+        snapshot = attempt.snapshots.get(key)
+        if snapshot is None or key not in attempt.started:
+            continue  # ownership unknown or nothing was transferred
+        limit = int(download.get("size") or 0)
+        try:
+            for path in _strict_paths(download_root, download):
+                if path in snapshot:
+                    continue
+                if claims and _claimed(download_root, path, claims):
+                    continue
+                if limit > 0 and path.stat().st_size > limit:
+                    continue
+                owned.add(path)
+        except Exception:
+            log.warning("Could not scan files of %s", download.get("fullPath"))
+    return owned
+
+
 def _delete_attempt_files(
     download_root: Path, attempt: _Attempt, *, keep: set[Path] | None = None
 ) -> int:
     """Delete the partial and completed files of one attempt; never raises.
 
-    Only files that strictly match the attempt's own transfers and were not on
-    disk before each transfer was enqueued are deleted; ``keep`` adds paths to
-    spare.
+    Only files ``_owned_files`` attributes to the attempt are deleted (nothing
+    when slskd cannot be listed); ``keep`` adds paths to spare.
     """
     deleted = _drop_stash(download_root, attempt)
-    for download in attempt.downloads:
-        snapshot = attempt.snapshot_for(download)
-        if snapshot is None:
-            continue  # ownership unknown: never guess
+    claims = _foreign_claims(attempt)
+    if claims is None:
+        return deleted
+    for path in sorted(_owned_files(download_root, attempt, claims)):
+        if path in (keep or ()):
+            continue
         try:
-            for path in _strict_paths(download_root, download):
-                if path in snapshot or path in (keep or ()):
-                    continue
-                path.unlink(missing_ok=True)
-                deleted += 1
-                _prune_empty_dirs(path.parent, download_root)
+            path.unlink(missing_ok=True)
+            deleted += 1
+            _prune_empty_dirs(path.parent, download_root)
         except Exception:
-            log.warning(
-                "Could not delete files of %s", download.get("fullPath"), exc_info=True
-            )
+            log.warning("Could not delete %s", path, exc_info=True)
     return deleted
 
 
@@ -723,7 +842,10 @@ def _stash_collisions(
     if best is None:
         return
     try:
-        owned = _owned_files(download_root, best)
+        claims = _foreign_claims(best)
+        if claims is None:
+            return
+        owned = _owned_files(download_root, best, claims)
         targets: set[Path] = set()
         for download in downloads:
             targets.update(_strict_paths(download_root, download))
@@ -734,19 +856,6 @@ def _stash_collisions(
             best.stashed.append((path, dest))
     except Exception:
         log.warning("Could not move earlier files out of the way", exc_info=True)
-
-
-def _owned_files(download_root: Path, attempt: _Attempt) -> set[Path]:
-    """Every file on disk the attempt's transfers created."""
-    owned: set[Path] = set()
-    for download in attempt.downloads:
-        snapshot = attempt.snapshot_for(download)
-        if snapshot is None:
-            continue
-        owned.update(
-            p for p in _strict_paths(download_root, download) if p not in snapshot
-        )
-    return owned
 
 
 def _restore_stash(download_root: Path, attempt: _Attempt | None) -> None:
@@ -1268,8 +1377,10 @@ def _try_candidates(
             download_root=download_root,
             deadline=started + TASK_DEADLINE_SECONDS,
             exclude=attempt.snapshot_for(downloads[0]) if downloads else None,
+            started_keys=attempt.started,
         )
         run.current = None
+        attempt.started |= outcome.started
         if outcome.reason == "cancelled":
             _discard_attempt(download_root, attempt)
             run.attempt = None
@@ -1304,6 +1415,9 @@ def _try_candidates(
             owned = {_transfer_key(d) for d in attempt.downloads}
             run.owned = owned
             listing = [d for d in soulseek.get_downloads() if _transfer_key(d) in owned]
+            attempt.started |= {
+                _transfer_key(d) for d in listing if _transfer_started(d)
+            }
             recovered = [d for d in listing if _succeeded(d)]
             completed = _merge_completed(completed, recovered)
         else:

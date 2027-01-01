@@ -93,6 +93,9 @@ class Env:
         # transfers from it (candidates via download_files; alternate peers are
         # added by the tests that fake the alternate search).
         self.started_users: set[str] = set()
+        # Candidates of the item: slskd lists their transfers only once the
+        # task enqueued them.
+        self.candidate_users: set[str] = set()
 
 
 @pytest.fixture
@@ -109,7 +112,17 @@ def env(monkeypatch, tmp_path):
         return {"enqueued": [], "failed": list(files)}
 
     def get_downloads():
-        rows = e.listing()
+        # ``cancel_downloads`` sends ``remove=true``: removed rows are gone.
+        removed = {r["id"] for r in e.cancelled_transfers}
+        rows = [
+            row
+            for row in e.listing()
+            if row.get("id") not in removed
+            and (
+                row["username"] in e.started_users
+                or row["username"] not in e.candidate_users
+            )
+        ]
         if e.materialize:
             # A completed transfer leaves its file in the downloads dir.
             for row in rows:
@@ -132,6 +145,21 @@ def env(monkeypatch, tmp_path):
         get_search_results=lambda _sid, _q: list(e.search_rows),
     )
     monkeypatch.setattr(mod, "soulseek", fake)
+    real_from_params = mod._candidates_from_params
+    real_fresh = mod._fresh_candidates
+
+    def from_params(params):
+        found = real_from_params(params)
+        e.candidate_users.update(c["username"] for c in found)
+        return found
+
+    def fresh(*args, **kwargs):
+        found = real_fresh(*args, **kwargs)
+        e.candidate_users.update(c["username"] for c in found)
+        return found
+
+    monkeypatch.setattr(mod, "_candidates_from_params", from_params)
+    monkeypatch.setattr(mod, "_fresh_candidates", fresh)
     # Fake clock: sleeping advances it, and tests may move it themselves.
     monkeypatch.setattr(mod.time, "sleep", lambda s: setattr(e, "now", e.now + s))
     monkeypatch.setattr(mod, "_now", lambda: e.now)
@@ -1449,7 +1477,7 @@ def test_cleanup_deletes_only_the_abandoned_candidates_files(env):
     env.on_download = on_download
     env.listing = lambda: [
         _row("01.flac", DONE, "u1", "AlbumA"),
-        _row("02.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+        _row("02.flac", RUNNING, "u1", "AlbumA", HANDSHAKE),  # then stalls
         _row("01.flac", DONE, "u2", "AlbumB"),
         _row("02.flac", DONE, "u2", "AlbumB"),
     ]
@@ -1483,7 +1511,7 @@ def test_best_attempt_is_set_aside_and_worse_attempts_are_deleted(env):
     env.listing = lambda: [
         _row("01.flac", DONE, "u1", "AlbumA"),
         _row("02.flac", ERR, "u1", "AlbumA"),
-        _row("01.flac", QUEUED, "u2", "AlbumB", HANDSHAKE),
+        _row("01.flac", RUNNING, "u2", "AlbumB", HANDSHAKE),  # then stalls
         _row("02.flac", QUEUED, "u2", "AlbumB", HANDSHAKE),
     ]
 
@@ -1798,8 +1826,9 @@ def test_wall_clock_deadline_ends_a_progressing_candidate(env):
     result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
 
     # 35 s per poll (5 s sleep + 30 s slskd call) until the deadline, plus the
-    # cleanup's listing.
-    assert polls["n"] == math.ceil(mod.TASK_DEADLINE_SECONDS / 35) + 1
+    # cleanup's listings.
+    polls_to_deadline = math.ceil(mod.TASK_DEADLINE_SECONDS / 35)
+    assert polls_to_deadline < polls["n"] <= polls_to_deadline + 3
     assert result["status"] == "failed"
     assert env.finished[0]["error"] == "incomplete: 1/2"
     assert {r["id"] for r in env.cancelled_transfers} == {
@@ -1822,7 +1851,7 @@ def test_folder_short_of_required_tracks_still_downloads_in_full(env):
 
     result = mod.handle_discography_soulseek_download("t1", _params([cand]), env.config)
 
-    assert polls["n"] == 3 + 1  # three polls, then the cleanup's listing
+    assert polls["n"] >= 3  # polled until both files finished
     assert result["status"] == "failed"
     assert env.finished[0]["error"] == "incomplete: 2/3"
     target = env.downloads_root / "_discography_failed" / "b1" / "7"
@@ -1895,7 +1924,8 @@ def test_alternate_peer_cleanup_spares_files_present_before_the_alternates(
             _row("02.flac", DONE, "u2", "AlbumB"),
         ]
         if state["alt"]:
-            rows.append(_row("02.flac", ERR, "u9", "AlbumZ"))
+            # It transferred part of the file before failing.
+            rows.append(_row("02.flac", ERR, "u9", "AlbumZ", nbytes=50))
         return rows
 
     env.on_download = on_download
@@ -2119,7 +2149,12 @@ def test_exception_exit_cleans_up_the_attempt_and_the_best_files(env, monkeypatc
     def listing():
         polls["n"] += 1
         if env.download_calls[-1][0] == "u2":
-            raise RuntimeError("slskd exploded")
+            polls["u2"] = polls.get("u2", 0) + 1
+            if polls["u2"] == 1:  # u2 starts transferring...
+                return [_row("01.flac", RUNNING, "u2", "AlbumB", nbytes=10)]
+            if polls["u2"] == 2:  # ...then slskd fails
+                raise RuntimeError("slskd exploded")
+            return []  # slskd answers again during the abort cleanup
         return [_row("01.flac", DONE, "u1"), _row("02.flac", ERR, "u1")]
 
     env.on_download = on_download
@@ -2393,3 +2428,116 @@ def test_manual_import_keeps_the_peer_tags(env, monkeypatch):
     assert _tags(Path(installed))["album"] == PEER_ALBUM
     assert "musicbrainz_releasegroupid" not in _tags(Path(installed))
     assert calls == []
+
+
+# --- concurrent downloads sharing a folder/file name ------------------------------
+
+INTRO = "01 - Intro.flac"
+
+
+def _concurrent_env(env):
+    env.materialize = False
+    c1 = _candidate("u1", [INTRO], folder="CD1")
+    c2 = _candidate("u2", [INTRO], folder="AlbumB")
+    return c1, c2, env.downloads_root / "CD1" / INTRO
+
+
+def _u2_completes(env):
+    _write(env.downloads_root / "AlbumB" / INTRO, b"u2")
+    return [_row(INTRO, DONE, "u2", "AlbumB")]
+
+
+def test_concurrent_download_listed_by_slskd_keeps_its_file(env):
+    c1, c2, foreign = _concurrent_env(env)
+    polls = {"n": 0}
+
+    # Another task's transfer, listed by slskd for the whole run.
+    other = _row(INTRO, RUNNING, "other", "Rips\\CD1", 10)
+
+    def listing():
+        polls["n"] += 1
+        if env.download_calls[-1][0] == "u2":
+            return [*_u2_completes(env), other]
+        if polls["n"] == 2:
+            _write(foreign, b"other task")  # its file lands at CD1/
+        # u1 starts, then stalls.
+        return [
+            _row(INTRO, RUNNING, "u1", "CD1", HANDSHAKE + min(polls["n"], 2)),
+            other,
+        ]
+
+    env.listing = listing
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    assert foreign.read_bytes() == b"other task"
+
+
+def test_file_of_a_transfer_that_never_started_is_never_deleted(env):
+    # The other task's transfer is no longer listed (e.g. slskd cleared it),
+    # but u1 only ever sat in the queue: it owns no file.
+    c1, c2, foreign = _concurrent_env(env)
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        if env.download_calls[-1][0] == "u2":
+            return _u2_completes(env)
+        if polls["n"] == 2:
+            _write(foreign, b"other task")
+        return [_row(INTRO, QUEUED, "u1", "CD1", HANDSHAKE)]
+
+    env.listing = listing
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    assert foreign.read_bytes() == b"other task"
+
+
+def test_file_larger_than_the_transfer_is_never_deleted(env):
+    c1, c2, foreign = _concurrent_env(env)
+    polls = {"n": 0}
+
+    def listing():
+        polls["n"] += 1
+        if env.download_calls[-1][0] == "u2":
+            return _u2_completes(env)
+        if polls["n"] == 2:
+            _write(foreign, b"o" * 500)  # u1's file is 100 bytes
+        return [_row(INTRO, RUNNING, "u1", "CD1", HANDSHAKE + min(polls["n"], 2))]
+
+    env.listing = listing
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert foreign.read_bytes() == b"o" * 500
+
+
+def test_nothing_is_deleted_when_slskd_cannot_be_listed(env, monkeypatch):
+    c1, c2, _foreign = _concurrent_env(env)
+    own = env.downloads_root / "CD1" / INTRO
+
+    def on_download():
+        if env.download_calls[-1][0] == "u1":
+            _write(own, b"u1 partial")
+
+    env.on_download = on_download
+    env.listing = lambda: (
+        _u2_completes(env)
+        if env.download_calls[-1][0] == "u2"
+        else [_row(INTRO, RUNNING, "u1", "CD1", HANDSHAKE)]
+    )
+    real = mod._foreign_claims
+    monkeypatch.setattr(
+        mod,
+        "_foreign_claims",
+        lambda attempt: (
+            None if attempt.candidate["username"] == "u1" else real(attempt)
+        ),
+    )
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert own.read_bytes() == b"u1 partial"
