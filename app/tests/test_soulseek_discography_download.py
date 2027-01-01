@@ -1840,3 +1840,69 @@ def test_queued_window_uses_the_real_clock_not_the_poll_count(env):
 
     assert outcome.reason == "queued_timeout"
     assert polls["n"] == 3  # 3 x 100 s = 300 s
+
+
+def test_alternate_peer_cleanup_spares_files_present_before_the_alternates(
+    env, monkeypatch
+):
+    root = env.downloads_root
+    # Matches the alternate's folder/file, present before the task started.
+    before_task = _write(root / "old" / "AlbumZ" / "02.flac", b"other")
+    c1 = _candidate("u1", ["01.flac", "02.flac"])
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    state = {"alt": False}
+    alt_partial = root / "incomplete" / "AlbumZ" / "02.flac"
+    # Appears after the candidate started but before the alternate search:
+    # someone else's download, not the alternate's.
+    appeared = root / "other" / "AlbumZ" / "02.flac"
+
+    def on_download():
+        if env.download_calls[-1][0] == "u1":
+            _write(appeared, b"other")
+
+    def alt(*args):
+        env.alt_calls.append(args)
+        state["alt"] = True
+        _write(alt_partial, b"half")  # the alternate's own leftover
+        return [{"username": "u9", "filename": "@@u9\\AlbumZ\\02.flac"}]
+
+    def listing():
+        rows = [
+            _row("01.flac", DONE),
+            _row("02.flac", ERR),
+            _row("01.flac", DONE, "u2", "AlbumB"),
+            _row("02.flac", DONE, "u2", "AlbumB"),
+        ]
+        if state["alt"]:
+            rows.append(_row("02.flac", ERR, "u9", "AlbumZ"))
+        return rows
+
+    env.on_download = on_download
+    env.listing = listing
+    monkeypatch.setattr(mod, "_search_alternate_peers", alt)
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    assert not alt_partial.exists()
+    assert not (root / "@@u1" / "Album" / "01.flac").exists()
+    assert before_task.read_bytes() == b"other"
+    assert appeared.read_bytes() == b"other"
+    assert "u9-AlbumZ-02.flac" in {r["id"] for r in env.cancelled_transfers}
+
+
+def test_failed_disk_snapshot_deletes_nothing(env, monkeypatch):
+    monkeypatch.setattr(mod, "_disk_snapshot", lambda _root: None)
+    c1 = _candidate("u1", ["01.flac", "02.flac"], folder="AlbumA")
+    c2 = _candidate("u2", ["01.flac", "02.flac"], folder="AlbumB")
+    env.listing = lambda: [
+        _row("01.flac", DONE, "u1", "AlbumA"),
+        _row("02.flac", QUEUED, "u1", "AlbumA", HANDSHAKE),
+        _row("01.flac", DONE, "u2", "AlbumB"),
+        _row("02.flac", DONE, "u2", "AlbumB"),
+    ]
+
+    mod.handle_discography_soulseek_download("t1", _params([c1, c2]), env.config)
+
+    assert env.finished[0]["status"] == "completed"
+    assert (env.downloads_root / "@@u1" / "AlbumA" / "01.flac").exists()

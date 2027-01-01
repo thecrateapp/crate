@@ -444,14 +444,45 @@ class _Attempt:
     candidate: dict
     # Every transfer the attempt started: the candidate's files plus any
     # alternate-peer transfers, as ``get_downloads``-like rows.
-    downloads: list[dict]
-    # Paths matching the attempt's files that were on disk before it started:
-    # another candidate or download owns them, so cleanup never deletes them.
-    protected: set[Path]
+    downloads: list[dict] = field(default_factory=list)
+    # Per transfer key, the files on disk just before that transfer was
+    # enqueued: another attempt or download owns them, so cleanup never deletes
+    # them. ``None`` means the snapshot failed and nothing may be deleted.
+    snapshots: dict[tuple[str, str], frozenset[Path] | None] = field(
+        default_factory=dict
+    )
     completed: list[dict] = field(default_factory=list)
+
+    def add(self, downloads: list[dict], snapshot: frozenset[Path] | None) -> None:
+        """Record transfers about to be enqueued with the disk state before them."""
+        for download in downloads:
+            self.downloads.append(download)
+            self.snapshots.setdefault(_transfer_key(download), snapshot)
+
+    def snapshot_for(self, download: dict) -> frozenset[Path] | None:
+        return self.snapshots.get(_transfer_key(download))
 
     def audio_done(self) -> int:
         return sum(1 for d in self.completed if _is_audio(d))
+
+
+def _disk_snapshot(download_root: Path) -> frozenset[Path] | None:
+    """Every file under the downloads root (set-aside files excluded).
+
+    Returns ``None`` when the walk fails, so callers treat ownership as unknown.
+    """
+    if not download_root.is_dir():
+        return frozenset()
+    try:
+        files: set[Path] = set()
+        for dirpath, dirnames, filenames in os.walk(download_root):
+            dirnames[:] = [d for d in dirnames if d != _DISCOGRAPHY_FAILED_DIR]
+            base = Path(dirpath)
+            files.update(base / name for name in filenames)
+        return frozenset(files)
+    except Exception:
+        log.warning("Could not scan %s", download_root, exc_info=True)
+        return None
 
 
 def _strict_paths(download_root: Path, download: dict) -> list[Path]:
@@ -493,16 +524,6 @@ def _strict_paths(download_root: Path, download: dict) -> list[Path]:
         ):
             found.append(path)
     return found
-
-
-def _existing_paths(download_root: Path, downloads: list[dict]) -> set[Path]:
-    paths: set[Path] = set()
-    for download in downloads:
-        try:
-            paths.update(_strict_paths(download_root, download))
-        except Exception:
-            log.warning("Could not scan %s", download_root, exc_info=True)
-    return paths
 
 
 def _located_paths(download_root: Path, downloads: list[dict]) -> set[Path]:
@@ -556,14 +577,17 @@ def _delete_attempt_files(
     """Delete the partial and completed files of one attempt; never raises.
 
     Only files that strictly match the attempt's own transfers and were not on
-    disk before it started are deleted; ``keep`` adds paths to spare.
+    disk before each transfer was enqueued are deleted; ``keep`` adds paths to
+    spare.
     """
-    spared = attempt.protected | (keep or set())
     deleted = 0
     for download in attempt.downloads:
+        snapshot = attempt.snapshot_for(download)
+        if snapshot is None:
+            continue  # ownership unknown: never guess
         try:
             for path in _strict_paths(download_root, download):
-                if path in spared:
+                if path in snapshot or path in (keep or ()):
                     continue
                 path.unlink(missing_ok=True)
                 deleted += 1
@@ -966,9 +990,10 @@ def _try_candidates(
             "info",
             {"message": f"Trying peer {number} of {attempts_total}: {username}"},
         )
-        downloads = [_synthetic_download(username, f, "") for f in files]
-        attempt = _Attempt(
-            candidate, downloads, _existing_paths(download_root, downloads)
+        attempt = _Attempt(candidate)
+        attempt.add(
+            [_synthetic_download(username, f, "") for f in files],
+            _disk_snapshot(download_root),
         )
         try:
             response = soulseek.download_files(username, files)
@@ -1006,6 +1031,9 @@ def _try_candidates(
                     "message": f"{len(outcome.failed)} files failed. Searching alternate peers..."
                 },
             )
+            # Alternate transfers get their own snapshot: files that appeared
+            # since the candidate started are not theirs either.
+            before_alternates = _disk_snapshot(download_root)
             enqueued = _search_alternate_peers(
                 task_id, artist, username, outcome.failed, config
             )
@@ -1017,7 +1045,7 @@ def _try_candidates(
                 )
                 for e in enqueued or []
             ]
-            attempt.downloads = attempt.downloads + alternates
+            attempt.add(alternates, before_alternates)
             # Only transfers this task started count: the candidate's own
             # files plus what the alternate search enqueued.
             owned = {_transfer_key(d) for d in attempt.downloads}
