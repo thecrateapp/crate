@@ -128,6 +128,7 @@ def _discography_item(**overrides):
         "selected_candidate": 1,
         "upgrade": False,
         "local_album_id": None,
+        "edition_track_counts": [12, 13],
     }
     item.update(overrides)
     return item
@@ -154,6 +155,7 @@ def test_build_discography_download_params_starts_at_selected_candidate():
     assert params["discography_batch_id"] == "batch-1"
     assert params["discography_item_id"] == 42
     assert params["candidates"][0]["expected_track_count"] == 12
+    assert params["edition_track_counts"] == [12, 13]
     assert params["candidates"][0]["files"] == [
         {"filename": "bob\\01.flac", "size": 10}
     ]
@@ -175,3 +177,14 @@ def test_build_discography_download_params_sets_upgrade_album_id_only_for_upgrad
 
     assert "upgrade_album_id" not in plain
     assert upgrade["upgrade_album_id"] == 7
+
+
+def test_build_discography_download_params_defaults_missing_edition_counts():
+    from crate.acquisition_tasks import build_soulseek_discography_download_params
+
+    params, _ = build_soulseek_discography_download_params(
+        {"id": "batch-1", "artist_name": "Low"},
+        _discography_item(edition_track_counts=None),
+    )
+
+    assert params["edition_track_counts"] == []

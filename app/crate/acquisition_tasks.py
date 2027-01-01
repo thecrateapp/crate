@@ -148,6 +148,10 @@ def build_soulseek_discography_download_params(
         "username": first.get("username") or "unknown",
         "files": [f["filename"] for f in first.get("files", [])],
         "file_count": first.get("file_count", 0),
+        # For the download's last-resort search, matched like the batch search.
+        "edition_track_counts": [
+            int(n) for n in item.get("edition_track_counts") or [] if n
+        ],
     }
     if item.get("upgrade") and item.get("local_album_id"):
         params["upgrade_album_id"] = item["local_album_id"]
