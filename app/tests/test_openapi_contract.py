@@ -753,6 +753,68 @@ def test_openapi_types_acquisition_routes_and_marks_them_authenticated(test_app)
         "$ref"
     ].endswith("/AcquisitionQueueResponse")
 
+    base = "/api/acquisition"
+    discography_routes = [
+        (f"{base}/musicbrainz/artists", "get", None, "MusicBrainzArtistSearchResponse"),
+        (
+            f"{base}/musicbrainz/artists/{{mbid}}/discography",
+            "get",
+            None,
+            "DiscographyResponse",
+        ),
+        (
+            f"{base}/discography/artists/{{artist_id}}/mbid",
+            "put",
+            "ArtistMbidUpdateRequest",
+            "ArtistMbidUpdateResponse",
+        ),
+        (
+            f"{base}/discography",
+            "post",
+            "DiscographyBatchCreateRequest",
+            "DiscographyBatchCreateResponse",
+        ),
+        (f"{base}/discography", "get", None, "DiscographyBatchListResponse"),
+        (f"{base}/discography/{{batch_id}}", "get", None, "DiscographyBatchResponse"),
+        (
+            f"{base}/discography/{{batch_id}}/download",
+            "post",
+            "DiscographyDownloadRequest",
+            "TaskEnqueueResponse",
+        ),
+        (
+            f"{base}/discography/{{batch_id}}/resume",
+            "post",
+            None,
+            "TaskEnqueueResponse",
+        ),
+        (
+            f"{base}/discography/{{batch_id}}/cancel",
+            "post",
+            None,
+            "DiscographyBatchResponse",
+        ),
+    ]
+    for path, method, request_model, response_model in discography_routes:
+        operation = data["paths"][path][method]
+        assert operation["security"] == [{"cookieAuth": []}, {"bearerAuth": []}], path
+        assert operation["tags"] == ["acquisition"], path
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"][
+            "$ref"
+        ].endswith(f"/{response_model}"), path
+        if request_model:
+            assert operation["requestBody"]["content"]["application/json"]["schema"][
+                "$ref"
+            ].endswith(f"/{request_model}"), path
+
+    create_conflict = data["paths"][f"{base}/discography"]["post"]["responses"]["409"]
+    assert create_conflict["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/DiscographyBatchConflictResponse"
+    )
+    conflict_schema = data["components"]["schemas"]["DiscographyBatchConflictResponse"]
+    assert "batch_id" in conflict_schema["required"]
+    assert conflict_schema["properties"]["batch_id"]["type"] == "string"
+
 
 def test_openapi_types_tidal_routes_and_marks_them_authenticated(test_app):
     data = test_app.get("/openapi.json").json()

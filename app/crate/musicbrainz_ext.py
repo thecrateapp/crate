@@ -27,6 +27,33 @@ def _search_mbid(name: str) -> str | None:
     return None
 
 
+def search_artists(name: str, *, limit: int = 10) -> list[dict]:
+    """Search MusicBrainz artists by name, in MusicBrainz order.
+
+    Not cached. Network failures, including ``MusicBrainzUnavailable``, propagate.
+    """
+    result = musicbrainzngs.search_artists(artist=name, limit=limit)
+    candidates: list[dict] = []
+    for artist in result.get("artist-list", []):
+        life_span = artist.get("life-span") or {}
+        try:
+            score = int(artist.get("ext:score") or 0)
+        except (TypeError, ValueError):
+            score = 0
+        candidates.append(
+            {
+                "mbid": artist.get("id", ""),
+                "name": artist.get("name", ""),
+                "disambiguation": artist.get("disambiguation", ""),
+                "country": artist.get("country", ""),
+                "begin": life_span.get("begin", ""),
+                "end": life_span.get("end", ""),
+                "score": score,
+            }
+        )
+    return candidates
+
+
 def get_artist_details(name: str) -> dict | None:
     cache_key = f"mb:detail:{name.lower()}"
     cached = get_cache(cache_key, max_age_seconds=86400)
@@ -94,9 +121,14 @@ def get_artist_details(name: str) -> dict | None:
     return result
 
 
-def get_artist_releases(mbid: str) -> list[dict]:
+def get_artist_releases(mbid: str, *, raise_on_error: bool = False) -> list[dict]:
     """Get all release groups (albums, EPs, singles) for an artist by MBID.
-    Returns list sorted by date descending."""
+    Returns list sorted by date descending.
+
+    Failures return an empty list. With ``raise_on_error`` a network failure
+    (including ``MusicBrainzUnavailable``) propagates instead, so a caller can
+    tell an outage from an artist without releases.
+    """
     cache_key = f"mb:releases:v2:{mbid}"
     cached = get_cache(cache_key)
     if cached:
@@ -144,6 +176,11 @@ def get_artist_releases(mbid: str) -> list[dict]:
         all_releases.sort(key=lambda r: r.get("first_release_date", ""), reverse=True)
         set_cache(cache_key, all_releases, ttl=86400)  # 24h
         return all_releases
+    except musicbrainzngs.NetworkError:
+        if raise_on_error:
+            raise
+        log.debug("MB releases failed for %s", mbid, exc_info=True)
+        return []
     except Exception:
         log.debug("MB releases failed for %s", mbid, exc_info=True)
         return []
@@ -180,6 +217,43 @@ def get_release_group_tracklist(release_group_mbid: str) -> list[dict]:
 
     set_cache(cache_key, [], ttl=86400)
     return []
+
+
+def get_release_group_track_counts(release_group_mbid: str) -> list[int]:
+    """Return the distinct track totals of a release group's editions, sorted.
+
+    Each edition counts the tracks of all its media, so a two-disc edition is one
+    total. Network failures, including ``MusicBrainzUnavailable``, propagate.
+    """
+    mbid = (release_group_mbid or "").strip()
+    if not mbid:
+        return []
+
+    cache_key = f"mb:release-group-track-counts:{mbid}"
+    cached = get_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    result = musicbrainzngs.browse_releases(
+        release_group=mbid,
+        includes=["media"],
+        limit=100,
+    )
+    totals: set[int] = set()
+    for release in result.get("release-list", []):
+        total = 0
+        for medium in release.get("medium-list") or []:
+            try:
+                total += int(medium.get("track-count") or 0)
+            except (TypeError, ValueError):
+                continue
+        if total > 0:
+            totals.add(total)
+
+    counts = sorted(totals)
+    if counts:
+        set_cache(cache_key, counts, ttl=86400)
+    return counts
 
 
 def _release_tracklist_preference(release: dict) -> tuple[int, int, str]:

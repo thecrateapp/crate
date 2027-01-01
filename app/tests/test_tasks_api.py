@@ -666,6 +666,126 @@ class TestTaskCleanup:
 class TestTaskRetry:
     """POST /api/tasks/retry — retry a failed task."""
 
+    _DRIVER = {
+        "id": "t-driver",
+        "type": "soulseek_discography",
+        "status": "failed",
+        "progress": "",
+        "params": {"batch_id": "00000000-0000-4000-8000-000000000001"},
+        "error": None,
+        "result": None,
+        "created_at": "2024-01-01",
+        "updated_at": "2024-01-01",
+    }
+
+    def test_retry_of_discography_driver_resumes_the_batch(self, test_app):
+        # A clone would not own the batch and would skip: resume it instead.
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch("crate.api.tasks.create_task") as mock_create,
+            patch(
+                "crate.api.tasks.resume_discography_batch",
+                return_value=("t-resumed", False),
+            ) as mock_resume,
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 200
+        assert resp.json() == {"task_id": "t-resumed", "original_id": "t-driver"}
+        mock_resume.assert_called_once_with(
+            "00000000-0000-4000-8000-000000000001", actor_user_id=1
+        )
+        mock_create.assert_not_called()
+
+    def test_retry_of_discography_driver_returns_409_when_batch_cannot_resume(
+        self, test_app
+    ):
+        from crate.db.repositories.soulseek_discography import (
+            DiscographyBatchConflict,
+        )
+
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch(
+                "crate.api.tasks.resume_discography_batch",
+                side_effect=DiscographyBatchConflict("batch b-1 is done"),
+            ),
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "batch b-1 is done"
+
+    def test_retry_of_discography_driver_requires_acquisition_manager(self, test_app):
+        # A task operator without acquisition rights must not resume a batch, and
+        # the retry never falls back to cloning the driver.
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch(
+                "crate.api.permissions.has_capability",
+                side_effect=lambda user, capability: capability == "ops.tasks.manage",
+            ),
+            patch("crate.api.tasks.create_task") as mock_create,
+            patch("crate.api.tasks.resume_discography_batch") as mock_resume,
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 403
+        mock_resume.assert_not_called()
+        mock_create.assert_not_called()
+
+    def test_retry_of_discography_driver_with_task_and_acquisition_rights_resumes(
+        self, test_app
+    ):
+        granted = {"ops.tasks.manage", "library.import.manage"}
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch(
+                "crate.api.permissions.has_capability",
+                side_effect=lambda user, capability: capability in granted,
+            ),
+            patch(
+                "crate.api.tasks.resume_discography_batch",
+                return_value=("t-resumed", True),
+            ) as mock_resume,
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 200
+        assert resp.json()["task_id"] == "t-resumed"
+        mock_resume.assert_called_once()
+
+    def test_retry_of_discography_driver_without_a_valid_batch_id_returns_404(
+        self, test_app
+    ):
+        driver = {**self._DRIVER, "params": {"batch_id": "not-a-uuid"}}
+        with (
+            patch("crate.api.tasks.get_task", return_value=driver),
+            patch("crate.api.tasks.resume_discography_batch") as mock_resume,
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 404
+        mock_resume.assert_not_called()
+
+    def test_retry_of_discography_driver_returns_404_for_a_missing_batch(
+        self, test_app
+    ):
+        from crate.db.repositories.soulseek_discography import (
+            DiscographyBatchNotFound,
+        )
+
+        with (
+            patch("crate.api.tasks.get_task", return_value=self._DRIVER),
+            patch(
+                "crate.api.tasks.resume_discography_batch",
+                side_effect=DiscographyBatchNotFound("b-1"),
+            ),
+        ):
+            resp = test_app.post("/api/tasks/retry", json={"task_id": "t-driver"})
+
+        assert resp.status_code == 404
+
     def test_retry_success(self, test_app):
         mock_task = {
             "id": "t-fail",

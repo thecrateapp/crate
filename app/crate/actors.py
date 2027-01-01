@@ -130,6 +130,10 @@ TASK_POOL_CONFIG: dict[str, TaskPoolConfig] = {
     "soulseek_download": TaskPoolConfig(
         "default", 0, 7200, 2
     ),  # 2h — soulseek transfers are slow
+    # Batch driver: each run lasts seconds and reschedules itself with
+    # run_again_later, so it stays on the default queue next to the downloads it
+    # dispatches.
+    "soulseek_discography": TaskPoolConfig("default", 1, 300, 0),
     "delete_artist": TaskPoolConfig("default", 0, 300, 0),
     "delete_album": TaskPoolConfig("default", 0, 300, 0),
     "library_track_quarantine": TaskPoolConfig("default", 0, 180, 0),

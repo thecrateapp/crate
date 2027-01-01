@@ -416,15 +416,21 @@ def install_managed_track(
     *,
     library_root: str | Path,
     copy: bool = False,
-) -> None:
+) -> list[tuple[Path, Path]]:
     """Put ``src`` in place first and only then retire the copy it replaces, so a
-    failed write never leaves the library without the track."""
+    failed write never leaves the library without the track.
+
+    Returns ``(original_path, trashed_path)`` for every existing file this
+    install displaced into ``.crate-trash``, so a caller can undo the swap."""
     root = Path(library_root)
     dest = placement.dest
     ensure_within_roots(dest, library_mutation_roots(root))
     if placement.replaces is not None:
         ensure_within_roots(placement.replaces, library_mutation_roots(root))
+    displaced: list[tuple[Path, Path]] = []
     parked = _quarantine_replaced_copy(dest, root) if dest.exists() else None
+    if parked is not None:
+        displaced.append((dest, parked))
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if copy:
@@ -439,7 +445,7 @@ def install_managed_track(
     replaced = placement.replaces
     if replaced is not None and replaced != dest and replaced.exists():
         try:
-            _quarantine_replaced_copy(replaced, root)
+            displaced.append((replaced, _quarantine_replaced_copy(replaced, root)))
         except OSError:
             log.warning(
                 "Installed %s but could not quarantine %s",
@@ -447,6 +453,7 @@ def install_managed_track(
                 replaced,
                 exc_info=True,
             )
+    return displaced
 
 
 def move_album_tree(

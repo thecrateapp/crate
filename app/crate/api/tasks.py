@@ -1,6 +1,7 @@
 import asyncio
 import time
 import json as _json
+import uuid
 from typing import AsyncIterator
 
 from fastapi import APIRouter, HTTPException, Request
@@ -42,6 +43,12 @@ from crate.db.admin_tasks_surface import (
 )
 from crate.db.cache_store import get_cache
 from crate.db.queries.tasks import get_task, list_tasks
+from crate.db.repositories.soulseek_discography import (
+    DRIVER_TASK_TYPE as DISCOGRAPHY_DRIVER_TASK_TYPE,
+    DiscographyBatchConflict,
+    DiscographyBatchNotFound,
+    resume_discography_batch,
+)
 from crate.db.repositories.tasks import (
     create_task,
     delete_old_finished_tasks,
@@ -655,6 +662,9 @@ def api_retry_task(request: Request, body: TaskRetryRequest):
         except (_json.JSONDecodeError, TypeError):
             params = {}
 
+    if task["type"] == DISCOGRAPHY_DRIVER_TASK_TYPE:
+        return _retry_discography_driver(request, task_id, params)
+
     new_id = create_task(
         task["type"],
         params,
@@ -662,6 +672,33 @@ def api_retry_task(request: Request, body: TaskRetryRequest):
         actor_user_id=getattr(request.state, "user", {}).get("id"),
         retry_of=task_id,
     )
+    return {"task_id": new_id, "original_id": task_id}
+
+
+def _retry_discography_driver(request: Request, task_id: str, params: dict) -> dict:
+    """Retry a discography driver the way the batch Resume endpoint does.
+
+    A clone would not own its batch (the batch points at its driver task) and
+    would skip without doing anything. Resuming a batch needs the same
+    permission as the Resume endpoint, on top of the task-operator one.
+    """
+    from crate.api.acquisition import _require_acquisition_manager
+
+    _require_acquisition_manager(request)
+    batch_id = str(params.get("batch_id") or "")
+    try:
+        uuid.UUID(batch_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Batch not found") from None
+    try:
+        new_id, _ = resume_discography_batch(
+            batch_id,
+            actor_user_id=getattr(request.state, "user", {}).get("id"),
+        )
+    except DiscographyBatchNotFound:
+        raise HTTPException(status_code=404, detail="Batch not found") from None
+    except DiscographyBatchConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     return {"task_id": new_id, "original_id": task_id}
 
 

@@ -92,3 +92,63 @@ def soulseek_download_dedup_key(params: dict) -> str:
     album = str(params.get("album") or "").strip().lower()
     files = sorted(str(item).strip().lower() for item in (params.get("files") or []))
     return f"soulseek:album:{username}:{artist}:{album}:{'|'.join(files)}"
+
+
+def discography_batch_dedup_key(batch_id: str) -> str:
+    return f"soulseek_discography:{batch_id}"
+
+
+def soulseek_discography_item_dedup_key(item_id: int) -> str:
+    return f"soulseek:discography:{item_id}"
+
+
+def build_soulseek_discography_download_params(
+    batch: dict, item: dict
+) -> tuple[dict, str]:
+    """Build the ``soulseek_download`` params that start one discography item.
+
+    ``candidates`` starts at the selected candidate and continues with the
+    remaining ones in their saved order, so the download tries them in turn.
+    """
+    stored = list(item.get("candidates") or [])
+    selected = item.get("selected_candidate")
+    index = (
+        int(selected)
+        if isinstance(selected, int) and not isinstance(selected, bool)
+        else 0
+    )
+    if not 0 <= index < len(stored):
+        index = 0
+    ordered = ([stored[index]] if stored else []) + [
+        candidate for i, candidate in enumerate(stored) if i != index
+    ]
+    candidates = [
+        {
+            "username": candidate.get("username", ""),
+            "folder": candidate.get("folder", ""),
+            "files": [
+                {"filename": f.get("filename", ""), "size": f.get("size", 0)}
+                for f in candidate.get("files") or []
+            ],
+            "file_count": int(
+                candidate.get("file_count") or len(candidate.get("files") or [])
+            ),
+            "expected_track_count": int(candidate.get("expected_track_count") or 0),
+        }
+        for candidate in ordered
+    ]
+    first = candidates[0] if candidates else {}
+    params: dict[str, object] = {
+        "artist": str(batch.get("artist_name") or "").strip(),
+        "album": str(item.get("title") or "").strip(),
+        "entity_type": "album",
+        "discography_batch_id": str(item.get("batch_id") or batch.get("id") or ""),
+        "discography_item_id": item["id"],
+        "candidates": candidates,
+        "username": first.get("username") or "unknown",
+        "files": [f["filename"] for f in first.get("files", [])],
+        "file_count": first.get("file_count", 0),
+    }
+    if item.get("upgrade") and item.get("local_album_id"):
+        params["upgrade_album_id"] = item["local_album_id"]
+    return params, soulseek_discography_item_dedup_key(item["id"])

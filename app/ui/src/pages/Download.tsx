@@ -47,6 +47,7 @@ import { useApi } from "@/hooks/use-api";
 import { toast } from "sonner";
 import { EntityAvatar } from "@crate/ui/domain/entity";
 import { SearchInput } from "@crate/ui/primitives/SearchInput";
+import { MusicBrainzArtistResults } from "@/components/acquisition/MusicBrainzArtistResults";
 // encPath available if needed for navigation
 
 interface TidalAlbum {
@@ -429,10 +430,13 @@ export function DownloadPage() {
     };
   }, []);
 
+  const [mbSearch, setMbSearch] = useState({ query: "", run: 0 });
   const doSearch = useCallback(
     async (q?: string) => {
       const term = (q ?? query).trim();
       if (term.length < 2) return;
+      // MusicBrainz runs on its own request, independent of Tidal and Soulseek.
+      setMbSearch((prev) => ({ query: term, run: prev.run + 1 }));
       const generation = ++searchGeneration.current;
       searchController.current?.abort();
       const controller = new AbortController();
@@ -965,7 +969,13 @@ export function DownloadPage() {
         </TabsList>
 
         {/* Search Results */}
-        <TabsContent value="search" className="mt-6">
+        <TabsContent value="search" className="mt-6 space-y-8">
+          {mbSearch.query ? (
+            <MusicBrainzArtistResults
+              key={mbSearch.run}
+              query={mbSearch.query}
+            />
+          ) : null}
           <Tabs
             value={resultTab}
             onValueChange={(value) =>

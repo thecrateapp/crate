@@ -1,3 +1,4 @@
+import glob
 import logging
 import re
 import shutil
@@ -83,6 +84,25 @@ from crate.worker_handlers import (
 )
 
 log = logging.getLogger(__name__)
+
+# Incomplete batch downloads are set aside here, under the downloads root.
+_DISCOGRAPHY_FAILED_DIR = "_discography_failed"
+
+SOULSEEK_AUDIO_EXTENSIONS = frozenset(
+    {
+        ".flac",
+        ".mp3",
+        ".m4a",
+        ".ogg",
+        ".opus",
+        ".wav",
+        ".aac",
+        ".alac",
+        ".aiff",
+        ".ape",
+        ".wma",
+    }
+)
 
 
 def _coerce_moved_count(value: object) -> int:
@@ -2001,11 +2021,18 @@ def _search_alternate_peers(
     skip_username: str,
     failed_files: list[dict],
     config: dict,
-):
+) -> list[dict]:
+    """Search other peers for the failed files.
+
+    Returns the transfers it enqueued as ``{"username", "filename"}`` rows
+    (``filename`` is the remote full path), so a caller can tell them apart
+    from unrelated downloads.
+    """
     import re
     from crate import soulseek
 
     quality_filter = get_setting("soulseek_quality", "flac")
+    enqueued: list[dict] = []
 
     for failed in failed_files:
         filename = failed.get("filename", "")
@@ -2046,6 +2073,12 @@ def _search_alternate_peers(
                                     "message": f"Downloading {track_name} from {result['username']}"
                                 },
                             )
+                            enqueued.append(
+                                {
+                                    "username": result["username"],
+                                    "filename": file_info.get("filename", ""),
+                                }
+                            )
                             found = True
                             break
                     except Exception:
@@ -2076,6 +2109,8 @@ def _search_alternate_peers(
         ]
         if not active:
             break
+
+    return enqueued
 
 
 def _soulseek_download_completed(download: dict) -> bool:
@@ -2153,7 +2188,15 @@ def _select_soulseek_alternate_completions(
     ]
 
 
-def _locate_soulseek_download_file(download_root: Path, download: dict) -> Path | None:
+def _locate_soulseek_download_file(
+    download_root: Path, download: dict, *, strict: bool = False
+) -> Path | None:
+    """Find a completed transfer under ``download_root``.
+
+    Matches by remote path first and falls back to the bare file name, unless
+    ``strict`` is set. Files set aside under ``_discography_failed`` are never
+    returned.
+    """
     full_path = str(download.get("fullPath") or "")
     filename = Path(full_path.replace("\\", "/")).name or str(
         download.get("filename") or ""
@@ -2163,20 +2206,29 @@ def _locate_soulseek_download_file(download_root: Path, download: dict) -> Path 
 
     full_suffix = _normalize_soulseek_path(full_path)
     dir_suffix = _normalize_soulseek_path(str(download.get("directory") or ""))
+    last_dir = dir_suffix.rsplit("/", 1)[-1]
     filename_norm = filename.casefold()
 
     best_match: Path | None = None
     best_score: tuple[int, int] | None = None
-    for candidate in download_root.rglob(filename):
+    # ``glob.escape``: names such as "01 [Live].flac" are not glob patterns.
+    for candidate in download_root.rglob(glob.escape(filename)):
         if not candidate.is_file():
             continue
-        rel_norm = _normalize_soulseek_path(str(candidate.relative_to(download_root)))
+        relative = candidate.relative_to(download_root)
+        if _DISCOGRAPHY_FAILED_DIR in relative.parts:
+            continue
+        rel_norm = _normalize_soulseek_path(str(relative))
         score: tuple[int, int] | None = None
         if full_suffix and rel_norm.endswith(full_suffix):
             score = (3, -len(rel_norm))
         elif dir_suffix and rel_norm.endswith(f"{dir_suffix}/{filename_norm}"):
             score = (2, -len(rel_norm))
-        elif candidate.name.casefold() == filename_norm:
+        elif last_dir and rel_norm.endswith(f"/{last_dir}/{filename_norm}"):
+            score = (2, -len(rel_norm))
+        elif last_dir and rel_norm == f"{last_dir}/{filename_norm}":
+            score = (2, -len(rel_norm))
+        elif not strict and candidate.name.casefold() == filename_norm:
             score = (1, -len(rel_norm))
         if score is None:
             continue
@@ -2330,6 +2382,10 @@ def _move_soulseek_completed_files(
     lib = Path(config["library_path"])
     slsk_download_dir = Path(config.get("downloads_path", "/downloads/soulseek"))
     moved = 0
+    installed_audio: list[str] = []
+    installed_other: list[str] = []
+    replaced: list[dict[str, object]] = []
+    installed_dests: set[str] = set()
 
     clean_album = re.sub(r"^\d{4}\s*[-–]\s*", "", album).strip()
     clean_album = re.sub(
@@ -2375,8 +2431,24 @@ def _move_soulseek_completed_files(
             found.unlink(missing_ok=True)
             continue
         try:
-            install_managed_track(found, placement, library_root=lib)
+            displaced = install_managed_track(found, placement, library_root=lib)
+            for original, trashed in displaced or []:
+                replaced.append(
+                    {
+                        "dest": str(placement.dest),
+                        "original": str(original),
+                        "trashed": str(trashed),
+                        # True when the displaced file was installed earlier by
+                        # this same import (e.g. CD1/01.flac then CD2/01.flac).
+                        "installed_by_import": str(original) in installed_dests,
+                    }
+                )
+            installed_dests.add(str(placement.dest))
             moved += 1
+            if placement.dest.suffix.lower() in SOULSEEK_AUDIO_EXTENSIONS:
+                installed_audio.append(str(placement.dest))
+            else:
+                installed_other.append(str(placement.dest))
             log.info("Moved %s -> %s", found.name, placement.dest)
         except Exception as exc:
             log.warning("Failed to move %s: %s", found.name, exc)
@@ -2386,6 +2458,13 @@ def _move_soulseek_completed_files(
         "album": clean_album,
         "path": str(target_dir),
         "moved": moved,
+        # Used by discography batch mode to verify and roll back an import.
+        "installed_audio": installed_audio,
+        "installed_other": installed_other,
+        # Files this import displaced into .crate-trash; ``original`` is where
+        # each one lived and where a rollback puts it back, unless
+        # ``installed_by_import`` marks it as a file of this same import.
+        "replaced": replaced,
     }
 
 
@@ -2394,6 +2473,12 @@ def _handle_soulseek_download(task_id: str, params: dict, config: dict) -> dict:
         from crate.worker_handlers.agent_library import _handle_agent_maintenance
 
         return _handle_agent_maintenance(task_id, params, config)
+    if params.get("discography_item_id"):
+        from crate.worker_handlers.soulseek_discography_download import (
+            handle_discography_soulseek_download,
+        )
+
+        return handle_discography_soulseek_download(task_id, params, config)
     from crate import soulseek
 
     artist = params.get("artist", "")

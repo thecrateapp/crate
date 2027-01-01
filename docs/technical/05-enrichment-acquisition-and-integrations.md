@@ -5,8 +5,8 @@ section: architecture
 audience: [developer]
 status: canonical
 order: 90
-verified: 2026-12-08
-sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain]
+verified: 2026-12-30
+sources: [app/crate/enrichment.py, app/crate/worker_handlers, app/crate/catalog_brain, app/crate/api/acquisition_discography.py, app/crate/soulseek_discography_matching.py]
 ---
 
 # Enrichment, Acquisition, and External Integrations
@@ -304,6 +304,141 @@ Crate uses `slskd` for the network client and adds:
 - quality filtering
 - alternate peer retry
 - import normalization
+
+### Discografía por Soulseek
+
+Permite descargar la discografía completa de un artista de MusicBrainz desde el
+admin, en lote y sin bloquear las descargas manuales.
+
+**Flujo**
+
+1. El punto de entrada es la sección «MusicBrainz artists» de Acquisition o la
+   acción «Search discography on Soulseek» de la página del artista. Si el
+   artista local no tiene MBID, el admin confirma antes el candidato de
+   MusicBrainz y el MBID se guarda solo si no había uno (nunca se sobrescribe).
+2. La pantalla de selección cruza la discografía de MusicBrainz con la
+   biblioteca. Por defecto se marcan álbumes y EPs sin tipos secundarios; los
+   discos que ya están en la biblioteca no se buscan salvo con «Search better
+   quality», y entonces solo se acepta un candidato estrictamente mejor.
+3. Al crear el lote se escriben las filas y se encola la tarea
+   `soulseek_discography`. El lote revisa los candidatos (hasta 5 por disco) y
+   el admin elige cuáles descargar.
+
+**Tablas.** `soulseek_discography_batches` (un lote por artista y ejecución,
+con su tarea motor) y `soulseek_discography_items` (un disco por fila, con
+estado, candidatos, edición elegida y tarea de descarga). Solo hay un lote
+activo por artista; un segundo intento responde 409 con el lote existente.
+
+**Tarea `soulseek_discography`.** Es el motor del lote y se reprograma con
+`run_again_later` en dos fases:
+
+- *Búsqueda*: una búsqueda de Soulseek por ejecución, con pausa global
+  compartida en Redis (proveedor `soulseek_search`). Si MusicBrainz no responde
+  espera 300 s en lugar de dar el lote por vacío.
+- *Descarga*: reconcilia el estado de las descargas hijas y encola
+  `soulseek_download` de una en una mientras haya cupo. Ningún handler duerme
+  esperando capacidad: lo que no cabe espera en el lote, no en Dramatiq.
+
+**Ajustes** (Settings, Soulseek): pausa entre búsquedas, por defecto 10 s
+(`soulseek_discography_search_interval`), y máximo de discos por lote, por
+defecto 50 (`soulseek_discography_max_albums`).
+
+**Cupo frente a descargas manuales.** Se reutiliza el semáforo de descargas
+(`DOWNLOAD_SEM_MAX`). Con 2 o más huecos, todos los lotes juntos usan como
+mucho `DOWNLOAD_SEM_MAX - 1`. Con 1 hueco, un lote solo encola si no hay
+ninguna descarga manual pendiente o en curso. El cupo cuenta únicamente las
+descargas vivas, sea cual sea el estado de su lote: una descarga de un lote
+cancelado que sigue corriendo ocupa hueco, y una cuya tarea terminó o no existe
+no ocupa ninguno.
+
+**Cancelar.** Cancela la tarea motor, marca el lote como cancelado, cancela
+las descargas hijas que aún no habían empezado, descarta los discos que no
+habían empezado y libera al instante (como fallidos) los discos «downloading»
+cuya tarea hija ya terminó o no existe, para que no bloqueen el cupo ni el
+artista. Las descargas aún vivas terminan con normalidad. Todas las vías que
+congelan un lote liberan sus discos igual (`release_frozen_batch_items`): el
+endpoint de cancelar, la tarea motor que detecta en ejecución que la
+cancelaron desde Tasks y la sustitución de un lote cuya tarea motor murió
+(queda «interrupted»). Entre ejecuciones la tarea motor está «pending» y
+cancelarla desde Tasks la termina sin ejecutarla: el lote conserva su estado,
+se puede reanudar y nada libera sus discos. Por eso, en un lote cancelado,
+interrumpido o con la tarea motor muerta, la lectura del lote muestra como
+«failed» todo disco «downloading» cuya descarga ya no está viva.
+
+**Reintentar la tarea motor.** Reintentar una tarea `soulseek_discography`
+desde Tasks (`/api/tasks/retry`) equivale a «Resume» del lote: reutiliza
+`resume_discography_batch` y responde 409 si el estado del lote no permite
+reanudarlo. Además de ser operador, exige el permiso de gestión de
+adquisiciones (`library.import.manage` o `library.tidal.manage`): sin él
+responde 403 y no reanuda nada. Tras una caída o una reanudación tardía, la tarea motor vuelve a
+reservar hueco en la pausa global si el `next_search_at` guardado venció hace
+más que la pausa entre búsquedas, con un mínimo de 60 s.
+
+**Descargas hijas.** `soulseek_download` tiene un modo «lote»: arranca sus
+propias transferencias, prueba los candidatos en orden y se encola sin
+reintentos (`max_retries=0`); si falla, el disco queda «failed» y el lote sigue.
+Un candidato con menos ficheros de audio que las pistas que se le exigirán
+(`expected_track_count`) nunca puede completarse: el GET del lote lo marca con
+`cannot_complete` para que la revisión avise, pero no se descarta.
+
+**Capacidad del worker.** Cada descarga hija ocupa, mientras dura, uno de los
+procesos generales de `crate-worker` (colas `default,fast`; un hilo por
+proceso, `CRATE_WORKER_PROCESSES`, 3 por defecto) durante un máximo de
+100 minutos por disco (`TASK_DEADLINE_SECONDS = 6000`, por debajo del límite de
+7200 s de `soulseek_download`), y eso disco tras disco durante todo el lote.
+Con el valor por defecto `CRATE_DOWNLOAD_SEM_MAX=2`, los lotes usan como mucho
+un hueco, así que un proceso general queda ocupado de forma casi continua
+mientras haya discos en cola. Subir `CRATE_DOWNLOAD_SEM_MAX` permite que los
+lotes ocupen `CRATE_DOWNLOAD_SEM_MAX - 1` procesos a la vez, sumados a las
+descargas manuales: si se acerca a `CRATE_WORKER_PROCESSES`, las descargas
+pueden acaparar todos los procesos generales y dejan sin servicio al resto de
+tareas de `default` (incluida la propia tarea motor del lote, que también corre
+en `default`) y de `fast` en `crate-worker` (`crate-fast-worker` sigue
+atendiendo `fast`). Antes de subirlo, sube también `CRATE_WORKER_PROCESSES` y,
+con él, `mem_limit` y `cpus` de `crate-worker`, dejando siempre procesos libres
+para el resto de tareas. `CRATE_DOWNLOAD_SEM_MAX` se lee al arrancar cada
+proceso: el cambio exige reiniciar los workers.
+
+**Regla de disco incompleto.** Un disco de un lote que termina sin todas sus
+pistas no se importa. Lo mismo ocurre si, tras mover los ficheros a la
+biblioteca, faltan pistas o dos ficheros caen en la misma ruta. En ambos casos
+se revierte: los ficheros descargados e instalados se apartan en
+`<downloads_path>/_discography_failed/<lote>/<disco>/` y los originales de la
+biblioteca que la importación había reemplazado (mejora de calidad) se
+restauran. Si alguna restauración falla, el error del disco lo indica y el
+evento de Sentry incluye cuántos ficheros no se restauraron.
+
+**Limpieza de `_discography_failed/`.** Nada borra automáticamente
+`<downloads_path>/_discography_failed/`: crece con cada disco apartado. En
+producción es `/downloads/soulseek/_discography_failed/` dentro de los workers
+(`${MEDIA_DIR}/downloads/soulseek/_discography_failed/` en el host), con una
+carpeta por lote (`<batch_id>`) y dentro una por disco (`<item_id>`). Para
+limpiarlo con seguridad:
+
+1. Borra solo carpetas de lotes que ya no están vivos (estado «done»,
+   «cancelled» o «interrupted» en la lista de lotes o en
+   `soulseek_discography_batches`). Ninguna tarea vuelve a leer lo apartado,
+   pero así no se toca un disco que un lote vivo aún podría apartar.
+2. Antes, revisa los discos cuyo error termina en «replaced files could not be
+   restored»: los originales que no se pudieron devolver pueden seguir en
+   `<library>/.crate-trash/tracks/` y la carpeta apartada puede ser la única
+   copia completa de la descarga nueva. Recupera lo que haga falta primero.
+3. Borra por lote, nunca la raíz entera, por ejemplo:
+
+   ```bash
+   docker compose exec crate-worker ls /downloads/soulseek/_discography_failed
+   docker compose exec crate-worker rm -rf /downloads/soulseek/_discography_failed/<batch_id>
+   ```
+
+**Limitaciones conocidas**
+
+- Un álbum multidisco cuyos discos comparten nombres de fichero
+  (`CD1/01.flac`, `CD2/01.flac`) en una biblioteca no gestionada siempre se
+  aparta como incompleto: los destinos coinciden.
+- Un álbum que ya está en parte en la biblioteca puede fallar en cada
+  ejecución, aunque de forma segura (se revierte y se aparta).
+- La localización estricta de ficheros descargados asume el diseño por defecto
+  de slskd, `<carpeta remota>/<fichero>`.
 
 ## Unified acquisition philosophy
 

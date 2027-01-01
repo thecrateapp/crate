@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Route, Routes } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
 import type { ReactNode } from "react";
 
 import { renderWithAdminProviders } from "@/test/render-with-admin-providers";
@@ -66,6 +66,17 @@ vi.mock("@/components/artist/ArtistHeroSection", () => ({
 
 vi.mock("@/components/artist/ArtistMetadataEditor", () => ({
   ArtistMetadataEditor: () => null,
+}));
+vi.mock("@/components/artist/MusicBrainzArtistConfirmDialog", () => ({
+  MusicBrainzArtistConfirmDialog: (props: {
+    open: boolean;
+    onConfirmed: (mbid: string) => void;
+  }) =>
+    props.open ? (
+      <button onClick={() => props.onConfirmed("chosen-mbid")}>
+        Confirm MusicBrainz artist
+      </button>
+    ) : null,
 }));
 vi.mock("@/components/artist/ArtistBioResearchDialog", () => ({
   ArtistBioResearchDialog: (props: {
@@ -1084,4 +1095,89 @@ it("sends new_entity when approving a new scene", async () => {
     ),
   );
   expect(mockWaitForTask).toHaveBeenCalledWith("facet-task", 180000);
+});
+
+function Where() {
+  const location = useLocation();
+  return <div data-testid="where">{location.pathname + location.search}</div>;
+}
+
+function renderArtistWithMbid(
+  mbid: string | null,
+  id: number | null = 7,
+) {
+  mockUseApi.mockImplementation((url: string | null) => ({
+    data:
+      url === "/api/artist-slugs/camel"
+        ? { id, name: "Camel", slug: "camel", albums: [], mbid }
+        : null,
+    loading: false,
+    error: null,
+    refetch: vi.fn(),
+  }));
+  return renderWithAdminProviders(
+    <Routes>
+      <Route path="/artists/:artistSlug" element={<Artist />} />
+      <Route path="*" element={<Where />} />
+    </Routes>,
+    { route: "/artists/camel" },
+  );
+}
+
+it("navigates to the discography when the artist has an MBID", async () => {
+  await act(async () => {
+    renderArtistWithMbid("abc-mbid");
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: true }),
+  );
+  await act(async () => {
+    mockHero.mock.lastCall![0].onSearchSoulseekDiscography();
+  });
+  expect(screen.getByTestId("where")).toHaveTextContent(
+    "/download/discography/new?mbid=abc-mbid&artist=Camel&artistId=7",
+  );
+});
+
+it("asks to confirm the MusicBrainz artist when the MBID is missing", async () => {
+  const user = userEvent.setup();
+  await act(async () => {
+    renderArtistWithMbid(null);
+  });
+  await act(async () => {
+    mockHero.mock.lastCall![0].onSearchSoulseekDiscography();
+  });
+  await user.click(
+    screen.getByRole("button", { name: "Confirm MusicBrainz artist" }),
+  );
+  expect(screen.getByTestId("where")).toHaveTextContent(
+    "/download/discography/new?mbid=chosen-mbid&artist=Camel&artistId=7",
+  );
+});
+
+it("hides the discography action when the artist has neither an MBID nor an id", async () => {
+  await act(async () => {
+    renderArtistWithMbid(null, null);
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: false }),
+  );
+});
+
+it("offers the discography action with an MBID even when the artist has no id", async () => {
+  await act(async () => {
+    renderArtistWithMbid("abc-mbid", null);
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: true }),
+  );
+});
+
+it("offers the discography action with an id even when the artist has no MBID", async () => {
+  await act(async () => {
+    renderArtistWithMbid(null, 7);
+  });
+  expect(mockHero).toHaveBeenLastCalledWith(
+    expect.objectContaining({ canSearchSoulseekDiscography: true }),
+  );
 });

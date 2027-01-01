@@ -71,6 +71,7 @@ def create_task_dedup(
     *,
     priority: int | None = None,
     pool: str | None = None,
+    max_retries: int | None = None,
     session=None,
     origin="unknown",
     actor_user_id=None,
@@ -87,6 +88,7 @@ def create_task_dedup(
         session,
         priority=priority,
         pool=pool,
+        max_retries=max_retries,
         origin=origin,
         actor_user_id=actor_user_id,
         agent_context=agent_context,
@@ -100,10 +102,14 @@ def create_task_dedup(
 
 
 def find_active_task_by_type_params(
-    task_type: str, params: dict | None = None, *, dedup_key: str = ""
+    task_type: str,
+    params: dict | None = None,
+    *,
+    dedup_key: str = "",
+    session=None,
 ) -> str | None:
     return _find_active_task_by_type_params(
-        task_type, params, dedup_key=dedup_key, dumps_fn=dumps
+        task_type, params, dedup_key=dedup_key, session=session, dumps_fn=dumps
     )
 
 

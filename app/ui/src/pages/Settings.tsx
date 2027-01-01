@@ -88,6 +88,8 @@ interface SettingsData {
     min_bitrate: number;
     username: string;
     shares_music: boolean;
+    discography_search_interval?: number;
+    discography_max_albums?: number;
   };
   about: {
     version: string;
@@ -138,31 +140,69 @@ interface AuditResponse {
   offset: number;
 }
 
-function useSettingsWrite(path: string, successMessage = "Setting saved") {
+interface QueuedWrite {
+  data: Record<string, unknown>;
+  rollback: () => void;
+  onSaved?: () => void;
+  resolve: (saved: boolean) => void;
+}
+
+/**
+ * `latestWins` keeps an edit made while a save is in flight: the newest one
+ * waits and is sent when the running save settles, replacing any older waiting
+ * edit (which resolves `false`). A failing save then leaves its rollback to the
+ * queued one. `onSaved` runs as soon as that save succeeds, before the queued
+ * one starts. Without `latestWins` a second `save` is dropped.
+ */
+function useSettingsWrite(
+  path: string,
+  successMessage = "Setting saved",
+  options: { latestWins?: boolean } = {},
+) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const queued = useRef<QueuedWrite | null>(null);
+  const latestWins = options.latestWins === true;
 
-  async function save(data: Record<string, unknown>, rollback: () => void) {
-    if (inFlight.current) return false;
+  async function save(
+    data: Record<string, unknown>,
+    rollback: () => void,
+    onSaved?: () => void,
+  ): Promise<boolean> {
+    if (inFlight.current) {
+      if (!latestWins) return false;
+      queued.current?.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        queued.current = { data, rollback, onSaved, resolve };
+      });
+    }
     inFlight.current = true;
     setSaving(true);
     setError(null);
+    let saved = false;
     try {
       await api(path, "PUT", data);
       toast.success(successMessage);
-      return true;
+      saved = true;
+      // Before the queued save starts, so its rollback sees this value as confirmed.
+      onSaved?.();
     } catch {
-      rollback();
-      setError(
-        "Changes could not be saved. The previous setting is kept; try again.",
-      );
+      if (!queued.current) {
+        rollback();
+        setError(
+          "Changes could not be saved. The previous setting is kept; try again.",
+        );
+      }
       toast.error("Failed to save");
-      return false;
     } finally {
       inFlight.current = false;
       setSaving(false);
     }
+    const next = queued.current;
+    queued.current = null;
+    if (next) next.resolve(await save(next.data, next.rollback, next.onSaved));
+    return saved;
   }
   return { saving, error, save };
 }
@@ -353,12 +393,7 @@ function PanelCard({
 // ── Sidebar nav ────────────────────────────────────────────────
 
 type SettingsSection =
-  | "general"
-  | "downloads"
-  | "schedules"
-  | "enrichment"
-  | "storage"
-  | "audit";
+  "general" | "downloads" | "schedules" | "enrichment" | "storage" | "audit";
 
 const NAV_ITEMS: {
   id: SettingsSection;
@@ -849,10 +884,36 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
   const [minBitrate, setMinBitrate] = useState(
     String(settings?.min_bitrate ?? 320),
   );
-  const confirmed = useRef({ quality, minBitrate });
+  const [searchInterval, setSearchInterval] = useState(
+    String(settings?.discography_search_interval ?? 10),
+  );
+  const [maxAlbums, setMaxAlbums] = useState(
+    String(settings?.discography_max_albums ?? 50),
+  );
+  const confirmed = useRef({
+    quality,
+    minBitrate,
+    searchInterval,
+    maxAlbums,
+  });
+  // Last value sent or queued per discography field: an edit back to it needs
+  // no new save, any other edit must win over a save still in flight.
+  const sent = useRef({ searchInterval, maxAlbums });
   const write = useSettingsWrite(
     "/api/settings/soulseek",
     "Soulseek settings saved",
+  );
+  // Own write state per discography field: a pending save must not lock or
+  // drop the edit of the neighbouring field.
+  const intervalWrite = useSettingsWrite(
+    "/api/settings/soulseek",
+    "Soulseek settings saved",
+    { latestWins: true },
+  );
+  const maxAlbumsWrite = useSettingsWrite(
+    "/api/settings/soulseek",
+    "Soulseek settings saved",
+    { latestWins: true },
   );
 
   async function saveQuality(next: string) {
@@ -872,6 +933,44 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
       )
     )
       confirmed.current.minBitrate = next;
+  }
+
+  async function saveSearchInterval() {
+    const next = String(
+      Math.min(120, Math.max(5, Number.parseInt(searchInterval, 10) || 10)),
+    );
+    setSearchInterval(next);
+    if (next === sent.current.searchInterval) return;
+    sent.current.searchInterval = next;
+    await intervalWrite.save(
+      { discography_search_interval: Number(next) },
+      () => {
+        sent.current.searchInterval = confirmed.current.searchInterval;
+        setSearchInterval(confirmed.current.searchInterval);
+      },
+      () => {
+        confirmed.current.searchInterval = next;
+      },
+    );
+  }
+
+  async function saveMaxAlbums() {
+    const next = String(
+      Math.min(200, Math.max(1, Number.parseInt(maxAlbums, 10) || 50)),
+    );
+    setMaxAlbums(next);
+    if (next === sent.current.maxAlbums) return;
+    sent.current.maxAlbums = next;
+    await maxAlbumsWrite.save(
+      { discography_max_albums: Number(next) },
+      () => {
+        sent.current.maxAlbums = confirmed.current.maxAlbums;
+        setMaxAlbums(confirmed.current.maxAlbums);
+      },
+      () => {
+        confirmed.current.maxAlbums = next;
+      },
+    );
   }
 
   return (
@@ -946,7 +1045,33 @@ function SoulseekCard({ settings }: { settings: SettingsData["soulseek"] }) {
           />
           <span className="text-xs text-muted-foreground">kbps</span>
         </FieldRow>
-        <SettingsWriteError message={write.error} />
+        <FieldRow label="Discography search interval (seconds)">
+          <Input
+            type="number"
+            min={5}
+            max={120}
+            className="w-24"
+            value={searchInterval}
+            onChange={(e) => setSearchInterval(e.target.value)}
+            onBlur={() => void saveSearchInterval()}
+          />
+          <span className="text-xs text-muted-foreground">5 to 120</span>
+        </FieldRow>
+        <FieldRow label="Albums per discography batch">
+          <Input
+            type="number"
+            min={1}
+            max={200}
+            className="w-24"
+            value={maxAlbums}
+            onChange={(e) => setMaxAlbums(e.target.value)}
+            onBlur={() => void saveMaxAlbums()}
+          />
+          <span className="text-xs text-muted-foreground">1 to 200</span>
+        </FieldRow>
+        <SettingsWriteError
+          message={write.error ?? intervalWrite.error ?? maxAlbumsWrite.error}
+        />
       </PanelCard>
     </Section>
   );

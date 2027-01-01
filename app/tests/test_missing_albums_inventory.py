@@ -59,6 +59,29 @@ def test_missing_albums_uses_indexed_inventory_without_audio(pg_db, test_app, tm
     assert list(Path(tmp_path).iterdir()) == []
 
 
+def test_inventory_local_items_include_album_id(pg_db):
+    from crate.db.queries.missing_albums import get_artist_album_inventory
+
+    pg_db.upsert_artist({"name": "Id Artist"})
+    album_id = pg_db.upsert_album(
+        {"artist": "Id Artist", "name": "Id Album", "path": "/missing/id"}
+    )
+
+    inventory = get_artist_album_inventory("Id Artist")
+
+    assert [item["album_id"] for item in inventory["local"]] == [album_id]
+
+
+def test_find_local_artist_name_by_mbid(pg_db):
+    from crate.db.queries.missing_albums import find_local_artist_name_by_mbid
+
+    pg_db.upsert_artist({"name": "Mbid Artist", "mbid": "artist-mbid-1"})
+
+    assert find_local_artist_name_by_mbid("artist-mbid-1") == "Mbid Artist"
+    assert find_local_artist_name_by_mbid("nope") is None
+    assert find_local_artist_name_by_mbid("") is None
+
+
 def test_artist_album_inventory_resolves_metadata_and_excludes_quarantine(pg_db):
     from sqlalchemy import text
 
@@ -68,7 +91,7 @@ def test_artist_album_inventory_resolves_metadata_and_excludes_quarantine(pg_db)
     artist = "Inventory Artist"
     pg_db.upsert_artist({"name": artist, "folder_name": "managed-artist-folder"})
     pg_db.upsert_artist({"name": "Empty Artist"})
-    pg_db.upsert_album(
+    owned_id = pg_db.upsert_album(
         {
             "artist": artist,
             "name": "Owned Album",
@@ -92,6 +115,7 @@ def test_artist_album_inventory_resolves_metadata_and_excludes_quarantine(pg_db)
         "artist": artist,
         "local": [
             {
+                "album_id": owned_id,
                 "name": "Owned Album",
                 "album_tag": "Canonical Album",
                 "mbid": "release-group",
@@ -163,3 +187,15 @@ def test_missing_albums_unmatched_artist_keeps_local_inventory():
         "missing": [],
         "error": "Artist not found on MB",
     }
+
+
+def test_public_comparison_helpers_keep_behaviour():
+    from crate.missing import albums_similar, normalize_album_title
+
+    assert normalize_album_title("  Second Record (Deluxe Edition) [2020] ") == (
+        "second record"
+    )
+    assert normalize_album_title("Rock & Roll!") == "rock roll"
+    assert albums_similar("second record", "second record deluxe") is True
+    assert albums_similar("alpha beta", "gamma delta") is False
+    assert albums_similar("", "x") is False

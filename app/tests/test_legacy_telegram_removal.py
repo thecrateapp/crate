@@ -106,6 +106,11 @@ def test_settings_api_no_longer_exposes_the_legacy_bot(monkeypatch):
     monkeypatch.setattr(settings, "get_setting", get_setting)
     monkeypatch.setattr(
         settings,
+        "get_int_setting",
+        lambda key, default: get_setting(key, default),
+    )
+    monkeypatch.setattr(
+        settings,
         "read_runtime_policy_state",
         lambda: {
             "policy": {"max_running": 4},

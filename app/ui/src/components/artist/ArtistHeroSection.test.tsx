@@ -126,6 +126,31 @@ describe("ArtistHeroSection", () => {
     fireEvent.load(screen.getByRole("img", { name: "Converge" }));
     expect(model.onPhotoLoad).toHaveBeenCalledOnce();
   });
+  it("renders the Soulseek discography action only with the capability", async () => {
+    const model = props();
+    const onSearch = vi.fn();
+    const { rerender } = render(
+      <MemoryRouter>
+        <ArtistHeroSection {...model} />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Search discography on Soulseek" }),
+    ).not.toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <ArtistHeroSection
+          {...model}
+          canSearchSoulseekDiscography
+          onSearchSoulseekDiscography={onSearch}
+        />
+      </MemoryRouter>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Search discography on Soulseek" }),
+    );
+    expect(onSearch).toHaveBeenCalledOnce();
+  });
   it("preserves read-only and busy states", () => {
     const model = props();
     const { rerender } = render(
@@ -136,7 +161,11 @@ describe("ArtistHeroSection", () => {
     expect(
       screen.queryByRole("button", { name: "Delete" }),
     ).not.toBeInTheDocument();
-    for (const name of ["Edit scenes", "Edit labels", "Review entity suggestions"]) {
+    for (const name of [
+      "Edit scenes",
+      "Edit labels",
+      "Review entity suggestions",
+    ]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
     expect(

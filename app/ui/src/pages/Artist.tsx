@@ -19,6 +19,7 @@ import {
   type ArtistFacetApprovalItem,
   type ArtistFacetProposalResult,
 } from "@/components/artist/ArtistFacetInferenceDialog";
+import { MusicBrainzArtistConfirmDialog } from "@/components/artist/MusicBrainzArtistConfirmDialog";
 import { ArtistRepairDialog } from "@/components/artist/ArtistRepairDialog";
 import { ArtistDiscographySection } from "@/components/artist/ArtistDiscographySection";
 import { ArtistLoadingState } from "@/components/artist/ArtistLoadingState";
@@ -1360,6 +1361,8 @@ function useArtistPageModel() {
 }
 function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
   const { hasCapability } = useAuth();
+  const navigate = useNavigate();
+  const [showMbConfirm, setShowMbConfirm] = useState(false);
   const [facetInferenceLoading, setFacetInferenceLoading] = useState(false);
   const [facetProposal, setFacetProposal] =
     useState<ArtistFacetProposalResult | null>(null);
@@ -1465,6 +1468,16 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
     mergeArtistInto,
   } = model;
   const pendingSuggestion = data.entity_suggestion_task_id;
+  // Without an MBID or an id there is nothing to open or to confirm against.
+  const canSearchSoulseekDiscography =
+    (hasCapability("library.import.manage") ||
+      hasCapability("library.tidal.manage")) &&
+    (Boolean(data.mbid) || data.id != null);
+  const openSoulseekDiscography = (mbid: string) => {
+    const params = new URLSearchParams({ mbid, artist: artistName });
+    if (data.id != null) params.set("artistId", String(data.id));
+    navigate(`/download/discography/new?${params.toString()}`);
+  };
   const [editingEntities, setEditingEntities] = useState<EntityKind>();
   // Scenes and labels lead the facet row: they are few and curated, so they stay
   // visible while the long tail of facets folds behind the "+N" marker.
@@ -1702,7 +1715,24 @@ function ArtistPageView({ model }: { model: ArtistPageReadyModel }) {
         onExportRichMetadata={() => void queueArtistMetadataAction("export")}
         onDelete={() => setShowDeleteConfirm(true)}
         onMerge={() => setShowMergeArtist(true)}
+        canSearchSoulseekDiscography={canSearchSoulseekDiscography}
+        onSearchSoulseekDiscography={() => {
+          if (data.mbid) openSoulseekDiscography(data.mbid);
+          else setShowMbConfirm(true);
+        }}
       />
+      {data.id != null ? (
+        <MusicBrainzArtistConfirmDialog
+          open={showMbConfirm}
+          artistId={data.id}
+          artistName={artistName}
+          onOpenChange={setShowMbConfirm}
+          onConfirmed={(mbid) => {
+            setShowMbConfirm(false);
+            openSoulseekDiscography(mbid);
+          }}
+        />
+      ) : null}
       {canEditMetadata && editingEntities && data.id != null && (
         <ArtistEntityPicker kind={editingEntities} artistId={data.id}
           assigned={(editingEntities === "scene" ? data.scenes : data.labels) ?? []}

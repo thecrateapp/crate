@@ -200,6 +200,20 @@ beforeEach(() => {
       return { albums: [], artists: [], tracks: [] };
     if (path === "/api/acquisition/search/soulseek")
       return { search_id: "sample-search" };
+    if (path.startsWith("/api/acquisition/musicbrainz/artists"))
+      return {
+        items: [
+          {
+            mbid: "11111111-1111-4111-8111-111111111111",
+            name: "Caspian",
+            disambiguation: "US post-rock band",
+            country: "US",
+            begin: "2003",
+            end: "",
+            score: 100,
+          },
+        ],
+      };
     if (path === "/api/acquisition/upload")
       return { task_id: "sample-task-id" };
     return undefined;
@@ -704,4 +718,60 @@ it("uses single-selection tabs for provider results", async () => {
   expect(screen.getByRole("tabpanel", { name: "Soulseek" })).toHaveTextContent(
     "Soulseek results",
   );
+});
+
+it("shows MusicBrainz artists even when Tidal search fails", async () => {
+  mockApi.mockImplementation(async (path: string) => {
+    if (path.startsWith("/api/tidal/search")) throw new Error("tidal down");
+    if (path.startsWith("/api/acquisition/musicbrainz/artists"))
+      return {
+        items: [
+          {
+            mbid: "11111111-1111-4111-8111-111111111111",
+            name: "Caspian",
+            disambiguation: "US post-rock band",
+            country: "US",
+            begin: "2003",
+            end: "",
+            score: 100,
+          },
+        ],
+      };
+    return { search_id: "sample-search" };
+  });
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <DownloadPage />
+    </MemoryRouter>,
+  );
+  await user.type(
+    screen.getByRole("searchbox", { name: "Search music" }),
+    "Caspian",
+  );
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText(/US post-rock band/)).toBeVisible();
+  expect(screen.getByText("MusicBrainz artists")).toBeVisible();
+});
+
+it("searches MusicBrainz with the submitted query", async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <DownloadPage />
+    </MemoryRouter>,
+  );
+  await user.type(
+    screen.getByRole("searchbox", { name: "Search music" }),
+    "Caspian",
+  );
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/acquisition/musicbrainz/artists?q=Caspian",
+      "GET",
+      undefined,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
 });

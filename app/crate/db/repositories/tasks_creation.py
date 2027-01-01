@@ -14,7 +14,7 @@ from crate.db.repositories.task_control import (
     request_cancellation,
 )
 from crate.db.repositories.tasks_shared import _register_task_transition_signal
-from crate.db.tx import optional_scope, register_after_commit, transaction_scope
+from crate.db.tx import optional_scope, register_after_commit
 
 
 def create_task(
@@ -198,6 +198,7 @@ def create_task_dedup(
     *,
     priority: int | None = None,
     pool: str | None = None,
+    max_retries: int | None = None,
     dispatch_task_fn: Callable[[str, str], None],
     dumps_fn: Callable[..., str],
     register_tasks_surface_signal_fn: Callable[[object], None],
@@ -211,11 +212,12 @@ def create_task_dedup(
     now = utc_now_iso()
 
     requested_priority = priority
-    default_priority, default_pool, max_duration, max_retries = task_runtime_config(
-        task_type
+    default_priority, default_pool, max_duration, default_max_retries = (
+        task_runtime_config(task_type)
     )
     priority = default_priority if priority is None else priority
     pool = default_pool if pool is None else pool
+    max_retries = default_max_retries if max_retries is None else max_retries
 
     with optional_scope(session) as current:
         register_tasks_surface_signal_fn(current)
@@ -333,14 +335,15 @@ def find_active_task_by_type_params(
     params: dict | None = None,
     *,
     dedup_key: str = "",
+    session=None,
     dumps_fn: Callable[..., str],
 ) -> str | None:
     payload = params or {}
     params_json = dumps_fn(payload, sort_keys=True)
     explicit_dedup_key = dedup_key.strip()
-    with transaction_scope() as session:
+    with optional_scope(session) as current:
         row = (
-            session.execute(
+            current.execute(
                 text(
                     """
                 SELECT id

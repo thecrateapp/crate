@@ -1181,7 +1181,7 @@ const approvedLibraryControls = new Map<string, number>([
   ],
   [
     "app/ui/src/components/artist/ArtistHeroSection.tsx:@crate/ui/primitives/ActionGroup:ActionButton",
-    14,
+    15,
   ],
   [
     "app/ui/src/components/artist/ArtistHeroSection.tsx:@/components/genres/GenrePill:GenrePillRow",
@@ -1373,6 +1373,10 @@ const approvedLibraryControls = new Map<string, number>([
     1,
   ],
   [
+    "app/ui/src/pages/Artist.tsx:@/components/artist/MusicBrainzArtistConfirmDialog:MusicBrainzArtistConfirmDialog",
+    1,
+  ],
+  [
     "app/ui/src/pages/Artist.tsx:@/components/artist/ArtistMetadataEditor:ArtistMetadataEditor",
     1,
   ],
@@ -1520,6 +1524,10 @@ const approvedUx = new Map([
   ["ArtistHeroSection:artist-enrich", ["@crate/ui/icons", "RefreshCw"]],
   ["ArtistHeroSection:artist-analyze", ["@crate/ui/icons", "AudioLines"]],
   ["ArtistHeroSection:artist-edit", ["@crate/ui/icons", "Pencil"]],
+  [
+    "ArtistHeroSection:artist-soulseek-discography",
+    ["@crate/ui/icons", "Download"],
+  ],
   ["ArtistHeroSection:artist-edit-scenes", ["@crate/ui/icons", "MapPin"]],
   ["ArtistHeroSection:artist-edit-labels", ["@crate/ui/icons", "Disc3"]],
   ["ArtistHeroSection:artist-review-entities", ["@crate/ui/icons", "Sparkles"]],

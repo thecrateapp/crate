@@ -51,6 +51,7 @@ def get_artist_album_inventory(
             "artist": canonical_name,
             "local": [
                 {
+                    "album_id": row["album_id"],
                     "name": row["name"],
                     "album_tag": row["album_tag"],
                     "mbid": row["mbid"],
@@ -67,4 +68,32 @@ def get_artist_album_inventory(
         return _impl(current)
 
 
-__all__ = ["get_artist_album_inventory"]
+def find_local_artist_name_by_mbid(
+    mbid: str, *, session: Session | None = None
+) -> str | None:
+    """Return the name of the local artist that carries this MusicBrainz id."""
+    cleaned = (mbid or "").strip()
+    if not cleaned:
+        return None
+
+    def _impl(current: Session) -> str | None:
+        return current.execute(
+            text(
+                """
+                SELECT name
+                FROM library_artists
+                WHERE mbid = :mbid
+                ORDER BY id
+                LIMIT 1
+                """
+            ),
+            {"mbid": cleaned},
+        ).scalar_one_or_none()
+
+    if session is not None:
+        return _impl(session)
+    with read_scope() as current:
+        return _impl(current)
+
+
+__all__ = ["find_local_artist_name_by_mbid", "get_artist_album_inventory"]

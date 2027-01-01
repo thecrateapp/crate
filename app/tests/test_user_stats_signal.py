@@ -32,10 +32,16 @@ def _dashboard(window: str) -> dict:
 
 @pytest.fixture
 def history(pg_db):
-    end_at = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    seeded = seed_listening_history(events=3000, days=900, end_at=end_at)
+    end_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    seeded = seed_listening_history(events=3000, days=900, end_at=end_at.isoformat())
     recompute_user_listening_aggregates(1)
     return seeded
+
+
+def _last_seeded_year() -> int:
+    # The history ends one hour ago, which is still last year during the first
+    # hour of January 1st (UTC).
+    return (datetime.now(timezone.utc) - timedelta(hours=1)).year
 
 
 def test_thirty_day_tape_is_zero_filled_daily(history):
@@ -56,7 +62,7 @@ def test_thirty_day_tape_is_zero_filled_daily(history):
 
 
 def test_calendar_year_window_scopes_every_section(history):
-    year = datetime.now(timezone.utc).year
+    year = _last_seeded_year()
     payload = _dashboard(f"year:{year}")
 
     assert payload["window"] == f"year:{year}"
@@ -317,7 +323,7 @@ def test_top_items_flag_entities_first_heard_in_period(history):
     assert older and not any(artists[name] for name in older)
     assert not any(is_new for title, is_new in tracks.items() if title != "Fresh Song")
 
-    year = datetime.now(timezone.utc).year
+    year = _last_seeded_year()
     year_items = _dashboard(f"year:{year}")["top_artists"]["items"]
     assert year_items and all("is_new" in item for item in year_items)
 

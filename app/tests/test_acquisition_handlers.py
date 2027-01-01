@@ -9,6 +9,7 @@ from crate.worker_handlers.acquisition import (
     _handle_check_new_releases,
     _handle_tidal_download,
     _handle_library_upload,
+    _handle_soulseek_download,
     _handle_promote_due_releases,
     _locate_soulseek_download_file,
     _move_soulseek_completed_files,
@@ -798,6 +799,8 @@ def test_move_soulseek_files_places_album_under_tagged_album_artist(
     assert result["artist"] == "Lisabö"
     assert result["moved"] == 1
     assert len(installed) == 1
+    assert result["installed_audio"] == [str(installed[0])]
+    assert result["installed_other"] == []
 
 
 def test_move_soulseek_files_keeps_requested_artist_without_artist_tags(
@@ -1488,3 +1491,163 @@ def test_find_tidal_release_match_ignores_untitled_or_urlless_results(monkeypatc
 
     assert match["tidal_id"] == "3"
     assert match["tidal_url"].endswith("/album/3")
+
+
+def test_manual_soulseek_download_does_not_use_batch_mode(monkeypatch):
+    import crate.worker_handlers.acquisition as acquisition
+    import crate.worker_handlers.soulseek_discography_download as batch_mode
+
+    batch_calls = []
+    monkeypatch.setattr(
+        batch_mode,
+        "handle_discography_soulseek_download",
+        lambda *a, **k: batch_calls.append(a) or {"status": "batch"},
+    )
+    monkeypatch.setattr(acquisition, "emit_task_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        acquisition, "_emit_acquisition_domain_event", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        acquisition,
+        "_poll_soulseek_download_completion",
+        lambda *a, **k: [{"filename": "01.flac"}],
+    )
+
+    result = _handle_soulseek_download(
+        "task-1",
+        {"artist": "Artist", "album": "Album", "username": "u1", "file_count": 2},
+        {},
+    )
+
+    assert batch_calls == []
+    assert result == {
+        "artist": "Artist",
+        "album": "Album",
+        "source": "soulseek",
+        "moved": 0,
+        "completed": 1,
+        "incomplete": True,
+        "partial": False,
+    }
+
+
+def test_discography_soulseek_download_diverts_to_batch_mode(monkeypatch):
+    import crate.worker_handlers.soulseek_discography_download as batch_mode
+
+    calls = []
+    monkeypatch.setattr(
+        batch_mode,
+        "handle_discography_soulseek_download",
+        lambda *a, **k: calls.append(a) or {"status": "batch"},
+    )
+
+    params = {"discography_item_id": 7, "artist": "Artist"}
+    result = _handle_soulseek_download("task-1", params, {"k": 1})
+
+    assert result == {"status": "batch"}
+    assert calls == [("task-1", params, {"k": 1})]
+
+
+def test_locate_soulseek_download_file_handles_glob_metacharacters(tmp_path):
+    root = tmp_path / "soulseek"
+    (root / "Album").mkdir(parents=True)
+    expected = root / "Album" / "01 [Live].flac"
+    expected.write_bytes(b"x")
+
+    match = _locate_soulseek_download_file(
+        root,
+        {
+            "fullPath": "@@peer\\Album\\01 [Live].flac",
+            "directory": "@@peer\\Album",
+            "filename": "01 [Live].flac",
+        },
+    )
+
+    assert match == expected
+
+
+def test_locate_soulseek_download_file_skips_discography_failed_tree(tmp_path):
+    root = tmp_path / "soulseek"
+    aside = root / "_discography_failed" / "b1" / "3"
+    aside.mkdir(parents=True)
+    (aside / "01.flac").write_bytes(b"x")
+
+    download = {
+        "fullPath": "@@peer\\Album\\01.flac",
+        "directory": "@@peer\\Album",
+        "filename": "01.flac",
+    }
+
+    assert _locate_soulseek_download_file(root, download) is None
+    assert _locate_soulseek_download_file(root, download, strict=True) is None
+
+
+def test_locate_soulseek_download_file_prefers_remote_folder_over_name_match(tmp_path):
+    root = tmp_path / "soulseek"
+    (root / "Album").mkdir(parents=True)
+    (root / "Other Record").mkdir(parents=True)
+    wanted = root / "Album" / "01.flac"
+    wanted.write_bytes(b"a")
+    # Shorter path with the same basename must not win.
+    (root / "01.flac").write_bytes(b"b")
+    (root / "Other Record" / "01.flac").write_bytes(b"c")
+    download = {
+        "fullPath": "@@peer\\Music\\Album\\01.flac",
+        "directory": "@@peer\\Music\\Album",
+        "filename": "01.flac",
+    }
+
+    assert _locate_soulseek_download_file(root, download) == wanted
+    assert _locate_soulseek_download_file(root, download, strict=True) == wanted
+
+
+def test_locate_soulseek_download_file_strict_never_uses_bare_name(tmp_path):
+    root = tmp_path / "soulseek"
+    (root / "Elsewhere").mkdir(parents=True)
+    (root / "Elsewhere" / "01.flac").write_bytes(b"x")
+    download = {
+        "fullPath": "@@peer\\Album\\01.flac",
+        "directory": "@@peer\\Album",
+        "filename": "01.flac",
+    }
+
+    assert _locate_soulseek_download_file(root, download, strict=True) is None
+    assert _locate_soulseek_download_file(root, download) is not None
+
+
+def test_search_alternate_peers_reports_the_transfers_it_enqueued(monkeypatch):
+    import crate.soulseek as soulseek
+    from crate.worker_handlers.acquisition import _search_alternate_peers
+    import crate.worker_handlers.acquisition as acquisition
+
+    enqueued_calls = []
+    monkeypatch.setattr(acquisition, "get_setting", lambda *a, **k: "flac")
+    monkeypatch.setattr(acquisition, "emit_task_event", lambda *a, **k: None)
+    monkeypatch.setattr(acquisition.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(soulseek, "start_search", lambda q: "s1")
+    monkeypatch.setattr(
+        soulseek,
+        "get_search_results",
+        lambda sid, q: [
+            {
+                "username": "peer-b",
+                "files": [{"filename": "@@b\\Album\\03 - Song.flac", "size": 5}],
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        soulseek,
+        "download_files",
+        lambda user, files: enqueued_calls.append((user, files)) or {"enqueued": files},
+    )
+    monkeypatch.setattr(soulseek, "get_downloads", lambda: [])
+
+    result = _search_alternate_peers(
+        "t1",
+        "Artist",
+        "peer-a",
+        [{"filename": "03 - Song.flac", "fullPath": "@@a\\Album\\03 - Song.flac"}],
+        {},
+    )
+
+    assert result == [{"username": "peer-b", "filename": "@@b\\Album\\03 - Song.flac"}]

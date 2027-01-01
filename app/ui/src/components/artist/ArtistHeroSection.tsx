@@ -21,6 +21,7 @@ import {
   Archive,
   AudioLines,
   Disc3,
+  Download,
   Link as LinkIcon,
   ListMusic,
   MapPin,
@@ -78,6 +79,7 @@ interface ArtistHeroSectionProps {
   canRepair?: boolean;
   canDelete?: boolean;
   canMerge?: boolean;
+  canSearchSoulseekDiscography?: boolean;
   photoLoaded: boolean;
   photoError: boolean;
   photoCacheBust: string;
@@ -107,6 +109,7 @@ interface ArtistHeroSectionProps {
   onWritePortableMetadata?: () => void;
   onExportRichMetadata?: () => void;
   onMerge?: () => void;
+  onSearchSoulseekDiscography?: () => void;
   onDelete: () => void;
 }
 
@@ -140,6 +143,7 @@ export function ArtistHeroSection({
   canRepair = isAdmin,
   canDelete = isAdmin,
   canMerge = isAdmin,
+  canSearchSoulseekDiscography = false,
   photoLoaded,
   photoError,
   photoCacheBust,
@@ -168,6 +172,7 @@ export function ArtistHeroSection({
   onWritePortableMetadata,
   onExportRichMetadata,
   onMerge,
+  onSearchSoulseekDiscography,
   onDelete,
 }: ArtistHeroSectionProps) {
   const backgroundUrl = artistBackgroundApiUrl(
@@ -286,6 +291,17 @@ export function ArtistHeroSection({
           loading={diagnosing}
         >
           <Shield data-admin-ux="artist-diagnose" aria-hidden="true" />
+        </ActionButton>
+      ) : null}
+      {canSearchSoulseekDiscography && onSearchSoulseekDiscography ? (
+        <ActionButton
+          label="Search discography on Soulseek"
+          onClick={onSearchSoulseekDiscography}
+        >
+          <Download
+            data-admin-ux="artist-soulseek-discography"
+            aria-hidden="true"
+          />
         </ActionButton>
       ) : null}
       {canMerge && onMerge ? (
